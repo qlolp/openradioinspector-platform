@@ -70,7 +70,7 @@ python -m benchmarks.ori_bench.panorama_storage --sweeps 512 --points 290 --batc
 python -m benchmarks.ori_bench.panorama_storage --sweeps 512 --points 4096 --batch 8 --native target/debug/examples/panorama_storage
 ```
 
-Use the Cargo target directory for the example executable if the workspace sets `CARGO_TARGET_DIR`. Synthetic Linux results follow. Every WAL measured zero bytes after the final checkpoint.
+Use the Cargo target directory for the example executable if the workspace sets `CARGO_TARGET_DIR`. The following synthetic Linux measurements predate the per-stream observation index. Every WAL measured zero bytes after the final checkpoint. Current Python v7 sizes with the index and a verified compressed round trip are in the [disk operations guide](archive-disk-operations.md).
 
 | Writer | Points | Schema | Logical growth per sweep (B) | Live WAL (B) | Checkpointed main (B) |
 | --- | ---: | ---: | ---: | ---: | ---: |

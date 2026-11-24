@@ -296,9 +296,7 @@ test('receiver duty opens measured-only pass, waterfall and original evidence in
   await expect(panel.getByText('Pass 5', { exact: true })).toBeVisible();
 });
 
-test('receiver event opens its exact observation and hold/resume uses an explicit receiver lease', async ({
-  page,
-}) => {
+async function openReceiverEvent(page: Page) {
   await page.addInitScript((id) => localStorage.setItem('ori-modern-project', id), pid);
   const writes: { path: string; body: unknown }[] = [];
   let held = false;
@@ -400,6 +398,13 @@ test('receiver event opens its exact observation and hold/resume uses an explici
   await openDesk(page);
   await page.getByTestId('event-row').getByRole('button', { name: 'Details' }).click();
   const dialog = page.getByRole('dialog', { name: 'Event details' });
+  return { dialog, writes };
+}
+
+test('receiver event opens its exact observation and hold/resume uses an explicit receiver lease', async ({
+  page,
+}) => {
+  const { dialog, writes } = await openReceiverEvent(page);
   await expect(dialog).not.toContainText('dBm');
   await expect(dialog.getByRole('region', { name: 'Signal hypotheses' })).toContainText(
     'Synthetic broadcast service',
@@ -408,6 +413,25 @@ test('receiver event opens its exact observation and hold/resume uses an explici
   await dialog.getByRole('button', { name: 'Original observation' }).click();
   await expect(page.getByRole('dialog', { name: 'Original observation' })).toContainText(raw.id);
   await page.getByRole('button', { name: 'Close original' }).click();
+  await dialog.getByRole('button', { name: 'Close event' }).click();
+  await page.getByLabel('Hold frequency (Hz)').fill('100020000');
+  await page.getByRole('button', { name: 'Hold frequency and pause panorama' }).click();
+  await expect(page.getByRole('button', { name: 'Resume broad coverage' })).toBeEnabled();
+  await page.getByRole('button', { name: 'Resume broad coverage' }).click();
+  await expect
+    .poll(() => writes)
+    .toEqual([
+      { path: 'manual/acquire', body: { role: 'receiver' } },
+      { path: 'manual/tune', body: { token: 'test-lease', frequency_hz: 100020000, mode: 'FM' } },
+      { path: 'manual/return', body: { token: 'test-lease' } },
+    ]);
+});
+
+test('receiver event locates offline segments and opens only verified unambiguous originals', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { dialog, writes } = await openReceiverEvent(page);
   let registered = false,
     conflictingLineages = false,
     restoreValid = false,
@@ -515,18 +539,7 @@ test('receiver event opens its exact observation and hold/resume uses an explici
   await expect(restored).toContainText('f'.repeat(64));
   await page.getByRole('button', { name: 'Close original' }).click();
   await expect(location).toHaveCount(0);
-  await dialog.getByRole('button', { name: 'Close event' }).click();
-  await page.getByLabel('Hold frequency (Hz)').fill('100020000');
-  await page.getByRole('button', { name: 'Hold frequency and pause panorama' }).click();
-  await expect(page.getByRole('button', { name: 'Resume broad coverage' })).toBeEnabled();
-  await page.getByRole('button', { name: 'Resume broad coverage' }).click();
-  await expect
-    .poll(() => writes)
-    .toEqual([
-      { path: 'manual/acquire', body: { role: 'receiver' } },
-      { path: 'manual/tune', body: { token: 'test-lease', frequency_hz: 100020000, mode: 'FM' } },
-      { path: 'manual/return', body: { token: 'test-lease' } },
-    ]);
+  expect(writes).toEqual([]);
 });
 
 test('five steps require an archived sample and confirmed baseline before scheduling with notification channels off', async ({

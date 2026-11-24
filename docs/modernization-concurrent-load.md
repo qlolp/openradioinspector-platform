@@ -112,8 +112,18 @@ python -m unittest benchmarks.tests.test_concurrent \
   benchmarks.tests.test_endurance benchmarks.tests.test_benchmarks
 ```
 
-The Rust example still requires the coordinated actual all-target build and
-owned-process functional run. The complete thirty-minute concurrent workload,
-Pi acceptance and physical hardware/carrier acceptance are **not run** until
-their actual reports are observed. A source review or small functional run
-cannot substitute for that evidence.
+### Linux reference with cursor-paged history, 24 November 2026
+
+The production WebUI from `10b140f2e8aa93a28796ed26c72e41cab797795a` and the optimized native benchmark candidate (SHA-256 `eb7aa5b99b4f46267d00d6d495fc908c8cc3d0117043e6db5438bdafac588366`) ran the real-time reference with three Chromium clients. The host was Linux x86_64 using tmpfs for this synthetic archive. Production lasted 1,800.15 seconds. Overall result **failed**.
+
+| Source | Offered | Accepted and verified in archive | Dropped from producer queue before HTTP |
+| --- | ---: | ---: | ---: |
+| Sweeps of 4,096 points | 18,000 | 17,898 | 102 |
+| Receiver observations | 18,000 | 17,917 | 83 |
+| Ten-second audio segments, mono PCM at 48 kHz | 180 | 179 | 1 |
+
+The export checked the IDs and values of all acknowledged sweeps and observations. Audio verification compared 85,920,000 of 86,400,000 offered PCM frames. There were zero HTTP rejections or unknown transport outcomes. The missing offers occurred in two groups approximately 666–674 and 917–923 seconds from the start of production. The first preceded the midpoint backup, live export and history reads. These timings locate the gaps but do not establish what stalled the producer.
+
+The measured p95 upper bounds were 134.3 ms from offer to verified measurement acknowledgement and 432.0 ms from offer to observed presentation. The three clients showed respectively 17,830, 17,798 and 17,810 offered sweeps. This run did not measure the interval from commit to presentation or operator input latency. Cursor-paged history, simultaneous exports and the online backup completed and the midpoint backup restored with its exact original manifest (8,938 sweeps, 8,953 observations and 90 artifacts). Complete delivery remains open for acceptance on the target machines.
+
+For the next comparison, capture producer dequeue time, HTTP time, host scheduling and the browser's presentation counters around both intervals. Count every offered ID and compare all verified PCM bytes. The scientific-worker profile, native platform presentation, and independent physical backup media still require their own evidence.

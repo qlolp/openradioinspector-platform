@@ -88,7 +88,7 @@
 ```sh
 npm run build
 npx playwright test --config playwright.station.config.ts -g 'two distinct committed|captures an archived|running synthetic guard'
-ORI_WEB_PREVIEW=1 npx playwright test e2e/duty.spec.ts e2e/rf-explorer.spec.ts -g 'receiver event opens|five steps require|separates an open'
+ORI_WEB_PREVIEW=1 npx playwright test e2e/duty.spec.ts e2e/rf-explorer.spec.ts -g 'receiver event locates|five steps require|separates an open'
 ```
 
 В выходном каталоге Playwright появятся `monitoring-multirow-1366.png`, `web-linux-event.png`, `web-linux-research.png` и `web-linux-guard.png`. Вторая команда захвата создаёт `web-rf-committed-ru.png`, `web-duty-budget-30d-ru.png` и `web-event-archive-volume-ru.png`. В сценарии RF Explorer учебный исполнитель использует SQLite. В сценариях AR-DV1 тест задаёт ответ о расходе диска и запись каталога с меткой учебного тома. Для публикации используйте отдельный учебный проект, открытый исходник и кадр с подтверждённым ID свипа. Сохраняйте SHA-256 каждого файла, SHA пакета или собранного frontend, систему, графическую среду, размер и источник измерений. Полный перечень текущих кадров приведён в [атрибуции иллюстраций](operator-guide/captures.json).

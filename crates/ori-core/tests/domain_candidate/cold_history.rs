@@ -25,8 +25,10 @@ fn mode(path: &Path, bits: u32) {
 }
 
 fn decode(s: &str) -> Vec<u8> {
-    s.as_bytes()
-        .chunks_exact(2)
+    let (pairs, remainder) = s.as_bytes().as_chunks::<2>();
+    assert!(remainder.is_empty());
+    pairs
+        .iter()
         .map(|c| u8::from_str_radix(std::str::from_utf8(c).unwrap(), 16).unwrap())
         .collect()
 }
