@@ -483,18 +483,28 @@ pub(super) async fn synchronize(
         io,
         bytes: Vec::new(),
     };
-    let mut start = 0;
+    // The port can open on the second byte of a preceding CRLF.
+    prefix.fill(1).await?;
+    let mut start = usize::from(prefix.bytes[0] == b'\n');
+    let mut stale_sweeps = 0;
     loop {
         prefix.fill(start + 1).await?;
-        if start == 0 && prefix.bytes[0] == b'\n' {
-            // The port can open on the second byte of a preceding CRLF.
-            start = 1;
-            continue;
-        }
         if prefix.bytes[start] == b'$'
             && let Some(end) = prefix.binary_end(start, limits.max_binary_bytes).await?
         {
-            start = end;
+            // A Standard can still be streaming into the bridge when its previous
+            // session closes. A whole 112-bin $S frame, including its terminator,
+            // has a known boundary. Drop only that record; preserve orphan bytes,
+            // any speculative lookahead and the original C0 transaction deadline.
+            if prefix.bytes[start..end].starts_with(&[b'$', b'S', 112]) {
+                if stale_sweeps == super::MAX_INTERVENING_FRAMES {
+                    return Err(super::missing_frame());
+                }
+                stale_sweeps += 1;
+                prefix.bytes.drain(start..end);
+            } else {
+                start = end;
+            }
             continue;
         }
         let end = prefix.line_end(start).await?;

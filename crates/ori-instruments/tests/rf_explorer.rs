@@ -572,23 +572,55 @@ async fn model_and_config_need_a_real_line_delimited_supported_banner() {
 }
 
 #[tokio::test]
-async fn startup_byte_budget_expires_even_if_a_valid_banner_arrives_later() {
+async fn a_backlog_of_standard_sweeps_at_reopen_is_never_published_as_fresh_data() {
     let (wire, mut peer) = duplex(32_768);
     let mut device = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
     let peer_task = tokio::spawn(async move {
         expect_bytes(&mut peer, QUERY).await;
+        let mut stale = [88; 112];
+        stale[8..8 + BANNER.len()].copy_from_slice(BANNER);
+        peer.write_all(b"orphan\r\n").await.unwrap();
         for _ in 0..200 {
-            peer.write_all(&sweep(&[88; 112])).await.unwrap();
+            peer.write_all(&sweep(&stale)).await.unwrap();
         }
         peer.write_all(BANNER).await.unwrap();
         peer.write_all(MODEL).await.unwrap();
         peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        peer.write_all(&sweep(&[76; 112])).await.unwrap();
     });
-    assert!(matches!(
-        device.prepare().await,
-        Err(InstrumentError::Protocol(_))
-    ));
+    device.prepare().await.unwrap();
+    assert_eq!(device.poll().await.unwrap().levels, vec![-38.; 112]);
     peer_task.await.unwrap();
+}
+
+#[tokio::test]
+async fn startup_byte_budget_expires_even_if_a_valid_banner_arrives_later() {
+    let mut unclassified = vec![b'x'; 4096];
+    unclassified.extend_from_slice(b"\r\n");
+    unclassified.extend_from_slice(&sweep(&[88; 112]));
+    unclassified.extend_from_slice(&[b'y'; 4096]);
+    unclassified.extend_from_slice(b"\r\n");
+    let too_many_frames = sweep(&[88; 112]).repeat(1025);
+    for (backlog, expected) in [
+        (unclassified, "startup byte budget"),
+        (too_many_frames, "too many frames"),
+    ] {
+        let (wire, mut peer) = duplex(backlog.len() + 1024);
+        let mut device = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+        let peer_task = tokio::spawn(async move {
+            expect_bytes(&mut peer, QUERY).await;
+            peer.write_all(&backlog).await.unwrap();
+            peer.write_all(BANNER).await.unwrap();
+            peer.write_all(MODEL).await.unwrap();
+            peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        });
+        assert!(matches!(
+            device.prepare().await,
+            Err(InstrumentError::Protocol(message)) if message.contains(expected)
+        ));
+        assert!(device.cancellation_handle().is_tainted());
+        peer_task.await.unwrap();
+    }
 }
 
 #[tokio::test]
