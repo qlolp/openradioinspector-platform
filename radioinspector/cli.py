@@ -24,41 +24,21 @@
 from __future__ import annotations
 
 import argparse
-import json
 import math
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-
-import numpy as np
+from typing import TYPE_CHECKING
 
 from . import __version__
-from .assignments import Assignment, AssignmentDatabase
-from .devices.registry import open_instrument
-from .devices.base import SweepConfig
-from .export import export_cef, export_panoramas_csv, export_signals_csv, export_trace_csv
-from .jsonio import dumps as json_dumps
-from .keywords import CATALOG, keyword_group
-from .geoloc import (
-    Bearing,
-    MeasurementPoint,
-    build_coverage_map,
-    triangulate_bearings,
-)
-from .interference import detect_interference
-from .measurements import measure_signal
-from .occupancy import efficiency_from_store, occupancy_from_store
-from .panorama import PanoramaLibrary, PanoramaStore, ScanSettings
-from .docx_report import write_docx_report
-from .reporting import DEFAULT_TEMPLATE, ProtocolTemplate, build_context
-from .signals import SignalList
-from .tasks import TaskBook
-from .threshold import ThresholdLine
-from .trace import Trace
-from .units import convert
+
+if TYPE_CHECKING:
+    from .trace import Trace
 
 
 def _print_json(payload: dict) -> None:
+    from .jsonio import dumps as json_dumps
+
     print(json_dumps(payload, indent=2))
 
 
@@ -68,6 +48,12 @@ def _print_json(payload: dict) -> None:
 
 def cmd_demo(args: argparse.Namespace) -> int:
     """Генерация демонстрационной базы данных панорам."""
+    import numpy as np
+
+    from .panorama import PanoramaLibrary, ScanSettings
+    from .signals import SignalList
+    from .threshold import ThresholdLine
+
     output = Path(args.output)
     output.mkdir(parents=True, exist_ok=True)
 
@@ -136,6 +122,10 @@ def cmd_demo(args: argparse.Namespace) -> int:
 
 
 def _synthetic_panorama(settings, emitters, rng, cycle: int) -> Trace:
+    import numpy as np
+
+    from .trace import Trace
+
     points = settings.points
     freqs = np.linspace(settings.start_hz, settings.stop_hz, points)
     levels = np.full(points, -100.0) + rng.normal(0.0, 1.8, points)
@@ -153,6 +143,10 @@ def _synthetic_panorama(settings, emitters, rng, cycle: int) -> Trace:
 
 def cmd_scan(args: argparse.Namespace) -> int:
     """Сканирование диапазона частот с сохранением в базу данных панорам."""
+    from .devices.base import SweepConfig
+    from .devices.registry import open_instrument
+    from .panorama import PanoramaLibrary, ScanSettings
+
     connection = args.sim and "sim://" or args.connection
     instrument = open_instrument(connection)
     if hasattr(instrument, 'diagnostic_directory'):
@@ -205,6 +199,10 @@ def cmd_scan(args: argparse.Namespace) -> int:
 
 def cmd_occupancy(args: argparse.Namespace) -> int:
     """Оценка загрузки диапазона частот."""
+    from .jsonio import dumps as json_dumps
+    from .occupancy import efficiency_from_store, occupancy_from_store
+    from .panorama import PanoramaStore
+
     with PanoramaStore(args.database) as store:
         result = occupancy_from_store(
             store, args.threshold, start_hz=args.start, stop_hz=args.stop
@@ -248,6 +246,9 @@ def cmd_occupancy(args: argparse.Namespace) -> int:
 
 def cmd_measure(args: argparse.Namespace) -> int:
     """Измерение параметров сигнала по сохранённой базе данных."""
+    from .measurements import measure_signal
+    from .panorama import PanoramaStore
+
     with PanoramaStore(args.database) as store:
         record = store.latest()
         if record is None:
@@ -293,6 +294,9 @@ def cmd_measure(args: argparse.Namespace) -> int:
 
 def cmd_signals(args: argparse.Namespace) -> int:
     """Анализ списка обнаруженных сигналов."""
+    from .export import export_signals_csv
+    from .signals import SignalList
+
     signals = SignalList.load(args.file)
     rows = signals.to_rows()
     if args.json:
@@ -313,6 +317,8 @@ def cmd_signals(args: argparse.Namespace) -> int:
 
 def cmd_assignments(args: argparse.Namespace) -> int:
     """Работа с базой данных частотных присвоений."""
+    from .assignments import AssignmentDatabase
+
     with AssignmentDatabase(args.database) as db:
         if args.import_csv:
             count = db.import_csv(args.import_csv)
@@ -331,6 +337,10 @@ def cmd_assignments(args: argparse.Namespace) -> int:
 
 def cmd_coverage(args: argparse.Namespace) -> int:
     """Построение карты распределения напряжённости поля."""
+    from .geoloc import MeasurementPoint, build_coverage_map
+    from .jsonio import dumps as json_dumps
+    from .panorama import PanoramaStore
+
     with PanoramaStore(args.database) as store:
         points = [
             MeasurementPoint(
@@ -362,6 +372,8 @@ def cmd_coverage(args: argparse.Namespace) -> int:
 
 def cmd_df(args: argparse.Namespace) -> int:
     """Амплитудная пеленгация по введённым пеленгам."""
+    from .geoloc import Bearing, triangulate_bearings
+
     bearings: list[Bearing] = []
     for item in args.bearing:
         parts = [p.strip() for p in item.split(",")]
@@ -383,6 +395,12 @@ def cmd_df(args: argparse.Namespace) -> int:
 
 def cmd_report(args: argparse.Namespace) -> int:
     """Формирование протокола измерений."""
+    from .docx_report import write_docx_report
+    from .measurements import measure_signal
+    from .panorama import PanoramaStore
+    from .reporting import DEFAULT_TEMPLATE, ProtocolTemplate, build_context
+    from .signals import SignalList
+
     with PanoramaStore(args.database) as store:
         record = store.latest()
         trace = record.trace if record else None
@@ -423,6 +441,9 @@ def cmd_report(args: argparse.Namespace) -> int:
 
 def cmd_export(args: argparse.Namespace) -> int:
     """Выгрузка данных в форматы обмена."""
+    from .export import export_cef, export_panoramas_csv
+    from .panorama import PanoramaStore
+
     with PanoramaStore(args.database) as store:
         if args.format == "cef":
             path = export_cef(store, args.output, location_name=args.place)
@@ -437,6 +458,8 @@ def cmd_export(args: argparse.Namespace) -> int:
 
 def cmd_convert(args: argparse.Namespace) -> int:
     """Преобразование величины между единицами измерения."""
+    from .units import convert
+
     value = convert(args.value, args.from_unit, args.to_unit, args.impedance)
     print(f"{value:.6g} {args.to_unit}")
     return 0
@@ -458,6 +481,8 @@ def cmd_serve(args: argparse.Namespace) -> int:
 
 def cmd_keywords(args: argparse.Namespace) -> int:
     """Словарь ключевых слов шаблонов протоколов измерений."""
+    from .keywords import CATALOG, keyword_group
+
     if args.json:
         _print_json({"keywords": CATALOG})
         return 0
@@ -474,6 +499,8 @@ def cmd_keywords(args: argparse.Namespace) -> int:
 
 def cmd_tasks(args: argparse.Namespace) -> int:
     """База данных планирования: перечень заданий и состояние очереди."""
+    from .tasks import TaskBook
+
     book = TaskBook(args.database).load()
     if args.json:
         _print_json({"tasks": [task.as_dict() for task in book.tasks]})
