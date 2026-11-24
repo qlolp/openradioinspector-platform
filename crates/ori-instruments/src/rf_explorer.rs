@@ -9,7 +9,8 @@ use crate::{
     transport::Connection,
 };
 use protocol::{
-    Configuration, Frame, MAX_HZ, MAX_SPAN_HZ, MIN_HZ, MIN_SPAN_HZ, next_frame, send, synchronize,
+    Configuration, Frame, MAX_HZ, MAX_SPAN_HZ, MIN_HZ, MIN_SPAN_HZ, drain_before_query, next_frame,
+    send, synchronize,
 };
 use serde_json::{Value, json};
 use survey::Survey;
@@ -139,6 +140,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         let mut config = self
             .connection
             .streaming(limits.text_timeout, async |io| {
+                drain_before_query(io, &limits).await?;
                 send(io, b"#\x04C0", &limits).await?;
                 let original = read_profile(io, &limits).await?;
                 acquisition.prepare(&original)?;

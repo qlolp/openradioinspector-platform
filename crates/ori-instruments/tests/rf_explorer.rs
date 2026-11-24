@@ -572,6 +572,41 @@ async fn model_and_config_need_a_real_line_delimited_supported_banner() {
 }
 
 #[tokio::test]
+async fn opening_discards_unframed_port_backlog_before_requesting_a_fresh_profile() {
+    for zeroes in [1986, 12 * 1024] {
+        let (wire, mut peer) = duplex(16 * 1024);
+        let mut analyzer = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+        let mut pending = vec![0; zeroes];
+        pending.extend_from_slice(&[0xa5; 15]);
+        peer.write_all(&pending).await.unwrap();
+        let producer = tokio::spawn(async move {
+            readback(&mut peer).await;
+            peer.write_all(&sweep(&[76; 112])).await.unwrap();
+        });
+        analyzer.prepare().await.unwrap();
+        assert_eq!(analyzer.poll().await.unwrap().levels, vec![-38.; 112]);
+        producer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn excessive_preexisting_input_stops_before_any_configuration_query() {
+    let backlog = vec![0; 64 * 1024 + 1];
+    let (wire, mut peer) = duplex(backlog.len());
+    let mut analyzer = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+    peer.write_all(&backlog).await.unwrap();
+    assert!(
+        matches!(analyzer.prepare().await, Err(InstrumentError::Protocol(message))
+        if message.contains("input before C0"))
+    );
+    assert!(analyzer.cancellation_handle().is_tainted());
+    drop(analyzer);
+    let mut sent = Vec::new();
+    peer.read_to_end(&mut sent).await.unwrap();
+    assert!(sent.is_empty());
+}
+
+#[tokio::test]
 async fn a_backlog_of_standard_sweeps_at_reopen_is_never_published_as_fresh_data() {
     let (wire, mut peer) = duplex(32_768);
     let mut device = RfExplorer::new(wire, None, IoLimits::default()).unwrap();

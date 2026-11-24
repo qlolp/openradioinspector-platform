@@ -3,6 +3,7 @@
 use crate::{InstrumentError, IoLimits, OperationInterval, Result, SpectrumKind};
 use chrono::Utc;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(super) const MIN_HZ: u64 = 15_000_000;
@@ -368,6 +369,32 @@ pub(super) async fn next_frame(
 // startup, retain a bounded prefix so a misleading binary header at open can
 // be checked by its declared length and CRLF without losing a later banner.
 const MAX_STARTUP_BYTES: usize = 8 * 1024;
+
+/// A reopened USB bridge may still deliver bytes from the previous session
+/// after the native input flush. Finish draining before asking for identity.
+/// Bytes received here cannot be a response to this connection's C0.
+pub(super) async fn drain_before_query(
+    io: &mut (impl AsyncRead + Unpin),
+    limits: &IoLimits,
+) -> Result<()> {
+    const MAX_QUEUED_BYTES: usize = 64 * 1024;
+    let idle = Duration::from_millis(30).min(limits.text_timeout / 6);
+    let mut buffer = [0; 1024];
+    let mut discarded = 0;
+    while let Ok(read) = tokio::time::timeout(idle, io.read(&mut buffer)).await {
+        let count = read?;
+        if count == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        discarded += count;
+        if discarded > MAX_QUEUED_BYTES {
+            return Err(protocol(
+                "RF Explorer supplied excessive queued input before C0",
+            ));
+        }
+    }
+    Ok(())
+}
 
 struct StartupPrefix<'a, T> {
     io: &'a mut T,
