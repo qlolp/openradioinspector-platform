@@ -133,6 +133,19 @@ class PilotEvidenceTests(unittest.TestCase):
         self.assertEqual(ready.stdout.strip(), '-m tools.ci.headless_bootstrap --check-only')
         self.assertNotEqual(subprocess.run([bash, '-euc', fixture+setup], env=env).returncode, 0)
 
+    def test_dedicated_reference_runs_the_complete_paged_history_workload(self):
+        workflow = (ROOT / 'azure-pipelines.yml').read_text()
+        self.assertIn('self-hosted-reference', workflow)
+        step = workflow.split('        displayName: Run full three-client reference', 1)[0].rsplit('      - bash: |\n', 1)[1]
+        self.assertIn('cargo build --release --locked -p ori-core --example benchmark_background', step)
+        from shlex import split
+        args = split(step.split('python -B -m benchmarks.ori_bench.concurrent ', 1)[1]
+                     .split(' > ', 1)[0].replace('\\\n', ' '))
+        self.assertEqual(args, ['--candidate', '$work/candidate', '--output-dir', '$work/result',
+                                '--history-profile', 'paged-history', '--run-id', 'azure-$BUILD_BUILDID-$SYSTEM_JOBATTEMPT'])
+        self.assertIn('unset ORI_BROWSER_EXECUTABLE', step)
+        self.assertIn('ORI_REFERENCE_ROOT: $(OriReferenceRoot)', workflow)
+
     def test_azure_checkout_guard_rejects_mismatched_repo_sha_and_automatic_triggers(self):
         script = (ROOT / 'azure-pipelines.yml').read_text().split('      - bash: |\n', 1)[1].split('        displayName:', 1)[0]
         bash = shutil.which('bash')

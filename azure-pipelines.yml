@@ -4,10 +4,10 @@ pr: none
 
 parameters:
   - name: agentHosting
-    displayName: Linux agent for this comparison
+    displayName: Linux agent and workload
     type: string
     default: microsoft-hosted
-    values: [microsoft-hosted, self-hosted]
+    values: [microsoft-hosted, self-hosted, self-hosted-reference]
   - name: sourceSha
     displayName: Full source commit SHA
     type: string
@@ -24,7 +24,10 @@ parameters:
 jobs:
   - job: SyntheticLinux
     displayName: Linux x64 synthetic checks
-    timeoutInMinutes: 30
+    ${{ if eq(parameters.agentHosting, 'self-hosted-reference') }}:
+      timeoutInMinutes: 120
+    ${{ else }}:
+      timeoutInMinutes: 30
     cancelTimeoutInMinutes: 1
     pool:
       ${{ if eq(parameters.agentHosting, 'microsoft-hosted') }}:
@@ -67,13 +70,19 @@ jobs:
           ORI_AZURE_REPOSITORY_ID: $(OriAzureRepositoryId)
       - task: UsePythonVersion@0
         inputs:
-          versionSpec: ${{ parameters.pythonVersion }}
+          ${{ if eq(parameters.agentHosting, 'self-hosted-reference') }}:
+            versionSpec: '3.15.1'
+          ${{ else }}:
+            versionSpec: ${{ parameters.pythonVersion }}
           architecture: x64
-          ${{ if eq(parameters.agentHosting, 'self-hosted') }}:
+          ${{ if ne(parameters.agentHosting, 'microsoft-hosted') }}:
             disableDownloadFromRegistry: true
       - task: NodeTool@0
         inputs:
-          versionSpec: ${{ parameters.nodeVersion }}
+          ${{ if eq(parameters.agentHosting, 'self-hosted-reference') }}:
+            versionSpec: '26.13.0'
+          ${{ else }}:
+            versionSpec: ${{ parameters.nodeVersion }}
       - bash: |
           set -euo pipefail
           if [[ "$ORI_AGENT_HOSTING" == self-hosted ]]; then
@@ -87,6 +96,7 @@ jobs:
             python -m tools.ci.headless_bootstrap
           fi
         displayName: Check agent system tools
+        condition: and(succeeded(), ne('${{ parameters.agentHosting }}', 'self-hosted-reference'))
         env:
           ORI_AGENT_HOSTING: ${{ parameters.agentHosting }}
       - bash: |
@@ -103,3 +113,33 @@ jobs:
             --run-id "$BUILD_BUILDID" --attempt "$SYSTEM_JOBATTEMPT" \
             --report-dir "$AGENT_TEMPDIRECTORY/ori-pilot-$SYSTEM_JOBATTEMPT"
         displayName: Run synthetic release checks and baseline
+        condition: and(succeeded(), ne('${{ parameters.agentHosting }}', 'self-hosted-reference'))
+      - bash: |
+          set -euo pipefail
+          umask 077
+          case "$ORI_REFERENCE_ROOT" in /*) ;; *) echo "Set OriReferenceRoot to an existing private test directory"; exit 2 ;; esac
+          private_root=$(realpath -e -- "$ORI_REFERENCE_ROOT")
+          test -d "$private_root"
+          test -w "$private_root"
+          if git -C "$private_root" rev-parse --git-dir >/dev/null 2>&1; then
+            echo "Select a storage directory outside Git checkouts"; exit 2
+          fi
+          test -z "$(git status --porcelain --untracked-files=normal)"
+          work=$(mktemp -d "$private_root/ori-load-$BUILD_BUILDID-$SYSTEM_JOBATTEMPT.XXXXXXXX")
+          echo "Private load output directory: ${work##*/}"
+          git rev-parse HEAD > "$work/source-sha"
+          export CARGO_TARGET_DIR="$AGENT_TEMPDIRECTORY/ori-reference-$BUILD_BUILDID-$SYSTEM_JOBATTEMPT"
+          npm --prefix clients/web ci
+          npm --prefix clients/web run build
+          python -B tools/build_modern_web.py
+          cargo build --release --locked -p ori-core --example benchmark_background
+          install -m 500 "$CARGO_TARGET_DIR/release/examples/benchmark_background" "$work/candidate"
+          sha256sum "$work/candidate" > "$work/candidate.sha256"
+          export ORI_PLAYWRIGHT_MODULE="$PWD/clients/web/node_modules/playwright/index.mjs"
+          unset ORI_BROWSER_EXECUTABLE
+          python -B -m benchmarks.ori_bench.concurrent --candidate "$work/candidate" --output-dir "$work/result" \
+            --history-profile paged-history --run-id "azure-$BUILD_BUILDID-$SYSTEM_JOBATTEMPT" > "$work/controller.log" 2>&1
+        displayName: Run full three-client reference
+        condition: and(succeeded(), eq('${{ parameters.agentHosting }}', 'self-hosted-reference'))
+        env:
+          ORI_REFERENCE_ROOT: $(OriReferenceRoot)
