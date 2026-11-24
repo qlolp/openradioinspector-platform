@@ -520,15 +520,15 @@ fn is_startup_banner(line: &[u8]) -> Result<bool> {
 
 pub(super) async fn synchronize(
     io: &mut (impl AsyncRead + Unpin),
+    first_byte: u8,
     limits: &IoLimits,
 ) -> Result<Vec<u8>> {
     let mut prefix = StartupPrefix {
         io,
-        bytes: Vec::new(),
+        bytes: vec![first_byte],
     };
     // The port can open on the second byte of a preceding CRLF.
-    prefix.fill(1).await?;
-    let mut start = usize::from(prefix.bytes[0] == b'\n');
+    let mut start = usize::from(first_byte == b'\n');
     let mut stale_sweeps = 0;
     loop {
         prefix.fill(start + 1).await?;

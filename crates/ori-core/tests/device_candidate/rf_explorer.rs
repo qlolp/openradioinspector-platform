@@ -23,6 +23,7 @@ impl TransportFactory for DuplexFactory {
         Box::pin(async move {
             self.opens.fetch_add(1, Ordering::AcqRel);
             let bad_identity = stream.port.as_deref() == Some("wrong-device");
+            let silent = stream.port.as_deref() == Some("silent-device");
             let tuned = stream.port.as_deref() == Some("owned-window");
             let survey = stream.port.as_deref() == Some("owned-survey");
             let (host, mut peer) = tokio::io::duplex(4096);
@@ -32,6 +33,12 @@ impl TransportFactory for DuplexFactory {
                     return;
                 }
                 assert_eq!(&command, b"#\x04C0");
+                if silent {
+                    let mut rest = Vec::new();
+                    peer.read_to_end(&mut rest).await.unwrap();
+                    assert!(rest.is_empty());
+                    return;
+                }
                 let model = if bad_identity {
                     b"#C2-M:003,005,01.33\r\n"
                 } else {
@@ -647,6 +654,43 @@ async fn failed_identity_and_stop_both_release_the_shared_port() {
     assert_eq!(code, 200, "{result}");
     wait_measurements(&server, "two", "two").await;
     assert_eq!(factory.opens.load(Ordering::Acquire), 3);
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn a_silent_c0_explains_failed_start_and_releases_the_port_without_archiving_a_sweep() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::live(root.path());
+    config.devices.io_limits.text_timeout = Duration::from_millis(250);
+    let factory = Arc::new(DuplexFactory::default());
+    config.devices.transport = Some(factory.clone());
+    let server = Server::start(config).await;
+    for (id, port) in [("silent", "silent-device"), ("recovered", "port-a")] {
+        let mut stream = explorer(port);
+        stream["id"] = json!(id);
+        setup(&server, json!({"id":id,"name":id,"streams":[stream]})).await;
+    }
+    let (code, error) = worker(&server, "silent", "silent", "start").await;
+    assert_eq!(code, 400, "{error}");
+    assert_eq!(error["error"]["code"], "worker_error");
+    assert!(
+        error["error"]["message"].as_str().unwrap().contains("C0"),
+        "{error}"
+    );
+    let (code, sweeps) = server
+        .request(
+            "GET",
+            "/api/v1/sessions/silent/sweeps?stream_id=silent&limit=1",
+            None,
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(sweeps["data"], json!([]));
+    assert_eq!(factory.opens.load(Ordering::Acquire), 1);
+    let (code, started) = worker(&server, "recovered", "recovered", "start").await;
+    assert_eq!(code, 200, "{started}");
+    wait_measurements(&server, "recovered", "recovered").await;
+    assert_eq!(factory.opens.load(Ordering::Acquire), 2);
     server.stop().await;
 }
 

@@ -754,6 +754,46 @@ async fn opening_on_a_partial_record_shares_one_deadline_with_identity_and_can_b
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_a_dispatched_c0_with_zero_response_bytes_is_reported_as_silent() {
+    for prefix in [b"".as_slice(), b"R", BANNER, MODEL] {
+        let (mut analyzer, mut instrument) = setup(None);
+        let peer = tokio::spawn(async move {
+            expect_bytes(&mut instrument, QUERY).await;
+            instrument.write_all(prefix).await.unwrap();
+            let mut later_commands = Vec::new();
+            instrument.read_to_end(&mut later_commands).await.unwrap();
+            assert!(later_commands.is_empty());
+        });
+        assert!(matches!(
+            analyzer.prepare().await,
+            Err(InstrumentError::Timeout)
+        ));
+        let status = analyzer.status();
+        assert_eq!(status["profile_verified"], false);
+        assert_eq!(status["restart_required"], true);
+        assert_eq!(
+            status["startup_failure"].as_str(),
+            prefix.is_empty().then_some("no_c0_reply")
+        );
+        drop(analyzer);
+        peer.await.unwrap();
+    }
+
+    let (mut wire, mut peer) = duplex(1);
+    wire.write_all(b"!").await.unwrap();
+    let mut analyzer = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+    assert!(matches!(
+        analyzer.prepare().await,
+        Err(InstrumentError::Timeout)
+    ));
+    assert!(analyzer.status()["startup_failure"].is_null());
+    drop(analyzer);
+    let mut sent = Vec::new();
+    peer.read_to_end(&mut sent).await.unwrap();
+    assert_eq!(&sent, b"!");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_configuration_query_and_receive_retune_each_get_one_response_deadline() {
     for delayed_confirmation in [false, true] {
         let (wire, mut peer) = duplex(2048);
