@@ -1,10 +1,10 @@
-# Queue against an exact GitHub commit in a private Azure DevOps project.
+# Manual comparison of an exact Git revision in a private Azure DevOps project.
 trigger: none
 pr: none
 
 parameters:
   - name: sourceSha
-    displayName: Full GitHub commit SHA
+    displayName: Full source commit SHA
     type: string
     default: required
   - name: pythonVersion
@@ -34,14 +34,23 @@ jobs:
       - bash: |
           set -euo pipefail
           test "$BUILD_REASON" = Manual
-          test "$BUILD_REPOSITORY_PROVIDER" = GitHub
-          test "${BUILD_REPOSITORY_URI%.git}" = https://github.com/qlolp/openradioinspector-app
+          case "$BUILD_REPOSITORY_PROVIDER" in
+            GitHub)
+              test "${BUILD_REPOSITORY_URI%.git}" = https://github.com/qlolp/openradioinspector-app
+              ;;
+            TfsGit)
+              [[ "${ORI_AZURE_REPOSITORY_ID:-}" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
+              test "${BUILD_REPOSITORY_ID,,}" = "${ORI_AZURE_REPOSITORY_ID,,}"
+              ;;
+            *) exit 1 ;;
+          esac
           [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
           test "$REQUESTED_SHA" = "$BUILD_SOURCEVERSION"
           test "$REQUESTED_SHA" = "$(git rev-parse HEAD)"
         displayName: Verify repository and exact checkout
         env:
           REQUESTED_SHA: ${{ parameters.sourceSha }}
+          ORI_AZURE_REPOSITORY_ID: $(OriAzureRepositoryId)
       - task: UsePythonVersion@0
         inputs:
           versionSpec: ${{ parameters.pythonVersion }}

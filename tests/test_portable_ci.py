@@ -131,6 +131,17 @@ class PilotEvidenceTests(unittest.TestCase):
                    BUILD_REPOSITORY_URI='https://github.com/qlolp/openradioinspector-app.git',
                    REQUESTED_SHA=head, BUILD_SOURCEVERSION=head)
         self.assertEqual(subprocess.run([bash, '-c', script], cwd=self.reports, env=env).returncode, 0)
+        repository_id = '2a261305-69d6-4271-9e23-d403c4331490'
+        azure = dict(env, BUILD_REPOSITORY_PROVIDER='TfsGit',
+                     BUILD_REPOSITORY_URI='https://dev.azure.com/example/private/_git/radio',
+                     BUILD_REPOSITORY_ID=repository_id, ORI_AZURE_REPOSITORY_ID=repository_id)
+        self.assertEqual(subprocess.run([bash, '-c', script], cwd=self.reports, env=azure).returncode, 0)
+        for key, value in [('BUILD_REPOSITORY_ID', 'bec4c65c-c8a0-406a-be44-6deae8607ef1'),
+                           ('ORI_AZURE_REPOSITORY_ID', ''), ('ORI_AZURE_REPOSITORY_ID', '$(missing)'),
+                           ('BUILD_REASON', 'PullRequest'), ('BUILD_SOURCEVERSION', '0' * 40)]:
+            with self.subTest(azure_key=key):
+                self.assertNotEqual(subprocess.run([bash, '-c', script], cwd=self.reports,
+                                                   env=dict(azure, **{key: value})).returncode, 0)
         for key, value in [('BUILD_REASON', 'IndividualCI'), ('BUILD_REPOSITORY_PROVIDER', 'TfsGit'),
                            ('BUILD_REPOSITORY_URI', 'https://github.com/other/private'), ('REQUESTED_SHA', '0' * 40),
                            ('BUILD_SOURCEVERSION', '0' * 40)]:
