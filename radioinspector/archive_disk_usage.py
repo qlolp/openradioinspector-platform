@@ -4,6 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 from contextlib import closing
 from datetime import datetime, timezone
+import heapq
 import json
 import os
 from pathlib import Path
@@ -98,6 +99,7 @@ def _archive_info(path, info, tables):
         with closing(sqlite3.connect(uri, uri=True, timeout=0)) as db:
             db.execute("PRAGMA query_only=ON")
             db.execute("PRAGMA trusted_schema=OFF")
+            db.execute("PRAGMA temp_store=MEMORY")
             page_size = db.execute("PRAGMA page_size").fetchone()[0]
             result.update(schema=db.execute("PRAGMA user_version").fetchone()[0],
                           logical_bytes=db.execute("PRAGMA page_count").fetchone()[0] * page_size,
@@ -180,9 +182,11 @@ def disk_report(roots, *, tables=False):
                 if os.path.lexists(sidecar):
                     paths.setdefault(sidecar, scope)
     by_scope, by_kind = defaultdict(_counter), defaultdict(_counter)
+    by_scope_kind = defaultdict(lambda: defaultdict(_counter))
     archives, errors = [], []
     visited_dirs, linked_files, volumes = set(), set(), {}
     selected_files, counted_sqlite_files = set(), set()
+    largest_wals = []
     links_skipped = 0
     allocation_estimated = False
 
@@ -229,7 +233,13 @@ def disk_report(roots, *, tables=False):
                 allocation_estimated |= blocks is None
                 allocated = info.st_size if blocks is None else blocks * 512
                 volumes[device]["selected_files_allocated_bytes"] += allocated
-                for counter in (by_scope[group], by_kind[kind]):
+                if kind == "wal":
+                    entry = (allocated, str(path), group, info.st_size, info.st_mtime)
+                    if len(largest_wals) < 10:
+                        heapq.heappush(largest_wals, entry)
+                    else:
+                        heapq.heappushpop(largest_wals, entry)
+                for counter in (by_scope[group], by_kind[kind], by_scope_kind[group][kind]):
                     counter["files"] += 1
                     counter["apparent_bytes"] += info.st_size
                     counter["allocated_bytes"] += allocated
@@ -275,5 +285,10 @@ def disk_report(roots, *, tables=False):
     return {"version": 1, "observed_at": datetime.now(timezone.utc).isoformat(),
             "roots": selected_roots,
             "by_scope": dict(sorted(by_scope.items())), "by_kind": dict(sorted(by_kind.items())),
+            "by_scope_kind": {scope: dict(sorted(kinds.items())) for scope, kinds in sorted(by_scope_kind.items())},
+            "largest_wals": [
+                {"path": name, "scope": scope, "allocated_bytes": allocated, "apparent_bytes": size,
+                 "modified_at": datetime.fromtimestamp(stamp, timezone.utc).isoformat()}
+                for allocated, name, scope, size, stamp in sorted(largest_wals, reverse=True)],
             "archives": sorted(archives, key=lambda item: item["path"]), "volumes": list(volumes.values()),
             "symlinks_skipped": links_skipped, "allocation_estimated": allocation_estimated, "errors": errors}

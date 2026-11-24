@@ -1,5 +1,5 @@
 """Real schema-6/7 writes, UTC boundary selection and independently restored cold files."""
-from contextlib import closing, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stdout
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -235,14 +235,14 @@ class HistoryTests(unittest.TestCase):
         bundle, _ = fixture(self.folder)
         digest = self.close(bundle)["segment"]
         origin = self.volume / history.STORE / digest / history.OBJECT
-        real_sync = history._sync_directory
+        retire = history._retire_checked_file
 
-        def interrupted_sync(directory):
-            if directory == origin.parent and not origin.exists():
-                raise OSError("simulated interruption")
-            real_sync(directory)
+        def interrupted_before_catalog_commit(*args, **kwargs):
+            retire(*args, **kwargs)
+            self.assertFalse(origin.exists())
+            raise OSError("simulated interruption")
 
-        with patch.object(history, "_sync_directory", interrupted_sync):
+        with patch.object(history, "_retire_checked_file", interrupted_before_catalog_commit):
             with self.assertRaisesRegex(OSError, "simulated interruption"):
                 history.transfer(self.catalog, digest, self.volume, self.other, move=True)
         copies = history.find(self.catalog, source_id=SWEEP)["records"][0]["volumes"]
@@ -353,6 +353,120 @@ class HistoryTests(unittest.TestCase):
         with closing(_readonly(self.catalog)) as catalog:
             self.assertEqual(catalog.execute("SELECT segment FROM local_restores").fetchall(), [])
         self.assertTrue((self.volume / history.STORE / digest / history.OBJECT).is_file())
+
+    def test_release_explicit_local_day_keeps_independently_restorable_cold_original(self):
+        bundle, _ = fixture(self.folder)
+        digest = self.close(bundle)["segment"]
+        local = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        size = local.stat().st_size
+        packed = self.volume / history.STORE / digest / history.OBJECT
+        packed_bytes = packed.read_bytes()
+        packed.write_bytes(packed_bytes[:-8])
+        with self.assertRaises(ValueError):
+            history.release_restored(self.catalog, digest, self.volume)
+        self.assertTrue(local.exists())
+        with closing(_readonly(self.catalog)) as catalog:
+            self.assertEqual(catalog.execute("SELECT segment FROM local_restores").fetchall(), [(digest,)])
+        packed.write_bytes(packed_bytes)
+        result = history.release_restored(self.catalog, digest, self.volume)
+        self.assertEqual(result["removed_local_file_bytes"], size)
+        self.assertFalse(local.exists())
+        self.assertTrue(packed.exists())
+        with closing(_readonly(self.catalog)) as catalog:
+            self.assertEqual(catalog.execute("SELECT segment FROM local_restores").fetchall(), [])
+        self.assertEqual(history.release_restored(self.catalog, digest, self.volume)["removed_local_file_bytes"], 0)
+        restored = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        self.assertEqual(_digest(restored), digest)
+        self.assertTrue((bundle / "archive.sqlite").is_file())
+
+    def test_release_preserves_a_changed_local_file_and_an_unregistered_copy(self):
+        bundle, _ = fixture(self.folder)
+        digest = self.close(bundle)["segment"]
+        path = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        path.chmod(0o600)
+        with path.open("ab") as writer:
+            writer.write(b"retain this independent edit")
+        modified = path.read_bytes()
+        with self.assertRaises(ValueError):
+            history.release_restored(self.catalog, digest, self.volume)
+        self.assertEqual(path.read_bytes(), modified)
+        with closing(sqlite3.connect(self.catalog)) as catalog, catalog:
+            catalog.execute("DELETE FROM local_restores WHERE segment=?", (digest,))
+        with self.assertRaisesRegex(ValueError, "not a registered"):
+            history.release_restored(self.catalog, digest, self.volume)
+        self.assertEqual(path.read_bytes(), modified)
+
+    def test_new_file_at_public_name_survives_final_volume_recheck(self):
+        bundle, _ = fixture(self.folder)
+        digest = self.close(bundle)["segment"]
+        path = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        size = path.stat().st_size
+        verify = history._verified_file
+        replacement = b"operator file, sole copy"
+        def recheck(volume, identifier):
+            if not path.exists():
+                path.write_bytes(replacement)
+            return verify(volume, identifier)
+        with patch.object(history, "_verified_file", side_effect=recheck):
+            result = history.release_restored(self.catalog, digest, self.volume)
+        self.assertEqual(result["removed_local_file_bytes"], size)
+        self.assertEqual(path.read_bytes(), replacement)
+
+    def test_acquired_snapshot_finishes_after_its_local_copy_is_released(self):
+        bundle, _ = fixture(self.folder)
+        digest = self.close(bundle)["segment"]
+        path = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        with history._verified_day(path, digest, allow_retired=True) as (day, check):
+            try:
+                history.release_restored(self.catalog, digest, self.volume)
+            except (PermissionError, ValueError) as error:
+                if os.name != "nt" or not (isinstance(error, PermissionError) or "writer active" in str(error)):
+                    raise
+                self.assertTrue(path.exists())
+            self.assertEqual(day.execute("SELECT id FROM sweeps").fetchone()[0], SWEEP)
+            check()
+        history.release_restored(self.catalog, digest, self.volume)
+        self.assertFalse(path.exists())
+
+    def test_wrong_file_arriving_before_capture_is_returned_without_removal(self):
+        bundle, _ = fixture(self.folder)
+        digest = self.close(bundle)["segment"]
+        path = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        saved = self.folder / "operators-copy.sqlite"
+        retire = history._retire_checked_file
+        def incoming(source, *args, **kwargs):
+            source.rename(saved)
+            path.write_bytes(b"new file, sole copy")
+            return retire(source, *args, **kwargs)
+        with patch.object(history, "_retire_checked_file", incoming), self.assertRaises(ValueError):
+            history.release_restored(self.catalog, digest, self.volume)
+        self.assertEqual(path.read_bytes(), b"new file, sole copy")
+        self.assertEqual(_digest(saved), digest)
+
+    def test_retirement_reported_by_the_child_verifier_after_acquisition(self):
+        bundle, _ = fixture(self.folder)
+        digest = self.close(bundle)["segment"]
+        path = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
+        original = history.sealed_source
+        @contextmanager
+        def verifier(selected, **options):
+            with original(selected, **options) as (source, confirm):
+                acquired = False
+                def retire_after_acquisition(expected, **flags):
+                    nonlocal acquired
+                    if acquired:
+                        # The child reports its OS error over the verification pipe.
+                        raise ValueError("Snapshot disappeared during final verification")
+                    confirm(expected, **flags)
+                    acquired = True
+                yield source, retire_after_acquisition
+        with patch.object(history, "sealed_source", verifier):
+            with self.assertRaisesRegex(ValueError, "disappeared"):
+                history.read_original(path, "sweep", SWEEP, expected_sha256=digest)
+            with history._verified_day(path, digest, allow_retired=True) as (db, check), patch.object(
+                    Path, "lstat", side_effect=FileNotFoundError):
+                self.assertEqual(db.execute("SELECT id FROM sweeps").fetchone()[0], SWEEP)
+                check()
 
     def test_second_local_catalog_reader_preserves_cross_process_writer_lock(self):
         bundle, _ = fixture(self.folder)

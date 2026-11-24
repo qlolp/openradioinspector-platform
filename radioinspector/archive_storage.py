@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing, nullcontext
+from contextlib import closing, contextmanager, nullcontext
 import hashlib
 import json
 import os
@@ -13,7 +13,7 @@ import struct
 import sys
 import tempfile
 
-from ._sealed_archive_source import regular_file as _regular, sealed_source
+from ._sealed_archive_source import file_identity, regular_file as _regular, sealed_source
 from .archive_disk_usage import compare_reports, disk_report as _inventory, mac_roots
 from .panorama_events import _fresh, _publish
 from .recovery_backup import CHUNK_BYTES, _artifacts, _integrity, _readonly
@@ -82,27 +82,25 @@ def _read_metadata(source):
     return size, digest, compressed_digest
 
 
-def _decode(packed, output, expected_sha256):
+def _decode(packed, output, expected_sha256, *, expected_size=None):
     with packed.open("rb") as stream:
+        compressed_bytes = os.fstat(stream.fileno()).st_size
         size, digest, compressed_digest = _read_metadata(stream)
+        if expected_size is not None and size != expected_size:
+            raise ValueError("Test copy size mismatch")
         if expected_sha256 is not None and digest.hex() != expected_sha256.lower():
             raise ValueError("Archive SHA-256 does not match the expected source")
         if _transfer(stream)[1] != compressed_digest:
             raise ValueError("Compressed archive checksum mismatch")
-        if output is not None and shutil.disk_usage(output.parent).free < size:
+        if shutil.disk_usage(output.parent).free < size:
             raise OSError(f"Restoring this archive requires {size} available bytes")
         stream.seek(_METADATA.size)
-        with _open_zstd(stream, False) as decoded:
-            if output is None:
-                restored = _transfer(decoded, limit=size)
-            else:
-                with output.open("xb") as dest:
-                    restored = _transfer(decoded, dest, limit=size)
+        with _open_zstd(stream, False) as decoded, output.open("xb") as dest:
+            restored = _transfer(decoded, dest, limit=size)
         if restored != (size, digest):
             raise ValueError("Restored SQLite size or checksum mismatch")
-    if output is not None:
-        _verify_sqlite(output)
-    return {"sha256": digest.hex(), "source_bytes": size, "compressed_bytes": packed.stat().st_size}
+    _verify_sqlite(output)
+    return {"sha256": digest.hex(), "source_bytes": size, "compressed_bytes": compressed_bytes}
 
 
 def unpack_archive(source: Path, destination: Path, *, expected_sha256: str | None = None) -> dict:
@@ -117,20 +115,30 @@ def unpack_archive(source: Path, destination: Path, *, expected_sha256: str | No
     return report
 
 
-def pack_archive(source: Path, destination: Path) -> dict:
-    """Verify a full restoration before publishing. The caller supplies a closed snapshot."""
+@contextmanager
+def _node_source(source, *, stream=True):
     from .runtime_bridge import RuntimeBridgeError, _writer_lease
 
-    source, destination = Path(source).absolute(), Path(destination)
-    _fresh(destination)
     lock_path = source.parent / ".ori-runtime" / "writer.lock"
     has_lease = os.path.lexists(lock_path)
     try:
         lease = _writer_lease(source.parent) if has_lease else nullcontext()
     except RuntimeBridgeError as error:
         raise ValueError("The node owner is active or unavailable; use a closed recovery snapshot") from error
-    with lease, tempfile.TemporaryDirectory(dir=destination.parent, prefix=".ori-pack-") as staging, \
-            sealed_source(source) as (original, confirm):
+    with lease, sealed_source(source, stream=stream) as (original, confirm):
+        def check(digest):
+            confirm(digest)
+            if not has_lease and os.path.lexists(lock_path):
+                raise ValueError("Node ownership changed while reading. Use a closed recovery snapshot.")
+        yield original, check
+
+
+def pack_archive(source: Path, destination: Path) -> dict:
+    """Verify a full restoration before publishing. The caller supplies a closed snapshot."""
+    source, destination = Path(source).absolute(), Path(destination)
+    _fresh(destination)
+    with (tempfile.TemporaryDirectory(dir=destination.parent, prefix=".ori-pack-") as staging,
+          _node_source(source) as (original, confirm)):
         packed = Path(staging) / "snapshot.zst"
         restored = Path(staging) / "verified.sqlite"
         with packed.open("w+b") as stream:
@@ -143,13 +151,11 @@ def pack_archive(source: Path, destination: Path) -> dict:
             stream.write(_METADATA.pack(_SKIPPABLE, _METADATA.size - 8, _FORMAT, size, digest, compressed_digest))
         report = _decode(packed, restored, digest.hex())
         confirm(digest)
-        if not has_lease and os.path.lexists(lock_path):
-            raise ValueError("Source changed while packing; create a stable recovery snapshot")
         _publish(packed, destination)
     return report
 
 
-def disk_report(roots, *, tables=False, verify_copies=False):
+def disk_report(roots, *, tables=False, verify_copies=False, scratch=None):
     report = _inventory(roots, tables=tables)
     report["verified_test_copies"] = []
     if verify_copies:
@@ -163,17 +169,17 @@ def disk_report(roots, *, tables=False, verify_copies=False):
                 info = path.lstat()
                 if info.st_nlink != 1:
                     continue
-                _regular(packed)
-                with sealed_source(path) as (stream, confirm):
-                    size, digest = _transfer(stream)
-                    _verify_sqlite(path)
-                    copy = _decode(packed, None, digest.hex())
-                    if size != copy["source_bytes"]:
-                        raise ValueError("Test copy size mismatch")
-                    confirm(digest)
-                blocks = getattr(info, "st_blocks", None)
-                report["verified_test_copies"].append({"path": str(path), "packed": str(packed),
-                    "allocated_bytes": size if blocks is None else blocks * 512, **copy})
+                packed_identity = file_identity(_regular(packed))
+                with (_node_source(path, stream=False) as (_, confirm),
+                      tempfile.TemporaryDirectory(prefix=".ori-check-copy-", dir=scratch) as staging):
+                    copy = _decode(packed, Path(staging) / "verified.sqlite", None, expected_size=info.st_size)
+                    confirm(bytes.fromhex(copy["sha256"]))
+                    if (file_identity(_regular(packed)) != packed_identity
+                            or file_identity(_regular(path)) != file_identity(info)):
+                        raise ValueError("Test copy changed during verification")
+                    blocks = getattr(info, "st_blocks", None)
+                    report["verified_test_copies"].append({"path": str(path), "packed": str(packed),
+                        "allocated_bytes": info.st_size if blocks is None else blocks * 512, **copy})
             except (OSError, RuntimeError, sqlite3.Error, ValueError) as error:
                 report["errors"].append({"path": str(path), "error": str(error)})
     report["copy_verification_requested"] = verify_copies
@@ -181,11 +187,15 @@ def disk_report(roots, *, tables=False, verify_copies=False):
 
 
 def _show_disk(report):
-    print("Категория               На диске, ГиБ   По длине, ГиБ")
+    print("Категория               На диске, ГиБ   По длине, ГиБ   Из них WAL на диске, ГиБ")
     for name, sizes in report["by_scope"].items():
-        print(f"{name:<22} {sizes['allocated_bytes'] / 2**30:>13.3f} {sizes['apparent_bytes'] / 2**30:>14.3f}")
+        wal = report["by_scope_kind"][name].get("wal", {}).get("allocated_bytes", 0)
+        print(f"{name:<22} {sizes['allocated_bytes'] / 2**30:>13.3f} "
+              f"{sizes['apparent_bytes'] / 2**30:>14.3f} {wal / 2**30:>22.3f}")
     for volume in report["volumes"]:
         print(f"На томе {volume['path']} доступно {volume['available_bytes'] / 2**30:.2f} ГиБ")
+    for wal in report["largest_wals"][:5]:
+        print(f"WAL   {wal['allocated_bytes'] / 2**30:.3f} ГиБ   {wal['scope']}   {wal['path']}")
     for archive in report["archives"]:
         print(f"{archive['path']}: {archive['main_bytes']} B, schema {archive.get('schema', '?')}, {archive['detail_status']}")
     if report["copy_verification_requested"]:
@@ -204,6 +214,7 @@ def main(argv=None):
     audit.add_argument("--root", nargs=2, action="append", default=[], metavar=("SCOPE", "PATH"))
     audit.add_argument("--tables", action="store_true", help="Inspect SQLite table and index sizes on sealed files")
     audit.add_argument("--verify-copies", action="store_true", help="Read and verify neighboring packed copies of standalone test databases")
+    audit.add_argument("--scratch", type=Path, help="Temporary directory for one unpacked test copy")
     audit.add_argument("--previous", type=Path, help="Compare with an earlier JSON inventory of the same roots")
     audit.add_argument("--json", action="store_true")
     for command in ("pack", "unpack"):
@@ -222,7 +233,7 @@ def main(argv=None):
                 roots += mac_roots(Path.home())
             if not roots:
                 parser.error("select --mac or give --root SCOPE PATH")
-            report = disk_report(roots, tables=args.tables, verify_copies=args.verify_copies)
+            report = disk_report(roots, tables=args.tables, verify_copies=args.verify_copies, scratch=args.scratch)
             if args.previous:
                 report["net_growth"] = compare_reports(json.loads(args.previous.read_text(encoding="utf-8")), report)
             if args.json:

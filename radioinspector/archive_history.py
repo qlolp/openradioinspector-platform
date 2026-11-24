@@ -10,11 +10,14 @@ from importlib.resources import files
 import json
 import os
 from pathlib import Path
+import shutil
 import sqlite3
 import stat
 import tempfile
 import uuid
 
+from ._archive_retirement import retire_checked_file as _retire_checked_file
+from ._sealed_archive_source import sealed_source
 from .contracts import parse_time
 from .history_segment import (
     HASH, KINDS, build_segment, day_value, indexed_sources, iso_utc, segment_info, snapshot_node, utc_us, verify_segment,
@@ -519,7 +522,15 @@ def restore(catalog, digest, volume_root, destination):
     return unpack_archive(packed, Path(destination).expanduser().absolute(), expected_sha256=digest)
 
 
-def register_restored(catalog, digest, volume_root, *, max_bytes=None):
+def _check_restored_folder(folder):
+    info = folder.lstat()
+    reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if not stat.S_ISDIR(info.st_mode) or reparse or (os.name == "posix" and info.st_mode & 0o077):
+        raise ValueError("Local restored-day directory must be private and unlinked")
+    return info
+
+
+def register_restored(catalog, digest, volume_root, *, max_bytes=None, scratch=None):
     """Explicitly restore into the node's fixed private reader directory and register only verified bytes."""
     from .archive_storage import unpack_archive
 
@@ -542,9 +553,7 @@ def register_restored(catalog, digest, volume_root, *, max_bytes=None):
             raise ValueError("Source volume registration changed before local restore")
         folder = _catalog_path(catalog).parent / "cold-restored"
         folder.mkdir(mode=0o700, exist_ok=True)
-        permissions = folder.lstat()
-        if not stat.S_ISDIR(permissions.st_mode) or (os.name == "posix" and permissions.st_mode & 0o077):
-            raise ValueError("Local restored-day directory must be private and unlinked")
+        _check_restored_folder(folder)
         _sync_directory(folder.parent)
         path = folder / (digest + ".sqlite")
         if not os.path.lexists(path):
@@ -554,44 +563,64 @@ def register_restored(catalog, digest, volume_root, *, max_bytes=None):
         if (before[2] != segment[0] or path.lstat().st_nlink != 1 or
                 any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal"))):
             raise ValueError("Expected a standalone, unlinked local measurement day")
-        if _digest(path) != digest:
-            raise ValueError("Local restored-day checksum mismatch")
-        with closing(_readonly(path)) as day:
+        with _verified_day(path, digest, scratch=scratch) as (day, check_file):
             info = verify_segment(day)
-        if before != _regular(path):
-            raise ValueError("Local restored day changed during registration")
-        # Windows maps the missing write bit to FILE_ATTRIBUTE_READONLY.
-        path.chmod(stat.S_IRUSR)
-        if os.name == "posix":
-            with path.open("rb") as handle:
-                os.fsync(handle.fileno())
-        _sync_directory(folder)
-        db.execute("INSERT INTO local_restores VALUES(?) ON CONFLICT DO NOTHING", (digest,))
-        return {**info, "segment": digest, "restored_bytes": segment[0], "path": str(path)}
+            check_file(make_readonly=True)
+            _sync_directory(folder)
+            db.execute("INSERT INTO local_restores VALUES(?) ON CONFLICT DO NOTHING", (digest,))
+            db.commit()
+            return {**info, "segment": digest, "restored_bytes": segment[0], "path": str(path)}
 
 
 @contextmanager
-def _verified_day(path, expected_sha256):
+def _verified_day(path, expected_sha256, *, scratch=None, allow_retired=False):
+    from .archive_storage import _transfer
+
     if expected_sha256 is None:
         raise ValueError("Unverified standalone day: supply --sha256 from the history catalog")
-    _hash_argument(expected_sha256)
-    before = _regular(path)
+    expected = bytes.fromhex(_hash_argument(expected_sha256))
+    size = _regular(path)[2]
+    scratch = _directory(scratch) if scratch is not None else None
+    with tempfile.TemporaryDirectory(prefix=".ori-read-day-", dir=scratch) as staging:
+        if shutil.disk_usage(staging).free < size:
+            raise OSError(f"Checking this day requires {size} available scratch bytes")
+        with sealed_source(path) as (source, confirm):
+            # A second SQLite open on the public name could resolve to a different
+            # inode during a directory exchange. Query only this private byte copy.
+            with tempfile.NamedTemporaryFile(dir=staging, suffix=".sqlite", delete=False) as copy:
+                copied = _transfer(source, copy, limit=size)
+            if copied != (size, expected):
+                raise ValueError("Restored day checksum differs from the trusted segment SHA-256")
+            confirm(expected)
+            with closing(_readonly(Path(copy.name))) as db:
+                db.execute("PRAGMA trusted_schema=OFF")
+                segment_info(db)
+                checked = False
 
-    def check_file():
-        if before != _regular(path) or any(os.path.lexists(str(path) + suffix) for suffix in ("-wal", "-shm", "-journal")):
-            raise ValueError("Expected an unchanged standalone restored day")
+                def check_file(*, make_readonly=False):
+                    nonlocal checked
+                    try:
+                        confirm(expected, make_readonly=make_readonly)
+                    except (FileNotFoundError, ValueError):
+                        # A local eviction can retire the public name after this
+                        # reader has authenticated its independent copy. ENOENT
+                        # may come from the child verifier, across its byte pipe.
+                        if not allow_retired or make_readonly:
+                            raise
+                        try:
+                            path.lstat()
+                        except FileNotFoundError:
+                            pass
+                        else:
+                            raise
+                    checked = True
 
-    check_file()
-    with closing(_readonly(path)) as db:
-        segment_info(db)
-        if _digest(path) != expected_sha256:
-            raise ValueError("Restored day checksum differs from the trusted segment SHA-256")
-        check_file()
-        yield db, check_file
-        check_file()
+                yield db, check_file
+                if not checked:
+                    check_file()
 
 
-def read_original(day_file, kind, source_id, *, expected_sha256=None, output=None):
+def read_original(day_file, kind, source_id, *, expected_sha256=None, output=None, scratch=None):
     """Read an original after checking the entire standalone file against the catalog digest."""
     from .archive_snapshot import _observation, _sweep
     from .contracts import to_primitive
@@ -600,7 +629,7 @@ def read_original(day_file, kind, source_id, *, expected_sha256=None, output=Non
     path = Path(day_file).expanduser().absolute()
     if kind not in KINDS or (output is not None and kind != "artifact"):
         raise ValueError("Select a source kind; only artifacts accept a binary output")
-    with _verified_day(path, expected_sha256) as (db, check_file):
+    with _verified_day(path, expected_sha256, scratch=scratch, allow_retired=True) as (db, check_file):
         db.row_factory = sqlite3.Row
         if kind == "sweep":
             row = db.execute("SELECT * FROM sweeps WHERE id=?", (source_id,)).fetchone()
@@ -637,6 +666,41 @@ def read_original(day_file, kind, source_id, *, expected_sha256=None, output=Non
     raise KeyError(f"{kind} original not in this UTC-day file: {source_id}")
 
 
+def release_restored(catalog, digest, volume_root, *, scratch=None):
+    """Remove one registered local cache file after a fresh restore from its retained volume."""
+    from .archive_storage import unpack_archive
+
+    digest = _hash_argument(digest)
+    volume = _volume(volume_root)
+    folder = _catalog_path(catalog).parent / "cold-restored"
+    path = folder / (digest + ".sqlite")
+    with _catalog(catalog, write=True) as db, db:
+        db.execute("BEGIN IMMEDIATE")
+        copy = _copy_row(db, volume, digest)
+        if not copy:
+            raise ValueError("This volume has no registered copy of the segment")
+        registered = db.execute("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='local_restores'").fetchone()
+        if registered:
+            registered = db.execute("SELECT 1 FROM local_restores WHERE segment=?", (digest,)).fetchone()
+        if not registered:
+            if os.path.lexists(path):
+                raise ValueError("Existing file is not a registered local restore")
+            return {"segment": digest, "volume": volume["id"], "removed_local_file_bytes": 0}
+        folder_info = _check_restored_folder(folder)
+        packed, packed_identity = _verified_file(volume, digest)
+        with tempfile.TemporaryDirectory(prefix=".ori-release-day-", dir=_scratch(catalog, scratch)) as tmp:
+            unpack_archive(packed, Path(tmp) / "verified.sqlite", expected_sha256=digest)
+        if _digest(packed) != copy[0] or _verified_file(volume, digest)[1] != packed_identity:
+            raise ValueError("The retained volume changed during independent restore")
+        def check_retained():
+            if _verified_file(volume, digest)[1] != packed_identity:
+                raise ValueError("The retained volume changed before local release")
+
+        removed = _retire_checked_file(path, digest, check_retained, sqlite_file=True, expected_parent=folder_info)
+        db.execute("DELETE FROM local_restores WHERE segment=?", (digest,))
+        return {"segment": digest, "volume": volume["id"], "removed_local_file_bytes": removed}
+
+
 def transfer(catalog, digest, source_root, target_root, *, move=False, scratch=None):
     """Copy and independently restore. Explicit move may then retire only the managed compressed copy."""
     source, target = _volume(source_root), _volume(target_root)
@@ -650,6 +714,12 @@ def transfer(catalog, digest, source_root, target_root, *, move=False, scratch=N
                 retry = move and _copy_row(db, source, digest, retired=True) and _copy_row(db, target, digest)
                 if not original and not retry:
                     raise ValueError("No registered copy on the requested source volume")
+                if move:
+                    path = _object(source, digest)
+                    try:
+                        source_folder = path.parent.lstat()
+                    except FileNotFoundError:
+                        source_folder = None  # May already have been retired before a crash.
                 if not _available(target, digest):
                     packed, _ = _verified_file(source, digest)
                     _install(target, digest, packed, packed_sha=original["packed_sha256"] if original else None)
@@ -662,20 +732,17 @@ def transfer(catalog, digest, source_root, target_root, *, move=False, scratch=N
                     if not _copy_row(db, target, digest) or _verified_file(target, digest)[1] != verified:
                         raise ValueError("The verified destination changed before move completion")
                     _check_volume(source)
-                    path = _object(source, digest)
-                    if original and (path.exists() or path.is_symlink()):
-                        _, before = _verified_file(source, digest)
-                        if _digest(path) != original["packed_sha256"] or _verified_file(source, digest)[1] != before:
-                            raise ValueError("Registered source copy changed; retaining it")
-                        # Recheck after hashing the source, while operations on this catalog serialize.
-                        if _verified_file(target, digest)[1] != verified:
-                            raise ValueError("The verified destination changed before source retirement")
-                        path.unlink()
-                        _sync_directory(path.parent)
                     if original:
-                        if path.parent.is_dir() and not path.parent.is_symlink() and not any(path.parent.iterdir()):
-                            path.parent.rmdir()
-                            _sync_directory(path.parent.parent)
+                        def check_retained():
+                            _check_volume(source)
+                            if _verified_file(target, digest)[1] != verified:
+                                raise ValueError("The verified destination changed before source retirement")
+
+                        if source_folder is not None:
+                            _retire_checked_file(path, original["packed_sha256"], check_retained, prune_parent=True,
+                                                 expected_parent=source_folder)
+                        elif os.path.lexists(path.parent):
+                            raise ValueError("Source directory appeared during move verification")
                         db.execute("UPDATE copies SET retired=1 WHERE segment=? AND volume=?",
                                    (digest, source["id"]))
             return result
@@ -719,7 +786,8 @@ def main(argv=None):
     read.add_argument("source_id")
     read.add_argument("--sha256", dest="expected_sha256", required=True, help="Trusted segment SHA-256 from find")
     read.add_argument("--output", help="New path for original binary artifact bytes")
-    for command in ("register", "register-restored", "restore", "copy", "move"):
+    read.add_argument("--scratch", help="Temporary directory with space for one uncompressed day")
+    for command in ("register", "register-restored", "release-restored", "restore", "copy", "move"):
         sub = commands.add_parser(command)
         sub.add_argument("catalog")
         sub.add_argument("segment")
@@ -728,7 +796,7 @@ def main(argv=None):
             sub.add_argument("destination")
         if command == "register-restored":
             sub.add_argument("--max-bytes", type=int, help="Maximum uncompressed day size")
-        elif command != "restore":
+        if command != "restore":
             sub.add_argument("--scratch")
     args = vars(parser.parse_args(argv))
     action = args.pop("action")
@@ -748,7 +816,10 @@ def main(argv=None):
         elif action == "register":
             result = register(args["catalog"], args["segment"], args["volume"], scratch=args["scratch"])
         elif action == "register-restored":
-            result = register_restored(args["catalog"], args["segment"], args["volume"], max_bytes=args["max_bytes"])
+            result = register_restored(args["catalog"], args["segment"], args["volume"],
+                                       max_bytes=args["max_bytes"], scratch=args["scratch"])
+        elif action == "release-restored":
+            result = release_restored(args["catalog"], args["segment"], args["volume"], scratch=args["scratch"])
         elif action == "restore":
             result = restore(args["catalog"], args["segment"], args["volume"], args["destination"])
         else:

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
+import json
 import os
 from pathlib import Path
 import stat
@@ -23,7 +24,7 @@ def regular_file(path):
     return info
 
 
-def _identity(info):
+def file_identity(info):
     return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
@@ -34,7 +35,7 @@ def _snapshot_identity(path):
     for suffix in ("-wal", "-shm", "-journal"):
         if os.path.lexists(str(path) + suffix):
             raise ValueError("SQLite sidecar present. Create a verified recovery backup, then pack its closed archive.sqlite.")
-    return _identity(info)
+    return file_identity(info)
 
 
 def _guard_writer(file):
@@ -66,13 +67,13 @@ def _read_exact(file, size, consume):
         raise ValueError(_CHANGED)
 
 
-def _serve(path):
+def _serve(path, stream):
     identity = _snapshot_identity(path)
     # An input swapped for a FIFO or a symlink must not block or redirect a read.
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
     with os.fdopen(os.open(path, flags), "rb") as original:
         opened = os.fstat(original.fileno())
-        if _identity(opened) != identity:
+        if file_identity(opened) != identity:
             raise ValueError(_CHANGED)
         _guard_writer(original)
         if _snapshot_identity(path) != identity:
@@ -84,16 +85,25 @@ def _serve(path):
         # Closing the pipe signals the end of the binary stream. The original
         # descriptor and its lock live until the caller finishes publishing.
         with os.fdopen(sys.stdout.fileno(), "wb") as output:
-            _read_exact(original, opened.st_size, output.write)
-        expected = sys.stdin.buffer.readline(66)
-        if not expected:
-            return
-        digest = hashlib.sha256()
-        _read_exact(original, opened.st_size, digest.update)
-        if digest.hexdigest().encode("ascii") + b"\n" != expected or _snapshot_identity(path) != identity:
-            raise ValueError(_CHANGED)
-        print("verified", file=sys.stderr, flush=True)
-        sys.stdin.buffer.read(1)  # EOF also releases the lock if the caller exits.
+            if stream:
+                _read_exact(original, opened.st_size, output.write)
+        for request in sys.stdin.buffer:  # EOF releases the lock if the caller exits.
+            digest = hashlib.sha256()
+            _read_exact(original, opened.st_size, digest.update)
+            if digest.hexdigest().encode("ascii") + b"\n" != request.removeprefix(b"readonly "):
+                raise ValueError("Source checksum mismatch. " + _CHANGED)
+            if _snapshot_identity(path) != identity:
+                raise ValueError(_CHANGED)
+            if request.startswith(b"readonly "):
+                # Local day registration explicitly protects its verified restore.
+                if os.name == "posix":
+                    os.fchmod(original.fileno(), stat.S_IRUSR)
+                    os.fsync(original.fileno())
+                else:
+                    path.chmod(stat.S_IRUSR)
+                if file_identity(os.fstat(original.fileno())) != _snapshot_identity(path):
+                    raise ValueError(_CHANGED)
+            print("verified", file=sys.stderr, flush=True)
 
 
 def _expect(reader, status):
@@ -102,16 +112,68 @@ def _expect(reader, status):
         raise ValueError(reply.decode(errors="replace").strip() or "Snapshot reader exited unexpectedly")
 
 
+def _serve_inode(directory, name, sqlite_file):
+    # Retirement may rename the entry while this descriptor remains open.
+    # Only this process ever opens a raw descriptor for the SQLite inode.
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    with os.fdopen(os.open(name, flags, dir_fd=directory), "rb") as original:
+        info = os.fstat(original.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("Refusing to retire a linked or non-regular file")
+        if sqlite_file:
+            _guard_writer(original)
+            if original.read(16) != b"SQLite format 3\0":
+                raise ValueError("Expected a standalone restored SQLite file")
+        print(json.dumps(file_identity(info)), flush=True)
+        for expected in sys.stdin.buffer:
+            before = os.fstat(original.fileno())
+            digest = hashlib.sha256()
+            _read_exact(original, before.st_size, digest.update)
+            after = os.fstat(original.fileno())
+            if (file_identity(after) != file_identity(before) or after.st_nlink != 1
+                    or digest.hexdigest().encode() + b"\n" != expected):
+                raise ValueError("Retirement checksum or captured file changed")
+            print(json.dumps(file_identity(after)), flush=True)
+
+
 @contextmanager
-def sealed_source(path):
-    """Yield a binary stream and a final digest check while the source guard is held."""
+def retirement_inode(directory, name, sqlite_file):
+    args = [sys.executable, "-I", "-S", __file__, name, "inode", str(directory), str(int(sqlite_file))]
+    with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                          pass_fds=(directory,)) as reader:
+        def identity():
+            line = reader.stdout.readline(8192)
+            try:
+                return tuple(json.loads(line))
+            except (ValueError, TypeError):
+                raise ValueError(line.decode(errors="replace").strip() or "Retirement reader exited") from None
+
+        def verify(expected):
+            os.write(reader.stdin.fileno(), expected.encode("ascii") + b"\n")
+            return identity()
+
+        try:
+            yield identity(), verify
+        except BaseException:
+            reader.kill()
+            raise
+
+
+@contextmanager
+def sealed_source(path, *, stream=True):
+    """Optionally stream bytes and check a supplied digest while the guard is held."""
     # POSIX releases *every* process-owned record lock on an inode when any
     # descriptor for it closes. Only the isolated stdlib reader opens the raw file.
-    with subprocess.Popen([sys.executable, "-I", "-S", __file__, str(path)], stdin=subprocess.PIPE,
+    identity = _snapshot_identity(path)
+    mode = "stream" if stream else "verify"
+    with subprocess.Popen([sys.executable, "-I", "-S", __file__, str(path), mode], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as reader:
-        def confirm(digest):
+        def confirm(digest, *, make_readonly=False):
+            if _snapshot_identity(path) != identity:
+                raise ValueError(_CHANGED)
+            request = (b"readonly " if make_readonly else b"") + digest.hex().encode("ascii") + b"\n"
             try:
-                os.write(reader.stdin.fileno(), digest.hex().encode("ascii") + b"\n")
+                os.write(reader.stdin.fileno(), request)
             except BrokenPipeError:
                 pass  # The worker reports source and I/O failures on its control pipe.
             _expect(reader, b"verified")
@@ -126,7 +188,10 @@ def sealed_source(path):
 
 if __name__ == "__main__":
     try:
-        _serve(Path(sys.argv[1]))
+        if sys.argv[2] == "inode":
+            _serve_inode(int(sys.argv[3]), sys.argv[1], bool(int(sys.argv[4])))
+        else:
+            _serve(Path(sys.argv[1]), sys.argv[2] == "stream")
     except (OSError, ValueError) as error:
         print(str(error), file=sys.stderr, flush=True)
         sys.exit(1)

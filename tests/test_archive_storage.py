@@ -145,6 +145,9 @@ class ArchiveStorageTests(unittest.TestCase):
         second = storage.disk_report(mac_roots(self.root))
         self.assertEqual(second["roots"], first["roots"])
         self.assertEqual(second["by_kind"]["wal"]["apparent_bytes"], wal.stat().st_size)
+        self.assertEqual(second["by_scope_kind"]["working"]["wal"], second["by_kind"]["wal"])
+        self.assertEqual(second["largest_wals"][0]["path"], str(wal))
+        self.assertEqual(second["largest_wals"][0]["apparent_bytes"], wal.stat().st_size)
         self.assertGreater(compare_reports(first, second)["elapsed_seconds"], 0)
         volume.rename(self.root / "detached")
         self.assertTrue(storage.disk_report(mac_roots(self.root))["errors"])
@@ -156,6 +159,17 @@ class ArchiveStorageTests(unittest.TestCase):
         marker.write_text("{}", encoding="utf-8")
         report = storage.disk_report([("working", self.root)])
         self.assertTrue(any(row["path"] == str(node / "sessions.sqlite3") for row in report["errors"]))
+
+    def test_wal_ranking_includes_orphans_and_keeps_ten_largest_allocations(self):
+        for i in range(12):
+            (self.root / f"{i:02}.sqlite-wal").write_bytes(b"w" * (8192 * (i + 1)))
+        report = storage.disk_report([("tests", self.root)])
+        ranking = report["largest_wals"]
+        self.assertEqual(len(ranking), 10)
+        self.assertEqual(ranking[0]["path"], str(self.root / "11.sqlite-wal"))
+        self.assertEqual(report["by_scope_kind"]["tests"]["wal"]["files"], 12)
+        self.assertEqual([r["allocated_bytes"] for r in ranking],
+                         sorted((r["allocated_bytes"] for r in ranking), reverse=True))
 
     def test_report_accounts_for_sidecars_separately_and_skips_symlinks(self):
         if os.name == "nt":
