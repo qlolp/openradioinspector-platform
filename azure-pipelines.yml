@@ -40,7 +40,10 @@ jobs:
               ;;
             TfsGit)
               [[ "${ORI_AZURE_REPOSITORY_ID:-}" =~ ^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$ ]]
-              test "${BUILD_REPOSITORY_ID,,}" = "${ORI_AZURE_REPOSITORY_ID,,}"
+              (
+                shopt -s nocasematch
+                [[ "${BUILD_REPOSITORY_ID:-}" = "$ORI_AZURE_REPOSITORY_ID" ]]
+              )
               ;;
             *) exit 1 ;;
           esac

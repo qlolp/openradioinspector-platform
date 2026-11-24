@@ -134,7 +134,7 @@ class PilotEvidenceTests(unittest.TestCase):
         repository_id = '2a261305-69d6-4271-9e23-d403c4331490'
         azure = dict(env, BUILD_REPOSITORY_PROVIDER='TfsGit',
                      BUILD_REPOSITORY_URI='https://dev.azure.com/example/private/_git/radio',
-                     BUILD_REPOSITORY_ID=repository_id, ORI_AZURE_REPOSITORY_ID=repository_id)
+                     BUILD_REPOSITORY_ID=repository_id, ORI_AZURE_REPOSITORY_ID=repository_id.upper())
         self.assertEqual(subprocess.run([bash, '-c', script], cwd=self.reports, env=azure).returncode, 0)
         for key, value in [('BUILD_REPOSITORY_ID', 'bec4c65c-c8a0-406a-be44-6deae8607ef1'),
                            ('ORI_AZURE_REPOSITORY_ID', ''), ('ORI_AZURE_REPOSITORY_ID', '$(missing)'),
