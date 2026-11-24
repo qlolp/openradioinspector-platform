@@ -1,0 +1,13 @@
+OpenRadioInspector
+Copyright (c) 2026 OpenRadioInspector contributors
+
+The project license is in LICENSE. Third-party software retains its own
+copyright and license terms. The Gradle wrapper in the Android source
+distribution is an Apache-2.0 build tool. Its JAR includes META-INF/LICENSE.
+The pySerial 3.5 distribution notice is in third_party/pyserial-3.5-LICENSE.txt.
+
+A built production WebUI carries WEBUI-NOTICES.txt with the license and
+attribution text from its JavaScript dependencies. The native, frozen
+Python and Android packages have additional package-specific notices.
+The source records and locations for these notices are in third_party/README.md,
+clients/android/notices/README.md and docs/release/provenance.md.

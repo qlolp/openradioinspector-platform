@@ -1,0 +1,306 @@
+{
+  "packages": {
+    "alloc-stdlib:0.3.0": {
+      "license": "BSD-3-Clause",
+      "notices": {
+        "LICENSE": {
+          "file": "third_party/cargo-notices/rust-alloc-no-stdlib-LICENSE.txt",
+          "sha256": "c0c56f26d9c051cac4d200c34c84e7ae9aaa853e01a982a1df08b09931e518ae"
+        }
+      },
+      "repository": "https://github.com/dropbox/rust-alloc-no-stdlib",
+      "revision": "0a81fd6928ea3b33c8cd484aa4575d50ffb98012",
+      "source_archive": {
+        "sha256": "0b5c1865780388bfa186411ab5f247819487fc4864c6e9c3106611fa347586e1",
+        "url": "https://static.crates.io/crates/alloc-stdlib/alloc-stdlib-0.3.0.crate"
+      },
+      "standard_terms": []
+    },
+    "block2:0.6.2": {
+      "license": "MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "b4167b582b2f75f9a1be75495c41b765344fd03c",
+      "source_archive": {
+        "sha256": "cdeb9d870516001442e364c5220d3574d2da8dc765554b4a617230d33fa58ef5",
+        "url": "https://static.crates.io/crates/block2/block2-0.6.2.crate"
+      },
+      "standard_terms": [
+        "MIT"
+      ]
+    },
+    "dasp_sample:0.11.0": {
+      "license": "MIT OR Apache-2.0",
+      "notices": {
+        "LICENSE-APACHE": {
+          "file": "third_party/cargo-notices/dasp-sample-LICENSE-APACHE.txt",
+          "sha256": "756c8d2ab2dc24f256e1455b5f03937f4933d83d7bc9f2d55009fc962377d512"
+        },
+        "LICENSE-MIT": {
+          "file": "third_party/cargo-notices/dasp-sample-LICENSE-MIT.txt",
+          "sha256": "b1d6df41ed3aa96806e74c729444d7c121d90e6660a6aed01d298e03fde475a0"
+        }
+      },
+      "repository": "https://github.com/RustAudio/sample",
+      "revision": "97c3bb9b2363c0b46ac1633858bf1054fd02a980",
+      "source_archive": {
+        "sha256": "0c87e182de0887fd5361989c677c4e8f5000cd9491d6d563161a8f3a5519fc7f",
+        "url": "https://static.crates.io/crates/dasp_sample/dasp_sample-0.11.0.crate"
+      },
+      "standard_terms": [
+        "Apache-2.0"
+      ]
+    },
+    "dispatch2:0.3.1": {
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "8852b424193ca41602281b3d7540d7c8ed51e49a",
+      "source_archive": {
+        "sha256": "1e0e367e4e7da84520dedcac1901e4da967309406d1e51017ae1abfb97adbd38",
+        "url": "https://static.crates.io/crates/dispatch2/dispatch2-0.3.1.crate"
+      },
+      "standard_terms": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ]
+    },
+    "objc2-audio-toolbox:0.3.2": {
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "source_archive": {
+        "sha256": "6948501a91121d6399b79abaa33a8aa4ea7857fe019f341b8c23ad6e81b79b08",
+        "url": "https://static.crates.io/crates/objc2-audio-toolbox/objc2-audio-toolbox-0.3.2.crate"
+      },
+      "standard_terms": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ]
+    },
+    "objc2-core-audio-types:0.3.2": {
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "source_archive": {
+        "sha256": "5a89f2ec274a0cf4a32642b2991e8b351a404d290da87bb6a9a9d8632490bd1c",
+        "url": "https://static.crates.io/crates/objc2-core-audio-types/objc2-core-audio-types-0.3.2.crate"
+      },
+      "standard_terms": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ]
+    },
+    "objc2-core-audio:0.3.2": {
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "source_archive": {
+        "sha256": "e1eebcea8b0dbff5f7c8504f3107c68fc061a3eb44932051c8cf8a68d969c3b2",
+        "url": "https://static.crates.io/crates/objc2-core-audio/objc2-core-audio-0.3.2.crate"
+      },
+      "standard_terms": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ]
+    },
+    "objc2-core-foundation:0.3.2": {
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "7b1abfd750a2cacaea71d6a56ecfb83cb7de560b",
+      "source_archive": {
+        "sha256": "2a180dd8642fa45cdb7dd721cd4c11b1cadd4929ce112ebd8b9f5803cc79d536",
+        "url": "https://static.crates.io/crates/objc2-core-foundation/objc2-core-foundation-0.3.2.crate"
+      },
+      "standard_terms": [
+        "Apache-2.0",
+        "MIT",
+        "Zlib"
+      ]
+    },
+    "objc2-encode:4.1.0": {
+      "license": "MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "8d214f5477365ffcbcbb7de058c86ed9a518efb7",
+      "source_archive": {
+        "sha256": "ef25abbcd74fb2609453eb695bd2f860d389e457f67dc17cafc8b8cbc89d0c33",
+        "url": "https://static.crates.io/crates/objc2-encode/objc2-encode-4.1.0.crate"
+      },
+      "standard_terms": [
+        "MIT"
+      ]
+    },
+    "objc2:0.6.5": {
+      "license": "MIT",
+      "notices": {
+        "LICENSE.md": {
+          "file": "third_party/cargo-notices/objc2-workspace-LICENSE.txt",
+          "sha256": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54"
+        }
+      },
+      "repository": "https://github.com/madsmtm/objc2",
+      "revision": "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df",
+      "source_archive": {
+        "sha256": "08849bbd4767dfae9457696856ae1c84fe4e0281bbe4a7abff2d0e06fb7981f8",
+        "url": "https://static.crates.io/crates/objc2/objc2-0.6.5.crate"
+      },
+      "standard_terms": [
+        "MIT"
+      ]
+    },
+    "selectors:0.38.0": {
+      "license": "MPL-2.0",
+      "notices": {},
+      "repository": "https://github.com/servo/stylo",
+      "revision": "572ecba2d1600e7c3d490586692a209faf703baa",
+      "source_archive": {
+        "sha256": "8adfa1c298912827b8a28b223b3b874357397ae706e6190acd9bf28cee99114d",
+        "url": "https://static.crates.io/crates/selectors/selectors-0.38.0.crate"
+      },
+      "standard_terms": [
+        "MPL-2.0"
+      ]
+    },
+    "webview2-com-macros:0.8.1": {
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "file": "third_party/cargo-notices/webview2-rs-LICENSE.txt",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+        }
+      },
+      "repository": "https://github.com/wravery/webview2-rs",
+      "revision": "dffa41a8a46d3f5565eefbff2de57d38d399f158",
+      "source_archive": {
+        "sha256": "67a921c1b6914c367b2b823cd4cde6f96beec77d30a939c8199bb377cf9b9b54",
+        "url": "https://static.crates.io/crates/webview2-com-macros/webview2-com-macros-0.8.1.crate"
+      },
+      "standard_terms": []
+    },
+    "webview2-com-sys:0.39.1": {
+      "bundled_artifact": {
+        "name": "Microsoft.Web.WebView2",
+        "notice_members": {
+          "LICENSE.txt": {
+            "file": "third_party/cargo-notices/Microsoft-WebView2-SDK-LICENSE.txt",
+            "sha256": "0af8f1b807512aae39c2ac1aa4d0cae65cabecb6fd554b8439a5162a0d6eca55"
+          },
+          "NOTICE.txt": {
+            "file": "third_party/cargo-notices/Microsoft-WebView2-SDK-NOTICE.txt",
+            "sha256": "106423785c5b7eba0a8e61d1837f2132e9c828e20ad530f565d981c1df60dd90"
+          }
+        },
+        "payload_sha256": {
+          "arm64/WebView2Loader.dll": "a0de1844933a10c898f833771a85f0ab9a0e3c745d4715f63d2d9730f9416025",
+          "arm64/WebView2Loader.dll.lib": "d70271daa44507865ca0696cd1c1ede5e58e694eec74cb2d06e17dbbe205e9a2",
+          "arm64/WebView2LoaderStatic.lib": "4a1ca4b518337c508aa0d778b220c6e59558fce21f4fd0d79a6ea944dd9d5208",
+          "x64/WebView2Loader.dll": "86545b66cdb0603bc26b626fb9ad610cb6e71f28d468f5ea66df23b03dda96d5",
+          "x64/WebView2Loader.dll.lib": "bfc8ccaaa056be95243a5b66a827e5849d2bb39676fca4dcc2053796d8e15c6d",
+          "x64/WebView2LoaderStatic.lib": "89c6b872783b8f6c3cedbff618adb42082d455c615453ae10cfc753f1e8f25d8",
+          "x86/WebView2Loader.dll": "161dc6673084a31f64670ace8e61cb0e1b55af815b6c7c8217a0cdd8503454e2",
+          "x86/WebView2Loader.dll.lib": "a3ec0ee539d58fe72391f2e89cb814f96fab721c6d8d30953d152ea95dffad49",
+          "x86/WebView2LoaderStatic.lib": "0513f7e61304321f2d91e1851475be07e091042aa3640597e660608f72521e6c"
+        },
+        "sha256": "56c9f26bdd07916a2d1949fb58a5c7e434dfa1173577dca879206050c4e718db",
+        "url": "https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.3800.47/microsoft.web.webview2.1.0.3800.47.nupkg",
+        "version": "1.0.3800.47"
+      },
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "file": "third_party/cargo-notices/webview2-rs-LICENSE.txt",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+        }
+      },
+      "repository": "https://github.com/wravery/webview2-rs",
+      "revision": "edc2caf886175ccaebe86078c9cfe1ae2a187328",
+      "source_archive": {
+        "sha256": "b3a07132775117d6065853d9d1178157b8c90e228de47129d6bce2c7edebedfb",
+        "url": "https://static.crates.io/crates/webview2-com-sys/webview2-com-sys-0.39.1.crate"
+      },
+      "standard_terms": []
+    },
+    "webview2-com:0.39.1": {
+      "license": "MIT",
+      "notices": {
+        "LICENSE": {
+          "file": "third_party/cargo-notices/webview2-rs-LICENSE.txt",
+          "sha256": "0dcf41516e608bbcb6cdc5229feb7b86fe4a643b85e7df251133c93408fdac73"
+        }
+      },
+      "repository": "https://github.com/wravery/webview2-rs",
+      "revision": "edc2caf886175ccaebe86078c9cfe1ae2a187328",
+      "source_archive": {
+        "sha256": "3f89fca7a704cee10dcb3654c1dbb8941d1783132f1917358af75bec37a7d7e6",
+        "url": "https://static.crates.io/crates/webview2-com/webview2-com-0.39.1.crate"
+      },
+      "standard_terms": []
+    }
+  },
+  "standard_terms": {
+    "Apache-2.0": {
+      "file": "clients/android/notices/upstream/Apache-2.0.txt",
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "url": "https://www.apache.org/licenses/LICENSE-2.0.txt"
+    },
+    "MIT": {
+      "file": "third_party/cargo-notices/SPDX-MIT.txt",
+      "sha256": "6d7c9e9d7d12c8d3753bdb24417b84819ba4d6c2f025c37948113d86dc81eef9",
+      "url": "https://raw.githubusercontent.com/spdx/license-list-data/8a04f0303d95c4f932210b118588c662665bd383/text/MIT.txt"
+    },
+    "MPL-2.0": {
+      "file": "third_party/cargo-notices/SPDX-MPL-2.0.txt",
+      "sha256": "66a3107d5ad6a058aab753eaac2047ccb2ed0e39465dd0fe5844da3e300d5172",
+      "url": "https://raw.githubusercontent.com/spdx/license-list-data/8a04f0303d95c4f932210b118588c662665bd383/text/MPL-2.0.txt"
+    },
+    "Zlib": {
+      "file": "third_party/cargo-notices/SPDX-Zlib.txt",
+      "sha256": "bfb1112d49db5b1daecdfef24bd7e2f3ea0bafb33aa67aa0ab51e2bf8407c03d",
+      "url": "https://raw.githubusercontent.com/spdx/license-list-data/8a04f0303d95c4f932210b118588c662665bd383/text/Zlib.txt"
+    }
+  }
+}

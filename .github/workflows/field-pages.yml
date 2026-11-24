@@ -1,0 +1,101 @@
+name: Publish Field privacy and support
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: field-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: >-
+      github.repository == 'qlolp/openradioinspector-app' &&
+      github.event.repository.visibility == 'public' &&
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      vars.FIELD_PAGES_APPROVED_SHA == github.sha
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      privacy: ${{ steps.build.outputs.privacy }}
+      support: ${{ steps.build.outputs.support }}
+    steps:
+      - name: Confirm the approved branch is publicly readable before checkout
+        run: |
+          curl -qfsS --max-time 20 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" | jq -e '.visibility == "public"'
+          curl -qfsS --max-time 20 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/main" |
+            jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha == $sha'
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+          sparse-checkout-cone-mode: false
+          sparse-checkout: |
+            /clients/ios/Field.xcodeproj/project.pbxproj
+            /docs/field/privacy.md
+            /docs/field/support.md
+            /tests/__init__.py
+            /tests/loopback_dns.py
+            /tests/test_field_pages.py
+            /tools/field/build_pages.py
+            /tools/release/operator_manual.py
+      - name: Build the two reviewed documents
+        id: build
+        run: |
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install --no-install-recommends -y pandoc
+          fi
+          python3 -m unittest tests.test_field_pages
+          python3 -m tools.field.build_pages "$RUNNER_TEMP/field-pages"
+          cd "$RUNNER_TEMP/field-pages"
+          for page in privacy support; do
+            digest=$(sha256sum "field/$page/index.html" | cut -d ' ' -f 1)
+            echo "$page=$digest" >> "$GITHUB_OUTPUT"
+          done
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
+        with:
+          path: ${{ runner.temp }}/field-pages
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - name: Recheck anonymous repository access and current main after environment approval
+        env:
+          APPROVED_SHA: ${{ vars.FIELD_PAGES_APPROVED_SHA }}
+        run: |
+          test "$APPROVED_SHA" = "$GITHUB_SHA"
+          curl -qfsS --max-time 20 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY" | jq -e '.visibility == "public"'
+          curl -qfsS --max-time 20 "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/branches/main" |
+            jq -e --arg sha "$GITHUB_SHA" '.protected and .commit.sha == $sha'
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+      - name: Read both HTTPS addresses anonymously and verify the deployed bytes
+        env:
+          PRIVACY_SHA: ${{ needs.build.outputs.privacy }}
+          SUPPORT_SHA: ${{ needs.build.outputs.support }}
+        run: |
+          cd "$RUNNER_TEMP"
+          for page in privacy support; do
+            url="https://qlolp.github.io/openradioinspector-app/field/$page/"
+            response=$(curl -qfsS --retry 4 --retry-all-errors --max-time 20 -o "$page.html" \
+              -w '%{http_code} %{content_type}' "$url")
+            [[ "$response" == "200 text/html"* ]]
+          done
+          printf '%s  privacy.html\n%s  support.html\n' "$PRIVACY_SHA" "$SUPPORT_SHA" | sha256sum -c -

@@ -1,0 +1,78 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openradioinspector"
+version = "0.4.0.dev0"
+description = "Открытая реализация комплекса ПО для исследования радиочастотного спектра и измерения параметров ВЧ-излучений"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { file = "LICENSE" }
+keywords = [
+    "radio",
+    "spectrum",
+    "monitoring",
+    "ITU-R",
+    "signal-detection",
+    "measurements",
+]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Telecommunications Industry",
+    "Intended Audience :: Science/Research",
+    "License :: OSI Approved :: MIT License",
+    "Natural Language :: Russian",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Topic :: Scientific/Engineering",
+    "Topic :: Communications :: Ham Radio",
+]
+dependencies = ["numpy>=1.21"]
+
+[project.optional-dependencies]
+test = ["tomli>=2; python_version < '3.11'", "jsonschema>=4.25,<5"]
+# Графики и отчёты: PNG/vector-вывод диаграмм без веб-интерфейса.
+plot = ["matplotlib>=3.5"]
+# Аппаратные драйверы.
+serial = ["pyserial>=3.5,<4"]
+audio = ["sounddevice>=0.4,<1"]
+soapy = ["SoapySDR>=0.8"]
+rtl = ["pyrtlsdr>=0.1"]
+# Разбор кадров 802.11.
+wifi = ["scapy>=2.5"]
+# Всё необязательное сразу.
+all = [
+    "sounddevice>=0.4,<1",
+    "pyserial>=3.5,<4",
+    "matplotlib>=3.5",
+    "SoapySDR>=0.8",
+    "pyrtlsdr>=0.1",
+    "scapy>=2.5",
+]
+
+[project.scripts]
+radioinspector = "radioinspector.cli:main"
+radioinspector-desktop = "radioinspector.launcher:installed_main"
+radioinspector-core = "radioinspector.launcher:core_main"
+radioinspector-windows = "radioinspector.windows.scheduler_app:main"
+radioinspector-archive-import = "radioinspector.archive_ingest:main"
+radioinspector-archive-export = "radioinspector.archive_export:main"
+radioinspector-archive-stream = "radioinspector.archive_stream:main"
+radioinspector-archive-export-stream = "radioinspector.archive_export_stream:main"
+radioinspector-archive-backup = "radioinspector.recovery_backup:main"
+radioinspector-task-scheduler = "radioinspector.task_scheduler:main"
+
+[project.urls]
+Homepage = "https://github.com/qlolp/openradioinspector-app"
+Documentation = "https://github.com/qlolp/openradioinspector-app/tree/main/docs"
+Issues = "https://github.com/qlolp/openradioinspector-app/issues"
+
+[tool.setuptools.packages.find]
+include = ["radioinspector*"]
+
+[tool.setuptools.package-data]
+"radioinspector.tinysa" = ["*.json"]
+"radioinspector.web" = ["static/*", "modern/*", "modern/assets/*"]

@@ -1,0 +1,60 @@
+{
+  "before_sha256": "79a4bad637959bf76351d4077cf635a29e1acade9367624b75758a5ae510b089",
+  "after_sha256": "3779c3b9d47e674eb10689d82f27f51c3c26e9d7f76b5dd1ee53b5f93eaf0c83",
+  "dependency": "876cf8d",
+  "scope": "The eight precision case-value differences are retained. The before fixture projects the historical baseline with empty catalog table labels. The after fixture was regenerated with the current Python SQLite service.",
+  "case_changes": [
+    {
+      "path": "/cases/0/actions/16/result/0/peak_level",
+      "before": 0.0,
+      "after": -0.0,
+      "before_bits": "0000000000000000",
+      "after_bits": "8000000000000000"
+    },
+    {
+      "path": "/cases/0/actions/16/result/1/peak_level",
+      "before": 0.0,
+      "after": -0.0,
+      "before_bits": "0000000000000000",
+      "after_bits": "8000000000000000"
+    },
+    {
+      "path": "/cases/4/actions/1/result/list/entries/0/peak_level",
+      "before": 0.0,
+      "after": -0.0,
+      "before_bits": "0000000000000000",
+      "after_bits": "8000000000000000"
+    },
+    {
+      "path": "/cases/4/actions/2/args/1/list_json",
+      "before": "{\"format\": \"openradioinspector-signal-list\", \"format_version\": 1, \"name\": \"Signals\", \"frequency_unit\": \"Hz\", \"entries\": [{\"frequency_hz\": 100000003, \"bandwidth_hz\": 25000, \"interval\": {\"started_at\": \"2026-11-11T12:00:00.123456Z\", \"ended_at\": \"2026-11-11T12:00:00.123456Z\"}, \"level_unit\": \"dBm\", \"peak_level\": 0.0}]}",
+      "after": "{\"format\": \"openradioinspector-signal-list\", \"format_version\": 1, \"name\": \"Signals\", \"frequency_unit\": \"Hz\", \"entries\": [{\"frequency_hz\": 100000003, \"bandwidth_hz\": 25000, \"interval\": {\"started_at\": \"2026-11-11T12:00:00.123456Z\", \"ended_at\": \"2026-11-11T12:00:00.123456Z\"}, \"level_unit\": \"dBm\", \"peak_level\": -0.0}]}"
+    },
+    {
+      "path": "/cases/4/actions/2/events/0/payload/candidate/peak_level",
+      "before": 0.0,
+      "after": -0.0,
+      "before_bits": "0000000000000000",
+      "after_bits": "8000000000000000"
+    },
+    {
+      "path": "/cases/4/actions/3/args/1/list_json",
+      "before": "{\"format\": \"openradioinspector-signal-list\", \"format_version\": 1, \"name\": \"Signals\", \"frequency_unit\": \"Hz\", \"entries\": [{\"frequency_hz\": 100000003, \"bandwidth_hz\": 25000, \"interval\": {\"started_at\": \"2026-11-11T12:00:00.123456Z\", \"ended_at\": \"2026-11-11T12:00:00.123456Z\"}, \"level_unit\": \"dBm\", \"peak_level\": 0.0}]}",
+      "after": "{\"format\": \"openradioinspector-signal-list\", \"format_version\": 1, \"name\": \"Signals\", \"frequency_unit\": \"Hz\", \"entries\": [{\"frequency_hz\": 100000003, \"bandwidth_hz\": 25000, \"interval\": {\"started_at\": \"2026-11-11T12:00:00.123456Z\", \"ended_at\": \"2026-11-11T12:00:00.123456Z\"}, \"level_unit\": \"dBm\", \"peak_level\": -0.0}]}"
+    },
+    {
+      "path": "/cases/4/actions/5/result/0/peak_level",
+      "before": 0.0,
+      "after": -0.0,
+      "before_bits": "0000000000000000",
+      "after_bits": "8000000000000000"
+    },
+    {
+      "path": "/cases/4/actions/5/result/1/peak_level",
+      "before": 0.0,
+      "after": -0.0,
+      "before_bits": "0000000000000000",
+      "after_bits": "8000000000000000"
+    }
+  ]
+}
