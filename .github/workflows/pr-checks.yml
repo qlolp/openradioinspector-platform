@@ -1,4 +1,5 @@
 name: Required conditional PR checks
+run-name: PR ${{ github.event.number }} / ${{ github.event.pull_request.base.sha }} / ${{ github.event.pull_request.head.sha }} / ${{ contains(github.event.pull_request.labels.*.name, 'full-reference-load') && 'full' || 'smoke' }}
 
 on:
   pull_request:
@@ -11,8 +12,11 @@ permissions:
 jobs:
   pr:
     name: PR
-    # GitHub requires the named verdicts from the latest run, including metadata edits.
+    # Queue unrelated metadata edits behind the run that can supply their evidence.
     concurrency:
       group: required-conditional-pr-${{ github.event.pull_request.number }}
-      cancel-in-progress: true
+      cancel-in-progress: >-
+        ${{ github.event.action == 'opened' || github.event.action == 'reopened' ||
+            github.event.action == 'synchronize' || github.event.changes.base != null ||
+            github.event.label.name == 'full-reference-load' }}
     uses: ./.github/workflows/conditional-checks.yml

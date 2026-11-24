@@ -1,0 +1,67 @@
+# Queue against an exact GitHub commit in a private Azure DevOps project.
+trigger: none
+pr: none
+
+parameters:
+  - name: sourceSha
+    displayName: Full GitHub commit SHA
+    type: string
+    default: required
+  - name: pythonVersion
+    displayName: Python patch from the GitHub comparison run
+    type: string
+    default: '3.12.14'
+  - name: nodeVersion
+    displayName: Node patch from the GitHub comparison run
+    type: string
+    default: '26.13.0'
+
+jobs:
+  - job: SyntheticLinux
+    displayName: Linux x64 synthetic checks
+    timeoutInMinutes: 30
+    cancelTimeoutInMinutes: 1
+    pool:
+      vmImage: ubuntu-24.04
+    variables:
+      PYTHONUTF8: '1'
+      PYTHONIOENCODING: utf-8
+    steps:
+      - checkout: self
+        fetchDepth: 0
+        fetchTags: false
+        persistCredentials: false
+      - bash: |
+          set -euo pipefail
+          test "$BUILD_REASON" = Manual
+          test "$BUILD_REPOSITORY_PROVIDER" = GitHub
+          test "${BUILD_REPOSITORY_URI%.git}" = https://github.com/qlolp/openradioinspector-app
+          [[ "$REQUESTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$REQUESTED_SHA" = "$BUILD_SOURCEVERSION"
+          test "$REQUESTED_SHA" = "$(git rev-parse HEAD)"
+        displayName: Verify repository and exact checkout
+        env:
+          REQUESTED_SHA: ${{ parameters.sourceSha }}
+      - task: UsePythonVersion@0
+        inputs:
+          versionSpec: ${{ parameters.pythonVersion }}
+          architecture: x64
+      - task: NodeTool@0
+        inputs:
+          versionSpec: ${{ parameters.nodeVersion }}
+      - bash: |
+          set -euo pipefail
+          python -m pip install --require-hashes -r requirements/core.lock
+          python -m pip install --no-deps '.[serial,test]'
+          if ! command -v pandoc >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends pandoc
+          fi
+          python -m tools.ci.headless_bootstrap
+        displayName: Prepare release test dependencies
+      - bash: |
+          set -euo pipefail
+          python tools/ci/portable_synthetic.py run --provider azure --source "$BUILD_SOURCEVERSION" \
+            --run-id "$BUILD_BUILDID" --attempt "$SYSTEM_JOBATTEMPT" \
+            --report-dir "$AGENT_TEMPDIRECTORY/ori-pilot-$SYSTEM_JOBATTEMPT"
+        displayName: Run synthetic release checks and baseline
