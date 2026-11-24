@@ -51,6 +51,7 @@ write({ kind: 'observer_metadata', version: 1, clients, clock: 'unix-wall-ns',
   draw_contract: 'data-sweep-id-after-draw' });
 let status = 0;
 const finalPresentation = [];
+const queueDropsByClient = Array(clients).fill(0);
 let stage = 'browser launch';
 function progress(value) { stage = value; process.stderr.write('Observer stage: ' + stage + '\n'); }
 try {
@@ -67,7 +68,16 @@ try {
     await page.exposeBinding('__oriBenchAfterDraw', (_source, batch) => {
       if (!Array.isArray(batch) || batch.length > 65) { dropped++; return; }
       for (const value of batch) {
-        if (value.drop) { dropped += Number(value.drop); continue; }
+        if (value.drop) {
+          if (Number.isSafeInteger(value.drop) && value.drop > 0 &&
+              Number.isSafeInteger(value.queue_full) && value.queue_full >= 0 && value.queue_full <= value.drop) {
+            dropped += value.drop;
+            queueDropsByClient[client] += value.queue_full;
+          } else {
+            dropped++;
+          }
+          continue;
+        }
         if (typeof value.id !== 'string' || !value.id.startsWith(runId + '-sweep-') || value.id.length > 128 ||
             !/^\d{1,20}$/.test(value.rendered_wall_ns)) { dropped++; continue; }
         const before = written;
@@ -76,12 +86,20 @@ try {
       }
     });
     await page.addInitScript(({ prefix }) => {
-      const previous = new WeakMap(); let pending; let locallyDropped = 0; const queued = [];
+      const previous = new WeakMap();
+      const queued = [];
+      let pending;
+      let locallyDropped = 0;
+      let queueFull = 0;
       const flush = async () => {
         if (pending) { await pending; return flush(); }
         if (!queued.length && !locallyDropped) return;
         const batch = queued.splice(0, 64);
-        if (locallyDropped) { batch.push({ drop: locallyDropped }); locallyDropped = 0; }
+        if (locallyDropped) {
+          batch.push({ drop: locallyDropped, queue_full: queueFull });
+          locallyDropped = 0;
+          queueFull = 0;
+        }
         pending = window.__oriBenchAfterDraw(batch);
         try { await pending; } finally { pending = undefined; }
         if (queued.length || locallyDropped) await flush();
@@ -103,7 +121,11 @@ try {
             const id = element.getAttribute('data-sweep-id');
             if (!id?.startsWith(prefix) || previous.get(element) === id) continue;
             previous.set(element, id);
-            if (queued.length === 64) { locallyDropped++; continue; }
+            if (queued.length === 64) {
+              locallyDropped++;
+              queueFull++;
+              continue;
+            }
             queued.push({ id, rendered_wall_ns: String(Math.round((performance.timeOrigin + performance.now()) * 1e6)) });
           }
         }
@@ -116,6 +138,9 @@ try {
             if (nodes.length === 64) locallyDropped++; else nodes.push(record.target);
           } else {
             for (const node of record.addedNodes) {
+              // Text and unmarked leaf elements cannot contain an after-draw marker.
+              if (!(node instanceof Element) ||
+                  (!node.firstElementChild && !node.hasAttribute('data-sweep-id'))) continue;
               if (nodes.length === 64) locallyDropped++; else nodes.push(node);
             }
           }
@@ -194,7 +219,7 @@ try {
 } finally {
   if (browser) await browser.close();
   write({ kind: 'observer_summary', records, dropped, failed: status !== 0,
-    final_presentation_epoch: finalPresentation }, true);
+    queue_dropped_by_client: queueDropsByClient, final_presentation_epoch: finalPresentation }, true);
   fs.fsyncSync(descriptor); fs.closeSync(descriptor);
 }
 process.exitCode = status;

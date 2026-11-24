@@ -84,6 +84,14 @@ def correlate(path,config,ledger,histogram):
             samples = [dict(id=row['id'], index=row['idx'], source_status=row['status'],
                             source_verified=bool(row['verified'])) for row in rows]
         coverage.append(dict(client=str(client), observed=count, missing=missing, missing_samples=samples))
+    if summary and 'queue_dropped_by_client' in summary:
+        drops = summary['queue_dropped_by_client']
+        if not isinstance(drops, list) or len(drops) != len(coverage) or any(
+            type(count) is not int or count < 0 for count in drops
+        ) or sum(drops) > summary['dropped']:
+            raise BenchmarkError('observer_invalid', 'Invalid observer queue drop counts')
+        for client, count in zip(coverage, drops):
+            client['observer_queue_dropped'] = count
     diagnostics = (summary or {}).get('final_presentation_epoch', [])
     if not isinstance(diagnostics, list) or len(diagnostics) > metadata['clients']:
         raise BenchmarkError('observer_invalid', 'Invalid final presentation counters')

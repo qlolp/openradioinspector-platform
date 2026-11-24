@@ -580,7 +580,7 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(fixture.posts,[])
 
     def test_same_host_render_observations_need_complete_client_coverage(self):
-        from benchmarks.ori_bench.config import Config
+        from benchmarks.ori_bench.config import BenchmarkError, Config
         from benchmarks.ori_bench.ledger import Ledger
         from benchmarks.ori_bench.metrics import Histogram
         from benchmarks.ori_bench.observe import correlate
@@ -604,6 +604,7 @@ class BenchmarkTests(unittest.TestCase):
         self.assertEqual(result['metric'],'offered-to-render conservative upper bound')
         self.assertFalse(result['committed_to_render_measured'])
         self.assertEqual([client['missing'] for client in result['client_coverage']], [0, 0, 0])
+        self.assertNotIn('observer_queue_dropped', result['client_coverage'][0])
         partial = [header, rows[1], rows[3], dict(rows[-1], records=2, final_presentation_epoch=[
             dict(client=str(index), applied=1, evicted_before_presentation=0,
                  coalesced_before_draw=int(index == 1)) for index in range(3)])]
@@ -617,22 +618,40 @@ class BenchmarkTests(unittest.TestCase):
             dict(applied=1, evicted_before_presentation=0, coalesced_before_draw=1))
         self.assertEqual(incomplete['client_coverage'][1]['missing_samples'],
             [dict(id=key, index=0, source_status='accepted', source_verified=True)])
-        rows[-1]['dropped']=1
+        rows[-1].update(dropped=1, queue_dropped_by_client=[0, 1, 0])
         events.write_text(''.join(json.dumps(row)+'\n' for row in rows))
         # A new ledger avoids reusing already-recorded observation deduplication.
         ledger.db.execute('DELETE FROM rendered');ledger.db.commit()
-        self.assertEqual(correlate(events,config,ledger,Histogram())['status'],'failed')
+        loss = correlate(events,config,ledger,Histogram())
+        self.assertEqual(loss['status'], 'failed')
+        self.assertEqual([c['observer_queue_dropped'] for c in loss['client_coverage']], [0, 1, 0])
+        rows[-1]['queue_dropped_by_client'] = [0, 2, 0]
+        events.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+        with self.assertRaisesRegex(BenchmarkError, 'Invalid observer queue drop counts'):
+            correlate(events,config,ledger,Histogram())
 
     @unittest.skipUnless(os.environ.get('ORI_BENCH_PLAYWRIGHT_TEST'),'Optional browser fixture test requires explicit opt-in')
     def test_playwright_observer_reads_only_after_draw_markers(self):
         class Page(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_GET(self):
-                value=b'''<canvas width="8" height="8"></canvas><script>
+                value=b'''<div id="labels"></div><canvas width="8" height="8"></canvas><script>
                 const canvas=document.querySelector('canvas');let i=0;
-                const timer=setInterval(()=>{canvas.getContext('2d').fillRect(0,0,8,8);
+                function draw(){
+                  canvas.getContext('2d').fillRect(0,0,8,8);
                   canvas.dataset.sweepId='fixture-bench-sweep-'+String(i++).padStart(9,'0');
-                  if(i===3)clearInterval(timer);},50);</script>'''
+                }
+                if(location.search==='?overflow'){
+                  (async()=>{while(i<68){draw();await Promise.resolve();}})();
+                }else{
+                  const timer=setInterval(()=>{
+                    const batch=document.createDocumentFragment();
+                    for(let n=0;n<80;n++)batch.append(document.createTextNode(' '), document.createElement('span'));
+                    document.getElementById('labels').replaceChildren(batch);
+                    draw();
+                    if(i===3)clearInterval(timer);
+                  },50);
+                }</script>'''
                 self.send_response(200);self.send_header('Content-Type','text/html; charset=utf-8')
                 self.send_header('Content-Length',str(len(value)));self.end_headers();self.wfile.write(value)
         server=ThreadingHTTPServer(('127.0.0.1',0),Page)
@@ -663,6 +682,18 @@ class BenchmarkTests(unittest.TestCase):
                     [f'fixture-bench-sweep-{source:09}' for source in range(3)])
             self.assertEqual({r['client'] for r in renders},{'0','1','2'})
             self.assertEqual(rows[-1]['dropped'],0)
+            self.assertEqual(rows[-1]['queue_dropped_by_client'], [0, 0, 0])
+
+            # One browser task publishes 68 genuine markers, with a mutation
+            # delivery after each draw. The binding cannot reply until it yields.
+            overflow = self.root/'browser-overflow.ndjson'
+            command[command.index('--url')+1] += '?overflow'
+            command[command.index('--output')+1] = str(overflow)
+            subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+            rows = [json.loads(line) for line in overflow.read_text().splitlines()]
+            self.assertEqual(rows[-1]['records'], 65 * 3)
+            self.assertEqual(rows[-1]['dropped'], 3 * 3)
+            self.assertEqual(rows[-1]['queue_dropped_by_client'], [3, 3, 3])
         finally:server.shutdown();server.server_close();thread.join()
 
     def test_summary_source_metadata_must_match_the_original_sweep(self):
