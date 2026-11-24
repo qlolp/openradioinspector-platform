@@ -91,6 +91,8 @@ npx playwright test --config playwright.station.config.ts -g 'two distinct commi
 ORI_WEB_PREVIEW=1 npx playwright test e2e/duty.spec.ts e2e/rf-explorer.spec.ts -g 'receiver event locates|five steps require|separates an open'
 ```
 
+Для общего прогона после сборки используйте `ORI_WEB_PREVIEW=1 npx playwright test`. Проект `installed-ui` открывает собранное приложение. Проект `component-fixtures` открывает две диагностические HTML-страницы на отдельном локальном Vite-сервере. Эти страницы нужны для проверки очереди отрисовки и смены источника.
+
 В выходном каталоге Playwright появятся `monitoring-multirow-1366.png`, `web-linux-event.png`, `web-linux-research.png` и `web-linux-guard.png`. Вторая команда захвата создаёт `web-rf-committed-ru.png`, `web-duty-budget-30d-ru.png` и `web-event-archive-volume-ru.png`. В сценарии RF Explorer учебный исполнитель использует SQLite. В сценариях AR-DV1 тест задаёт ответ о расходе диска и запись каталога с меткой учебного тома. Для публикации используйте отдельный учебный проект, открытый исходник и кадр с подтверждённым ID свипа. Сохраняйте SHA-256 каждого файла, SHA пакета или собранного frontend, систему, графическую среду, размер и источник измерений. Полный перечень текущих кадров приведён в [атрибуции иллюстраций](operator-guide/captures.json).
 
 Для кадра физического пульта откройте `/modern/` в Chromium на самой Pi. Для Windows откройте установленный Tauri/WebView2 и подключите его к локальному учебному ядру. На Mac откройте нативный «Пульт наблюдения» в установленном приложении с отдельным учебным архивом. Захватывайте только окно работающего приложения и проверьте, что в нём видны выбранный учебный проект и данные. Протокол установки каждого пакета хранит фактический SHA, сборку ОС и параметры захвата.
