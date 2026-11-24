@@ -378,10 +378,13 @@ pub(super) async fn drain_before_query(
     limits: &IoLimits,
 ) -> Result<()> {
     const MAX_QUEUED_BYTES: usize = 64 * 1024;
+    const STANDARD_SWEEP_BYTES: usize = 3 + 112 + 2;
     let idle = Duration::from_millis(30).min(limits.text_timeout / 6);
     let mut buffer = [0; 1024];
+    let mut tail = Vec::with_capacity(STANDARD_SWEEP_BYTES + buffer.len());
     let mut discarded = 0;
-    while let Ok(read) = tokio::time::timeout(idle, io.read(&mut buffer)).await {
+    let mut wait = idle;
+    while let Ok(read) = tokio::time::timeout(wait, io.read(&mut buffer)).await {
         let count = read?;
         if count == 0 {
             return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
@@ -392,6 +395,19 @@ pub(super) async fn drain_before_query(
                 "RF Explorer supplied excessive queued input before C0",
             ));
         }
+        tail.extend_from_slice(&buffer[..count]);
+        tail.drain(..tail.len().saturating_sub(STANDARD_SWEEP_BYTES));
+        // A streaming Standard may never go quiet for 30 ms. After a complete
+        // sweep, consume any immediately queued data, then issue our fresh C0.
+        // These bytes are never used to authenticate a model or publish levels.
+        wait = if tail.len() == STANDARD_SWEEP_BYTES
+            && tail.starts_with(&[b'$', b'S', 112])
+            && tail.ends_with(b"\r\n")
+        {
+            Duration::ZERO
+        } else {
+            idle
+        };
     }
     Ok(())
 }

@@ -628,6 +628,49 @@ async fn a_backlog_of_standard_sweeps_at_reopen_is_never_published_as_fresh_data
     peer_task.await.unwrap();
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_streaming_standard_does_not_need_to_go_silent_before_c0() {
+    let (mut device, mut peer) = setup(None);
+    let analyzer = tokio::spawn(async move {
+        peer.write_all(b"old fragment\r\n").await.unwrap();
+        let mut levels = [82; 112];
+        levels[7..7 + BANNER.len()].copy_from_slice(BANNER);
+        for part in sweep(&levels).chunks(12) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            peer.write_all(part).await.unwrap();
+        }
+        tokio::time::timeout(Duration::from_millis(12), expect_bytes(&mut peer, QUERY))
+            .await
+            .expect("C0 must be sent at the complete sweep boundary");
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        peer.write_all(&sweep(&[70; 112])).await.unwrap();
+    });
+    device.prepare().await.unwrap();
+    assert_eq!(device.poll().await.unwrap().levels, vec![-35.; 112]);
+    analyzer.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_already_queued_profile_after_a_sweep_boundary_is_discarded() {
+    let (mut device, mut peer) = setup(None);
+    let stale = sweep(&[82; 112]);
+    let mut pending = vec![0; 1024 - stale.len()];
+    pending.extend_from_slice(&stale);
+    pending.extend_from_slice(BANNER);
+    pending.extend_from_slice(b"#C2-M:003,005,01.33\r\n");
+    pending.extend_from_slice(CONFIG.as_bytes());
+    peer.write_all(&pending).await.unwrap();
+    let analyzer = tokio::spawn(async move {
+        readback(&mut peer).await;
+        peer.write_all(&sweep(&[70; 112])).await.unwrap();
+    });
+    device.prepare().await.unwrap();
+    assert_eq!(device.poll().await.unwrap().levels, vec![-35.; 112]);
+    analyzer.await.unwrap();
+}
+
 #[tokio::test]
 async fn startup_byte_budget_expires_even_if_a_valid_banner_arrives_later() {
     let mut unclassified = vec![b'x'; 4096];
