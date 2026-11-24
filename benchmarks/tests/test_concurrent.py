@@ -38,6 +38,19 @@ class ConcurrentProofTests(unittest.TestCase):
         self.assertTrue(config.observe_render)
         self.assertEqual(config.observer_clients, 3)
 
+    def test_zero_offers_preserve_the_preflight_error_before_wait_or_restore(self):
+        from benchmarks.ori_bench.concurrent import BackgroundWork
+        work = BackgroundWork(self.config, None, 0)
+        work.done.set()
+        report = {'counts': {kind: {'offered': 0} for kind in ('sweep', 'observation', 'audio')},
+                  'errors': [{'code': 'observer_failed', 'message': 'Observer closed before readiness'}]}
+        with self.assertRaises(BenchmarkError) as failure:
+            work.wait(report)
+        self.assertEqual(failure.exception.code, 'observer_failed')
+        # A partial run must still collect the original background results.
+        report['counts']['sweep']['offered'] = 1
+        work.wait(report)
+
     def test_original_midload_records_have_a_stable_boundary_and_hash(self):
         result = self.verify()
         self.assertEqual(result['source_counts'], dict(sweep=1, observation=1))

@@ -271,7 +271,11 @@ class BackgroundWork:
             self.report['live_export'] = dict(self.raw)
         self.report['threads_joined'] = True
 
-    def wait(self):
+    def wait(self, producer):
+        if not any(count['offered'] for count in producer['counts'].values()):
+            errors = producer['errors']
+            code = errors[0]['code'] if errors else 'producer_not_started'
+            raise BenchmarkError(code, 'No sources were offered. See producer/report.json for the original outcome.')
         if not self.done.wait(self.config.bulk_timeout):
             raise BenchmarkError('background_incomplete', 'Original background controller deadline exceeded')
 
@@ -365,7 +369,7 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
         produced, producer_status = run(config)
         report.update(producer_report='producer/report.json', producer_status=producer_status,
                       producer_complete_delivery=produced['checks']['complete_delivery'])
-        work.wait()
+        work.wait(produced)
         if sys.platform == 'win32':
             report['windows_core_memory'] = node.owner.core_memory(node.binary)
         work.cancel()

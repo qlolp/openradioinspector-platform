@@ -136,7 +136,7 @@ def run_rc(output, binary, *, smoke_seconds=None, run_id=None):
         work.start()
         produced, producer_status = run(config)
         work.production_done.set()
-        work.wait(); work.cancel(); node.close(); work.join()
+        work.wait(produced); work.cancel(); node.close(); work.join()
         report.update(producer_report='producer/report.json', producer_status=producer_status,
                       counts=produced['counts'], background=work.report,
                       restore=restore(node, output, config.bulk_timeout))

@@ -158,6 +158,7 @@ export class SpectrumRenderer {
     // Receiver and status updates can publish the same immutable sweep again.
     // Resize, theme and context restoration invalidate the canvas separately.
     if (
+      sweep &&
       previous &&
       previous.sweep === sweep &&
       previous.comparison === comparison &&
