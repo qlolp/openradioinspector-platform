@@ -9,7 +9,8 @@ use crate::{
     transport::Connection,
 };
 use protocol::{
-    Configuration, Frame, MAX_HZ, MAX_SPAN_HZ, MIN_HZ, MIN_SPAN_HZ, next_frame, send, synchronize,
+    Configuration, Frame, MAX_HZ, MAX_SPAN_HZ, MIN_HZ, MIN_SPAN_HZ, drain_before_query, next_frame,
+    send, synchronize,
 };
 use serde_json::{Value, json};
 use survey::Survey;
@@ -79,6 +80,7 @@ pub struct RfExplorer<T> {
     connection: Connection<T>,
     acquisition: Acquisition,
     config: Option<Configuration>,
+    silent_c0: bool,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
@@ -88,6 +90,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             connection: Connection::new(io, limits)?,
             acquisition: Acquisition::Window(window),
             config: None,
+            silent_c0: false,
         })
     }
 
@@ -102,11 +105,17 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
                 position: None,
             },
             config: None,
+            silent_c0: false,
         })
     }
 
     pub fn cancellation_handle(&self) -> CancellationHandle {
         self.connection.cancellation_handle()
+    }
+
+    /// True only if the C0 write completed and its deadline expired before the first reply byte.
+    pub fn c0_timed_out_without_reply(&self) -> bool {
+        self.silent_c0
     }
 
     /// Cached readback, invalidated immediately when the transport is tainted or closed.
@@ -121,6 +130,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         status["profile_verified"] = json!(config.is_some());
         status["restart_required"] = json!(self.connection.tainted());
         status["closed"] = json!(self.connection.closed());
+        if self.silent_c0 {
+            status["startup_failure"] = json!("no_c0_reply");
+        }
         status
     }
 
@@ -136,15 +148,22 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         }
         let limits = self.connection.limits.clone();
         let acquisition = &mut self.acquisition;
-        let mut config = self
+        let mut waiting_for_first_byte = false;
+        let profile = self
             .connection
             .streaming(limits.text_timeout, async |io| {
+                drain_before_query(io, &limits).await?;
                 send(io, b"#\x04C0", &limits).await?;
-                let original = read_profile(io, &limits).await?;
+                waiting_for_first_byte = true;
+                let first_byte = io.read_u8().await?;
+                waiting_for_first_byte = false;
+                let original = read_profile(io, first_byte, &limits).await?;
                 acquisition.prepare(&original)?;
                 Ok(original)
             })
-            .await?;
+            .await;
+        self.silent_c0 = waiting_for_first_byte && matches!(profile, Err(InstrumentError::Timeout));
+        let mut config = profile?;
         if let Some(window) = acquisition.window() {
             tune_if_needed(&mut self.connection, &mut config, window).await?;
         }
@@ -253,9 +272,10 @@ fn reset_error() -> InstrumentError {
 
 async fn read_profile(
     io: &mut (impl AsyncRead + Unpin),
+    first_byte: u8,
     limits: &IoLimits,
 ) -> Result<Configuration> {
-    let buffered = synchronize(io, limits).await?;
+    let buffered = synchronize(io, first_byte, limits).await?;
     // A false binary length at open can require reading past the banner to
     // disprove its terminator. Consume those bytes in wire order before returning.
     let mut response = buffered.as_slice().chain(io);

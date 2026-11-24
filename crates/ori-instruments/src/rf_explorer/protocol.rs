@@ -3,6 +3,7 @@
 use crate::{InstrumentError, IoLimits, OperationInterval, Result, SpectrumKind};
 use chrono::Utc;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(super) const MIN_HZ: u64 = 15_000_000;
@@ -369,6 +370,48 @@ pub(super) async fn next_frame(
 // be checked by its declared length and CRLF without losing a later banner.
 const MAX_STARTUP_BYTES: usize = 8 * 1024;
 
+/// A reopened USB bridge may still deliver bytes from the previous session
+/// after the native input flush. Finish draining before asking for identity.
+/// Bytes received here cannot be a response to this connection's C0.
+pub(super) async fn drain_before_query(
+    io: &mut (impl AsyncRead + Unpin),
+    limits: &IoLimits,
+) -> Result<()> {
+    const MAX_QUEUED_BYTES: usize = 64 * 1024;
+    const STANDARD_SWEEP_BYTES: usize = 3 + 112 + 2;
+    let idle = Duration::from_millis(30).min(limits.text_timeout / 6);
+    let mut buffer = [0; 1024];
+    let mut tail = Vec::with_capacity(STANDARD_SWEEP_BYTES + buffer.len());
+    let mut discarded = 0;
+    let mut wait = idle;
+    while let Ok(read) = tokio::time::timeout(wait, io.read(&mut buffer)).await {
+        let count = read?;
+        if count == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        discarded += count;
+        if discarded > MAX_QUEUED_BYTES {
+            return Err(protocol(
+                "RF Explorer supplied excessive queued input before C0",
+            ));
+        }
+        tail.extend_from_slice(&buffer[..count]);
+        tail.drain(..tail.len().saturating_sub(STANDARD_SWEEP_BYTES));
+        // A streaming Standard may never go quiet for 30 ms. After a complete
+        // sweep, consume any immediately queued data, then issue our fresh C0.
+        // These bytes are never used to authenticate a model or publish levels.
+        wait = if tail.len() == STANDARD_SWEEP_BYTES
+            && tail.starts_with(&[b'$', b'S', 112])
+            && tail.ends_with(b"\r\n")
+        {
+            Duration::ZERO
+        } else {
+            idle
+        };
+    }
+    Ok(())
+}
+
 struct StartupPrefix<'a, T> {
     io: &'a mut T,
     bytes: Vec<u8>,
@@ -477,24 +520,34 @@ fn is_startup_banner(line: &[u8]) -> Result<bool> {
 
 pub(super) async fn synchronize(
     io: &mut (impl AsyncRead + Unpin),
+    first_byte: u8,
     limits: &IoLimits,
 ) -> Result<Vec<u8>> {
     let mut prefix = StartupPrefix {
         io,
-        bytes: Vec::new(),
+        bytes: vec![first_byte],
     };
-    let mut start = 0;
+    // The port can open on the second byte of a preceding CRLF.
+    let mut start = usize::from(first_byte == b'\n');
+    let mut stale_sweeps = 0;
     loop {
         prefix.fill(start + 1).await?;
-        if start == 0 && prefix.bytes[0] == b'\n' {
-            // The port can open on the second byte of a preceding CRLF.
-            start = 1;
-            continue;
-        }
         if prefix.bytes[start] == b'$'
             && let Some(end) = prefix.binary_end(start, limits.max_binary_bytes).await?
         {
-            start = end;
+            // A Standard can still be streaming into the bridge when its previous
+            // session closes. A whole 112-bin $S frame, including its terminator,
+            // has a known boundary. Drop only that record; preserve orphan bytes,
+            // any speculative lookahead and the original C0 transaction deadline.
+            if prefix.bytes[start..end].starts_with(&[b'$', b'S', 112]) {
+                if stale_sweeps == super::MAX_INTERVENING_FRAMES {
+                    return Err(super::missing_frame());
+                }
+                stale_sweeps += 1;
+                prefix.bytes.drain(start..end);
+            } else {
+                start = end;
+            }
             continue;
         }
         let end = prefix.line_end(start).await?;

@@ -109,6 +109,14 @@ impl Connection {
         let driver = slot.as_mut().ok_or(DeviceError::Closed)?;
         let result = driver.prepare_checked(check).await;
         self.cache(driver);
+        if matches!(result, Err(ori_instruments::InstrumentError::Timeout))
+            && driver.c0_timed_out_without_reply()
+        {
+            return Err(DeviceError::Worker(
+                "После запроса конфигурации C0 ядро не получило ни одного байта от RF Explorer. Проверьте питание прибора, выбранный USB-порт и настройку скорости 500000 бод."
+                    .into(),
+            ));
+        }
         Ok(result?)
     }
     pub async fn poll(
