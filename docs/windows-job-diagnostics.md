@@ -6,6 +6,12 @@ it now saves `<check>.windows-job.json` beside the command log. Modern check
 names start with `modern-`, so the existing diagnostic report collector retains
 these files on failure.
 
+The supervisor and its descendants may inherit the command log as stdout and
+stderr. After the process check, the runner confirms that Windows can reopen
+the log for reading with write sharing disabled. A remaining writer produces a
+sharing violation. The runner retries within the cleanup deadline and reports
+any other I/O error. The same check follows forced termination of an owned Job.
+
 The observer makes one `JobObjectBasicProcessIdList` query with a fixed buffer
 for 32 members: two 32-bit DWORD counts followed by pointer-sized process IDs.
 `ERROR_MORE_DATA` is recorded as overflow; the observer never reallocates or

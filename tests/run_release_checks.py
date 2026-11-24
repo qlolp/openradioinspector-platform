@@ -416,6 +416,28 @@ class WindowsJob:
             raise self.ctypes.WinError(self.ctypes.get_last_error())
         return accounting.ActiveProcesses
 
+    @staticmethod
+    def wait_for_log_writers(path: Path, deadline: float) -> None:
+        """Confirm teardown has closed inherited stdout/stderr handles."""
+        import _winapi
+
+        # FILE_SHARE_READ | FILE_SHARE_DELETE permits readers but conflicts with
+        # a remaining writer. The probe only opens the existing log for reading.
+        while True:
+            try:
+                handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0x1 | 0x4,
+                                            _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 32:  # ERROR_SHARING_VIOLATION
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ReleaseCheckError(f"Timed out waiting for writers to close {path.name}") from error
+                time.sleep(min(.01, remaining))
+            else:
+                _winapi.CloseHandle(handle)
+                return
+
     def snapshot_diagnostics(self) -> dict:
         """Observe at most 32 members; never use these PID observations to signal.
 
@@ -754,6 +776,7 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
             process = subprocess.Popen(actual, cwd=ROOT, env=environment,
                                        stdin=subprocess.PIPE,
                                        stdout=log, stderr=subprocess.STDOUT, **_process_options())
+            log.close()  # Popen duplicated this handle for the supervisor.
             if job is None:
                 record = _register_group(process, environment)
             if job is not None:
@@ -761,6 +784,7 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
             process.stdin.write(b"go\n")
             process.stdin.close()
             process.wait(timeout=timeout)
+            log_deadline = time.monotonic() + shutdown_timeout
             if job is not None and _job_still_active(job,shutdown_timeout):
                 _save_windows_job_diagnostics(job, directory / (name + ".windows-job.json"))
                 raise ReleaseCheckError(f"{name}: command left an active owned descendant")
@@ -777,6 +801,7 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
         except BaseException as error:
             cleanup_errors = []
             if process is not None:
+                log_deadline = time.monotonic() + shutdown_timeout
                 # Before a successful job assignment the supervisor can only
                 # wait on its pipe; close it, then terminate that direct child.
                 try:
@@ -787,6 +812,8 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
                         process.wait(timeout=shutdown_timeout)
                     else:
                         _stop_command(process, shutdown_timeout, job)
+                    if job is not None:
+                        job.wait_for_log_writers(path, log_deadline)
                 except BaseException as cleanup_error:
                     cleanup_errors.append(str(cleanup_error))
             if process is not None:
@@ -806,6 +833,8 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
                 job.close()
             if process is not None:
                 _retire_stopped_group(record, process)
+    if job is not None:
+        job.wait_for_log_writers(path, log_deadline)
     output = _read(path)
     print(output, end="" if output.endswith("\n") else "\n", flush=True)
     if _llvm_negative_probe is not None:
