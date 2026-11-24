@@ -23,8 +23,8 @@ class StopTests(unittest.TestCase):
             closed = False
             def poll(self):
                 entered.set()
-                if not released.wait(3):
-                    raise AssertionError('test did not release sweep')
+                # The test or its registered cleanup owns completion of this sweep.
+                released.wait()
                 if fail:
                     raise WorkerError('real device fault')
                 if self.cancelled and not ignore_cancel:
@@ -39,7 +39,8 @@ class StopTests(unittest.TestCase):
         worker = DeviceWorker(service, adapter)
         self.addCleanup(lambda: (released.set(), worker.stop()))
         worker.start()
-        self.assertTrue(entered.wait(1))
+        wait_until(lambda: entered.is_set() or not worker.alive, 'worker entering the first sweep')
+        self.assertTrue(entered.is_set(), worker.status())
         return worker, released, service
 
     def test_graceful_finishes_and_archives_current_sweep(self):
@@ -51,6 +52,8 @@ class StopTests(unittest.TestCase):
         released.set()
         wait_until(lambda: not worker.alive, 'graceful completion')
         self.assertEqual(worker.status()['measurements'], 1)
+        self.assertEqual([sweep.id for sweep in service.list_sweeps(worker.session_id)],
+                         [worker.status()['last_measurement_id']])
         self.assertTrue(worker.adapter.closed)
         self.assertEqual(worker.status()['state'], 'disconnected')
 
