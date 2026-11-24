@@ -174,19 +174,20 @@ All seven hashes must match one snapshot together; mixing individually approved
 files, an unknown edit or a missing file fails before any node starts. The report
 records the matched revision and these actual source hashes. This pins the route
 inventory and reviewed transport code, rather than every file in the repository.
-The bounded history retains twelve additional complete seven-file maps. The candidate
+The bounded history retains fifteen additional complete seven-file maps. The candidate
 list pagination map pins the Python HTTP and OpenAPI sources at `097fc436c63e8c5e18831a6fb393021c2a6c9641`.
 The live-capability schema adds no HTTP operation. Its complete source map is
 pinned at `bb64f27716b510c1b5580fa299c17017bf3314d1`; the earlier maps remain intact.
 The archive relocation snapshot at `9597f50002e9d669a713497f50177296dc62c702` verifies that Python opens the selected existing database after a move. All seven source hashes are pinned together. The route and CLI inventories match the previous snapshot.
+The CLI startup snapshot at `244bdcd19c809edf4255295f2710c2b7bb18d6be` changes when backends load. It preserves the argument parser and all 17 subcommands.
 Historical source snapshots remain recorded, but a producer without the new RMS
 method cannot pass the extended public profile. The original source-only profile
 remains available; unavailable routes never satisfy a required successful case.
 
-The committed inventory records **118 Python v1 paths /136 operations**, ten
-legacy `/api/*` operations, 17 `radioinspector` subcommands and ten console entry
+The committed inventory records **124 Python v1 paths and 143 operations**, ten
+legacy `/api/*` operations, 17 `radioinspector` subcommands and twelve console entry
 points, with authority-source hashes. A changed authority fails before launch
-until its inventory is explicitly regenerated and reviewed. The public profile executes176 cases:
+until its inventory is explicitly regenerated and reviewed. The 182 public profile cases cover
 source/domain flows, 20,000-point commit/history, receiver/candidate integer Hz
 above JavaScript's safe range, valid JSON/NDJSON exports, bounded SSE, published
 route rejection cases and typed202/poll/idempotency/conflict/terminal-cancel
