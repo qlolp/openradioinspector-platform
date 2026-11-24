@@ -9,6 +9,7 @@ const CATALOG: &str = include_str!("../../../../radioinspector/history_catalog.s
 const DAY: &str = include_str!("../../../../radioinspector/history_day.sql");
 const FIXTURE: &[u8] = include_bytes!("../../../../contracts/fixtures/cold-original-v1.json");
 const BASE: &str = "/api/v1/sessions/cold-session/archive";
+const LOCK_PROBE_RECEIPT: &str = "exclusive writer rejected by the held shared lock";
 const SWEEP: &str = "kind=sweep&source_id=sweep-precise";
 const OBS: &str = "kind=observation&source_id=ar-zero";
 
@@ -198,12 +199,21 @@ async fn cold_catalog_no_creation_wrong_format_and_reader_lock() {
     let (_, reply) = get(&server, "locations", SWEEP).await;
     assert_eq!(reply["data"]["status"], "catalog_unavailable");
     // A second connection in this process retained its SHARED reader lock.
-    let status = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "cold_history::cold_writer_lock_probe"])
+    let probe = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "cold_history::cold_writer_lock_probe",
+            "--nocapture",
+        ])
         .env("ORI_COLD_LOCK_FIXTURE", &file)
-        .status()
+        .output()
         .unwrap();
-    assert!(status.success());
+    let diagnostic = String::from_utf8_lossy(&probe.stderr);
+    assert!(
+        probe.status.success() && diagnostic.lines().any(|line| line == LOCK_PROBE_RECEIPT),
+        "child lock verification failed: {}\n{diagnostic}",
+        String::from_utf8_lossy(&probe.stdout)
+    );
     db.execute_batch("ROLLBACK; PRAGMA journal_mode=WAL;")
         .unwrap();
     drop(db);
@@ -237,6 +247,7 @@ fn cold_writer_lock_probe() {
         error.sqlite_error_code(),
         Some(rusqlite::ErrorCode::DatabaseBusy)
     );
+    eprintln!("{LOCK_PROBE_RECEIPT}");
 }
 
 #[tokio::test]
