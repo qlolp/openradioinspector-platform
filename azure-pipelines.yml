@@ -3,6 +3,11 @@ trigger: none
 pr: none
 
 parameters:
+  - name: agentHosting
+    displayName: Linux agent for this comparison
+    type: string
+    default: microsoft-hosted
+    values: [microsoft-hosted, self-hosted]
   - name: sourceSha
     displayName: Full source commit SHA
     type: string
@@ -22,7 +27,13 @@ jobs:
     timeoutInMinutes: 30
     cancelTimeoutInMinutes: 1
     pool:
-      vmImage: ubuntu-24.04
+      ${{ if eq(parameters.agentHosting, 'microsoft-hosted') }}:
+        vmImage: ubuntu-24.04
+      ${{ else }}:
+        name: OriLinuxPilot
+        demands:
+          - Agent.OS -equals Linux
+          - Agent.OSArchitecture -equals X64
     variables:
       PYTHONUTF8: '1'
       PYTHONIOENCODING: utf-8
@@ -58,18 +69,33 @@ jobs:
         inputs:
           versionSpec: ${{ parameters.pythonVersion }}
           architecture: x64
+          ${{ if eq(parameters.agentHosting, 'self-hosted') }}:
+            disableDownloadFromRegistry: true
       - task: NodeTool@0
         inputs:
           versionSpec: ${{ parameters.nodeVersion }}
       - bash: |
           set -euo pipefail
-          python -m pip install --require-hashes -r requirements/core.lock
-          python -m pip install --no-deps '.[serial,test]'
-          if ! command -v pandoc >/dev/null; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends pandoc
+          if [[ "$ORI_AGENT_HOSTING" == self-hosted ]]; then
+            command -v pandoc >/dev/null
+            python -m tools.ci.headless_bootstrap --check-only
+          else
+            if ! command -v pandoc >/dev/null; then
+              sudo apt-get update
+              sudo apt-get install -y --no-install-recommends pandoc
+            fi
+            python -m tools.ci.headless_bootstrap
           fi
-          python -m tools.ci.headless_bootstrap
+        displayName: Check agent system tools
+        env:
+          ORI_AGENT_HOSTING: ${{ parameters.agentHosting }}
+      - bash: |
+          set -euo pipefail
+          project_env=$(mktemp -d "$AGENT_TEMPDIRECTORY/ori-pilot-env.XXXXXXXX")
+          python -m venv "$project_env"
+          "$project_env/bin/python" -m pip install --require-hashes -r requirements/core.lock
+          "$project_env/bin/python" -m pip install --no-deps '.[serial,test]'
+          echo "##vso[task.prependpath]$project_env/bin"
         displayName: Prepare release test dependencies
       - bash: |
           set -euo pipefail

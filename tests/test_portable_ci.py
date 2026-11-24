@@ -115,6 +115,24 @@ class PilotEvidenceTests(unittest.TestCase):
         self.assertEqual(baseline[-4:], ['--sweeps', '128', '--bins', '290'])
         self.assertEqual(pilot.compare(*receipts)['checks']['sources']['verified'], 128)
 
+    def test_azure_self_hosted_pilot_uses_a_fixed_pool_and_checks_system_tools(self):
+        workflow = (ROOT / 'azure-pipelines.yml').read_text()
+        self.assertIn("default: microsoft-hosted", workflow)
+        self.assertIn("name: OriLinuxPilot", workflow)
+        self.assertIn("Agent.OSArchitecture -equals X64", workflow)
+        setup = workflow.split('        displayName: Check agent system tools', 1)[0].rsplit('      - bash: |\n', 1)[1]
+        bash = shutil.which('bash')
+        if os.name == 'nt':
+            git_bash = Path(os.environ['ProgramFiles']) / 'Git/bin/bash.exe'
+            if git_bash.is_file():
+                bash = str(git_bash)
+        env = dict(os.environ, ORI_AGENT_HOSTING='self-hosted')
+        fixture = 'PATH=/missing-ori-test-tools\npython() { echo "$*"; }\nsudo() { return 99; }\n'
+        ready = subprocess.run([bash, '-euc', fixture+'pandoc() { :; }\n'+setup], env=env,
+                               capture_output=True, text=True, check=True)
+        self.assertEqual(ready.stdout.strip(), '-m tools.ci.headless_bootstrap --check-only')
+        self.assertNotEqual(subprocess.run([bash, '-euc', fixture+setup], env=env).returncode, 0)
+
     def test_azure_checkout_guard_rejects_mismatched_repo_sha_and_automatic_triggers(self):
         script = (ROOT / 'azure-pipelines.yml').read_text().split('      - bash: |\n', 1)[1].split('        displayName:', 1)[0]
         bash = shutil.which('bash')
