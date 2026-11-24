@@ -9,6 +9,7 @@ import platform
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 import time
 
 
@@ -33,6 +34,28 @@ def checkout_revision(source):
     return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=source, text=True).strip()
 
 
+def macos_environment(source, reports, environment):
+    developer = Path("/Applications/Xcode_27.2.app/Contents/Developer")
+    env = {**environment, "DEVELOPER_DIR": str(developer)}
+    def output(*cmd, settings=env):
+        return subprocess.check_output(cmd, env=settings, cwd=source, text=True, timeout=90).strip()
+    xcode = output("xcodebuild", "-version")
+    swift_version = output("xcrun", "swift", "--version")
+    if "Xcode 27.2" not in xcode.splitlines() or not re.search(r"^(Apple )?Swift version 6[.]4[.]2(?:\s|$)",
+                                                               swift_version, re.MULTILINE):
+        raise ValueError("Xcode 27.2 and Swift 6.4.2 are required")
+    swift = Path(output("xcrun", "--find", "swift"))
+    if not swift.resolve().is_relative_to(developer.resolve()):
+        raise ValueError("Swift is outside the selected Xcode")
+    # Use the source revision's C/C++ header preflight and apply its verified outputs to this process tree.
+    with TemporaryDirectory(dir=reports) as tmp:
+        probe = {**env, "RUNNER_TEMP": tmp, "GITHUB_ENV": str(Path(tmp) / "sdk.env")}
+        sdk = json.loads(output(sys.executable, "macos/ci/prepare_c_sdk.py", settings=probe))
+    env.update({k: sdk[k] for k in ("CC", "CXX", "SDKROOT")})
+    env["PATH"] = str(swift.parent) + os.pathsep + env["PATH"]
+    return env
+
+
 def commands(lane, reports):
     py = sys.executable
     release = [py, "-m", "tests.run_release_checks"]
@@ -40,8 +63,8 @@ def commands(lane, reports):
     if lane.startswith("linux-"):
         release = ["xvfb-run", "-a", *release]
     elif lane == "macos-arm64":
-        prefix = [["bash", "macos/ci/select-xcode.sh"]]
-        release = [py, "macos/ci/native_ci.py", "--", *release, "--swift"]
+        release = [py, "macos/ci/native_ci.py", "--report-dir", str(reports / "native-samples"),
+                   "--", *release, "--swift"]
     elif lane == "windows-x64":
         prefix = [[py, "-m", "unittest", "tests.test_windows_audio_stream.AudioCancellationTests"],
                   [py, "-m", "unittest", "tests.test_event_stream_writer",
@@ -62,15 +85,16 @@ def run(lane, source, revision, reports):
                "started_utc": datetime.now(timezone.utc).isoformat(), "hardware_tested": False}
     if os.environ.get("GITEA_ACTIONS") == "true":
         receipt["gitea_run_id"] = os.environ.get("GITHUB_RUN_ID")
-        receipt["workflow_revision"] = os.environ.get("GITHUB_SHA")
+        receipt["workflow_revision"] = os.environ.get("ORI_PILOT_WORKFLOW_SHA")
     start = time.monotonic()
     try:
         receipt["node"] = subprocess.check_output(["node", "--version"], text=True).strip()
         if sys.version_info[:2] != (3, 12) or not re.fullmatch(r"v26\.\d+\.\d+", receipt["node"]):
             raise ValueError("provision Python 3.12 and Node 26 for this pilot")
+        env = macos_environment(source, reports, os.environ) if lane == "macos-arm64" else os.environ
         for index, command in enumerate(commands(lane, reports), 1):
             with (reports / f"step-{index}.log").open("xb") as out:
-                subprocess.run(command, cwd=source, stdout=out, stderr=subprocess.STDOUT, check=True)
+                subprocess.run(command, cwd=source, stdout=out, stderr=subprocess.STDOUT, env=env, check=True)
             receipt["completed_steps"] = index
         data = json.loads((reports / "baseline/baseline.json").read_text(encoding="utf-8"))
         counts = {key: data["sources"][key] for key in ("offered", "persisted", "verified")}

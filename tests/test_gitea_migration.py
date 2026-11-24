@@ -17,6 +17,16 @@ class GiteaMigrationTests(unittest.TestCase):
         self.assertTrue(run.call_args_list[0].args[0][-1].endswith("&per_page=100&page=1"))
         self.assertTrue(run.call_args_list[1].args[0][-1].endswith("&per_page=100&page=2"))
 
+    def test_target_requires_matching_default_branch_and_hides_credentials(self):
+        advertised = "ref: refs/heads/release\tHEAD\n" + "b" * 40 + "\trefs/heads/main\n"
+        with patch("subprocess.check_output", return_value=advertised) as invoke:
+            with self.assertRaisesRegex(ValueError, "default branch"):
+                migration.target_refs("https://gitea.example/team/project.git", "main")
+            self.assertEqual(invoke.call_count, 1)
+            with self.assertRaisesRegex(ValueError, "credentials"):
+                migration.target_refs("https://secret@gitea.example/team/project.git", "main")
+            self.assertEqual(invoke.call_count, 1)
+
     def test_fresh_restore_checks_annotated_tag_branches_and_review_head(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

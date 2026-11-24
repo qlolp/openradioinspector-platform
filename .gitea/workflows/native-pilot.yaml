@@ -23,7 +23,7 @@ jobs:
         env:
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
-          CONTROL: ${{ github.sha }}
+          CONTROL: ${{ github.workflow_sha }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha }}
           LANE: ${{ matrix.lane }}
           JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
@@ -45,5 +45,6 @@ jobs:
           git -C "$work/repository" worktree add --quiet --detach "$work/source" "$SOURCE"
           git -C "$work/repository" show "$CONTROL:tools/ci/gitea_native.py" > "$work/driver.py"
           reports="$(mktemp -d "$ORI_CI_REPORTS/${GITHUB_RUN_ID}-$LANE-XXXXXXXX")"
+          export ORI_PILOT_WORKFLOW_SHA="$CONTROL"
           python -B "$work/driver.py" --lane "$LANE" --source "$work/source" \
             --revision "$SOURCE" --report-dir "$reports/results"

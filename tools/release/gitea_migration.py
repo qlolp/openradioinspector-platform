@@ -45,6 +45,22 @@ def source_refs():
     return ref_map(git(*fetch_args(), "ls-remote", "--refs", SOURCE_URL, "refs/heads/*", "refs/tags/*"))
 
 
+def target_refs(remote, default_branch):
+    url = urlsplit(remote)
+    if (url.scheme not in ("https", "ssh") or not url.hostname or url.password is not None
+            or (url.scheme == "https" and url.username is not None) or url.query or url.fragment):
+        raise ValueError("target must be an HTTPS or SSH Git URL without embedded credentials")
+    try:
+        lines = subprocess.check_output(["git", "ls-remote", "--symref", "--", remote,
+                                         "HEAD", "refs/heads/*", "refs/tags/*"],
+                                        text=True, stderr=subprocess.DEVNULL).splitlines()
+    except subprocess.CalledProcessError:
+        raise ValueError("could not read Gitea refs with the configured Git credentials") from None
+    if f"ref: refs/heads/{default_branch}\tHEAD" not in lines:
+        raise ValueError("target default branch differs from source")
+    return ref_map("\n".join(line for line in lines if not line.endswith(("\tHEAD", "^{}"))))
+
+
 def api(path, many=False):
     endpoint = f"repos/{SOURCE}" + ("/" + path if path else "")
     if not many:
@@ -169,22 +185,18 @@ def main():
     parser.add_argument("folder", type=Path)
     parser.add_argument("--target-remote", help="also compare every branch and tag advertised by this Gitea Git URL")
     args = parser.parse_args()
-    if args.target_remote:
-        destination = urlsplit(args.target_remote)
-        if (args.command != "verify" or destination.scheme not in ("https", "ssh")
-                or not destination.hostname or destination.password is not None
-                or destination.query or destination.fragment):
-            parser.error("--target-remote requires verify and an HTTPS or SSH Git URL without a password")
+    if args.target_remote and args.command != "verify":
+        parser.error("--target-remote requires verify")
     os.umask(0o077)
     try:
         if args.command == "capture":
             result = capture(args.folder)
         else:
-            target = None
+            result = verify(args.folder)
             if args.target_remote:
-                target = ref_map(git("ls-remote", "--refs", "--", args.target_remote, "refs/heads/*", "refs/tags/*"))
-            result = verify(args.folder, target)
-            if target is not None:
+                manifest = json.loads((args.folder / "manifest.json").read_text(encoding="utf-8"))
+                if target_refs(args.target_remote, manifest["default_branch"]) != manifest["refs"]:
+                    raise ValueError("target branch or tag refs differ from source")
                 result["target_refs_match"] = True
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))

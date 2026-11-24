@@ -51,6 +51,18 @@ class FieldPagesTests(unittest.TestCase):
                     if objects[objects[r]["fileRef"]]["path"].endswith(".md")]
         self.assertCountEqual(markdown, [build_pages.DOCUMENTS / "privacy.md", build_pages.DOCUMENTS / "support.md"])
 
+    def test_store_urls_and_github_sparse_inputs_match_the_configured_pages(self):
+        import subprocess
+        import sys
+        root = build_pages.DOCUMENTS.parents[1]
+        workflow = (root / ".github/workflows/field-pages.yml").read_text()
+        self.assertIn("/docs/field/public-site.txt", workflow)
+        self.assertIn("/clients/android/app/build.gradle.kts", workflow)
+        output = subprocess.check_output([sys.executable, "-m", "tools.field.build_pages", "--print-urls",
+                                          "--site-url", "https://site.example/radio"], cwd=root, text=True)
+        self.assertEqual(output.splitlines(), ["https://site.example/radio/field/privacy/",
+                                               "https://site.example/radio/field/support/"])
+
     def test_public_address_is_shared_with_both_mobile_packages(self):
         root = build_pages.DOCUMENTS.parents[1]
         self.assertEqual((build_pages.DOCUMENTS / "public-site.txt").read_text().strip(), build_pages.SITE_URL)
@@ -72,8 +84,10 @@ class FieldPagesTests(unittest.TestCase):
                 parsed = PageContents()
                 parsed.feed((site / "field" / page / "index.html").read_text())
                 self.assertEqual(parsed.canonical, [base + f"field/{page}/"])
-                self.assertIn(f"../{other}/", parsed.local)
+                self.assertIn(f"../{other}/index.html", parsed.local)
                 self.assertFalse(any("github" in link for link in parsed.local))
+                peer = site / "field" / page / f"../{other}/index.html"
+                self.assertTrue(peer.resolve().is_file())
             with self.assertRaisesRegex(ValueError, "HTTPS"):
                 build_pages.build(Path(tmp) / "bad", site_url="http://localhost/")
 
@@ -94,7 +108,7 @@ class FieldPagesTests(unittest.TestCase):
         parsed.close()
         canonical = f"{build_pages.SITE_URL.rstrip('/')}/field/{page}/"
         self.assertEqual(parsed.canonical, [canonical])
-        links = {canonical, f"../{other}/", "mailto:9218907903@mail.ru"}
+        links = {canonical, f"../{other}/index.html", "mailto:9218907903@mail.ru"}
         self.assertEqual(set(parsed.local), links)
         self.assertFalse(parsed.tags & {"script", "iframe", "img", "object", "embed", "form"})
         source = (build_pages.DOCUMENTS / f"{page}.md").read_text(encoding="utf-8")
@@ -112,7 +126,7 @@ class FieldPagesTests(unittest.TestCase):
             entry = PageContents()
             entry.feed((site / "index.html").read_text(encoding="utf-8"))
             entry.close()
-            self.assertEqual(entry.local, [build_pages.SITE_URL, "field/privacy/", "field/support/"])
+            self.assertEqual(entry.local, [build_pages.SITE_URL, "field/privacy/index.html", "field/support/index.html"])
             handler = partial(SimpleHTTPRequestHandler, directory=scratch)
             with local_loopback_names(), HTTPServer(("127.0.0.1", 0), handler) as server:
                 thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
