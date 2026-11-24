@@ -4,14 +4,25 @@ Schema 7 stores each acquired frequency and level vector once, in the canonical 
 
 ## Select a format
 
-An existing schema-6 archive keeps full event payloads. A new archive created through the ordinary archive API also uses schema 6. To select compact history for a fresh native node, run the first command before starting the service and pass the resulting path to the core. On Windows the executable is `ori-core.exe`.
+The native node and Python server select schema 7 when starting with an empty working archive. An existing v6 archive continues recording in v6. Existing v7 archives keep recording in v7. Shadow mode opens no archive writer. The same startup selection applies to local and supervised writers. On Windows the native executable is `ori-core.exe`.
 
 ```sh
-ori-core archive-init-compact /private/node/sessions.sqlite3
-ori-core --mode live --data-dir /private/node --database /private/node/sessions.sqlite3 --allow-serial
+ori-core --mode live --data-dir /private/node
 ```
 
-The destination directory must exist. Initialization publishes a complete standalone SQLite file and refuses an existing destination, symlink or SQLite sidecar. The Rust and Python stores also accept the explicit creation option `compact_sweep_events`. After initialization, either updated writer can open the archive with its ordinary settings. Older writers reject the newer SQLite `user_version`. Operators using Python can invoke `python -m radioinspector.panorama_events init NEW.sqlite`.
+To prepare an empty file separately, run `ori-core archive-init-compact NEW.sqlite` or `python -m radioinspector.panorama_events init NEW.sqlite`. The destination directory must exist. Both commands publish a complete standalone SQLite file and refuse an existing destination, symlink or SQLite sidecar. The low-level Rust and Python archive constructors retain their original creation defaults for explicit legacy fixtures and benchmarks. Both accept the strict creation option `compact_sweep_events`. Older v6-only writers reject SQLite `user_version=7`.
+
+## Convert an existing v6 working archive
+
+Stop acquisition and the node, record the final event cursor and retain the source with its SQLite sidecars. Use a fresh destination on a trusted disk with space for the source-sized copy, SQLite's journal and its temporary vacuum file.
+
+```sh
+ori-core archive-compact --stopped /private/node/sessions.sqlite3 /private/node/compact.sqlite3
+```
+
+The Python command is `python -m radioinspector.panorama_events compact --stopped SOURCE-v6.sqlite NEW.sqlite`. Both copy one committed snapshot through SQLite's backup API, including the WAL. They compact an event when its source ID, owner, stream, unit, UTC interval and both vector arrays agree. Custom payloads or numerically different arrays, including a change in zero's sign, retain the full original event. Matching arrays are removed from the payload while other fields survive. Processing uses bounded event windows. The output is vacuumed, checked for integrity, foreign keys, references and legacy cursor positions, then synced and exclusively published. The stopped mode checkpoints the exclusively owned v6 source before publishing the new v7. An online preview can omit `--stopped`. Later commits then belong to the original source.
+
+For a direct core, select the new file inside the same node directory with `--database /private/node/compact.sqlite3`. For a supervised service, keep it stopped, retain the original standalone v6 under a new name on the selected volume, and move the complete v7 copy to that volume's original `sessions.sqlite3` path. Keep the node's existing directory and volume registration. Reopen with the updated service, verify its last source ID and replay through the recorded cursor before resuming acquisition. Retain the original v6 and verified recovery bundle.
 
 ## Storage and validation
 
@@ -25,7 +36,7 @@ The project's storage forecast samples the last 128 sweeps in ingestion order fo
 
 ## Rollback, recovery and export
 
-Stop the node to establish a final cutover watermark. A live materialization captures a consistent read snapshot including committed WAL pages. Subsequent commits belong to the original archive. Choose a new path on a filesystem with enough free space for the expanded database and SQLite's temporary journal.
+Stop the node to establish a final cutover watermark. Materialize the **current v7** so the v6 rollback includes every committed observation, sweep and event written after conversion. A live materialization captures a consistent read snapshot including committed WAL pages. Subsequent commits belong to the original archive. Choose a new path on a filesystem with enough free space for the expanded database and SQLite's temporary journal.
 
 ```sh
 ori-core archive-materialize /private/node/sessions.sqlite3 /private/rollback/sessions-v6.sqlite3
@@ -33,9 +44,19 @@ ori-core archive-materialize /private/node/sessions.sqlite3 /private/rollback/se
 
 For a stopped archive whose main file will be renamed, pass `archive-materialize --stopped SOURCE.sqlite NEW.sqlite`. This mode needs write access to the source. SQLite takes an exclusive lock, copies the committed snapshot, checkpoints the WAL and closes its own sidecars. A competing reader or writer can prevent the operation. Keep the service stopped through the final replacement. The source retains its original schema and the destination uses v6.
 
-The Python equivalent is `python -m radioinspector.panorama_events materialize SOURCE.sqlite NEW.sqlite`. Both commands make a private staged copy, materialize every referenced event, remove the reference column, set schema 6, run integrity checks, sync the standalone database and publish it exclusively. Publication uses same-filesystem hard links and requires support in the destination directory, as on ext4 and NTFS. Source rows and source WAL contents stay under SQLite's ownership. An invalid reference, existing output or stale output sidecar aborts the operation. Select the new database when starting the previous core.
+The Python equivalent is `python -m radioinspector.panorama_events materialize [--stopped] SOURCE.sqlite NEW.sqlite`. Both commands make a private staged copy, materialize every referenced event, remove the reference column, set schema 6, run integrity checks, sync the standalone database and publish it exclusively. Publication uses same-filesystem hard links and requires support in the destination directory, as on ext4 and NTFS. Source rows and source WAL contents stay under SQLite's ownership. An invalid reference, existing output or stale output sidecar aborts the operation. Select the new database when starting the previous core.
 
 A private recovery bundle preserves its source schema and credentials. Restoring a schema-7 bundle produces a schema-7 archive for the updated readers. Portable SQLite export materializes events as schema 6 and applies its existing credential and automatic-action sanitization. The research worker accepts sealed schema-6 and marked schema-7 recovery snapshots and reads canonical source vectors directly.
+
+### Rehearse with an older v6-only core
+
+```sh
+python tools/release/check_archive_format_rollback.py \
+  --previous-core /private/previous/ori-core --previous-sha256 "$PREVIOUS_CORE_SHA256" \
+  --current-core /private/current/ori-core
+```
+
+The rehearsal uses disposable node directories, a pinned older executable in its supported replay mode, and the updated executable in live mode with synthetic HTTP inputs. A Linux run with the retained v6-only core at revision `51a3a4121cb8774653e84e4434f26662344f59aa` (binary SHA-256 `2798f0d7df112ac6ec4a27f8521900a3893900ca9fd3d4bfbd5c8a84a85c245d`) passed. That core rejected v7 explicitly. It then opened the v6 materialization, replayed both the four original events and the two recorded after conversion, and wrote a third sweep and observation. The updated core reopened that v6 and read all eight events. The checks compare the source IDs, UTC bounds, exact level bits and extended metadata returned by both executables. This exercise used local software on Linux. Separate installed-platform and hardware checks cover the actual operator workflow.
 
 ## Reproduce storage measurements
 
@@ -63,3 +84,5 @@ Use the Cargo target directory for the example executable if the workspace sets 
 | Rust | 4096 | 7 | 79,408 | 47,384,152 | 40,964,096 |
 
 Storage varies with level precision, metadata, batch size and checkpoint policy. Live Raspberry Pi media and Windows hardware require separate capacity and sustained-acquisition measurements.
+
+The mixed AR-DV1, tinySA and RF Explorer experiment compares additional encodings against native v7 and measures lossless replay and occupancy on the same source data. [Archive format trials](archive-format-trials.md)

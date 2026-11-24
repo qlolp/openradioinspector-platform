@@ -75,7 +75,7 @@ class SQLiteSessionStore:
     """Потокобезопасное хранилище платформы на стандартном ``sqlite3``."""
 
     def __init__(self, path: str, *, max_database_bytes: Optional[int] = None,
-                 compact_sweep_events: bool = False, require_existing: bool = False) -> None:
+                 compact_sweep_events: Optional[bool] = False, require_existing: bool = False) -> None:
         if not isinstance(path, str) or not path.strip():
             raise ValueError("Путь к базе сеансов не должен быть пустым")
         if max_database_bytes is not None and (
@@ -266,6 +266,7 @@ class SQLiteSessionStore:
             );
             CREATE INDEX IF NOT EXISTS observations_stream_time
                 ON observations(stream_id, started_at, id);
+            CREATE INDEX IF NOT EXISTS ori_observations_arrival_v1 ON observations(session_id,stream_id);
             CREATE INDEX IF NOT EXISTS observations_target_time ON observations (
                 session_id, stream_id, frequency_hz,
                 (CASE WHEN instr(started_at, '.') = 0
@@ -444,6 +445,7 @@ class SQLiteSessionStore:
             uri = Path(self.path).expanduser().resolve().as_uri() + '?mode=ro'
             connection = sqlite3.connect(uri, uri=True, timeout=.1)
             connection.row_factory = sqlite3.Row
+            connection.create_function('context_utc', 1, lambda value: _archive_time(parse_time(value)), deterministic=True)
             connection.create_function('context_utf8', 1, lambda value: value.encode('utf-8'), deterministic=True)
             connection.execute('PRAGMA query_only=ON')
             connection.execute('BEGIN')

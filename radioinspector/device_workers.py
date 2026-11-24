@@ -386,6 +386,7 @@ class DeviceWorker:
         self._consecutive_errors = 0
         self._last_error: Optional[str] = None
         self._last_measurement_id: Optional[str] = None
+        self._first_measurement_at: Optional[str] = None
         self._last_measurement_at: Optional[str] = None
         self._started_at: Optional[str] = None
         self._ended_at: Optional[str] = None
@@ -484,6 +485,7 @@ class DeviceWorker:
                 "consecutive_errors": self._consecutive_errors,
                 "last_error": self._last_error,
                 "last_measurement_id": self._last_measurement_id,
+                "first_measurement_at": self._first_measurement_at,
                 "last_measurement_at": self._last_measurement_at,
                 "started_at": self._started_at,
                 "ended_at": self._ended_at,
@@ -517,9 +519,21 @@ class DeviceWorker:
                         break
                     from .tinysa.artifacts import InstrumentSample
                     if isinstance(measurement, InstrumentSample):
-                        self.sessions.save_instrument_artifact(self.session_id,self.stream_id,measurement.artifact)
+                        artifact = self.sessions.save_instrument_artifact(self.session_id, self.stream_id, measurement.artifact)
+                        archived_id = artifact["id"]
                     elif isinstance(measurement, Sweep):
                         self.sessions.ingest_sweep(measurement)
+                        archived_id = measurement.id
+                    else:
+                        self.sessions.ingest_observation(measurement)
+                        archived_id = measurement.id
+                    with self._lock:
+                        self._measurements += 1
+                        self._last_measurement_id = archived_id
+                        self._last_measurement_at = format_time(measurement.interval.ended_at)
+                        if self._measurements == 1:
+                            self._first_measurement_at = self._last_measurement_at
+                    if isinstance(measurement, Sweep):
                         after_commit = getattr(self.adapter, "after_committed_sweep", None)
                         if after_commit is not None:
                             try:
@@ -527,8 +541,6 @@ class DeviceWorker:
                                     self.sessions.save_instrument_artifact(self.session_id, self.stream_id, artifact)
                             except Exception as exc:
                                 raise CommittedAnalysisError(f"Наблюдение остановлено: анализ/журнал исходного свипа {measurement.id}: {exc}") from exc
-                    else:
-                        self.sessions.ingest_observation(measurement)
                 except Exception as exc:  # ошибка одного прибора изолирована от остальных
                     if isinstance(exc, WorkerCancelled) and self._stop_event.is_set():
                         break
@@ -549,10 +561,8 @@ class DeviceWorker:
                         self._terminal_state = DeviceState.ERROR
                         break
                 else:
-                    self._consecutive_errors = 0
-                    self._measurements += 1
-                    self._last_measurement_id = measurement.id
-                    self._last_measurement_at = format_time(measurement.interval.ended_at)
+                    with self._lock:
+                        self._consecutive_errors = 0
                     if self._state is not DeviceState.RUNNING:
                         self._set_state(DeviceState.RUNNING)
                 try:
@@ -1032,6 +1042,7 @@ class DeviceWorkerManager:
             "consecutive_errors": 0,
             "last_error": None,
             "last_measurement_id": None,
+            "first_measurement_at": None,
             "last_measurement_at": None,
             "started_at": None,
             "ended_at": None,

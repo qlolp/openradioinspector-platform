@@ -4,6 +4,8 @@ mod backup;
 mod bookmarks;
 mod candidate_precision;
 mod checkpoint;
+mod cold_source;
+pub use cold_source::{COLD_SOURCE_BYTE_LIMIT, verified_cold_source};
 mod domains;
 mod duty_outbox;
 pub use duty_outbox::{ClaimedDutyDelivery, DutyChannel, DutyKind, DutyOccurrence};
@@ -25,12 +27,12 @@ mod session_queries;
 mod snapshot_export;
 mod storage_sample;
 mod validate;
-pub use storage_sample::SweepStorageSample;
+pub use storage_sample::{ProjectStorageSample, StreamStorageWindow, SweepStorageSample};
 mod writer;
 pub use backup::{
     BackupCancellation, BackupIoBudget, BackupOptions, backup_stopped_archive,
-    checkpoint_stopped_archive, init_compact_archive, materialize_archive,
-    materialize_stopped_archive, restore_backup, verify_backup,
+    checkpoint_stopped_archive, compact_archive, compact_stopped_archive, init_compact_archive,
+    materialize_archive, materialize_stopped_archive, restore_backup, verify_backup,
 };
 pub use checkpoint::{CheckpointBudget, CheckpointIoPermit};
 pub use error::{ArchiveError, Result};

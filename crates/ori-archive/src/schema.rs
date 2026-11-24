@@ -131,20 +131,23 @@ pub(crate) fn functions(db: &Connection) -> Result<()> {
 }
 
 fn initialize_compact(db: &Connection, config: &ArchiveConfig, main: i64) -> Result<bool> {
-    let initialize = config.compact_sweep_events && main != crate::panorama_events::VERSION;
-    if initialize
-        && (main != 0
-            || db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%')",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?)
+    if main == crate::panorama_events::VERSION
+        || !(config.compact_sweep_events || config.prefer_compact_on_create)
     {
+        return Ok(false);
+    }
+    let empty = main == 0
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    if config.compact_sweep_events && !empty {
         return Err(crate::error::invalid(
             "compact initialization requires an empty archive",
         ));
     }
-    Ok(initialize)
+    Ok(empty)
 }
 
 pub(crate) fn writer(

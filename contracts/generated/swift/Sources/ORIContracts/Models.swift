@@ -72,6 +72,38 @@ public enum FieldStrengthResultUnit: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum MonitoringStorageBudgetStatus: String, Sendable, Codable, CaseIterable {
+    case sufficient = "sufficient"
+    case shortfall = "shortfall"
+    case unknown = "unknown"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum MonitoringStorageBudgetWalReserveBasis: String, Sendable, Codable, CaseIterable {
+    case allocated_bytes = "allocated_bytes"
+    case file_length = "file_length"
+    case unknown = "unknown"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum MonitoringStorageSourceKind: String, Sendable, Codable, CaseIterable {
+    case analyzer = "analyzer"
+    case ardv1 = "ardv1"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum SweepToleranceBinClassification: String, Sendable, Codable, CaseIterable {
     case above = "above"
     case below = "below"
@@ -1097,6 +1129,205 @@ public struct MonitoringProject: ContractModel, Equatable, Sendable {
         if let value = session_ids { object["session_ids"] = .array(value.map { .string($0) }) }
         object["site"] = .string(site)
         object["state"] = .string(state)
+        return .object(object)
+    }
+}
+
+public struct MonitoringStorageBudget: ContractModel, Equatable, Sendable {
+    public var available_days: UInt64?
+    public var backup_reserve_bytes: UInt64?
+    public var bytes_per_day: UInt64?
+    public var filesystem_shortfall_bytes: UInt64?
+    public var minimum_free_bytes: UInt64
+    public var observed_archive_bytes_per_day: UInt64?
+    public var quota_shortfall_bytes: UInt64?
+    public var required_free_bytes: UInt64?
+    public var restore_reserve_bytes: UInt64?
+    public var session_id: String
+    public var shortfall_bytes: UInt64?
+    public var sources: [MonitoringStorageSource]
+    public var status: MonitoringStorageBudgetStatus
+    public var target_days: UInt64
+    public var wal_peak_allocated_bytes: UInt64?
+    public var wal_peak_bytes: UInt64?
+    public var wal_reserve_basis: MonitoringStorageBudgetWalReserveBasis
+    public var wal_reserve_bytes: UInt64?
+    public var extra: JSONObject
+    public init(available_days: UInt64? = nil, backup_reserve_bytes: UInt64? = nil, bytes_per_day: UInt64? = nil, filesystem_shortfall_bytes: UInt64? = nil, minimum_free_bytes: UInt64, observed_archive_bytes_per_day: UInt64? = nil, quota_shortfall_bytes: UInt64? = nil, required_free_bytes: UInt64? = nil, restore_reserve_bytes: UInt64? = nil, session_id: String, shortfall_bytes: UInt64? = nil, sources: [MonitoringStorageSource], status: MonitoringStorageBudgetStatus, target_days: UInt64, wal_peak_allocated_bytes: UInt64? = nil, wal_peak_bytes: UInt64? = nil, wal_reserve_basis: MonitoringStorageBudgetWalReserveBasis, wal_reserve_bytes: UInt64? = nil, extra: JSONObject = [:]) {
+        self.available_days = available_days
+        self.backup_reserve_bytes = backup_reserve_bytes
+        self.bytes_per_day = bytes_per_day
+        self.filesystem_shortfall_bytes = filesystem_shortfall_bytes
+        self.minimum_free_bytes = minimum_free_bytes
+        self.observed_archive_bytes_per_day = observed_archive_bytes_per_day
+        self.quota_shortfall_bytes = quota_shortfall_bytes
+        self.required_free_bytes = required_free_bytes
+        self.restore_reserve_bytes = restore_reserve_bytes
+        self.session_id = session_id
+        self.shortfall_bytes = shortfall_bytes
+        self.sources = sources
+        self.status = status
+        self.target_days = target_days
+        self.wal_peak_allocated_bytes = wal_peak_allocated_bytes
+        self.wal_peak_bytes = wal_peak_bytes
+        self.wal_reserve_basis = wal_reserve_basis
+        self.wal_reserve_bytes = wal_reserve_bytes
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let available_daysValue = object.removeValue(forKey: "available_days") else { throw ContractError.invalid("Missing available_days") }
+        available_days = available_daysValue == .null ? nil : try available_daysValue.requireUInt64()
+        guard let backup_reserve_bytesValue = object.removeValue(forKey: "backup_reserve_bytes") else { throw ContractError.invalid("Missing backup_reserve_bytes") }
+        backup_reserve_bytes = backup_reserve_bytesValue == .null ? nil : try backup_reserve_bytesValue.requireUInt64()
+        guard let bytes_per_dayValue = object.removeValue(forKey: "bytes_per_day") else { throw ContractError.invalid("Missing bytes_per_day") }
+        bytes_per_day = bytes_per_dayValue == .null ? nil : try bytes_per_dayValue.requireUInt64()
+        guard let filesystem_shortfall_bytesValue = object.removeValue(forKey: "filesystem_shortfall_bytes") else { throw ContractError.invalid("Missing filesystem_shortfall_bytes") }
+        filesystem_shortfall_bytes = filesystem_shortfall_bytesValue == .null ? nil : try filesystem_shortfall_bytesValue.requireUInt64()
+        guard let minimum_free_bytesValue = object.removeValue(forKey: "minimum_free_bytes") else { throw ContractError.invalid("Missing minimum_free_bytes") }
+        minimum_free_bytes = try minimum_free_bytesValue.requireUInt64()
+        guard let observed_archive_bytes_per_dayValue = object.removeValue(forKey: "observed_archive_bytes_per_day") else { throw ContractError.invalid("Missing observed_archive_bytes_per_day") }
+        observed_archive_bytes_per_day = observed_archive_bytes_per_dayValue == .null ? nil : try observed_archive_bytes_per_dayValue.requireUInt64()
+        guard let quota_shortfall_bytesValue = object.removeValue(forKey: "quota_shortfall_bytes") else { throw ContractError.invalid("Missing quota_shortfall_bytes") }
+        quota_shortfall_bytes = quota_shortfall_bytesValue == .null ? nil : try quota_shortfall_bytesValue.requireUInt64()
+        guard let required_free_bytesValue = object.removeValue(forKey: "required_free_bytes") else { throw ContractError.invalid("Missing required_free_bytes") }
+        required_free_bytes = required_free_bytesValue == .null ? nil : try required_free_bytesValue.requireUInt64()
+        guard let restore_reserve_bytesValue = object.removeValue(forKey: "restore_reserve_bytes") else { throw ContractError.invalid("Missing restore_reserve_bytes") }
+        restore_reserve_bytes = restore_reserve_bytesValue == .null ? nil : try restore_reserve_bytesValue.requireUInt64()
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let shortfall_bytesValue = object.removeValue(forKey: "shortfall_bytes") else { throw ContractError.invalid("Missing shortfall_bytes") }
+        shortfall_bytes = shortfall_bytesValue == .null ? nil : try shortfall_bytesValue.requireUInt64()
+        guard let sourcesValue = object.removeValue(forKey: "sources") else { throw ContractError.invalid("Missing sources") }
+        sources = try sourcesValue.requireArray().map { try MonitoringStorageSource(json: $0) }
+        guard let statusValue = object.removeValue(forKey: "status") else { throw ContractError.invalid("Missing status") }
+        status = try MonitoringStorageBudgetStatus(json: statusValue)
+        guard let target_daysValue = object.removeValue(forKey: "target_days") else { throw ContractError.invalid("Missing target_days") }
+        target_days = try target_daysValue.requireUInt64()
+        guard target_days == 30 else { throw ContractError.invalid("Unsupported target_days") }
+        guard let wal_peak_allocated_bytesValue = object.removeValue(forKey: "wal_peak_allocated_bytes") else { throw ContractError.invalid("Missing wal_peak_allocated_bytes") }
+        wal_peak_allocated_bytes = wal_peak_allocated_bytesValue == .null ? nil : try wal_peak_allocated_bytesValue.requireUInt64()
+        guard let wal_peak_bytesValue = object.removeValue(forKey: "wal_peak_bytes") else { throw ContractError.invalid("Missing wal_peak_bytes") }
+        wal_peak_bytes = wal_peak_bytesValue == .null ? nil : try wal_peak_bytesValue.requireUInt64()
+        guard let wal_reserve_basisValue = object.removeValue(forKey: "wal_reserve_basis") else { throw ContractError.invalid("Missing wal_reserve_basis") }
+        wal_reserve_basis = try MonitoringStorageBudgetWalReserveBasis(json: wal_reserve_basisValue)
+        guard let wal_reserve_bytesValue = object.removeValue(forKey: "wal_reserve_bytes") else { throw ContractError.invalid("Missing wal_reserve_bytes") }
+        wal_reserve_bytes = wal_reserve_bytesValue == .null ? nil : try wal_reserve_bytesValue.requireUInt64()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = available_days { object["available_days"] = .integer(String(value)) } else { object["available_days"] = .null }
+        if let value = backup_reserve_bytes { object["backup_reserve_bytes"] = .integer(String(value)) } else { object["backup_reserve_bytes"] = .null }
+        if let value = bytes_per_day { object["bytes_per_day"] = .integer(String(value)) } else { object["bytes_per_day"] = .null }
+        if let value = filesystem_shortfall_bytes { object["filesystem_shortfall_bytes"] = .integer(String(value)) } else { object["filesystem_shortfall_bytes"] = .null }
+        object["minimum_free_bytes"] = .integer(String(minimum_free_bytes))
+        if let value = observed_archive_bytes_per_day { object["observed_archive_bytes_per_day"] = .integer(String(value)) } else { object["observed_archive_bytes_per_day"] = .null }
+        if let value = quota_shortfall_bytes { object["quota_shortfall_bytes"] = .integer(String(value)) } else { object["quota_shortfall_bytes"] = .null }
+        if let value = required_free_bytes { object["required_free_bytes"] = .integer(String(value)) } else { object["required_free_bytes"] = .null }
+        if let value = restore_reserve_bytes { object["restore_reserve_bytes"] = .integer(String(value)) } else { object["restore_reserve_bytes"] = .null }
+        object["session_id"] = .string(session_id)
+        if let value = shortfall_bytes { object["shortfall_bytes"] = .integer(String(value)) } else { object["shortfall_bytes"] = .null }
+        object["sources"] = .array(sources.map { $0.json })
+        object["status"] = status.json
+        object["target_days"] = .integer(String(target_days))
+        if let value = wal_peak_allocated_bytes { object["wal_peak_allocated_bytes"] = .integer(String(value)) } else { object["wal_peak_allocated_bytes"] = .null }
+        if let value = wal_peak_bytes { object["wal_peak_bytes"] = .integer(String(value)) } else { object["wal_peak_bytes"] = .null }
+        object["wal_reserve_basis"] = wal_reserve_basis.json
+        if let value = wal_reserve_bytes { object["wal_reserve_bytes"] = .integer(String(value)) } else { object["wal_reserve_bytes"] = .null }
+        return .object(object)
+    }
+}
+
+public struct MonitoringStorageReport: ContractModel, Equatable, Sendable {
+    public var budget_30d: MonitoringStorageBudget?
+    public var capacity: JSONObject
+    public var filesystem_free_bytes: UInt64?
+    public var minimum_free_bytes: UInt64
+    public var wal_bytes: UInt64?
+    public var extra: JSONObject
+    public init(budget_30d: MonitoringStorageBudget? = nil, capacity: JSONObject, filesystem_free_bytes: UInt64? = nil, minimum_free_bytes: UInt64, wal_bytes: UInt64? = nil, extra: JSONObject = [:]) {
+        self.budget_30d = budget_30d
+        self.capacity = capacity
+        self.filesystem_free_bytes = filesystem_free_bytes
+        self.minimum_free_bytes = minimum_free_bytes
+        self.wal_bytes = wal_bytes
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        if let value = object.removeValue(forKey: "budget_30d"), value != .null { budget_30d = try MonitoringStorageBudget(json: value) } else { budget_30d = nil }
+        guard let capacityValue = object.removeValue(forKey: "capacity") else { throw ContractError.invalid("Missing capacity") }
+        capacity = try capacityValue.requireObject()
+        guard let filesystem_free_bytesValue = object.removeValue(forKey: "filesystem_free_bytes") else { throw ContractError.invalid("Missing filesystem_free_bytes") }
+        filesystem_free_bytes = filesystem_free_bytesValue == .null ? nil : try filesystem_free_bytesValue.requireUInt64()
+        guard let minimum_free_bytesValue = object.removeValue(forKey: "minimum_free_bytes") else { throw ContractError.invalid("Missing minimum_free_bytes") }
+        minimum_free_bytes = try minimum_free_bytesValue.requireUInt64()
+        if let value = object.removeValue(forKey: "wal_bytes"), value != .null { wal_bytes = try value.requireUInt64() } else { wal_bytes = nil }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = budget_30d { object["budget_30d"] = value.json }
+        object["capacity"] = .object(capacity)
+        if let value = filesystem_free_bytes { object["filesystem_free_bytes"] = .integer(String(value)) } else { object["filesystem_free_bytes"] = .null }
+        object["minimum_free_bytes"] = .integer(String(minimum_free_bytes))
+        if let value = wal_bytes { object["wal_bytes"] = .integer(String(value)) }
+        return .object(object)
+    }
+}
+
+public struct MonitoringStorageSource: ContractModel, Equatable, Sendable {
+    public var bytes_per_day: UInt64?
+    public var ended_at: UtcTimestamp?
+    public var kind: MonitoringStorageSourceKind
+    public var level_unit: String
+    public var sample_count: UInt64
+    public var sampled_bytes: UInt64
+    public var started_at: UtcTimestamp?
+    public var stream_id: String
+    public var extra: JSONObject
+    public init(bytes_per_day: UInt64? = nil, ended_at: UtcTimestamp? = nil, kind: MonitoringStorageSourceKind, level_unit: String, sample_count: UInt64, sampled_bytes: UInt64, started_at: UtcTimestamp? = nil, stream_id: String, extra: JSONObject = [:]) {
+        self.bytes_per_day = bytes_per_day
+        self.ended_at = ended_at
+        self.kind = kind
+        self.level_unit = level_unit
+        self.sample_count = sample_count
+        self.sampled_bytes = sampled_bytes
+        self.started_at = started_at
+        self.stream_id = stream_id
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let bytes_per_dayValue = object.removeValue(forKey: "bytes_per_day") else { throw ContractError.invalid("Missing bytes_per_day") }
+        bytes_per_day = bytes_per_dayValue == .null ? nil : try bytes_per_dayValue.requireUInt64()
+        guard let ended_atValue = object.removeValue(forKey: "ended_at") else { throw ContractError.invalid("Missing ended_at") }
+        ended_at = ended_atValue == .null ? nil : try UtcTimestamp(json: ended_atValue)
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try MonitoringStorageSourceKind(json: kindValue)
+        guard let level_unitValue = object.removeValue(forKey: "level_unit") else { throw ContractError.invalid("Missing level_unit") }
+        level_unit = try level_unitValue.requireString()
+        guard let sample_countValue = object.removeValue(forKey: "sample_count") else { throw ContractError.invalid("Missing sample_count") }
+        sample_count = try sample_countValue.requireUInt64()
+        guard let sampled_bytesValue = object.removeValue(forKey: "sampled_bytes") else { throw ContractError.invalid("Missing sampled_bytes") }
+        sampled_bytes = try sampled_bytesValue.requireUInt64()
+        guard let started_atValue = object.removeValue(forKey: "started_at") else { throw ContractError.invalid("Missing started_at") }
+        started_at = started_atValue == .null ? nil : try UtcTimestamp(json: started_atValue)
+        guard let stream_idValue = object.removeValue(forKey: "stream_id") else { throw ContractError.invalid("Missing stream_id") }
+        stream_id = try stream_idValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = bytes_per_day { object["bytes_per_day"] = .integer(String(value)) } else { object["bytes_per_day"] = .null }
+        if let value = ended_at { object["ended_at"] = value.json } else { object["ended_at"] = .null }
+        object["kind"] = kind.json
+        object["level_unit"] = .string(level_unit)
+        object["sample_count"] = .integer(String(sample_count))
+        object["sampled_bytes"] = .integer(String(sampled_bytes))
+        if let value = started_at { object["started_at"] = value.json } else { object["started_at"] = .null }
+        object["stream_id"] = .string(stream_id)
         return .object(object)
     }
 }

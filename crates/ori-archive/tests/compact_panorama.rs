@@ -47,6 +47,62 @@ fn python(script: &str, paths: &[&Path]) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_a_python_v6_snapshot_and_rollback_native_post_switch_events() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("old.sqlite");
+    let working = temp.path().join("working.sqlite");
+    let rollback = temp.path().join("rollback.sqlite");
+    python(
+        r#"
+import sys
+from contextlib import closing
+from radioinspector.session_store import SQLiteSessionStore
+from tests.test_compact_panorama_events import record
+with closing(SQLiteSessionStore(sys.argv[1])) as store:
+    record(store)
+"#,
+        &[&source],
+    );
+    inspect(&source, 6);
+    ori_archive::compact_archive(&source, &working).unwrap();
+    inspect(&source, 6);
+    inspect(&working, 7);
+    assert!(ori_archive::compact_archive(&source, &working).is_err());
+
+    let archive = Archive::open(ArchiveConfig::new(&working)).unwrap();
+    let before = archive.events(0, 16).await.unwrap();
+    assert_eq!(before.len(), 2);
+    let mut next = fixture()["sweep"].clone();
+    next["id"] = json!("post-switch");
+    let new = archive.append_sweeps(vec![next]).await.unwrap().events;
+    let full = archive.events(0, 16).await.unwrap();
+    assert_eq!(archive.events(2, 16).await.unwrap(), new);
+    archive.close().await.unwrap();
+    materialize_stopped_archive(&working, &rollback).unwrap();
+    inspect(&rollback, 6);
+    let reader = Archive::open(ArchiveConfig::new(&rollback)).unwrap();
+    assert_eq!(reader.events(0, 16).await.unwrap(), full);
+    reader.close().await.unwrap();
+    let read = python(
+        r#"
+import json, sys
+from contextlib import closing
+from radioinspector.contracts import to_primitive
+from radioinspector.session_store import SQLiteSessionStore
+with closing(SQLiteSessionStore(sys.argv[1])) as store:
+    events = [to_primitive(event) for event in store.events()]
+    assert store.get_sweep('post-switch').levels[1].hex() == '-0x0.0p+0'
+    print(json.dumps(events))
+"#,
+        &[&rollback],
+    );
+    assert_eq!(
+        ori_archive::parse_json_value(&read, 65536).unwrap(),
+        json!(full)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stopped_export_preserves_committed_wal_and_refuses_a_pinned_reader() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source.sqlite");

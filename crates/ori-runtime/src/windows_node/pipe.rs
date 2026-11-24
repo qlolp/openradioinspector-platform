@@ -112,27 +112,13 @@ impl Identity {
         ))
     }
     fn verify(&self, handle: HANDLE, directory: bool) -> Result<()> {
-        let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
-        let status = unsafe {
-            GetSecurityInfo(
-                handle,
-                if directory {
-                    SE_FILE_OBJECT
-                } else {
-                    SE_KERNEL_OBJECT
-                },
-                OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
-                &mut owner,
-                null_mut(),
-                &mut acl,
-                null_mut(),
-                &mut descriptor,
-            )
+        let kind = if directory {
+            SE_FILE_OBJECT
+        } else {
+            SE_KERNEL_OBJECT
         };
-        if status != ERROR_SUCCESS {
-            return Err(io::Error::from_raw_os_error(status as i32).into());
-        }
-        let _descriptor = LocalMemory(descriptor);
+        let (security, owner, acl) = permissions(handle, kind)?;
+        let descriptor = security.0;
         let mut control = 0;
         let mut revision = 0;
         check(unsafe { GetSecurityDescriptorControl(descriptor, &mut control, &mut revision) })?;
@@ -165,6 +151,103 @@ impl Identity {
         }
         Ok(())
     }
+}
+
+// GetSecurityInfo owns the ACL and owner pointers through a single descriptor.
+fn permissions(handle: HANDLE, kind: SE_OBJECT_TYPE) -> Result<(LocalMemory, PSID, *mut ACL)> {
+    let (mut owner, mut acl, mut descriptor) = (null_mut(), null_mut(), null_mut());
+    let status = unsafe {
+        GetSecurityInfo(
+            handle,
+            kind,
+            OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+            &mut owner,
+            null_mut(),
+            &mut acl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32).into());
+    }
+    Ok((LocalMemory(descriptor), owner, acl))
+}
+
+/// Check ordinary NTFS files, including private ACLs inherited from the
+/// per-user node. The operating system and local administrators already have
+/// authority over this node. Public or unrecognized grants fail closed.
+pub(crate) fn check_history_input(path: &Path, directory: bool) -> Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{
+        BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_OPEN_REPARSE_POINT,
+        FILE_READ_ATTRIBUTES, GetFileInformationByHandle,
+    };
+    use windows_sys::Win32::System::SystemServices::ACCESS_DENIED_ACE_TYPE;
+
+    use windows_sys::Win32::{
+        Storage::FileSystem::GetDriveTypeW,
+        System::WindowsProgramming::{DRIVE_FIXED, DRIVE_RAMDISK, DRIVE_REMOVABLE},
+    };
+    let root = path
+        .ancestors()
+        .last()
+        .ok_or_else(|| Error::Unsafe("missing local drive root".into()))?;
+    let drive: Vec<_> = root.as_os_str().encode_wide().chain([0]).collect();
+    if !matches!(
+        unsafe { GetDriveTypeW(drive.as_ptr()) },
+        DRIVE_FIXED | DRIVE_REMOVABLE | DRIVE_RAMDISK
+    ) {
+        return Err(Error::Unsafe(
+            "cold readers require a local node drive".into(),
+        ));
+    }
+    let file = std::fs::OpenOptions::new()
+        .access_mode(READ_CONTROL | FILE_READ_ATTRIBUTES)
+        .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+        .open(path)?;
+    let handle = file.as_raw_handle();
+    let mut info = BY_HANDLE_FILE_INFORMATION::default();
+    check(unsafe { GetFileInformationByHandle(handle, &mut info) })?;
+    if info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || (!directory && info.nNumberOfLinks != 1)
+    {
+        return Err(Error::Unsafe(
+            "unexpected hard link or reparse point in the local archive".into(),
+        ));
+    }
+    let user = Identity::current()?;
+    let (_security, owner, acl) = permissions(handle, SE_FILE_OBJECT)?;
+    if owner.is_null() || acl.is_null() || unsafe { EqualSid(owner, user.sid()) == 0 } {
+        return Err(Error::Unauthorized);
+    }
+    for index in 0..unsafe { (*acl).AceCount } {
+        let mut entry = null_mut();
+        check(unsafe { GetAce(acl, u32::from(index), &mut entry) })?;
+        let header = unsafe { &*entry.cast::<ACE_HEADER>() };
+        // An inherit-only ACE grants nothing on this directory; child files
+        // and directories receive their own ACL checks before being used.
+        if directory && u32::from(header.AceFlags) & INHERIT_ONLY_ACE != 0 {
+            continue;
+        }
+        match u32::from(header.AceType) {
+            ACCESS_DENIED_ACE_TYPE => continue,
+            ACCESS_ALLOWED_ACE_TYPE => {
+                let sid =
+                    unsafe { addr_of_mut!((*entry.cast::<ACCESS_ALLOWED_ACE>()).SidStart).cast() };
+                if unsafe {
+                    EqualSid(sid, user.sid()) != 0
+                        || IsWellKnownSid(sid, WinLocalSystemSid) != 0
+                        || IsWellKnownSid(sid, WinBuiltinAdministratorsSid) != 0
+                } {
+                    continue;
+                }
+            }
+            _ => {}
+        }
+        return Err(Error::Unauthorized);
+    }
+    Ok(())
 }
 
 fn descriptor(sddl: &str) -> Result<LocalMemory> {

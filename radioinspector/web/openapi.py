@@ -55,6 +55,39 @@ def array(items):
     return {'type': 'array', 'items': items}
 
 
+def monitoring_storage_schemas():
+    integer = {'type': 'integer', 'format': 'uint64'}
+    nullable_integer = {**integer, 'type': ['integer', 'null']}
+    timestamp = {'type': ['string', 'null'], 'format': 'date-time'}
+    source = {
+        'kind': {'type': 'string', 'enum': ['analyzer', 'ardv1']},
+        'stream_id': {'type': 'string'}, 'level_unit': {'type': 'string'},
+        'sample_count': {**integer, 'maximum': 128},
+        'sampled_bytes': {**integer, 'description': 'Measured variable-width source column bytes in the bounded sample.'},
+        'started_at': timestamp, 'ended_at': timestamp, 'bytes_per_day': nullable_integer,
+    }
+    budget = {
+        'session_id': {'type': 'string'}, 'target_days': {**integer, 'const': 30},
+        'sources': {**array(ref('MonitoringStorageSource')), 'maxItems': 2},
+        'status': {'type': 'string', 'enum': ['sufficient', 'shortfall', 'unknown']},
+        'wal_reserve_basis': {'type': 'string', 'enum': ['allocated_bytes', 'file_length', 'unknown']},
+        'minimum_free_bytes': integer,
+        **{key: nullable_integer for key in ('bytes_per_day', 'observed_archive_bytes_per_day',
+            'wal_peak_bytes', 'wal_peak_allocated_bytes', 'wal_reserve_bytes', 'backup_reserve_bytes', 'restore_reserve_bytes',
+            'required_free_bytes', 'filesystem_shortfall_bytes', 'quota_shortfall_bytes', 'shortfall_bytes',
+            'available_days')},
+    }
+    return {
+        'MonitoringStorageSource': obj(source, source),
+        'MonitoringStorageBudget': obj(budget, budget),
+        'MonitoringStorageReport': obj({
+            'capacity': ref('JSONObject'), 'filesystem_free_bytes': nullable_integer,
+            'minimum_free_bytes': integer, 'wal_bytes': nullable_integer,
+            'budget_30d': ref('MonitoringStorageBudget'),
+        }, ('capacity', 'filesystem_free_bytes', 'minimum_free_bytes')),
+    }
+
+
 def frequency_history_schemas():
     hz = {'type':'integer','minimum':0,'maximum':9007199254740991,'format':'int64'}
     text = {'type':'string'}
@@ -233,6 +266,7 @@ def schemas():
         **field_strength_schemas(),
         **sweep_research_schemas(),
         **frequency_history_schemas(),
+        **monitoring_storage_schemas(),
         'Envelope': obj({'contract': {'type': 'string', 'const': CONTRACT_NAME},
             'contract_version': {'type': 'integer', 'const': CONTRACT_VERSION}, 'data': {}},
             ('contract', 'contract_version', 'data')),
@@ -406,7 +440,12 @@ def document():
     add(project+'/audio-inputs')
     project += '/{project_id}'
     add(project, response=ref('MonitoringProject'))
-    for part in ('preflight', 'status', 'settings', 'storage', 'alerts', 'baselines', 'allowed', 'events'):
+    add(project+'/storage', response=ref('MonitoringStorageReport'))
+    paths['/api/v1'+project+'/storage']['get']['description'] = (
+        'Read the configured duty forecast and the optional continuous 30-day budget on the archive volume. '
+        'The budget uses measured UTC windows of each configured source, whole days and exact integer byte counts. '
+        'An insufficient sample, unavailable volume or unrepresentable requirement produces unknown status.')
+    for part in ('preflight', 'status', 'settings', 'alerts', 'baselines', 'allowed', 'events'):
         add(project+'/'+part, queries=('limit', 'after') if part in ('alerts', 'baselines', 'allowed', 'events') else ())
     for action in ('arm', 'disarm', 'configure', 'analyze', 'settings', 'preparation',
                    'preparation/start', 'preparation/stop', 'manual/acquire', 'manual/renew',

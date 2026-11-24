@@ -9,6 +9,9 @@ export type FieldStrengthCalibrationDetector = "RMS";
 export type FieldStrengthCalibrationWaveform = "CW";
 export type FieldStrengthResultMethodology = "field_strength_rms_v2";
 export type FieldStrengthResultUnit = "V/m";
+export type MonitoringStorageBudgetStatus = "sufficient" | "shortfall" | "unknown";
+export type MonitoringStorageBudgetWalReserveBasis = "allocated_bytes" | "file_length" | "unknown";
+export type MonitoringStorageSourceKind = "analyzer" | "ardv1";
 export type SweepToleranceBinClassification = "above" | "below" | "within" | "uncovered";
 export interface ArtifactSummary {
   created_at: string;
@@ -236,6 +239,49 @@ export interface MonitoringProject {
   session_ids?: Array<string>;
   site: string;
   state: string;
+  [key: string]: unknown;
+}
+
+export interface MonitoringStorageBudget {
+  available_days: Integer | null;
+  backup_reserve_bytes: Integer | null;
+  bytes_per_day: Integer | null;
+  filesystem_shortfall_bytes: Integer | null;
+  minimum_free_bytes: Integer;
+  observed_archive_bytes_per_day: Integer | null;
+  quota_shortfall_bytes: Integer | null;
+  required_free_bytes: Integer | null;
+  restore_reserve_bytes: Integer | null;
+  session_id: string;
+  shortfall_bytes: Integer | null;
+  sources: Array<MonitoringStorageSource>;
+  status: MonitoringStorageBudgetStatus;
+  target_days: 30;
+  wal_peak_allocated_bytes: Integer | null;
+  wal_peak_bytes: Integer | null;
+  wal_reserve_basis: MonitoringStorageBudgetWalReserveBasis;
+  wal_reserve_bytes: Integer | null;
+  [key: string]: unknown;
+}
+
+export interface MonitoringStorageReport {
+  budget_30d?: MonitoringStorageBudget;
+  capacity: JSONObject;
+  filesystem_free_bytes: Integer | null;
+  minimum_free_bytes: Integer;
+  wal_bytes?: Integer | null;
+  [key: string]: unknown;
+}
+
+export interface MonitoringStorageSource {
+  bytes_per_day: Integer | null;
+  ended_at: string | null;
+  kind: MonitoringStorageSourceKind;
+  level_unit: string;
+  sample_count: Integer;
+  sampled_bytes: Integer;
+  started_at: string | null;
+  stream_id: string;
   [key: string]: unknown;
 }
 

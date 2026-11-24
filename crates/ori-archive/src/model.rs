@@ -10,6 +10,8 @@ pub struct ArchiveConfig {
     pub require_existing: bool,
     /// Select schema 7 when initializing an empty archive. Existing v7 archives reopen automatically.
     pub compact_sweep_events: bool,
+    /// Node startup selects schema 7 for a fresh database and keeps an existing archive's format.
+    pub prefer_compact_on_create: bool,
     pub max_database_bytes: Option<u64>,
     pub writer_queue_capacity: usize,
     pub writer_queue_bytes: usize,
@@ -29,6 +31,7 @@ impl ArchiveConfig {
             path: path.into(),
             require_existing: false,
             compact_sweep_events: false,
+            prefer_compact_on_create: false,
             max_database_bytes: None,
             writer_queue_capacity: 64,
             writer_queue_bytes: 32 * 1024 * 1024,

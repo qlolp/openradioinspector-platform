@@ -629,12 +629,22 @@ pub async fn init_compact_archive(destination: &Path) -> Result<()> {
 
 /// Online snapshot followed by offline materialization, keeping the input and any live WAL intact.
 pub fn materialize_archive(source: &Path, destination: &Path) -> Result<()> {
-    materialize(source, destination, false)
+    convert_archive(source, destination, false, schema::MAIN_VERSION)
 }
 
 /// Checkpoint an exclusively owned, stopped source so its main file can be moved independently.
 pub fn materialize_stopped_archive(source: &Path, destination: &Path) -> Result<()> {
-    materialize(source, destination, true)
+    convert_archive(source, destination, true, schema::MAIN_VERSION)
+}
+
+/// Publish a verified compact copy of the current committed v6 snapshot.
+pub fn compact_archive(source: &Path, destination: &Path) -> Result<()> {
+    convert_archive(source, destination, false, crate::panorama_events::VERSION)
+}
+
+/// Also checkpoint the exclusively owned source so the operator can retain its standalone v6 file.
+pub fn compact_stopped_archive(source: &Path, destination: &Path) -> Result<()> {
+    convert_archive(source, destination, true, crate::panorama_events::VERSION)
 }
 
 fn open_stopped(source: &Path) -> Result<Connection> {
@@ -671,8 +681,34 @@ pub fn checkpoint_stopped_archive(source: &Path) -> Result<()> {
     checkpoint_closed(open_stopped(source)?, source)
 }
 
-fn materialize(source: &Path, destination: &Path, stopped: bool) -> Result<()> {
-    let staging = copy_staging(destination, ".ori-materialize-")?;
+// Legacy detector resumes use the actual sweep ROWID. Stream and monitoring
+// record order also reach public readers. Verify these keys around VACUUM,
+// which SQLite permits to renumber implicit rowids.
+fn cursor_fingerprint(db: &Connection) -> Result<String> {
+    let mut hash = Sha256::new();
+    for (table, key) in [
+        ("sweeps", "id"),
+        ("streams", "id"),
+        ("monitoring_records", "json_array(kind,id)"),
+    ] {
+        if !has_table(db, table)? {
+            continue;
+        }
+        hash.update(table.as_bytes());
+        let mut stmt = db.prepare(&format!("SELECT rowid,{key} FROM {table} ORDER BY rowid"))?;
+        let mut rows = stmt.query([])?;
+        while let Some(row) = rows.next()? {
+            let id: String = row.get(1)?;
+            hash.update(row.get::<_, i64>(0)?.to_be_bytes());
+            hash.update((id.len() as u64).to_be_bytes());
+            hash.update(id.as_bytes());
+        }
+    }
+    Ok(hex(&hash.finalize()))
+}
+
+fn convert_archive(source: &Path, destination: &Path, stopped: bool, version: i64) -> Result<()> {
+    let staging = copy_staging(destination, ".ori-convert-")?;
     let target = staging.path().join("archive.sqlite");
     let original = if stopped {
         open_stopped(source)?
@@ -681,6 +717,12 @@ fn materialize(source: &Path, destination: &Path, stopped: bool) -> Result<()> {
     };
     original.execute_batch("BEGIN")?;
     let (main, _, _) = schema::versions(&original)?;
+    let compact = version == crate::panorama_events::VERSION;
+    if compact && main != schema::MAIN_VERSION {
+        return Err(crate::error::invalid(
+            "compact conversion requires archive schema 6",
+        ));
+    }
     if main != schema::MAIN_VERSION && main != crate::panorama_events::VERSION {
         return Err(crate::error::invalid(
             "materialization requires archive schema 6 or 7",
@@ -703,8 +745,21 @@ fn materialize(source: &Path, destination: &Path, stopped: bool) -> Result<()> {
     db.execute_batch("PRAGMA synchronous=FULL; PRAGMA foreign_keys=ON")?;
     integrity(&db)?;
     let tx = db.transaction()?;
-    crate::panorama_events::materialize_copy(&tx)?;
+    if compact {
+        crate::panorama_events::compact_copy(&tx)?;
+    } else {
+        crate::panorama_events::materialize_copy(&tx)?;
+    }
     tx.commit()?;
+    if compact {
+        let original = cursor_fingerprint(&db)?;
+        db.execute_batch("VACUUM")?;
+        if cursor_fingerprint(&db)? != original {
+            return Err(ArchiveError::Corrupt(
+                "archive cursors changed during compaction".into(),
+            ));
+        }
+    }
     integrity(&db)?;
     db.close().map_err(|(_, err)| ArchiveError::Sql(err))?;
     if let Some(original) = stopped_source {
