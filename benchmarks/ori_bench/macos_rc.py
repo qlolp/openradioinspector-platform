@@ -16,7 +16,7 @@ import time
 import uuid
 
 from .client import Client, HTTPFailure
-from .concurrent import BackgroundCandidate, BackgroundWork, restore, utc
+from .concurrent import BackgroundCandidate, BackgroundWork, collect_background, restore, utc
 from .config import BenchmarkError, Config
 from .endurance import candidate_identity
 from .runner import atomic_report, output_directory, run
@@ -154,9 +154,7 @@ def run_rc(output, binary, *, smoke_seconds=None, run_id=None):
             except Exception as error: report['errors'].append(dict(code='cleanup_failed', message=str(error)))
             report['owned_nodes'] = node.records
         if work is not None:
-            try: work.join()
-            except Exception as error: report['errors'].append(dict(code='background_cleanup_failed', message=str(error)))
-            report['background'] = work.report
+            collect_background(report, work)
         if report['errors']: report['successful'] = False; status = 1
         report['run_status'] = 'passed' if report['successful'] else 'failed'
         atomic_report(output, report)

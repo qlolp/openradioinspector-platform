@@ -74,10 +74,13 @@ class BackgroundCandidate(OwnedCandidate):
         self.backup_requested = True
 
     def backup_state(self):
-        for name in ('backup-finished.json', 'backup-started.json'):
+        for name, phases in (('backup-finished.json', ('completed', 'failed')), ('backup-started.json', ('running',))):
             path = self.receipts / name
             if path.exists() or path.is_symlink():
-                return bounded_json(path)
+                receipt = bounded_json(path)
+                if not isinstance(receipt, dict) or receipt.get('phase') not in phases:
+                    raise BenchmarkError('invalid_receipt', 'Original backup receipt has an invalid phase')
+                return receipt
         return dict(phase='requested' if self.backup_requested else 'not_requested')
 
 
@@ -280,7 +283,33 @@ class BackgroundWork:
             raise BenchmarkError('background_incomplete', 'Original background controller deadline exceeded')
 
 
+def collect_background(report, work):
+    """Keep the backup's terminal receipt even when the owned Core exits nonzero."""
+    report['background'] = work.report
+    try:
+        work.join()
+    except Exception as error:
+        report['errors'].append(dict(code='background_cleanup_failed', message=str(error)))
+    if not work.node.backup_requested:
+        return
+    try:
+        backup = work.node.backup_state()
+    except Exception as error:
+        report['errors'].append(dict(code='backup_receipt_invalid', message=str(error)))
+        return
+    work.report['backup'] = backup
+    if backup.get('phase') == 'failed':
+        if not any(error['code'] == 'backup_failed' for error in report['errors']):
+            report['errors'].insert(0, dict(code='backup_failed', message=backup.get('error') or 'Backup failed'))
+        report.setdefault('restore', dict(status='not_run', reason='backup_failed'))
+
+
 def restore(node, output, timeout):
+    backup = node.backup_state()
+    if backup.get('phase') == 'failed':
+        raise BenchmarkError('backup_failed', backup.get('error') or 'Backup failed')
+    if backup.get('phase') != 'completed' or not isinstance(backup.get('manifest'), dict):
+        raise BenchmarkError('backup_incomplete', 'A completed backup with a manifest is required for restore')
     restored = output / 'restored'
     restored.mkdir(mode=0o700)
     receipt = restored / 'receipt.json'
@@ -298,7 +327,8 @@ def restore(node, output, timeout):
         if code != 0:
             raise BenchmarkError('restore_failed', 'Public Archive verification/restore did not succeed')
         result = bounded_json(receipt)
-        if result.get('status') != 'passed' or result.get('manifest') != node.backup_state().get('manifest'):
+        if (result.get('status') != 'passed' or result.get('manifest') != backup['manifest']
+                or node.backup_state() != backup):
             raise BenchmarkError('restore_failed', 'Verified restore differs from the original backup receipt')
         if node.workload_profile == 'paged-history' and result['manifest'].get('archive_schema') != 7:
             raise BenchmarkError('restore_failed', 'Restored paged-history fixture did not retain the fresh compact v7 archive')
@@ -398,11 +428,7 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
                 report['errors'].append(dict(code='cleanup_failed', message=str(error)))
             report['owned_nodes'] = node.records
         if work is not None:
-            try:
-                work.join()
-            except Exception as error:
-                report['errors'].append(dict(code='background_cleanup_failed', message=str(error)))
-            report['background'] = work.report
+            collect_background(report, work)
         if report['errors']:
             report.update(successful=False, run_status='failed')
             status = 1
