@@ -17,7 +17,7 @@ class Ledger:
             check=sqlite3.connect(path.resolve().as_uri()+'?mode=ro&immutable=1',uri=True)
             try:
                 if check.execute('PRAGMA application_id').fetchone()[0]!=0x4f524942 \
-                        or check.execute('PRAGMA user_version').fetchone()[0]!=1 \
+                        or check.execute('PRAGMA user_version').fetchone()[0] not in (1, 2) \
                         or {r[0] for r in check.execute("SELECT name FROM sqlite_master WHERE type='table'")}!={'offers','rendered'}:
                     raise ValueError('Not an owned benchmark ledger')
             finally:check.close()
@@ -27,28 +27,34 @@ class Ledger:
         self.db.execute('PRAGMA journal_mode=WAL');self.db.execute('PRAGMA synchronous=FULL')
         if existing:
             self.lock=threading.RLock();return
-        self.db.executescript('''PRAGMA user_version=1; PRAGMA application_id=1330792770;
+        self.db.executescript('''PRAGMA user_version=2; PRAGMA application_id=1330792770;
             CREATE TABLE offers(id TEXT PRIMARY KEY,kind TEXT,idx INTEGER,
             offered_ns INTEGER,offered_wall_ns INTEGER,due_ns INTEGER,status TEXT,http_status INTEGER,
-            acknowledged_ns INTEGER,frames INTEGER,verified INTEGER DEFAULT 0,listed INTEGER DEFAULT 0);
+            acknowledged_ns INTEGER,frames INTEGER,verified INTEGER DEFAULT 0,listed INTEGER DEFAULT 0,
+            dequeued_ns INTEGER,request_started_ns INTEGER,response_ns INTEGER,verified_ns INTEGER);
             CREATE INDEX offer_kind_index ON offers(kind,idx);
             CREATE TABLE rendered(id TEXT,client TEXT,rendered_wall_ns INTEGER,PRIMARY KEY(id,client));''')
         self.lock=threading.RLock()
     def offer(self,config,kind,index,due_ns):
         now=time.monotonic_ns()
         with self.lock,self.db:
-            self.db.execute('INSERT INTO offers VALUES (?,?,?,?,?,?,?,?,?,?,0,0)',
+            self.db.execute('INSERT INTO offers(id,kind,idx,offered_ns,offered_wall_ns,due_ns,status,http_status,acknowledged_ns,frames) VALUES (?,?,?,?,?,?,?,?,?,?)',
                 (identifier(config,kind,index),kind,index,now,time.time_ns(),due_ns,'queued',None,None,
                  config.audio_bounds(index)[1] if kind=='audio' else 0))
         return now
-    def status(self,identifier,status,http_status=None):
+    def status(self,identifier,status,http_status=None,stages=None):
         with self.lock,self.db:
+            if stages is not None:
+                self.db.execute('''UPDATE offers SET status=?,http_status=?,acknowledged_ns=?,
+                    dequeued_ns=?,request_started_ns=?,response_ns=?,verified_ns=? WHERE id=?''',
+                    (status, http_status, time.monotonic_ns(), *stages, identifier))
+                return
             self.db.execute('UPDATE offers SET status=?,http_status=?,acknowledged_ns=? WHERE id=?',
                 (status,http_status,time.monotonic_ns(),identifier))
-    def transport_failure(self, identifier, error, started_ns):
+    def transport_failure(self, identifier, error, started_ns, stages=None):
         failed_ns = time.monotonic_ns()
         with self.lock:
-            self.status(identifier, 'transport_unknown')
+            self.status(identifier, 'transport_unknown', None, stages)
             if len(self.transport_failure_samples) < 32:
                 self.transport_failure_samples.append(dict(id=identifier, **error.details,
                     started_monotonic_ns=started_ns, failed_monotonic_ns=failed_ns,
@@ -83,7 +89,7 @@ class Ledger:
     def offer_many(self,config,kind,indexes):
         now=time.monotonic_ns();wall=time.time_ns()
         with self.lock,self.db:
-            self.db.executemany('INSERT INTO offers VALUES (?,?,?,?,?,?,?,?,?,?,0,0)',
+            self.db.executemany('INSERT INTO offers(id,kind,idx,offered_ns,offered_wall_ns,due_ns,status,http_status,acknowledged_ns,frames) VALUES (?,?,?,?,?,?,?,?,?,?)',
                 ((identifier(config,kind,index),kind,index,now,wall,now,'queued',None,None,0) for index in indexes))
         return now
     def rows(self,kind):

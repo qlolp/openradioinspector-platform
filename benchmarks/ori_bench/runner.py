@@ -14,7 +14,7 @@ from .client import Client,HTTPFailure,TransportFailure,segment
 from .config import BenchmarkError
 from .ledger import Ledger
 from .metrics import Histogram,Sampler,host
-from .source import audio_segment,encode,identifier,measurement_hash,observation,scheduled,session,sweep
+from .source import audio_segment,encode,identifier,measurement_hash,observation,same_sweep,scheduled,session,sweep
 from . import verify
 
 LATENCIES=('offered_to_ack_ms','request_ms','schedule_lag_ms','history_summary_ms',
@@ -106,11 +106,11 @@ def record_request_stages(histograms, offered_ns, started_ns, response_ns, verif
             histograms['ack_verification_ms'].add((verified_ns - response_ns) / 1e6)
 
 
-def send(client,config,ledger,kind,index,histograms):
+def send(client,config,ledger,kind,index,histograms,dequeued_ns):
     key=identifier(config,kind,index)
     row=ledger.get(key)
     if config.scenario=='fault' and index%config.fault_every==0 and kind=='sweep' and config.fault_kind=='client-gap':
-        ledger.status(key,'injected_gap');return
+        ledger.status(key,'injected_gap',None,(dequeued_ns,None,None,None));return
     value=(sweep if kind=='sweep' else observation if kind=='observation' else audio_segment)(config,index)
     path=client.session_path(config)
     if kind=='audio':path+='/audio-segments';payload=value
@@ -121,6 +121,8 @@ def send(client,config,ledger,kind,index,histograms):
             value=dict(value,frequencies_hz=[],levels=[]);payload={'items':[value]}
     response_ns = verified_ns = None
     started=time.monotonic_ns()
+    def stages():
+        return dequeued_ns, started, response_ns, verified_ns
     try:
         result=client.json(path,method='POST',payload=payload,status=201)
         response_ns = time.monotonic_ns()
@@ -129,16 +131,17 @@ def send(client,config,ledger,kind,index,histograms):
         else:
             items=result.get('items',[])
             valid=result.get('count')==1 and len(items)==1 and items[0].get('id')==key \
-                and measurement_hash(kind,items[0])==measurement_hash(kind,value)
+                and (same_sweep(items[0], value) if kind == 'sweep'
+                     else measurement_hash(kind,items[0])==measurement_hash(kind,value))
         if not valid:raise BenchmarkError('invalid_ack','Invalid source acknowledgement')
         verified_ns = time.monotonic_ns()
-        ledger.status(key,'accepted',201)
+        ledger.status(key,'accepted',201,stages())
         histograms['offered_to_ack_ms'].add((time.monotonic_ns()-row['offered_ns'])/1e6)
-    except HTTPFailure as error:ledger.status(key,'rejected',error.status)
-    except TransportFailure as error:ledger.transport_failure(key, error, started)
+    except HTTPFailure as error:ledger.status(key,'rejected',error.status,stages())
+    except TransportFailure as error:ledger.transport_failure(key, error, started, stages())
     except BenchmarkError as error:
-        ledger.status(key,'transport_unknown' if error.code=='transport_error' else 'invalid_ack')
-    except (ValueError,TypeError,KeyError,OverflowError):ledger.status(key,'invalid_ack')
+        ledger.status(key,'transport_unknown' if error.code=='transport_error' else 'invalid_ack',None,stages())
+    except (ValueError,TypeError,KeyError,OverflowError):ledger.status(key,'invalid_ack',None,stages())
     finally:
         histograms['request_ms'].add((time.monotonic_ns()-started)/1e6)
         record_request_stages(histograms, row['offered_ns'], started, response_ns, verified_ns)
@@ -158,9 +161,9 @@ def run_load(config,ledger,histograms):
                 if finished.is_set():return
                 continue
             try:
-                if cancelled.is_set():ledger.status(identifier(config,kind,index),'cancelled')
-                else:send(client,config,ledger,kind,index,histograms)
-            except Exception:ledger.status(identifier(config,kind,index),'invalid_ack')
+                if cancelled.is_set():ledger.status(identifier(config,kind,index),'cancelled',None,(dequeued_ns,None,None,None))
+                else:send(client,config,ledger,kind,index,histograms,dequeued_ns)
+            except Exception:ledger.status(identifier(config,kind,index),'invalid_ack',None,(dequeued_ns,None,None,None))
             finally:
                 histograms['producer_queue_wait_ms'].add((dequeued_ns - enqueued_ns) / 1e6)
                 pending.task_done()
