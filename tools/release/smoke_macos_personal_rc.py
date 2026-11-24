@@ -36,11 +36,15 @@ def serial_candidate_count(url, features):
     return len(ports)
 
 
-@contextmanager
 def core(executable, data, env, *, native_audio=False, enumerate_ports=False):
+    return local_writer(executable, data, env, mode='live', native_audio=native_audio, enumerate_ports=enumerate_ports)
+
+
+@contextmanager
+def local_writer(executable, data, env, *, mode, native_audio=False, enumerate_ports=False):
     ready = data / 'ready.url'
     with (data / 'core.log').open('ab') as log:
-        arguments = [str(executable), '--mode', 'live', '--data-dir', str(data),
+        arguments = [str(executable), '--mode', mode, '--data-dir', str(data),
             '--port', '0', '--ready-file', str(ready), '--stdin-lifeline']
         if enumerate_ports: arguments.append('--allow-serial')
         if native_audio: arguments.append('--allow-audio')

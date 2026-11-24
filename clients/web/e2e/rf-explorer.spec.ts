@@ -185,7 +185,7 @@ test('creates a receive-only RF Explorer stream, plots committed sweeps and reop
   expect(writes.at(-1)).toBe(prefix + '/streams/' + stream.id + '/stop');
 
   await page.getByRole('button', { name: 'Finish session', exact: true }).click();
-  await expect(page.getByText(/COM77 · Stopped/)).toBeVisible();
+  await expect(page.getByText('Session · Stopped', { exact: true })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Start acquisition', exact: true })).toBeDisabled();
   expect(writes.at(-1)).toBe(prefix + '/stop');
 
@@ -202,6 +202,158 @@ test('creates a receive-only RF Explorer stream, plots committed sweeps and reop
   await page.getByRole('button', { name: 'Monitoring', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Arm guard', exact: true })).toBeVisible();
   await expect(page.getByTestId('source-id')).not.toHaveText(source.id);
+});
+
+test('separates an open session, failed acquisition, first committed sweep and session switch', async ({
+  page,
+  request,
+}, info) => {
+  await enableRfExplorer(page);
+  const base = 'http://127.0.0.1:18771/api/v1/sessions';
+  async function make(name: string) {
+    const response = await request.post(base, {
+      data: {
+        name,
+        streams: [
+          {
+            device: 'RF Explorer 3G Combo',
+            role: 'spectrum_analyzer',
+            level_unit: 'dBm',
+            port: 'SYNTHETIC-NO-OPEN',
+            settings: { adapter: 'rf-explorer-3g-serial', baud: 500000 },
+          },
+        ],
+      },
+    });
+    expect(response.ok()).toBe(true);
+    return (await response.json()).data;
+  }
+  const a = await make('Учебный RF Explorer'),
+    b = await make('Второй учебный сеанс');
+  const stream = a.streams[0].id,
+    path = base + '/' + a.id;
+  const opened = await request.post(path + '/start', { data: {} });
+  expect(opened.ok()).toBe(true);
+  const earlierAt = new Date(Date.now() - 86400_000).toISOString();
+  const archived = {
+    id: 'training-previous-window',
+    stream_id: stream,
+    session_id: a.id,
+    interval: { started_at: earlierAt, ended_at: earlierAt },
+    frequencies_hz: Array.from({ length: 112 }, (_, n) => 100000000 + n * 10000),
+    levels: Array.from({ length: 112 }, (_, n) => -96 + Math.max(0, 44 - 3 * Math.abs(n - 47))),
+    level_unit: 'dBm',
+    settings: { adapter: 'rf-explorer-3g-serial', simulated: true },
+  };
+  expect((await request.post(path + '/sweeps/batch', { data: { items: [archived] } })).ok()).toBe(
+    true,
+  );
+  const envelope = (data: unknown) => ({
+    contract: 'openradioinspector-platform',
+    contract_version: 1,
+    data,
+  });
+  let state = 'disconnected',
+    startedAt: string | undefined,
+    savedAt: string | undefined;
+  await page.route('**/sessions/' + a.id + '/workers', (route) =>
+    route.fulfill({
+      json: envelope([
+        {
+          session_id: a.id,
+          stream_id: stream,
+          device: 'RF Explorer 3G Combo',
+          adapter: 'rf-explorer-3g-serial',
+          state,
+          alive: state === 'running',
+          measurements: savedAt ? 1 : 0,
+          started_at: startedAt,
+          last_error: state === 'error' ? 'Synthetic serial open failure' : null,
+          first_measurement_at: savedAt,
+          last_measurement_at: savedAt,
+          last_measurement_id: savedAt && 'training-first-window',
+          current: {},
+        },
+      ]),
+    }),
+  );
+  await page.route('**/sessions/' + a.id + '/streams/' + stream + '/start', async (route) => {
+    if (state === 'disconnected') {
+      state = 'error';
+      return route.fulfill({
+        status: 409,
+        json: { error: { code: 'worker_failed', message: 'Synthetic serial open failure' } },
+      });
+    }
+    startedAt = new Date(Date.now() - 1500).toISOString();
+    state = 'running';
+    return route.fulfill({ json: envelope({ state }) });
+  });
+  await openDesk(page);
+  await page.getByRole('button', { name: 'RF Explorer', exact: true }).click();
+  const select = page.getByLabel('Spectrum session');
+  await select.selectOption(a.id);
+  await expect(page.getByTestId('source-id')).toHaveText(archived.id);
+  await expect(page.getByTestId('sweep-display-state')).toHaveText('Archived sweep');
+  const acquire = page.getByRole('button', { name: 'Start acquisition', exact: true });
+  await acquire.click();
+  await expect(page.getByText('Session · Open', { exact: true })).toBeVisible();
+  await expect(page.getByRole('alert')).toHaveCount(1);
+  await expect(page.getByRole('alert')).toContainText('Synthetic serial open failure');
+  await expect(page.getByRole('alert')).toContainText('Check the USB connection');
+  await expect(page.getByTestId('source-id')).toHaveText('Waiting for a committed sweep');
+  await select.selectOption(b.id);
+  await expect(page.getByRole('alert')).toHaveCount(0);
+  await expect(page.getByTestId('source-id')).toHaveText('Waiting for a committed sweep');
+  await select.selectOption(a.id);
+  await acquire.click();
+  await expect(page.getByTestId('sweep-display-state')).toHaveText('Awaiting first saved sweep');
+  await expect(page.getByTestId('source-id')).toHaveText('Waiting for a committed sweep');
+  savedAt = new Date().toISOString();
+  const saved = {
+    ...archived,
+    id: 'training-first-window',
+    interval: { started_at: startedAt!, ended_at: savedAt },
+  };
+  expect((await request.post(path + '/sweeps/batch', { data: { items: [saved] } })).ok()).toBe(
+    true,
+  );
+  await expect(page.getByTestId('source-id')).toHaveText(saved.id);
+  await expect(page.getByTestId('sweep-display-state')).toHaveText('Current saved sweep', {
+    timeout: 8000,
+  });
+  const facts = page.getByRole('definition').filter({ hasText: 'training-first-window' });
+  await expect(facts).toContainText('UTC');
+  await expect(
+    page.getByText('First saved this run', { exact: true }).locator('+ dd'),
+  ).toContainText('UTC');
+  await expect(page.getByRole('img', { name: /Waterfall, 1 committed rows/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Pause display' }).click();
+  await expect(page.getByTestId('sweep-display-state')).toHaveText('Display paused');
+  await page.getByRole('button', { name: 'Resume display' }).click();
+  await page.getByTestId('locale-select').selectOption('ru');
+  await expect(page.getByTestId('sweep-display-state')).toHaveText('Свежий сохранённый свип');
+  await page.screenshot({ path: info.outputPath('web-rf-committed-ru.png') });
+  await page.getByTestId('locale-select').selectOption('en');
+  const importedAt = new Date().toISOString();
+  const imported = {
+    ...saved,
+    id: 'training-imported-window',
+    interval: { started_at: importedAt, ended_at: importedAt },
+  };
+  expect((await request.post(path + '/sweeps/batch', { data: { items: [imported] } })).ok()).toBe(
+    true,
+  );
+  await expect(page.getByTestId('source-id')).toHaveText(imported.id);
+  await expect(page.getByTestId('sweep-display-state')).toHaveText(
+    'Saved window awaiting worker confirmation',
+  );
+  await expect(
+    page.getByText('Last saved by this worker', { exact: true }).locator('+ dd'),
+  ).toContainText(saved.id);
+  await select.selectOption(b.id);
+  await expect(page.locator('main')).not.toContainText(saved.id);
+  await expect(page.getByTestId('source-id')).toHaveText('Waiting for a committed sweep');
 });
 
 test('creates negotiated surveys and shows the measured segment within the planned range', async ({

@@ -48,7 +48,7 @@ python -m radioinspector demo --output ./demo-data --cycles 60
 |---|---|
 | Служба Rust, клиенты и владение приборами | [Архитектура платформы](docs/platform-architecture.md) |
 | HTTP API, SSE, контракты и SDK | [API v1](docs/api-v1.md) · [Контракты](contracts/) |
-| Хранение исходников, дисковый бюджет и восстановление | [Схемы архива](docs/compact-panorama-events.md) · [Резервное копирование](docs/rust-core-backup.md) |
+| Хранение исходников, дисковый бюджет и восстановление | [Расход SSD и проверенное сжатие](docs/archive-disk-operations.md) · [Схемы архива](docs/compact-panorama-events.md) · [Резервное копирование](docs/rust-core-backup.md) |
 | Методы измерения и единицы | [Исходные единицы приборов](docs/operator-guide/index.html#ranges) · [Калибровка поля](docs/field-strength-rms-v2.md) |
 | Запуск тестов и аппаратная приёмка | [Проверки из исходников](docs/release-validation.md) · [План 0.4.0](docs/release/0.4.0.md) |
 | Навигация по документации | [Установка, приборы, исследования и разработка](docs/README.md) |

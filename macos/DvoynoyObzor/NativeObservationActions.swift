@@ -105,7 +105,7 @@ struct NativeConsoleSettingsPane<Connection: View>: View {
                 NativeGuardOriginalPane(sweep: $0)
             }
             .sheet(isPresented: $model.showSerialForm) {
-                RemoteSerialSessionPane(model: model, onRFExplorerConnected: { dismiss() })
+                RemoteSerialSessionPane(model: model, workspace: workspace, onRFExplorerConnected: { dismiss() })
             }
             .sheet(isPresented: $model.showFrequencyHistory) { NativeFrequencyHistoryPane(model: model) }
             .sheet(isPresented: $model.showTinySAControl) {

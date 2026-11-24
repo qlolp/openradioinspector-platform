@@ -63,7 +63,26 @@ final class RemoteDualModel {
     }
     private var auxiliaryClient: PlatformClient?
     private var auxiliarySession: PlatformSession?
-    var workers: [PlatformWorker] = []
+    var workers: [PlatformWorker] = [] {
+        didSet {
+            workersVerifiedAt = Date()
+            guard analyzer?.isRFExplorer3G == true, let worker = self.worker(for: analyzer?.id),
+                  let start = worker.startedAt, (worker.measurements ?? 0) > 0 else {
+                firstRFMeasurement = nil
+                return
+            }
+            if let first = worker.firstCommittedMeasurementAt {
+                firstRFMeasurement = (worker.streamId, start, first)
+            } else if !PlatformExactID.same(firstRFMeasurement?.stream, worker.streamId) || firstRFMeasurement?.start != start {
+                firstRFMeasurement = nil
+            }
+        }
+    }
+    private var workersVerifiedAt: Date?
+    private var firstRFMeasurement: (stream: String, start: String, utc: String)?
+    private var rfExplorerOpening = false
+    private var previousRFWorkerStart: String?
+    private(set) var rfExplorerStartError: String?
     // Connection intent is distinct from a successfully refreshed core.
     var connected = false
     private(set) var coreReachable = false
@@ -275,12 +294,42 @@ final class RemoteDualModel {
         guard connected, let client, !client.readsMeasurementsOnly else { return nil }
         return client
     }
+    var localArchiveOwner: String? {
+        guard let client, client.baseURL.isLoopback, let owner = verifiedRuntimeOwner,
+              client.baseURL.runtimeInstanceID == owner else { return nil }
+        return owner
+    }
     var analyzerReceptionLabel: String {
+        analyzerReceptionLabel(at: Date())
+    }
+
+    func coreStatusCurrent(at now: Date) -> Bool {
+        coreReachable && lastCoreContactAt.map { (-1...15).contains(now.timeIntervalSince($0)) } == true
+    }
+
+    func workerStatusCurrent(at now: Date) -> Bool {
+        coreStatusCurrent(at: now) && workersVerifiedAt.map { (-1...15).contains(now.timeIntervalSince($0)) } == true
+    }
+
+    func analyzerReceptionLabel(at now: Date) -> String {
         if client?.readsMeasurementsOnly == true {
-            return coreReachable && session?.state == "running" ? "Сеанс запущен · только чтение" : "Только чтение · состояние приёма неизвестно"
+            if analyzer?.isRFExplorer3G == true { return "Только чтение · состояние приёма неизвестно" }
+            return coreStatusCurrent(at: now) && session?.state == "running" ? "Сеанс запущен · только чтение" : "Только чтение · состояние приёма неизвестно"
         }
+        if analyzer?.isRFExplorer3G == true { return rfExplorerReception(at: now).title }
         guard let worker = worker(for: analyzer?.id) else { return "Состояние приёма неизвестно" }
         return NativeDeviceStatus.title(worker.state)
+    }
+    func rfExplorerReception(at now: Date) -> NativeRFExplorerReception {
+        let verified = workerStatusCurrent(at: now)
+        let hasStartResult = rfExplorerOpening || rfExplorerStartError != nil
+        let current = verified || (hasStartResult && coreStatusCurrent(at: now))
+        let candidate = worker(for: analyzer?.id)
+        let previousRun = candidate?.startedAt == nil || candidate?.startedAt == previousRFWorkerStart
+        let selected = hasStartResult && (!verified || previousRun) ? nil : candidate
+        return NativeRFExplorerReception(worker: selected, current: current,
+            opening: rfExplorerOpening, startError: rfExplorerStartError, displayStale: measurementsStale && lastMeasurementAt != nil,
+            now: now, freshness: Self.measurementFreshnessInterval, firstObservedUTC: selected == nil ? nil : firstRFMeasurement?.utc)
     }
     var followAnalyzerMeasurements: Bool {
         guard coreReachable, let analyzer else { return false }
@@ -520,7 +569,6 @@ final class RemoteDualModel {
             status = "Сеанс RF Explorer создан."
             _ = try await startRFExplorerWorker(client, sessionID: created.id, stream: stream, scope: scope)
             guard generation == scope, self.client === client else { return false }
-            status = "Приём RF Explorer запущен."
             await refresh()
             return generation == scope && self.client === client
         } catch {
@@ -540,22 +588,35 @@ final class RemoteDualModel {
             }
         }
         try checkSelection()
-        if session?.state != "running" {
-            let started = try await client.startSession(sessionID)
-            try checkSelection()
-            guard PlatformExactID.same(started.id, sessionID), started.state == "running",
-                  started.streams.contains(where: { $0.isRFExplorer3G && PlatformExactID.same($0.id, stream.id) }) else {
-                throw PlatformError.invalidResponse("Ядро не подтвердило запуск выбранного сеанса RF Explorer.")
+        previousRFWorkerStart = worker(for: stream.id)?.startedAt
+        firstRFMeasurement = nil
+        rfExplorerOpening = true
+        rfExplorerStartError = nil
+        defer { if generation == scope, self.client === client { rfExplorerOpening = false } }
+        do {
+            if session?.state != "running" {
+                let started = try await client.startSession(sessionID)
+                try checkSelection()
+                guard PlatformExactID.same(started.id, sessionID), started.state == "running",
+                      started.streams.contains(where: { $0.isRFExplorer3G && PlatformExactID.same($0.id, stream.id) }) else {
+                    throw PlatformError.invalidResponse("Ядро не подтвердило запуск выбранного сеанса RF Explorer.")
+                }
+                session = started
+                if let index = sessions.firstIndex(where: { PlatformExactID.same($0.id, sessionID) }) { sessions[index] = started }
             }
-            session = started
-            if let index = sessions.firstIndex(where: { PlatformExactID.same($0.id, sessionID) }) { sessions[index] = started }
+            let worker = try await client.startStream(sessionID: sessionID, streamID: stream.id)
+            try checkSelection()
+            guard PlatformExactID.same(worker.streamId, stream.id), worker.alive else {
+                throw PlatformError.invalidResponse(worker.lastError ?? "Ядро не подтвердило приём RF Explorer.")
+            }
+            workers.removeAll { PlatformExactID.same($0.streamId, stream.id) }
+            workers.append(worker)
+            return worker
+        } catch {
+            try checkSelection()
+            rfExplorerStartError = describeSession(error)
+            throw error
         }
-        let worker = try await client.startStream(sessionID: sessionID, streamID: stream.id)
-        try checkSelection()
-        guard PlatformExactID.same(worker.streamId, stream.id), worker.alive else {
-            throw PlatformError.invalidResponse(worker.lastError ?? "Ядро не подтвердило приём RF Explorer.")
-        }
-        return worker
     }
 
     func refresh() async {
@@ -812,6 +873,11 @@ final class RemoteDualModel {
     }
 
     private func resetMeasurementHealth() {
+        rfExplorerOpening = false
+        previousRFWorkerStart = nil
+        rfExplorerStartError = nil
+        firstRFMeasurement = nil
+        workersVerifiedAt = nil
         historyFrequency = nil
         reviewedSweep = nil
         reviewedSweepRequest = UUID()

@@ -194,9 +194,10 @@ test('sequence gaps resynchronize explicitly and WebGL context loss uses the Can
   });
   await openDesk(page);
   await page.getByLabel('Project', { exact: true }).selectOption({ label: 'North laboratory' });
-  await expect(page.getByText(/1 client sequence\/backlog gap/)).toBeVisible();
+  await expect(page.getByText(/Event stream interruptions · 1\./)).toBeVisible();
   await page.getByRole('button', { name: 'Arm guard', exact: true }).click();
   await expect(page.getByTestId('live-state')).toContainText('Live');
+  await expect(page.getByText('Event stream interruptions · 1. Updates resumed.')).toBeVisible();
   await expect(page.getByTestId('source-id')).not.toHaveText('Waiting for a committed sweep');
   const glAvailable = await page
     .locator('.waterfall canvas')
@@ -523,7 +524,7 @@ test('changing project during gap cursor recovery keeps the global subscription 
   });
   await openDesk(page);
   await page.getByLabel('Project', { exact: true }).selectOption({ label: 'North laboratory' });
-  await expect(page.getByText(/1 client sequence\/backlog gap/)).toBeVisible();
+  await expect(page.getByText(/Event stream interruptions · 1\./)).toBeVisible();
   await waiting;
   await page.getByLabel('Project', { exact: true }).selectOption({ label: 'Unprepared project' });
   release();

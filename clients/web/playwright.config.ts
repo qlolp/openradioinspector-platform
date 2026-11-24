@@ -23,7 +23,10 @@ export default defineConfig({
   webServer: [
     coreFixtureServer,
     {
-      command: 'npm run dev -- --port 18772 --strictPort',
+      command:
+        process.env.ORI_WEB_PREVIEW === '1'
+          ? 'npm run preview -- --port 18772 --strictPort'
+          : 'npm run dev -- --port 18772 --strictPort',
       url: 'http://127.0.0.1:18772/modern/',
       reuseExistingServer: false,
     },

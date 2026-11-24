@@ -134,7 +134,10 @@ extension PlatformClient {
         let row: MonitoringValue
         if fromEvent {
             // An event keeps its exact original even if another sample later became the bin peak.
-            row = try await get("/sessions/\(Self.segment(sessionID))/observations/\(Self.segment(observationID))")
+            row = try await readArchiveSource(sessionID: sessionID, streamID: streamID, kind: .observation,
+                sourceID: observationID, locateMissing: true) {
+                try await get("/sessions/\(Self.segment(sessionID))/observations/\(Self.segment(observationID))")
+            }
         } else {
             var query = [URLQueryItem(name: "pass", value: String(pass)), .init(name: "frequency_hz", value: String(frequencyHz))]
             if let contextID { query.append(.init(name: "context_id", value: contextID)) }

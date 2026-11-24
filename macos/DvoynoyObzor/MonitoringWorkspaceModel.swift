@@ -679,7 +679,7 @@ final class MonitoringWorkspaceModel: ObservableObject {
     func openSignalOriginal(eventID: PlatformExactID, source: NativeGuardSignalSource) async {
         await signalRequest(.original, eventID: eventID, request: { client, _ in
             try await client.archiveOriginalSweep(sessionID: source.sessionID.rawValue, streamID: source.streamID.rawValue,
-                sweepID: source.sweepID.rawValue)
+                sweepID: source.sweepID.rawValue, locateMissing: true)
         }) { signalOriginal = $0 }
     }
 

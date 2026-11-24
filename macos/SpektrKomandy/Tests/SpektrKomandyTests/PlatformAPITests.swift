@@ -77,6 +77,137 @@ final class PlatformAPITests: XCTestCase {
         """
     }
 
+    func testFieldOriginalObservationUsesExactSourceSessionStreamAndRowID() async throws {
+        let api = try client { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertTrue(request.url!.absoluteString.hasSuffix("/sessions/s%2F1/observations/r%2F1"))
+            let body = #"{"id":"r/1","session_id":"s/1","stream_id":"receiver","interval":{"started_at":"2026-11-01T00:00:00Z","ended_at":"2026-11-01T00:00:01Z"},"frequency_hz":100000000,"mode":"FM","level":74,"level_unit":"s_meter_count"}"#
+            return (self.response(request.url!), self.envelope(body))
+        }
+        let reader = PlatformFieldReader(client: api)
+        let row = try await reader.observation(session: "s/1", stream: "receiver", id: "r/1")
+        XCTAssertEqual(row.level, 74)
+        XCTAssertEqual(row.levelUnit, "s_meter_count")
+        do {
+            _ = try await reader.observation(session: "s/1", stream: "another", id: "r/1")
+            XCTFail("An unrelated stream was accepted as the original")
+        } catch PlatformError.invalidResponse { }
+    }
+
+    func testArchivedSweepOpensRegisteredOriginalOrNamesTheOfflineVolume() async throws {
+        let hash = String(repeating: "a", count: 64)
+        for registered in [false, true] {
+            var requests: [String] = []
+            let api = try client { request in
+                let url = request.url!
+                requests.append(url.lastPathComponent)
+                XCTAssertEqual(request.httpMethod, "GET")
+                switch url.lastPathComponent {
+                case "w":
+                    return (self.response(url, status: 404), Data(#"{"error":{"code":"sweep_not_found","message":"missing"}}"#.utf8))
+                case "capabilities":
+                    return (self.response(url), self.envelope(#"{"features":{"archive_source_locations":true}}"#))
+                case "locations":
+                    XCTAssertTrue(url.absoluteString.contains("kind=sweep&source_id=w"))
+                    let data = """
+                        {"session_id":"s","kind":"sweep","source_id":"w","status":"located","truncated":false,"locations":[{
+                        "node":"rx","stream_id":"rf","started_at":"2026-02-10T00:00:00Z","ended_at":"2026-02-10T00:00:01Z",
+                        "utc_day":"2026-02-10","sha256":"\(hash)","volume_id":"d721f59a-73d9-4dc6-ad14-cd661eb54b8d",
+                        "volume_label":"Том Январь","restored_registered":\(registered)}]}
+                        """
+                    return (self.response(url), self.envelope(data))
+                case "original":
+                    XCTAssertTrue(registered)
+                    XCTAssertTrue(url.absoluteString.hasSuffix("segment_sha256=" + hash))
+                    return (self.response(url), self.envelope(#"{"id":"w","session_id":"s","stream_id":"rf","level_unit":"dBm","frequencies_hz":[100000000,100010000],"levels":[-82.25,-41.125],"interval":{"started_at":"2026-02-10T00:00:00Z","ended_at":"2026-02-10T00:00:01Z"}}"#))
+                default: throw PlatformError.invalidResponse("Unexpected request")
+                }
+            }
+            do {
+                let source = try await PlatformFieldReader(client: api).sweep(session: "s", stream: "rf", id: "w", locateMissing: true)
+                XCTAssertTrue(registered)
+                XCTAssertEqual(source.levels, [-82.25, -41.125])
+            } catch {
+                XCTAssertFalse(registered)
+                XCTAssertTrue(error.localizedDescription.contains("Подключите том «Том Январь»"))
+                XCTAssertTrue(error.localizedDescription.contains("2026-02-10 UTC"))
+                XCTAssertTrue(error.localizedDescription.contains(hash))
+            }
+            XCTAssertEqual(requests, registered ? ["w", "capabilities", "locations", "original"] : ["w", "capabilities", "locations"])
+        }
+    }
+
+    func testArchiveMediaLookupPreservesAuthorizationFailuresAndExactStreamScope() async throws {
+        let hash = String(repeating: "b", count: 64)
+        for missing in [false, true] {
+            var requests: [String] = []
+            let api = try client { request in
+                let url = request.url!
+                requests.append(url.lastPathComponent)
+                switch url.lastPathComponent {
+                case "p":
+                    let code = missing ? "observation_not_found" : "insufficient_scope"
+                    return (self.response(url, status: missing ? 404 : 403), Data("{\"error\":{\"code\":\"\(code)\",\"message\":\"source\"}}".utf8))
+                case "capabilities":
+                    return (self.response(url), self.envelope(#"{"features":{"archive_source_locations":true}}"#))
+                case "locations":
+                    let body = """
+                        {"session_id":"s","kind":"observation","source_id":"p","status":"located","truncated":false,"locations":[{
+                        "node":"rx","stream_id":"another","started_at":"2026-02-10T00:00:00Z","ended_at":"2026-02-10T00:00:01Z",
+                        "utc_day":"2026-02-10","sha256":"\(hash)","volume_id":"4b94eddd-90ed-492f-becf-3782bc5bb00b",
+                        "volume_label":"Unrelated volume","restored_registered":true}]}
+                        """
+                    return (self.response(url), self.envelope(body))
+                default: throw PlatformError.invalidResponse("Unexpected request")
+                }
+            }
+            do {
+                _ = try await PlatformFieldReader(client: api).observation(session: "s", stream: "receiver", id: "p")
+                XCTFail("Missing or unauthorized observation returned")
+            } catch {
+                if missing { XCTAssertTrue(error.localizedDescription.contains("не сообщает том")) }
+                else { XCTAssertEqual(error as? PlatformError, .http(status: 403, code: "insufficient_scope", message: "source")) }
+                XCTAssertFalse(error.localizedDescription.contains("Unrelated volume"))
+            }
+            XCTAssertEqual(requests, missing ? ["p", "capabilities", "locations"] : ["p"])
+        }
+    }
+
+    func testAmbiguousAndTruncatedCatalogsNeverChooseAnOriginal() async throws {
+        for status in ["ambiguous_source", "located"] {
+            var requests: [String] = []
+            let api = try client { request in
+                let url = request.url!
+                requests.append(url.lastPathComponent)
+                switch url.lastPathComponent {
+                case "p":
+                    return (self.response(url, status: 404), Data(#"{"error":{"code":"observation_not_found","message":"missing"}}"#.utf8))
+                case "capabilities":
+                    return (self.response(url), self.envelope(#"{"features":{"archive_source_locations":true}}"#))
+                case "locations":
+                    let copies: [[String: Any]] = ["A", "B"].enumerated().map { index, name in
+                        ["node": name, "stream_id": "receiver", "started_at": "2026-02-10T00:00:00Z", "ended_at": "2026-02-10T00:00:01Z",
+                         "utc_day": "2026-02-10", "sha256": String(repeating: index == 0 ? "a" : "b", count: 64),
+                         "volume_id": UUID().uuidString.lowercased(), "volume_label": "Том " + name, "restored_registered": true]
+                    }
+                    let object: [String: Any] = ["session_id": "s", "kind": "observation", "source_id": "p",
+                        "status": status, "truncated": status == "located", "locations": copies]
+                    return (self.response(url), self.envelope(String(decoding: try JSONSerialization.data(withJSONObject: object), as: UTF8.self)))
+                default: throw PlatformError.invalidResponse("Unexpected request")
+                }
+            }
+            do {
+                _ = try await PlatformFieldReader(client: api).observation(session: "s", stream: "receiver", id: "p")
+                XCTFail("The reader selected one candidate without provenance")
+            } catch {
+                XCTAssertTrue(error.localizedDescription.contains("A · Том A"))
+                XCTAssertTrue(error.localizedDescription.contains("B · Том B"))
+                XCTAssertTrue(error.localizedDescription.contains(status == "located" ? "часть результатов" : "разные измерения"))
+            }
+            XCTAssertEqual(requests, ["p", "capabilities", "locations"])
+        }
+    }
+
     func testArchiveCapacityUsesGlobalEndpointAndDecodesAllStates() async throws {
         for state in ["unlimited", "ok", "warning", "full", "unavailable"] {
             let limited = ["ok", "warning", "full"].contains(state)

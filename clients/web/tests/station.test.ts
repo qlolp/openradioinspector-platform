@@ -22,6 +22,9 @@ it('uses the lifetime and committed measurement count of a live worker for its a
   expect(measuredRate(undefined)).toBeUndefined();
   expect(formatBytes(1024 * 1024)).toContain('1');
   expect(formatBytes(undefined)).not.toMatch(/0/);
+  expect(formatBytes(9_007_199_254_740_993n, true).replace(/[^0-9]/g, '')).toContain(
+    '9007199254740993',
+  );
 });
 
 it('distinguishes archive, paused coverage and unavailable USB roles', () => {

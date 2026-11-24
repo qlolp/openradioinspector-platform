@@ -35,6 +35,7 @@ struct NativeSpectrumInspector: View {
     var openRFExplorerWindow: ((PlatformSweep, Int?) -> Void)? = nil
     var analyzeRFExplorerSweep: ((PlatformSweep) -> Void)? = nil
     var liveReceiving = true
+    var receivingAt: ((Date) -> Bool)?
     var measurementsStale = false
     var presentationPaused = false
     var setPresentationPaused: (@MainActor (Bool) -> Void)? = nil
@@ -80,11 +81,12 @@ struct NativeSpectrumInspector: View {
 
     private var source: [PlatformSweep] { frozen ?? sweeps }
     private var holdingPresentation: Bool { frozen != nil || presentationPaused }
-    private var presentationStatus: String {
+    private func presentationStatus(receiving: Bool) -> String {
         if frozen != nil { return "ИСТОРИЯ" }
         if presentationPaused { return "ПАУЗА" }
-        if liveReceiving { return "LIVE" }
+        if receiving { return "LIVE" }
         if measurementsStale && !sweeps.isEmpty { return "ПОСЛЕДНИЕ ДАННЫЕ" }
+        if rfExplorer { return sweeps.isEmpty ? "ОЖИДАНИЕ ДАННЫХ" : "ПОСЛЕДНИЙ СВИП" }
         return "ПРИЁМ ОСТАНОВЛЕН"
     }
     private var window: ClosedRange<Date> {
@@ -170,7 +172,10 @@ struct NativeSpectrumInspector: View {
                     Button("Анализ свипа") { analyzeRFExplorerSweep(selected) }
                 }
                 Spacer(minLength: 0)
-                Text(presentationStatus).foregroundStyle(!holdingPresentation && liveReceiving ? Color.green : Color.orange)
+                TimelineView(.periodic(from: .now, by: 1)) { tick in
+                    let receiving = receivingAt?(tick.date) ?? liveReceiving
+                    Text(presentationStatus(receiving: receiving)).foregroundStyle(!holdingPresentation && receiving ? Color.green : Color.orange)
+                }
                     .accessibilityIdentifier("spectrum.context")
             }.controlSize(.small).font(.caption)
             if let sweep = selected ?? displayed.last {

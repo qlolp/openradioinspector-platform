@@ -2143,3 +2143,36 @@
   padding-top: 0.8rem;
   margin-top: 0.8rem;
 }
+
+.rf-recording-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 12px 0;
+}
+.rf-recording-facts dt,
+.archive-budget dd small,
+.archive-budget li small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.rf-recording-facts dd {
+  margin: 3px 0 0;
+}
+.rf-recording-facts dd small {
+  display: block;
+}
+.archive-budget {
+  margin: 1rem 0;
+  padding: 0.8rem 1rem;
+  border-inline-start: 3px solid var(--line);
+  background: var(--panel);
+}
+.archive-budget h3,
+.archive-budget p {
+  margin: 0 0 0.4rem;
+}
+.archive-budget details {
+  margin-top: 0.5rem;
+}

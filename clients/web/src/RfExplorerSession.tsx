@@ -134,6 +134,21 @@ export function RfPlanPreview({
             </dd>
           </div>
         )}
+        {!survey && (
+          <div>
+            <dt>{t('Hardware windows')}</dt>
+            <dd>
+              1 ·{' '}
+              {readback?.points == null
+                ? t('Point count awaits readback')
+                : t('{points} original points', { points: count(readback.points) })}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('Estimated pass duration')}</dt>
+          <dd>{t('Awaiting measured rate')}</dd>
+        </div>
         {readback?.rbw_hz && (
           <div>
             <dt>{t('Reported RBW')}</dt>
@@ -377,7 +392,7 @@ export function RfExplorerNewSession({
         {mode === 'follow' && (
           <p className="muted">{t('Acquisition follows the active window on the analyzer.')}</p>
         )}
-        {(preview || mode === 'survey-module') && (
+        {(preview || mode === 'survey-module' || mode === 'follow') && (
           <RfPlanPreview bounds={preview} survey={survey} readback={readback} />
         )}
         {survey && custom && (
@@ -400,7 +415,7 @@ export function RfExplorerNewSession({
             {t(error)}
           </p>
         )}
-        {desk.action.state === 'Error' && (
+        {!error && desk.action.state === 'Error' && desk.action.operation === 'Create session' && (
           <p className="error-text" role="alert">
             {t(desk.action.text)}
           </p>

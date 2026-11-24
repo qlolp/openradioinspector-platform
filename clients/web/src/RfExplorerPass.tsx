@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import type { Api } from './api';
-import { hz, utc } from './components';
+import { hz, utc, useMeasurementTime } from './components';
 import { getLocale, t } from './i18n';
 import {
   RfOriginalPlayback,
@@ -17,11 +17,7 @@ import { encodePathSegment } from './wire';
 const number = (n: number) => n.toLocaleString(getLocale(), { maximumFractionDigits: 6 });
 const seconds = (n: number | null) => (n == null ? '—' : t('{value} s', { value: number(n) }));
 export function SourceAge({ at }: { at?: string }) {
-  const [now, setNow] = useState(Date.now);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
+  const now = useMeasurementTime();
   if (!at) return <>—</>;
   const delta = (now - Date.parse(at)) / 1000;
   if (!Number.isFinite(delta) || delta < 0) return <>—</>;

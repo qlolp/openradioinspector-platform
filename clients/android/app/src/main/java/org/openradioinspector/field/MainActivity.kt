@@ -30,6 +30,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import java.time.Duration
+import java.time.Instant
+import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
     private var service by mutableStateOf<FieldService?>(null)
@@ -237,7 +240,11 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                         { if (rf) rfEnd = it else end = it }, enabled, Modifier.weight(1f))
                 }
             }
-            if (kind == "rf_explorer_survey") Text("Сетка 10 кГц · окно 112 точек")
+            if (kind == "rf_explorer_survey") {
+                val windows = rfSurveyWindows(rfStart, rfEnd)
+                Text("Шаг 10 кГц · окон за проход " + (windows?.toString() ?: "—") + " · 112 точек в окне")
+                Text("Время прохода · нет измерений для этой настройки", style = MaterialTheme.typography.bodySmall)
+            }
             if (kind == "ardv1_range") NumberField("Шаг, Гц", step, { step = it }, enabled)
             if (profile == "tinysa") {
                 NumberField("Точки спектра (2–290)", points, { points = it }, enabled)
@@ -276,7 +283,7 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                 } catch (e: IllegalArgumentException) {
                     error = e.message ?: "Проверьте параметры"
                 }
-            }) { Text(if (state.running) "Идёт запись" else "Начать приём") }
+            }) { Text("Начать приём") }
         Text("Система запросит доступ к выбранному USB-прибору при запуске.",
             style = MaterialTheme.typography.bodySmall)
     }
@@ -323,14 +330,31 @@ private fun Toggle(label: String, checked: Boolean, enabled: Boolean, change: (B
 @Composable
 private fun LivePanel(service: FieldService, state: FieldState) {
     var note by rememberSaveable(state.sessionId) { mutableStateOf("") }
+    val lastUTC = remember(state.lastCommittedAt) { state.lastCommittedAt?.let(Instant::parse) }
+    val now by produceState(Instant.now(), lastUTC != null) {
+        while (lastUTC != null) {
+            value = Instant.now()
+            delay(1000)
+        }
+    }
+    val age = lastUTC?.let { Duration.between(it, now).seconds }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text(state.status, style = MaterialTheme.typography.titleMedium)
+                val stale = state.status == "Идёт запись" && age?.let { it !in -1L..90L } == true
+                Text(if (stale) "Свежие измерения не подтверждены" else state.status, style = MaterialTheme.typography.titleMedium)
                 if (state.total > 0) Text("${state.progress} / ${state.total}", fontFamily = FontFamily.Monospace)
             }
             if (state.running) Button(onClick = service::stop) { Text("Стоп") }
+        }
+        if (state.firstCommittedAt != null) {
+            val first = if (state.measurementKind == "observation") "Первая сохранённая точка" else "Первый сохранённый свип"
+            Text(first + " · " + state.firstCommittedAt, style = MaterialTheme.typography.bodySmall)
+        }
+        if (state.lastCommittedAt != null) {
+            val elapsed = age?.let { if (it < 0) " · метка опережает часы телефона" else " · $it с назад" }.orEmpty()
+            Text("Последняя запись · " + state.lastCommittedAt + elapsed, style = MaterialTheme.typography.bodySmall)
         }
         if (state.total > 0) LinearProgressIndicator(
             progress = { (state.progress.toDouble() / state.total).coerceIn(0.0, 1.0).toFloat() },
@@ -345,8 +369,10 @@ private fun LivePanel(service: FieldService, state: FieldState) {
             Text(last.utc, style = MaterialTheme.typography.bodySmall)
         } else if (state.values.isNotEmpty()) {
             SpectrumPanel(state.frequenciesHz, state.values, state.unit, state.waterfall)
-        } else {
+        } else if (state.running) {
             Text("Ожидание измерений", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        } else if (state.sessionId != null) {
+            Text("В архиве сеанса нет измерений", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         if (state.gpsRequested || state.track.isNotEmpty()) {
             Text("Трек GPS", style = MaterialTheme.typography.titleMedium)

@@ -72,6 +72,7 @@ async function capabilities(page: Page) {
       monitoring_signal_catalog: true,
       explicit_serial_adapters: true,
       archive_location: true,
+      archive_source_locations: true,
       serial_port_candidates: true,
       monitoring_draft_port_correction: true,
       rf_explorer_3g_spectrum: true,
@@ -407,6 +408,113 @@ test('receiver event opens its exact observation and hold/resume uses an explici
   await dialog.getByRole('button', { name: 'Original observation' }).click();
   await expect(page.getByRole('dialog', { name: 'Original observation' })).toContainText(raw.id);
   await page.getByRole('button', { name: 'Close original' }).click();
+  let registered = false,
+    conflictingLineages = false,
+    restoreValid = false,
+    restoreReads = 0;
+  const originalPath = '**/api/v1/sessions/' + sid + '/observations/' + raw.id;
+  await page.route(originalPath, (route) =>
+    route.fulfill({
+      status: 404,
+      json: {
+        error: {
+          code: 'observation_not_found',
+          message: 'Original missing from the active archive',
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/sessions/' + sid + '/archive/locations?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('kind')).toBe('observation');
+    expect(query.get('source_id')).toBe(raw.id);
+    const where = {
+      node: 'training-node',
+      stream_id: stream,
+      started_at: started,
+      ended_at: ended,
+      utc_day: '2026-11-20',
+      sha256: 'f'.repeat(64),
+      volume_id: 'fixture-drive-01',
+      volume_label: 'Synthetic archive SSD',
+      restored_registered: registered,
+    };
+    return route.fulfill({
+      json: envelope({
+        session_id: sid,
+        kind: 'observation',
+        source_id: raw.id,
+        status: conflictingLineages ? 'ambiguous_source' : 'located',
+        truncated: false,
+        restored_copy_status: registered ? 'registered' : 'untracked',
+        locations: conflictingLineages
+          ? [
+              where,
+              {
+                ...where,
+                node: 'other-lineage',
+                volume_label: 'Second archive SSD',
+                sha256: 'a'.repeat(64),
+              },
+            ]
+          : [where],
+      }),
+    });
+  });
+  await dialog.getByRole('button', { name: 'Original observation' }).click();
+  const location = dialog.getByRole('region', { name: 'Archived source location' });
+  await expect(location).toContainText('Synthetic archive SSD');
+  await expect(location).toContainText(raw.id);
+  await expect(location).toContainText('f'.repeat(64));
+  await expect(location).toContainText('register-restored');
+  await expect(dialog.getByRole('button', { name: 'Original observation' })).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await dialog.getByRole('button', { name: 'Close event' }).click();
+  await page.getByTestId('locale-select').selectOption('ru');
+  await page.getByTestId('event-row').getByRole('button', { name: 'Подробности' }).click();
+  const eventRu = page.getByRole('dialog');
+  await eventRu.getByRole('button', { name: 'Исходное наблюдение' }).click();
+  const mediaRu = eventRu.getByRole('region', { name: 'Где хранится исходник' });
+  await expect(mediaRu).toContainText('Synthetic archive SSD');
+  await mediaRu.screenshot({ path: test.info().outputPath('web-event-archive-volume-ru.png') });
+  await eventRu.getByRole('button', { name: 'Закрыть событие' }).click();
+  await page.getByTestId('locale-select').selectOption('en');
+  await page.getByTestId('event-row').getByRole('button', { name: 'Details' }).click();
+  await dialog.getByRole('button', { name: 'Original observation' }).click();
+  await expect(location).toContainText('Synthetic archive SSD');
+  await page.route('**/api/v1/sessions/' + sid + '/archive/original?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('segment_sha256')).toBe('f'.repeat(64));
+    expect(query.get('source_id')).toBe(raw.id);
+    restoreReads++;
+    return restoreValid
+      ? route.fulfill({ json: envelope(raw) })
+      : route.fulfill({
+          status: 409,
+          json: { error: { code: 'restore_unavailable', message: 'File changed' } },
+        });
+  });
+  expect(restoreReads).toBe(0);
+  registered = true;
+  await dialog.getByRole('button', { name: 'Check source availability' }).click();
+  await expect.poll(() => restoreReads).toBe(1);
+  await expect(location).toContainText('Synthetic archive SSD');
+  conflictingLineages = true;
+  await dialog.getByRole('button', { name: 'Check source availability' }).click();
+  await expect(location).toContainText('Multiple catalogue candidates.');
+  await expect(location).toContainText('Second archive SSD');
+  await expect(location).toContainText('other-lineage');
+  await expect(location).not.toContainText('register-restored');
+  expect(restoreReads).toBe(1);
+  conflictingLineages = false;
+  restoreValid = true;
+  await dialog.getByRole('button', { name: 'Check source availability' }).click();
+  const restored = page.getByRole('dialog', { name: 'Original observation' });
+  await expect(restored).toContainText(raw.id);
+  await expect(restored).toContainText('Verified restored original');
+  await expect(restored).toContainText('f'.repeat(64));
+  await page.getByRole('button', { name: 'Close original' }).click();
+  await expect(location).toHaveCount(0);
   await dialog.getByRole('button', { name: 'Close event' }).click();
   await page.getByLabel('Hold frequency (Hz)').fill('100020000');
   await page.getByRole('button', { name: 'Hold frequency and pause panorama' }).click();
@@ -591,6 +699,40 @@ test('five steps require an archived sample and confirmed baseline before schedu
                       available_bytes: 8 * 1024 ** 3,
                       shortfall_bytes: 0,
                       projected_bytes_per_day: 8640000,
+                      filesystem_free_bytes: 8 * 1024 ** 3,
+                      wal_bytes: 1024 ** 2,
+                      capacity: { database_bytes: 16 * 1024 ** 2 },
+                      budget_30d: {
+                        target_days: 30,
+                        session_id: sid,
+                        observed_archive_bytes_per_day: 128 * 1024 ** 2,
+                        status: 'shortfall',
+                        bytes_per_day: 256 * 1024 ** 2,
+                        required_free_bytes: 10 * 1024 ** 3,
+                        shortfall_bytes: 2 * 1024 ** 3,
+                        filesystem_shortfall_bytes: 2 * 1024 ** 3,
+                        quota_shortfall_bytes: 0,
+                        available_days: 22,
+                        wal_peak_bytes: 4 * 1024 ** 2,
+                        wal_peak_allocated_bytes: 4 * 1024 ** 2,
+                        wal_reserve_basis: 'allocated_bytes',
+                        wal_reserve_bytes: 4 * 1024 ** 2,
+                        minimum_free_bytes: 128 * 1024 ** 2,
+                        backup_reserve_bytes: 1024 ** 3,
+                        restore_reserve_bytes: 1024 ** 3,
+                        sources: [
+                          {
+                            kind: 'ardv1',
+                            stream_id: stream,
+                            level_unit: 's_meter_count',
+                            sample_count: 64,
+                            sampled_bytes: 65536,
+                            started_at: started,
+                            ended_at: ended,
+                            bytes_per_day: 256 * 1024 ** 2,
+                          },
+                        ],
+                      },
                     }
                   : { items: [], next_cursor: null };
     await r.fulfill({ json: envelope(data) });
@@ -613,6 +755,9 @@ test('five steps require an archived sample and confirmed baseline before schedu
   await wizard.getByLabel('AR-DV1 serial port').fill('SYNTHETIC-NO-OPEN');
   await wizard.getByRole('button', { name: 'Next', exact: true }).click();
   await wizard.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(wizard.getByRole('region', { name: '30-day archive budget' })).toContainText(
+    '30-day capacity unknown',
+  );
   await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   await wizard.getByLabel('Antenna and receive path notes').fill('Synthetic fixture');
   await wizard.getByLabel('Receive path and antenna checked').check();
@@ -627,9 +772,25 @@ test('five steps require an archived sample and confirmed baseline before schedu
     wizard.getByRole('heading', { name: 'Archive and first measurement' }),
   ).toBeVisible();
   await expect(wizard.getByLabel('Archive on the recording node')).toHaveValue('node-archive');
+  const budget = wizard.getByRole('region', { name: '30-day archive budget' });
+  await expect(budget).toContainText('Space shortfall for 30 days');
+  await expect(budget).toContainText('Shortfall · 2 GiB');
+  await budget.getByText('Recording rates and reserves', { exact: true }).click();
+  await expect(budget).toContainText('256 MiB / day');
+  await budget.getByText('Recording rates and reserves', { exact: true }).click();
   await expect(wizard.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0);
   sampled = true;
   await expect(wizard).toContainText(raw.id, { timeout: 7000 });
+  await wizard.getByRole('button', { name: 'Close setup' }).click();
+  await page.getByTestId('locale-select').selectOption('ru');
+  await page.getByRole('button', { name: 'Настроить дежурство' }).click();
+  const ruWizard = page.getByRole('dialog', { name: 'Подготовка проекта только для приёма' });
+  await expect(ruWizard).toContainText(raw.id);
+  await expect(ruWizard).toContainText('На 30 суток не хватает места');
+  await ruWizard.screenshot({ path: test.info().outputPath('web-duty-budget-30d-ru.png') });
+  await ruWizard.getByRole('button', { name: 'Закрыть мастер' }).click();
+  await page.getByTestId('locale-select').selectOption('en');
+  await page.getByRole('button', { name: 'Duty setup' }).click();
   const original = wizard.locator('details').filter({ hasText: 'Open archived original' });
   await expect(original).toContainText('100,020,000 Hz');
   await expect(original).toContainText('13 S-meter counts');

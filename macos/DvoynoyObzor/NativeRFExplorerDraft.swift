@@ -24,6 +24,26 @@ struct NativeRFExplorerDraft {
         return try? PlatformRFExplorerConfiguration.plannedSurveyTiles(startHz: Int(range.lowerBound), stopHz: Int(range.upperBound))
     }
 
+    func previousPassDuration(_ passes: [PlatformRFExplorerPassSummary]) -> Double? {
+        guard mode == .survey, let bounds = try? enteredBounds(), usesBounds else { return nil }
+        return passes.first {
+            $0.complete && !$0.simulated && $0.startHz == bounds.lowerBound && $0.stopHz == bounds.upperBound &&
+                $0.stepHz == PlatformRFExplorerConfiguration.surveySpacingHz && ($0.durationS ?? 0) > 0
+        }?.durationS
+    }
+
+    func matchesSingleSourceProject(_ project: MonitoringValue) -> Bool {
+        guard project["primary_source_kind"].text == "rf_explorer", project["receiver_stream_id"].text.isEmpty,
+              let requested = try? configuration() else { return false }
+        let analyzer = project["profile"]["analyzer"]
+        let settings = analyzer["settings"]
+        return PlatformExactID.same(analyzer["port"].text, requested.port) &&
+            settings["adapter"].text == "rf-explorer-3g-serial" &&
+            settings["start_hz"].integer == requested.startHz.map(Int64.init) &&
+            settings["stop_hz"].integer == requested.stopHz.map(Int64.init) &&
+            settings["survey_step_hz"].integer == requested.surveyStepHz.map(Int64.init)
+    }
+
     func configuration() throws -> PlatformRFExplorerConfiguration {
         let bounds = usesBounds ? try enteredBounds() : nil
         return try PlatformRFExplorerConfiguration(port: port,
