@@ -51,6 +51,32 @@ class FieldPagesTests(unittest.TestCase):
                     if objects[objects[r]["fileRef"]]["path"].endswith(".md")]
         self.assertCountEqual(markdown, [build_pages.DOCUMENTS / "privacy.md", build_pages.DOCUMENTS / "support.md"])
 
+    def test_public_address_is_shared_with_both_mobile_packages(self):
+        root = build_pages.DOCUMENTS.parents[1]
+        self.assertEqual((build_pages.DOCUMENTS / "public-site.txt").read_text().strip(), build_pages.SITE_URL)
+        with (root / "clients/ios/Field.xcodeproj/project.pbxproj").open("rb") as f:
+            objects = plistlib.load(f)["objects"]
+        app = next(obj for obj in objects.values() if obj.get("isa") == "PBXNativeTarget" and obj.get("name") == "Field")
+        resources = [objects[objects[ref]["fileRef"]].get("path") for phase in app["buildPhases"]
+                     if objects[phase]["isa"] == "PBXResourcesBuildPhase" for ref in objects[phase]["files"]]
+        self.assertIn("../../docs/field/public-site.txt", resources)
+        self.assertIn('"public-site.txt"', (root / "clients/android/app/build.gradle.kts").read_text())
+
+    @unittest.skipUnless(shutil.which("pandoc"), "Field page rendering requires Pandoc")
+    def test_rehearsal_host_gets_correct_canonical_and_offline_links(self):
+        with TemporaryDirectory() as tmp:
+            site = Path(tmp) / "staging"
+            base = "https://public.example.org/ori/"
+            build_pages.build(site, site_url=base)
+            for page, other in (("support", "privacy"), ("privacy", "support")):
+                parsed = PageContents()
+                parsed.feed((site / "field" / page / "index.html").read_text())
+                self.assertEqual(parsed.canonical, [base + f"field/{page}/"])
+                self.assertIn(f"../{other}/", parsed.local)
+                self.assertFalse(any("github" in link for link in parsed.local))
+            with self.assertRaisesRegex(ValueError, "HTTPS"):
+                build_pages.build(Path(tmp) / "bad", site_url="http://localhost/")
+
     def test_refuses_to_mix_pages_with_existing_staging_files(self):
         with TemporaryDirectory() as scratch, self.assertRaises(FileExistsError):
             build_pages.build(Path(scratch))
@@ -66,11 +92,9 @@ class FieldPagesTests(unittest.TestCase):
         parsed = PageContents()
         parsed.feed(contents.decode("utf-8"))
         parsed.close()
-        canonical = f"https://qlolp.github.io/openradioinspector-app/field/{page}/"
+        canonical = f"{build_pages.SITE_URL.rstrip('/')}/field/{page}/"
         self.assertEqual(parsed.canonical, [canonical])
         links = {canonical, f"../{other}/", "mailto:9218907903@mail.ru"}
-        if page == "support":
-            links.add("https://github.com/qlolp/openradioinspector-app/issues")
         self.assertEqual(set(parsed.local), links)
         self.assertFalse(parsed.tags & {"script", "iframe", "img", "object", "embed", "form"})
         source = (build_pages.DOCUMENTS / f"{page}.md").read_text(encoding="utf-8")

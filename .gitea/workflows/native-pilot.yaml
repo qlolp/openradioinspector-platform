@@ -1,0 +1,49 @@
+name: Native synthetic pilot
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit to test
+        required: true
+        default: 1acc0d1b5249c5ece7ed27a1b566d66f6d820951
+  pull_request:
+
+jobs:
+  native:
+    name: native-${{ matrix.lane }}
+    strategy:
+      fail-fast: false
+      matrix:
+        lane: [linux-x64, linux-arm64, windows-x64, macos-arm64]
+    runs-on: ori-${{ matrix.lane }}
+    timeout-minutes: 45
+    steps:
+      - name: Obtain the exact source and workflow from this Gitea repository
+        shell: bash
+        env:
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          CONTROL: ${{ github.sha }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha }}
+          LANE: ${{ matrix.lane }}
+          JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$SERVER" == https://* && "$CONTROL" =~ ^[0-9a-f]{40}$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$JOB_TOKEN"
+          : "${ORI_CI_REPORTS:?Configure a private persistent report directory on this runner}"
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          url="${SERVER%/}/$REPO.git"
+          git init --quiet "$work/repository"
+          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
+          GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 | tr -d '\r\n')"
+          export GIT_CONFIG_VALUE_0
+          GIT_TERMINAL_PROMPT=0 git -C "$work/repository" fetch --quiet --no-tags --depth=1 "$url" "$CONTROL" "$SOURCE"
+          unset JOB_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT
+          git -C "$work/repository" worktree add --quiet --detach "$work/source" "$SOURCE"
+          git -C "$work/repository" show "$CONTROL:tools/ci/gitea_native.py" > "$work/driver.py"
+          reports="$(mktemp -d "$ORI_CI_REPORTS/${GITHUB_RUN_ID}-$LANE-XXXXXXXX")"
+          python -B "$work/driver.py" --lane "$LANE" --source "$work/source" \
+            --revision "$SOURCE" --report-dir "$reports/results"

@@ -130,7 +130,12 @@ private fun FieldInformationDialog(close: () -> Unit) {
     val context = LocalContext.current
     var support by rememberSaveable { mutableStateOf(false) }
     val page = if (support) "support" else "privacy"
-    val publicUrl = "https://qlolp.github.io/openradioinspector-app/field/$page/"
+    val publicBase = remember(context) {
+        runCatching {
+            context.assets.open("public-site.txt").bufferedReader().use { it.readText().trim() }
+        }.getOrNull()?.takeIf { Uri.parse(it).let { uri -> uri.scheme == "https" && !uri.host.isNullOrEmpty() } }
+    }
+    val publicUrl = publicBase?.let { "${it.trimEnd('/')}/field/$page/" }
     var browserUnavailable by remember(page) { mutableStateOf(false) }
     val paragraphs = remember(context, page) {
         val link = Regex("""\[([^\]]+)]\([^)]+\)""")
@@ -150,7 +155,9 @@ private fun FieldInformationDialog(close: () -> Unit) {
                         Text(paragraph)
                     }
                 }
-                TextButton(onClick = {
+                if (publicUrl == null) {
+                    Text("Адрес публичного сайта пока не настроен.")
+                } else TextButton(onClick = {
                     try {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(publicUrl)))
                     } catch (_: ActivityNotFoundException) {

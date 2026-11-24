@@ -3,11 +3,11 @@ import argparse
 from html import escape
 from pathlib import Path
 import subprocess
+from urllib.parse import urlsplit
 
 
 DOCUMENTS = Path(__file__).resolve().parents[2] / "docs" / "field"
-SITE_URL = "https://qlolp.github.io/openradioinspector-app/"
-PUBLIC_URL = SITE_URL + "field/"
+SITE_URL = (DOCUMENTS / "public-site.txt").read_text(encoding="utf-8").strip()
 PAGES = ("privacy", "support")
 
 
@@ -18,7 +18,7 @@ def write_page(index, title, canonical, body):
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escape(title)}</title>
-<link rel="canonical" href="{canonical}">
+<link rel="canonical" href="{escape(canonical, quote=True)}">
 <style>
   :root {{ color-scheme: light dark }}
   body {{ max-width: 46rem; margin: 0 auto; padding: 1.5rem; font: 1.1rem/1.6 Inter, system-ui, sans-serif; overflow-wrap: anywhere }}
@@ -34,7 +34,14 @@ def write_page(index, title, canonical, body):
     index.write_bytes(html.encode("utf-8"))
 
 
-def build(destination):
+def build(destination, *, site_url=SITE_URL):
+    address = urlsplit(site_url)
+    if (address.scheme != "https" or not address.hostname or address.username is not None
+            or address.password is not None or address.query or address.fragment or "\\" in site_url
+            or any(ch.isspace() for ch in site_url)):
+        raise ValueError("Field pages require an absolute HTTPS site address without credentials, query or fragment")
+    base = site_url.rstrip("/") + "/"
+    public_url = base + "field/"
     # The Pages artifact must never pick up an existing file from a staging directory.
     destination.mkdir(parents=True, exist_ok=False)
     entries = []
@@ -51,17 +58,19 @@ def build(destination):
             input=markdown, stdout=subprocess.PIPE, check=True, encoding="utf-8",
         ).stdout
         for target in PAGES:
-            body = body.replace(f'href="{PUBLIC_URL}{target}/"', f'href="../{target}/"')
+            body = body.replace(f'href="{target}.md"', f'href="../{target}/"')
         title = heading[2:]
-        write_page(destination / "field" / page / "index.html", title, f"{PUBLIC_URL}{page}/", body)
+        write_page(destination / "field" / page / "index.html", title, f"{public_url}{page}/", body)
         entries.append(f'<li><a href="field/{page}/">{escape(title)}</a></li>')
 
     # GitHub Pages requires an entry file at the top level of an Actions artifact.
     title = "OpenRadioInspector Field"
-    write_page(destination / "index.html", title, SITE_URL, f"<h1>{title}</h1><ul>{''.join(entries)}</ul>\n")
+    write_page(destination / "index.html", title, base, f"<h1>{title}</h1><ul>{''.join(entries)}</ul>\n")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("destination", type=Path, help="a new directory for the Pages artifact")
-    build(parser.parse_args().destination)
+    parser.add_argument("--site-url", default=SITE_URL, help="override the bundled address for a staging build")
+    args = parser.parse_args()
+    build(args.destination, site_url=args.site_url)
