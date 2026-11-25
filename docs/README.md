@@ -8,6 +8,7 @@
 |---|---|
 | Выбрать платформу и открыть установленный пульт | [Установка и данные](release/installation.md) |
 | Подключить прибор и получить первую запись | [Первое дежурство](operator-guide/index.html#first-duty) |
+| Узнать, куда расходуется место, и проверить холодную копию | [Отчёт по SSD, сжатие и восстановление](archive-disk-operations.md) |
 | Выбрать короткий или полный диапазон, шаг и RBW | [Сетка и единицы каждого прибора](operator-guide/index.html#ranges) |
 | Найти порт, подтвердить эталон, проверить оповещения и расписание | [Подготовка](operator-guide/index.html#prepare) · [Доставка уведомлений](operator-guide/index.html#alerts) |
 | Разобрать тревогу, открыть исходник и сверить измерения | [Исследование в архиве](operator-guide/index.html#research) |
@@ -33,6 +34,7 @@
 |---|---|
 | Установить, что именно прошло проверку | [Состояние поставки и ревизии испытанных пакетов](release/status.md) · [Условия 0.4.0](release/0.4.0.md) |
 | Проверить изменение без приборов | [Штатные синтетические проверки](release-validation.md) · [Проверки ядра и пультов](modernization-verification.md) · [Политика защищённых веток](release/branch-protection.md) |
+| Измерить расход CI и сравнить площадки на одном коммите | [Повторы GitHub Actions, пилот Azure и альтернативы](release/ci-cost-pilot.md) |
 | Воспроизвести нагрузку и принять пакеты | [Синтетическая нагрузка](modernization-concurrent-load.md) · [Стендовые проверки](release/hardware-acceptance.md) · [Полный протокол Mac](release/macos-post-test-comprehensive-acceptance.md) |
 | Подготовить установщик и публикацию | [Критерии для всех платформ и магазинов](release/all-platforms.md) · [Поставка по платформам](platform-architecture.md#сборка-и-поставка) · [Подпись и публикация](release/public-distribution.md) · [Происхождение и лицензии](release/provenance.md) |
 

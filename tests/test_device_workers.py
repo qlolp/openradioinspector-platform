@@ -145,6 +145,10 @@ class WorkerManagerTests(unittest.TestCase):
 
         stopped = self.manager.stop_stream(session.id, tinysa_id)
         self.assertEqual(stopped["state"], "disconnected")
+        from radioinspector.contracts import format_time
+        ends = [s.interval.ended_at for s in self.service.list_sweeps(session.id)]
+        self.assertEqual(stopped["first_measurement_at"], format_time(min(ends)))
+        self.assertEqual(stopped["last_measurement_at"], format_time(max(ends)))
         sweep_count = len(self.service.list_sweeps(session.id))
         observation_count = len(self.service.list_observations(session.id))
         # Independent devices have different cadences. Prove an actual new

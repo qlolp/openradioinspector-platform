@@ -1,7 +1,7 @@
 //! Schema 7 replaces only the two source vectors in a durable sweep event.
 //! All public readers return the original event, including unknown metadata.
 use crate::{ArchiveError, Result, parse_json_value, rows, validate};
-use rusqlite::{Connection, Row, params};
+use rusqlite::{Connection, Row, functions::FunctionFlags, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -153,6 +153,44 @@ pub(crate) fn verify(db: &Connection) -> Result<()> {
             payload(row)?;
         }
     }
+    Ok(())
+}
+
+/// Upgrade matching historical events only in the caller's private v6 snapshot.
+pub(crate) fn compact_copy(db: &Connection) -> Result<()> {
+    if db.query_row(
+        "SELECT EXISTS(SELECT 1 FROM events WHERE sequence<=0)",
+        [],
+        |r| r.get::<_, bool>(0),
+    )? {
+        return Err(corrupt());
+    }
+    let flags = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    db.create_scalar_function("ori_sweep_vector_digest", 2, flags, |ctx| {
+        Ok(digest(ctx.get_raw(0).as_str()?, ctx.get_raw(1).as_str()?))
+    })?;
+    db.create_scalar_function("ori_compact_utc", 1, flags, |ctx| {
+        Ok(ctx
+            .get_raw(0)
+            .as_str()
+            .ok()
+            .and_then(|v| validate::utc(v).ok()))
+    })?;
+    db.execute_batch(INSTALL)?;
+    let mut end = db.prepare(
+        "SELECT max(sequence) FROM (
+        SELECT sequence FROM events WHERE sequence>? AND event_type='sweep.received'
+        ORDER BY sequence LIMIT 16)",
+    )?;
+    let mut update = db.prepare(include_str!(
+        "../../../radioinspector/compact_sweep_history.sql"
+    ))?;
+    let mut after = 0_i64;
+    while let Some(last) = end.query_row([after], |r| r.get::<_, Option<i64>>(0))? {
+        update.execute(params![after + 1, last])?;
+        after = last;
+    }
+    db.pragma_update(None, "user_version", VERSION)?;
     Ok(())
 }
 

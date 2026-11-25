@@ -1,6 +1,5 @@
 """Durable alarms/delivery, explicit restart intent and archive budgets."""
 import base64
-from collections import deque
 from datetime import timedelta
 import hashlib
 import hmac
@@ -16,7 +15,7 @@ from urllib.parse import urlsplit
 from uuid import NAMESPACE_URL, uuid5
 
 from ..contracts import format_time, parse_time, utc_now
-from .storage_sample import sweep_storage_sample
+from .storage_sample import CapacitySamples, StreamWindow, project_storage_sample, storage_budget
 from ..device_workers import WorkerError
 from ..session_store import _archive_time
 from .models import text
@@ -34,7 +33,7 @@ class OperationalMonitoring:
         self._supervisor_stop=threading.Event();self._supervisor=None
         # Service-startup completion, never an assertion of hardware readiness.
         self.startup_recovery_complete=threading.Event();self.startup_recovery_error=None
-        self._capacity_samples=deque(maxlen=60)
+        self._capacity_samples = CapacitySamples()
         self._delivery_opener = None
         self._delivery_opener_lock = threading.Lock()
         self._delivery_error=None
@@ -206,9 +205,17 @@ class OperationalMonitoring:
     def storage_report(self, identifier, *, probe=False):
         project=self.project(identifier);config=project.get('archive',DEFAULT_ARCHIVE);capacity=self.sessions.archive_capacity()
         store=self.sessions._store;free=None;rate=None;writable=True
-        count=0;mean_bytes=None;wal_bytes=None
+        analyzer = project.get('analyzer_stream_id')
+        receiver = project.get('receiver_stream_id')
+        sid = project['active_session_id']
+        sweeps = observations = StreamWindow()
+        compact = False
+        wal_bytes = peak = observed_daily = wal_allocated = allocation_peak = None
         if store and store.persistent:
-            free=shutil.disk_usage(Path(store.path).expanduser().resolve().parent).free
+            try:
+                free = shutil.disk_usage(Path(store.path).expanduser().resolve().parent).free
+            except OSError:
+                free = None
             if probe:
                 with store._lock:
                     if not store._connection.in_transaction:
@@ -217,27 +224,33 @@ class OperationalMonitoring:
                             store._connection.execute('UPDATE monitoring_schema SET version=version')
                         except Exception:writable=False
                         finally:store._connection.rollback()
-            count,mean_bytes,rate,wal_bytes=sweep_storage_sample(
-                store,project['active_session_id'],project['analyzer_stream_id'])
-            now=time.monotonic();size=capacity['database_bytes']
-            if not self._capacity_samples or now-self._capacity_samples[-1][0]>=1:self._capacity_samples.append((now,size))
-            if len(self._capacity_samples)>=2:
-                elapsed=now-self._capacity_samples[0][0]
-                growth = size - self._capacity_samples[0][1]
-                if elapsed >= 5 and growth > 0:
-                    rate = max(rate or 0, growth / elapsed)
+            observed_at = time.monotonic_ns()
+            sweeps, observations, compact, wal_bytes, wal_allocated = project_storage_sample(store, sid, analyzer, receiver)
+            growth, observed_daily, peak, allocation_peak = self._capacity_samples.observe(
+                observed_at, capacity['database_bytes'], wal_bytes, wal_allocated)
+            rate = sweeps.duty_rate()
+            if growth is not None:
+                rate = max(rate or 0, growth)
         remaining=capacity.get('remaining_bytes')
         available=max(0,free-config['minimum_free_bytes']) if free is not None else 0
         if remaining is not None:available=min(available,remaining)
         retention=available/rate if rate and rate>0 else None
         ready=bool(store and store.persistent and writable and available>0 and capacity.get('state')!='full'
                    and (retention is None or retention>=config['minimum_retention_seconds']))
+        sources = []
+        if analyzer is not None:
+            sources.append(sweeps.estimate('analyzer', analyzer, compact))
+        if receiver is not None:
+            sources.append(observations.estimate('ardv1', receiver, compact))
+        budget = storage_budget(sid, sources, capacity, config, free=free, wal=wal_bytes, peak=peak,
+                                observed_daily=observed_daily, allocated=wal_allocated, allocation_peak=allocation_peak)
         return dict(capacity=capacity,filesystem_free_bytes=free,minimum_free_bytes=config['minimum_free_bytes'],
-                    sampled_sweeps=count,mean_stored_sweep_bytes=mean_bytes,wal_bytes=wal_bytes,
+                    sampled_sweeps=sweeps.count,mean_stored_sweep_bytes=sweeps.mean_array_bytes(),
+                    wal_bytes=wal_bytes,wal_allocated_bytes=wal_allocated,
                     projected_bytes_per_day=rate*86400 if rate and rate>0 else None,
                     available_bytes=available,bytes_per_second=rate,estimated_retention_seconds=retention,
                     required_retention_seconds=config['minimum_retention_seconds'],ready=ready,write_probe=writable if probe else None,
-                    rate_source='measured_archive_or_conservative_payload_window',automatic_deletion=False)
+                    rate_source='measured_archive_or_conservative_payload_window',automatic_deletion=False,budget_30d=budget)
 
     def start(self):
         if self._supervisor or self._closed:return

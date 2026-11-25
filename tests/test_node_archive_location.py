@@ -32,6 +32,9 @@ class NodeArchiveLocationTests(unittest.TestCase):
             pointer.write_bytes(b'ORI relocated archive v1\n' + (data / '.ori-runtime/archive-location.json').read_bytes())
             target = storage / 'sessions.sqlite3'
             target.touch(mode=0o600)
+            from radioinspector.runtime_bridge import selected_archive_path
+            self.assertEqual(selected_archive_path(data, pointer), target)
+            self.assertFalse((storage / '.ori-runtime/writer.lock').exists())
             with archive_writer_owner(data / 'sessions.sqlite3') as owner:
                 self.assertEqual(owner.database_path, target)
                 with self.assertRaises(RuntimeBridgeError):

@@ -957,6 +957,246 @@ export const schemas = {
     ],
     "type": "object"
   },
+  "MonitoringStorageBudget": {
+    "additionalProperties": true,
+    "properties": {
+      "available_days": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "backup_reserve_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "bytes_per_day": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "filesystem_shortfall_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "minimum_free_bytes": {
+        "format": "uint64",
+        "type": "integer"
+      },
+      "observed_archive_bytes_per_day": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "quota_shortfall_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "required_free_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "restore_reserve_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "shortfall_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "sources": {
+        "items": {
+          "$ref": "#/components/schemas/MonitoringStorageSource"
+        },
+        "maxItems": 2,
+        "type": "array"
+      },
+      "status": {
+        "enum": [
+          "sufficient",
+          "shortfall",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "target_days": {
+        "const": 30,
+        "format": "uint64",
+        "type": "integer"
+      },
+      "wal_peak_allocated_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "wal_peak_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "wal_reserve_basis": {
+        "enum": [
+          "allocated_bytes",
+          "file_length",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "wal_reserve_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "session_id",
+      "target_days",
+      "sources",
+      "status",
+      "wal_reserve_basis",
+      "minimum_free_bytes",
+      "bytes_per_day",
+      "observed_archive_bytes_per_day",
+      "wal_peak_bytes",
+      "wal_peak_allocated_bytes",
+      "wal_reserve_bytes",
+      "backup_reserve_bytes",
+      "restore_reserve_bytes",
+      "required_free_bytes",
+      "filesystem_shortfall_bytes",
+      "quota_shortfall_bytes",
+      "shortfall_bytes",
+      "available_days"
+    ],
+    "type": "object"
+  },
+  "MonitoringStorageReport": {
+    "additionalProperties": true,
+    "properties": {
+      "budget_30d": {
+        "$ref": "#/components/schemas/MonitoringStorageBudget"
+      },
+      "capacity": {
+        "$ref": "#/components/schemas/JSONObject"
+      },
+      "filesystem_free_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "minimum_free_bytes": {
+        "format": "uint64",
+        "type": "integer"
+      },
+      "wal_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "capacity",
+      "filesystem_free_bytes",
+      "minimum_free_bytes"
+    ],
+    "type": "object"
+  },
+  "MonitoringStorageSource": {
+    "additionalProperties": true,
+    "properties": {
+      "bytes_per_day": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "ended_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "kind": {
+        "enum": [
+          "analyzer",
+          "ardv1"
+        ],
+        "type": "string"
+      },
+      "level_unit": {
+        "type": "string"
+      },
+      "sample_count": {
+        "format": "uint64",
+        "maximum": 128,
+        "type": "integer"
+      },
+      "sampled_bytes": {
+        "description": "Measured variable-width source column bytes in the bounded sample.",
+        "format": "uint64",
+        "type": "integer"
+      },
+      "started_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "stream_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "stream_id",
+      "level_unit",
+      "sample_count",
+      "sampled_bytes",
+      "started_at",
+      "ended_at",
+      "bytes_per_day"
+    ],
+    "type": "object"
+  },
   "NewSession": {
     "additionalProperties": true,
     "properties": {

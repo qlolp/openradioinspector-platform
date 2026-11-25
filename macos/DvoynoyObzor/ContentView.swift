@@ -171,7 +171,7 @@ struct ContentView: View {
         .sheet(isPresented: $showRCPreparation, onDismiss: { trainingDutyDraft = nil }) {
             NativeRCPreparationPane(model: model, workspace: workspace, initialDraft: trainingDutyDraft)
         }
-        .sheet(isPresented: Binding(get: { navigation.destination.settings == nil && model.showSerialForm }, set: { model.showSerialForm = $0 })) { RemoteSerialSessionPane(model: model) }
+        .sheet(isPresented: Binding(get: { navigation.destination.settings == nil && model.showSerialForm }, set: { model.showSerialForm = $0 })) { RemoteSerialSessionPane(model: model, workspace: workspace) }
         .sheet(isPresented: Binding(get: { navigation.destination.settings == nil && model.showTinySAControl }, set: { model.showTinySAControl = $0 })) {
             if let analyzer = model.tinySAAnalyzer {
                 RemoteTinySAControlPane(server: model.serverURL, sessionID: model.selectedSessionID, streamID: analyzer.id,

@@ -10,6 +10,7 @@ import { hz, Modal, utc } from './components';
 import { boardProfiles, rfExplorerReadback, surveyCounts } from './rf-explorer';
 import { t } from './i18n';
 import {
+  archiveBytesPerDay,
   estimatedBaselineSeconds,
   formatBytes,
   formatQuantity,
@@ -20,7 +21,7 @@ import { useArchiveRead } from './RfExplorerOriginals';
 import { encodePathSegment, originalJSON, originalObservationJSON } from './wire';
 import { message, type Desk } from './useDesk';
 import type { Project, Session, Sweep, Observation, Preflight } from './types';
-import { DutyPolicy, ArchiveForecast } from './DutyPolicy';
+import { DutyPolicy, ArchiveForecast, ArchiveBudget30d } from './DutyPolicy';
 
 export const sourceNames = {
   tinysa: 'tinySA Ultra',
@@ -127,6 +128,86 @@ function sourceOf(session?: Session): DutySource | undefined {
   if (['tinysa-sim', 'tinysa-serial'].includes(String(analyzer[0].settings?.adapter)))
     return 'tinysa';
 }
+function ExistingDutyPlan({ session, kind }: { session: Session; kind: DutySource }) {
+  const stream = session.streams.find(
+    (item) => item.role === (kind === 'ardv1' ? 'receiver' : 'spectrum_analyzer'),
+  )!;
+  const settings = stream.settings;
+  const grid = (kind === 'ardv1' ? settings.fast_scan : settings) as
+    Record<string, unknown> | undefined;
+  const start = typeof grid?.start_hz === 'number' ? grid.start_hz : undefined,
+    stop = typeof grid?.stop_hz === 'number' ? grid.stop_hz : undefined;
+  const step = grid?.survey_step_hz ?? grid?.step_hz;
+  let points = typeof settings.points === 'number' ? settings.points : undefined,
+    windows = kind === 'ardv1' ? undefined : 1;
+  if (start != null && stop != null && stop > start) {
+    if (kind === 'rf_explorer' && step === 10000) {
+      const survey = surveyCounts({ start_hz: start, stop_hz: stop });
+      points = survey.points;
+      windows = survey.windows;
+    } else if (kind === 'ardv1' && typeof step === 'number' && step > 0) {
+      points = Math.ceil((stop - start) / step) + 1;
+    }
+  } else if (kind === 'rf_explorer' && step === 10000) windows = undefined;
+  const spacing =
+    typeof step === 'number'
+      ? step
+      : start != null && stop != null && points && points > 1
+        ? (stop - start) / (points - 1)
+        : undefined;
+  return (
+    <>
+      <h3>{session.name}</h3>
+      <p>
+        {sourceNames[kind]} · {stream.port} · {t(stream.level_unit)}
+      </p>
+      <dl className="status-list">
+        <div>
+          <dt>{t('Planned range')}</dt>
+          <dd>
+            {start == null || stop == null ? (
+              t('Awaiting board readback')
+            ) : (
+              <>
+                {hz(start)} – {hz(stop)}
+              </>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('Bin spacing')}</dt>
+          <dd>{hz(spacing)}</dd>
+        </div>
+        <div>
+          <dt>{t('Frequencies per pass')}</dt>
+          <dd>{points == null ? t('Unavailable') : formatQuantity(points)}</dd>
+        </div>
+        {kind !== 'ardv1' && (
+          <div>
+            <dt>{t('Hardware windows')}</dt>
+            <dd>{windows ?? t('Unavailable')}</dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('Estimated pass duration')}</dt>
+          <dd>{t('Awaiting measured rate')}</dd>
+        </div>
+      </dl>
+      {kind === 'ardv1' && <p>{t('Sequential receiver visits · raw S-meter counts')}</p>}
+      <details>
+        <summary>{t('Saved instrument settings')}</summary>
+        <pre className="raw-observation">
+          {JSON.stringify(
+            session.streams.map(({ device, port, settings }) => ({ device, port, settings })),
+            (_, v) => (typeof v === 'bigint' ? v.toString() : v),
+            2,
+          )}
+        </pre>
+      </details>
+    </>
+  );
+}
+
 export function BaselineCounts({ progress }: { progress?: Preflight['baseline_collection'] }) {
   if (!progress) return <>{t('Awaiting archive measurements')}</>;
   if (progress.bands)
@@ -367,6 +448,11 @@ export function DutySetup({
     desk.api,
     step === 2 && features.archive_location === true ? '/archive/location' : undefined,
   );
+  const selectedGuard = p && desk.guard?.project.id === p.id ? desk.guard : undefined;
+  const w = selectedGuard?.workers.find(
+    (worker) =>
+      worker.stream_id === primary && (!worker.session_id || worker.session_id === activeSession),
+  );
   const samplePath =
     prepared && step === 2 && activeSession && primary && p?.state === 'collecting'
       ? '/sessions/' +
@@ -380,13 +466,14 @@ export function DutySetup({
     (row: Observation | Sweep) =>
       row.session_id === activeSession &&
       row.stream_id === primary &&
+      (!w?.started_at || Date.parse(row.interval.started_at) >= Date.parse(w.started_at)) &&
       (receiver
         ? 'frequency_hz' in row && row.level_unit === 's_meter_count' && Number.isFinite(row.level)
         : 'frequencies_hz' in row &&
           row.level_unit === 'dBm' &&
           row.frequencies_hz.length > 0 &&
           row.levels.length === row.frequencies_hz.length),
-    [activeSession, primary, receiver],
+    [activeSession, primary, receiver, w?.started_at],
   );
   const hasOriginal = useCallback(
     (rows: (Observation | Sweep)[]) => rows.some(isOriginal),
@@ -410,11 +497,11 @@ export function DutySetup({
     Number.isSafeInteger(plannedSeconds) && plannedSeconds >= 60 && plannedSeconds <= 31_536_000;
   const backup = backupEdit ?? p?.archive?.reserve_backup ?? true;
   const restore = restoreEdit ?? p?.archive?.reserve_restore ?? true;
-  const w = desk.guard?.workers.find((worker) => worker.stream_id === primary),
-    rate = measuredRate(w);
+  const rate = measuredRate(w);
   const collectionError =
     p?.last_error ||
-    (p && desk.guard?.project.id === p.id ? w?.last_error || desk.guard.error : undefined);
+    (w && ['error', 'degraded'].includes(w.state) ? w.last_error : undefined) ||
+    selectedGuard?.error;
   let invalid = '',
     count: number | undefined,
     windows: number | undefined;
@@ -748,23 +835,7 @@ export function DutySetup({
         )}
         {step === 1 &&
           (existing ? (
-            <>
-              <h3>{existing.name}</h3>
-              <p>
-                {sourceNames[selected]} · {t('Existing core session')}
-              </p>
-              <pre className="raw-observation">
-                {JSON.stringify(
-                  existing.streams.map((s) => ({
-                    device: s.device,
-                    port: s.port,
-                    settings: s.settings,
-                  })),
-                  (_, v) => (typeof v === 'bigint' ? v.toString() : v),
-                  2,
-                )}
-              </pre>
-            </>
+            <ExistingDutyPlan session={existing} kind={selected} />
           ) : (
             <>
               <p>
@@ -839,9 +910,16 @@ export function DutySetup({
                 <div className="baseline-status">
                   <span>{t('Frequencies per pass')}</span>
                   <strong>{formatQuantity(count)}</strong>
-                  {windows && (
+                  {windows ? (
                     <span>{t('{count} hardware windows', { count: formatQuantity(windows) })}</span>
+                  ) : (
+                    kind === 'ardv1' && (
+                      <span>{t('Sequential receiver visits · raw S-meter counts')}</span>
+                    )
                   )}
+                  <span>
+                    {t('Estimated pass duration')} · {t('Awaiting measured rate')}
+                  </span>
                 </div>
               )}
               {kind === 'ardv1' && (
@@ -911,6 +989,10 @@ export function DutySetup({
               </p>
             )}
             {archive?.error && <p role="alert">{t(archive.error)}</p>}
+            <ArchiveBudget30d
+              report={p && selectedGuard ? desk.storage : undefined}
+              sessionId={activeSession}
+            />
             <ReceiveChecks value={checks} change={(k, v) => setChecks((c) => ({ ...c, [k]: v }))} />
             {first ? (
               <>
@@ -926,7 +1008,9 @@ export function DutySetup({
                     ? formatQuantity(visitsPerPass / rate) + ' ' + t('s')
                     : t('Awaiting measured rate')}{' '}
                   · {t('Daily archive forecast')} ·{' '}
-                  {formatBytes(desk.storage?.projected_bytes_per_day)}
+                  {formatBytes(
+                    archiveBytesPerDay(selectedGuard ? desk.storage : undefined, activeSession),
+                  )}
                 </p>
               </>
             ) : (
@@ -997,8 +1081,12 @@ export function DutySetup({
                   </p>
                 </>
               )}
-            {collectionError && <p role="alert">{t(collectionError)}</p>}
-            {sampleRead?.error && <p role="alert">{t(sampleRead.error)}</p>}
+            {(collectionError || sampleRead?.error) && (
+              <p className="error-text" role="alert">
+                {t(collectionError || sampleRead!.error!)}{' '}
+                {t('Check the recording node and the selected port before retrying.')}
+              </p>
+            )}
           </>
         )}
         {step === 3 && (
@@ -1098,18 +1186,19 @@ export function DutySetup({
             )}
           </>
         )}
-        {desk.action.state === 'Error' && (
-          <p className="error-text" role="alert">
-            {t(desk.action.text)}
-          </p>
-        )}
+        {desk.action.state === 'Error' &&
+          !(step === 2 && (collectionError || sampleRead?.error)) && (
+            <p className="error-text" role="alert">
+              {t(desk.action.text)}
+            </p>
+          )}
         <div className="actions">
           {step > 0 && step < 3 && !locked && (
             <button type="button" onClick={() => setStep(step - 1)}>
               {t('Back')}
             </button>
           )}
-          {step < 4 && (
+          {step < 4 && !(step === 2 && p?.state === 'collecting' && !first) && (
             <button
               className="primary"
               disabled={

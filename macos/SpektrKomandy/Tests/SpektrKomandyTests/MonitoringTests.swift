@@ -68,6 +68,18 @@ final class MonitoringTests: XCTestCase {
         XCTAssertFalse(value.pretty.isEmpty)
     }
 
+    func testThirtyDayBudgetKeepsLargeByteDeficitsExact() async throws {
+        let client = try makeClient { request in
+            let json = #"{"minimum_free_bytes":0,"budget_30d":{"target_days":30,"status":"shortfall","shortfall_bytes":18446744073709551615}}"#
+            return (self.response(request), self.envelope(json))
+        }
+        let report = try await client.monitoringStorage(projectID: "project")
+        let deficit = report["budget_30d"]["shortfall_bytes"]
+        XCTAssertEqual(deficit.unsignedInteger, UInt64.max)
+        XCTAssertEqual(deficit.scalar, String(UInt64.max))
+        XCTAssertEqual(try JSONEncoder().encode(deficit), Data(String(UInt64.max).utf8))
+    }
+
     func testProjectListRequestsBoundedPagesAndEncodesCursor() async throws {
         let client = try makeClient { request in
             XCTAssertEqual(request.httpMethod, "GET")

@@ -426,6 +426,106 @@
         ],
         "type": "object"
       },
+      "ColdSourceLocation": {
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "restored_registered": {
+            "type": "boolean"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stream_id": {
+            "type": "string"
+          },
+          "utc_day": {
+            "type": "string"
+          },
+          "volume_id": {
+            "type": "string"
+          },
+          "volume_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "stream_id",
+          "started_at",
+          "ended_at",
+          "utc_day",
+          "sha256",
+          "volume_id",
+          "volume_label",
+          "restored_registered"
+        ],
+        "type": "object"
+      },
+      "ColdSourceLocations": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "sweep",
+              "observation",
+              "artifact"
+            ],
+            "type": "string"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/ColdSourceLocation"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "restored_copy_status": {
+            "enum": [
+              "registered",
+              "untracked"
+            ],
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "located",
+              "not_found",
+              "catalog_unavailable",
+              "ambiguous_source"
+            ],
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "kind",
+          "source_id",
+          "status",
+          "restored_copy_status",
+          "truncated",
+          "locations"
+        ],
+        "type": "object"
+      },
       "CoreCandidateInfo": {
         "additionalProperties": true,
         "properties": {
@@ -2515,6 +2615,246 @@
           "name",
           "site",
           "state"
+        ],
+        "type": "object"
+      },
+      "MonitoringStorageBudget": {
+        "additionalProperties": true,
+        "properties": {
+          "available_days": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "backup_reserve_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bytes_per_day": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "filesystem_shortfall_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_free_bytes": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "observed_archive_bytes_per_day": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quota_shortfall_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required_free_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "restore_reserve_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "shortfall_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/MonitoringStorageSource"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "sufficient",
+              "shortfall",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "target_days": {
+            "const": 30,
+            "format": "uint64",
+            "type": "integer"
+          },
+          "wal_peak_allocated_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wal_peak_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wal_reserve_basis": {
+            "enum": [
+              "allocated_bytes",
+              "file_length",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "wal_reserve_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "target_days",
+          "sources",
+          "status",
+          "wal_reserve_basis",
+          "minimum_free_bytes",
+          "bytes_per_day",
+          "observed_archive_bytes_per_day",
+          "wal_peak_bytes",
+          "wal_peak_allocated_bytes",
+          "wal_reserve_bytes",
+          "backup_reserve_bytes",
+          "restore_reserve_bytes",
+          "required_free_bytes",
+          "filesystem_shortfall_bytes",
+          "quota_shortfall_bytes",
+          "shortfall_bytes",
+          "available_days"
+        ],
+        "type": "object"
+      },
+      "MonitoringStorageReport": {
+        "additionalProperties": true,
+        "properties": {
+          "budget_30d": {
+            "$ref": "#/components/schemas/MonitoringStorageBudget"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/JSONObject"
+          },
+          "filesystem_free_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_free_bytes": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "wal_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "capacity",
+          "filesystem_free_bytes",
+          "minimum_free_bytes"
+        ],
+        "type": "object"
+      },
+      "MonitoringStorageSource": {
+        "additionalProperties": true,
+        "properties": {
+          "bytes_per_day": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "analyzer",
+              "ardv1"
+            ],
+            "type": "string"
+          },
+          "level_unit": {
+            "type": "string"
+          },
+          "sample_count": {
+            "format": "uint64",
+            "maximum": 128,
+            "type": "integer"
+          },
+          "sampled_bytes": {
+            "description": "Measured variable-width source column bytes in the bounded sample.",
+            "format": "uint64",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "stream_id",
+          "level_unit",
+          "sample_count",
+          "sampled_bytes",
+          "started_at",
+          "ended_at",
+          "bytes_per_day"
         ],
         "type": "object"
       },
@@ -14080,6 +14420,7 @@
     },
     "/api/v1/monitoring-projects/{project_id}/storage": {
       "get": {
+        "description": "Read the configured duty forecast and the optional continuous 30-day budget on the archive volume. The budget uses measured UTC windows of each configured source, whole days and exact integer byte counts. An insufficient sample, unavailable volume or unrepresentable requirement produces unknown status.",
         "operationId": "get_api_v1_monitoring_projects_project_id_storage",
         "parameters": [
           {
@@ -14103,7 +14444,7 @@
                     {
                       "properties": {
                         "data": {
-                          "$ref": "#/components/schemas/JSONObject"
+                          "$ref": "#/components/schemas/MonitoringStorageReport"
                         }
                       }
                     }
@@ -15708,6 +16049,286 @@
         "x-ori-feature-requirements": [
           "session_archive_export"
         ],
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
+    "/api/v1/sessions/{id}/archive/locations": {
+      "get": {
+        "description": "Find an exact source in the node catalog, including sessions removed from the active archive. Returns at most 16 segment and volume choices, favoring distinct node lineages. The complete set of matching fingerprints determines ambiguous_source even when choices are truncated. External media are unprobed. A registered local restore must have a recognized day file and expected size.",
+        "operationId": "get_api_v1_sessions_id_archive_locations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sweep",
+                "observation",
+                "artifact"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ColdSourceLocations"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Find an exact source in the node catalog, including sessions removed from the active archive. Returns at most 16 segment and volume choices, favoring distinct node lineages. The complete set of matching fingerprints determines ambiguous_source even when choices are truncated. External media are unprobed. A registered local restore must have a recognized day file and expected size."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource or measured point not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-backends": [
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "archive_source_locations"
+        ],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
+    "/api/v1/sessions/{id}/archive/original": {
+      "get": {
+        "description": "Read one registered local sweep or observation using the exact session, source kind, source ID and segment SHA-256. When different node lineages have conflicting source fingerprints, an explicit node selection is required. Segment provenance and the requested source fingerprint are verified in a bounded read-only snapshot. The maximum encoded original is 2 MiB.",
+        "operationId": "get_api_v1_sessions_id_archive_original",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sweep",
+                "observation"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "segment_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Explicit catalog node lineage selected by the operator.",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/Sweep"
+                            },
+                            {
+                              "$ref": "#/components/schemas/ReceiverObservation"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Read one registered local sweep or observation using the exact session, source kind, source ID and segment SHA-256. When different node lineages have conflicting source fingerprints, an explicit node selection is required. Segment provenance and the requested source fingerprint are verified in a bounded read-only snapshot. The maximum encoded original is 2 MiB."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource or measured point not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The selected original exceeds the 2 MiB bounded response."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-backends": [
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "archive_source_locations"
+        ],
+        "x-ori-reader-access": true,
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"
       }
@@ -31718,7 +32339,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "64f64afc01f110a03b2be26d2d0d5b5db95e5bd5bd4df29994bb7ba089c83c3d",
+  "x-ori-baseline-schema-sha256": "2c233bf95c054cd99a48b9788f635f9d2503fe6abc8085ea3564002969c1a6e2",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,

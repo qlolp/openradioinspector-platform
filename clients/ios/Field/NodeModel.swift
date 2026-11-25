@@ -11,7 +11,9 @@ final class NodeModel {
     private(set) var journal: PlatformFieldJournal?
     private(set) var revision = 0
     private(set) var busy = false
-    var running = false
+    var running = false {
+        didSet { if !running { reader = nil } }
+    }
     var status = ""
     var failure: String?
 
@@ -62,7 +64,8 @@ final class NodeModel {
     /// The view cancels this task when it leaves the foreground. Keep the last committed
     /// cursor through disconnections, including a trip to Files or to the offline tab.
     func follow() async {
-        guard let profile else { return }
+        guard let profile, running else { return }
+        reader = nil
         var backoff = 1
         while !Task.isCancelled, running {
             do {

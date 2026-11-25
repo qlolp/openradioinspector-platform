@@ -6,7 +6,8 @@ const DDL: &str = "CREATE TABLE IF NOT EXISTS ori_export_index_schema(
 singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER NOT NULL);
 INSERT OR IGNORE INTO ori_export_index_schema VALUES(1,1);
 CREATE INDEX IF NOT EXISTS ori_sweeps_export_v1 ON sweeps(session_id,stream_id,started_at,id);
-CREATE INDEX IF NOT EXISTS ori_observations_export_v1 ON observations(session_id,stream_id,started_at,id);";
+CREATE INDEX IF NOT EXISTS ori_observations_export_v1 ON observations(session_id,stream_id,started_at,id);
+CREATE INDEX IF NOT EXISTS ori_observations_arrival_v1 ON observations(session_id,stream_id);";
 
 pub(crate) fn check(db: &Connection) -> Result<()> {
     if db
@@ -39,9 +40,15 @@ pub(crate) fn check(db: &Connection) -> Result<()> {
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch(DDL)?;
     check(db)?;
-    for (name, table) in [
-        ("ori_sweeps_export_v1", "sweeps"),
-        ("ori_observations_export_v1", "observations"),
+    let export_columns: &[&str] = &["session_id", "stream_id", "started_at", "id"];
+    for (name, table, expected) in [
+        ("ori_sweeps_export_v1", "sweeps", export_columns),
+        ("ori_observations_export_v1", "observations", export_columns),
+        (
+            "ori_observations_arrival_v1",
+            "observations",
+            &["session_id", "stream_id"][..],
+        ),
     ] {
         let actual: String = db.query_row(
             "SELECT tbl_name FROM sqlite_master WHERE type='index' AND name=?",
@@ -57,10 +64,7 @@ pub(crate) fn install(db: &Connection) -> Result<()> {
             [table, name],
             |r| r.get(0),
         )?;
-        if actual != table
-            || columns != ["session_id", "stream_id", "started_at", "id"]
-            || partial != 0
-        {
+        if actual != table || columns != expected || partial != 0 {
             return Err(ArchiveError::Corrupt("export index layout".into()));
         }
     }

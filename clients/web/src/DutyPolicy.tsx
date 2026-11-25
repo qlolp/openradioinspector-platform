@@ -16,6 +16,118 @@ const forecastReasons: Record<string, string> = {
   measuring_allocation: 'Measuring disk allocation',
   volume_unavailable: 'The archive volume is unavailable',
 };
+export function ArchiveBudget30d({
+  report,
+  sessionId,
+}: {
+  report?: StorageReport;
+  sessionId?: string;
+}) {
+  const budget =
+    sessionId && report?.budget_30d?.session_id === sessionId ? report.budget_30d : undefined;
+  const status =
+    budget?.status === 'sufficient'
+      ? 'Space sufficient for 30 days'
+      : budget?.status === 'shortfall'
+        ? 'Space shortfall for 30 days'
+        : '30-day capacity unknown';
+  return (
+    <section className="archive-budget" aria-label={t('30-day archive budget')}>
+      <h3>{t('30-day archive budget')}</h3>
+      <strong>{t(status)}</strong>
+      {!budget || budget.status === 'unknown' ? (
+        <p>
+          {t(
+            report && !report.budget_30d
+              ? 'This core does not report a 30-day budget.'
+              : 'The estimate needs timed, saved measurements from each selected source and free space on this volume.',
+          )}
+        </p>
+      ) : null}
+      {budget && (
+        <>
+          <p>
+            {t('Required free space')} · {formatBytes(budget.required_free_bytes)} ·{' '}
+            {t('Shortfall')} · {formatBytes(budget.shortfall_bytes, true)} ·{' '}
+            {t('Estimated days available')} ·{' '}
+            {budget.available_days == null
+              ? t('Unavailable')
+              : formatQuantity(budget.available_days)}
+          </p>
+          <details>
+            <summary>{t('Recording rates and reserves')}</summary>
+            <dl className="status-list">
+              {budget.sources.map((source) => (
+                <div key={source.stream_id}>
+                  <dt>
+                    {t(source.kind === 'ardv1' ? 'AR-DV1' : 'Analyzer')} · {t(source.level_unit)}
+                  </dt>
+                  <dd>
+                    {formatBytes(source.bytes_per_day)} / {t('day')} ·{' '}
+                    {t('{count} saved measurements', {
+                      count: formatQuantity(source.sample_count),
+                    })}
+                    {' · '}
+                    {formatBytes(source.sampled_bytes)}
+                    {source.started_at && source.ended_at && (
+                      <small>
+                        {utc(source.started_at)} → {utc(source.ended_at)}
+                      </small>
+                    )}
+                  </dd>
+                </div>
+              ))}
+              <div>
+                <dt>{t('Total per day')}</dt>
+                <dd>{formatBytes(budget.bytes_per_day)}</dd>
+              </div>
+              <div>
+                <dt>{t('Observed daily archive growth')}</dt>
+                <dd>{formatBytes(budget.observed_archive_bytes_per_day)}</dd>
+              </div>
+              <div>
+                <dt>{t('Database size')}</dt>
+                <dd>{formatBytes(report?.capacity?.database_bytes)}</dd>
+              </div>
+              <div>
+                <dt>{t('Free on archive disk')}</dt>
+                <dd>{formatBytes(report?.filesystem_free_bytes)}</dd>
+              </div>
+              <div>
+                <dt>{t('WAL now / peak / reserve')}</dt>
+                <dd>
+                  {formatBytes(report?.wal_bytes)} / {formatBytes(budget.wal_peak_bytes)} /{' '}
+                  {formatBytes(budget.wal_reserve_bytes)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('Minimum free space')}</dt>
+                <dd>{formatBytes(budget.minimum_free_bytes)}</dd>
+              </div>
+              <div>
+                <dt>
+                  {t('Backup reserve')} / {t('Restore reserve')}
+                </dt>
+                <dd>
+                  {formatBytes(budget.backup_reserve_bytes)} /{' '}
+                  {formatBytes(budget.restore_reserve_bytes)}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('Disk / quota shortfall')}</dt>
+                <dd>
+                  {formatBytes(budget.filesystem_shortfall_bytes, true)} /{' '}
+                  {formatBytes(budget.quota_shortfall_bytes, true)}
+                </dd>
+              </div>
+            </dl>
+          </details>
+        </>
+      )}
+    </section>
+  );
+}
+
 export function ArchiveForecast({ report }: { report?: StorageReport }) {
   return (
     <div className="baseline-status">

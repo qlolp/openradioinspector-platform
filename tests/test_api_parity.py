@@ -15,6 +15,17 @@ from tools.modernization.api_parity import (
 
 
 class ExactWireTests(unittest.TestCase):
+    def test_cli_inventory_matches_installed_project_entrypoints(self):
+        try:
+            import tomllib
+        except ImportError:
+            import tomli as tomllib
+        root = Path(__file__).resolve().parents[1]
+        with (root / "pyproject.toml").open("rb") as source:
+            scripts = tomllib.load(source)["project"]["scripts"]
+        inventory = json.loads((root / "contracts/fixtures/api-parity-inventory-v1.json").read_bytes())
+        self.assertCountEqual(inventory["console_entrypoints"], scripts.keys())
+
     def test_reviewed_snapshot_history_is_bounded_without_dropping_old_revisions(self):
         with tempfile.TemporaryDirectory(prefix='ori-reviewed-history-') as directory:
             root = Path(directory)

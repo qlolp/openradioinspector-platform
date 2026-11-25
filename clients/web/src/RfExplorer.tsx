@@ -2,9 +2,16 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Spectrum, Waterfall } from './charts';
 import { hz, Panel, titleCase, utc } from './components';
 import { t } from './i18n';
+import { eventGapText } from './station';
 import { RfExplorerPass, SourceAge, type LocalHold } from './RfExplorerPass';
 import { readRfOriginal, type OpenRfOriginal } from './RfExplorerOriginals';
 import { RfExplorerNewSession, RfPlanPreview, ReportedBoard } from './RfExplorerSession';
+import {
+  isWorkerSweepCandidate,
+  failedRfWorker,
+  SweepDisplayBadge,
+  RfRecordingFacts,
+} from './RfRecording';
 import { latestRfReadback, rfExplorerReadback, type RfExplorerReadback } from './rf-explorer';
 import { type Desk, message } from './useDesk';
 import type { DisplaySweep, Session, Sweep, WorkerStatus } from './types';
@@ -97,7 +104,9 @@ function Acquisition({
   session,
   readOnly,
   openOriginal,
+  actionStatus,
 }: {
+  actionStatus: ReactNode;
   desk: Desk;
   session: Session;
   readOnly: boolean;
@@ -112,6 +121,7 @@ function Acquisition({
   const path = '/sessions/' + encodePathSegment(session.id);
   const [worker, setWorker] = useState<WorkerStatus>();
   const [workerError, setWorkerError] = useState('');
+  const [startedAfter, setStartedAfter] = useState<Desk['live']['presentation']>();
   const [revision, setRevision] = useState(0);
   const [history, setHistory] = useState<Sweep[]>();
   const [hold, setHold] = useState<LocalHold>({ since: '', visible: false });
@@ -137,7 +147,13 @@ function Acquisition({
       try {
         const workers = await desk.api.get<WorkerStatus[]>(path + '/workers', controller.signal);
         if (!controller.signal.aborted) {
-          setWorker(workers.find((item) => item.stream_id === stream.id));
+          setWorker(
+            workers.find(
+              (item) =>
+                item.stream_id === stream.id &&
+                (!item.session_id || item.session_id === session.id),
+            ),
+          );
           setWorkerError('');
         }
       } catch (error) {
@@ -155,7 +171,7 @@ function Acquisition({
       controller.abort();
       clearInterval(timer);
     };
-  }, [desk.api, path, stream.id, revision, canAcquire]);
+  }, [desk.api, path, session.id, stream.id, revision, canAcquire]);
 
   async function command(action: 'start' | 'stop' | 'finish') {
     const label =
@@ -168,6 +184,11 @@ function Acquisition({
       const workerPath = path + '/streams/' + encodePathSegment(stream.id);
       try {
         if (action === 'start') {
+          setStartedAfter(desk.live.presentation);
+          sourceRead.current?.abort();
+          setCursor(undefined);
+          setFrozen(undefined);
+          setSourceError('');
           if (session.state === 'draft') await desk.api.post(path + '/start', {});
           await desk.api.post(workerPath + '/start', {});
         } else if (action === 'stop') {
@@ -203,12 +224,46 @@ function Acquisition({
       );
   }
 
-  const liveRows = frozen?.rows ?? desk.live.rows;
-  const rows = useMemo(
-    () =>
-      liveRows.filter((sweep) => sweep.session_id === session.id && sweep.stream_id === stream.id),
-    [liveRows, session.id, stream.id],
+  const commandAction = ['Start acquisition', 'Stop acquisition', 'Finish session'].includes(
+    desk.action.operation ?? '',
   );
+  const starting = desk.action.operation === 'Start acquisition';
+  const awaitingStart = starting && ['Requested', 'Executing'].includes(desk.action.state);
+  const resumed =
+    starting && worker?.alive && worker.state === 'running' && worker.measurements > 0;
+  const commandError =
+    commandAction && desk.action.state === 'Error' && !resumed ? desk.action.text : '';
+  const failedStart = !!commandError && starting && !worker?.alive;
+  const acquisitionError =
+    workerError ||
+    (failedRfWorker(worker) && worker?.last_error) ||
+    commandError ||
+    (failedRfWorker(worker) ? 'Acquisition interrupted' : '');
+  const display = frozen ?? desk.live;
+  const liveRows = display.rows,
+    receipt = display.presentation;
+  const savedRows = useMemo(
+    () =>
+      desk.live.rows.filter((row) => row.session_id === session.id && row.stream_id === stream.id),
+    [desk.live.rows, session.id, stream.id],
+  );
+  const rows = useMemo(() => {
+    const scoped = liveRows.filter(
+      (row) => row.session_id === session.id && row.stream_id === stream.id,
+    );
+    if (awaitingStart || failedStart || (failedRfWorker(worker) && !worker?.measurements))
+      return [];
+    if (!worker?.alive) return scoped;
+    if (!worker.started_at && startedAfter) {
+      // Older nodes may omit the worker start time. Only accept frames newly
+      // committed to this stream after this client's start request.
+      const previous = startedAfter.epoch === receipt.epoch ? startedAfter.total : 0n;
+      const count = receipt.total - previous;
+      if (count > 0n)
+        return scoped.slice(-Number(count < BigInt(scoped.length) ? count : BigInt(scoped.length)));
+    }
+    return scoped.filter((row) => isWorkerSweepCandidate(row, worker));
+  }, [liveRows, session.id, stream.id, awaitingStart, failedStart, worker, receipt, startedAfter]);
   const latest = rows.at(-1);
   const survey = latest?.rf_explorer?.survey;
   const surveySession = stream.settings?.survey_step_hz === 10000 || !!survey;
@@ -222,12 +277,12 @@ function Acquisition({
   const savedReadback = useMemo(
     () =>
       latestRfReadback(
-        [...(history ?? []), ...rows],
+        [...(history ?? []), ...savedRows],
         session.id,
         stream.id,
         previousReadback.current,
       ),
-    [history, rows, session.id, stream.id],
+    [history, savedRows, session.id, stream.id],
   );
   useEffect(() => {
     previousReadback.current = savedReadback;
@@ -279,15 +334,20 @@ function Acquisition({
       if (!controller.signal.aborted) setSourceError(message(cause));
     }
   }
-  const acquisitionError = workerError || worker?.last_error;
+  const recovery =
+    workerError || (commandError && !failedStart)
+      ? 'Refresh worker status before retrying.'
+      : /archive|sqlite|database|storage|disk|quota|enospc/i.test(acquisitionError || '')
+        ? 'Check free space and write access on the recording node, then restart acquisition.'
+        : 'Check the USB connection, serial port and active SMA input, then restart acquisition.';
   return (
     <>
       <div className="project-strip">
         <div className="project-meta">
           <strong>
-            {stream.port} · {titleCase(session.state)}
+            {t('Session')} · {session.state === 'running' ? t('Open') : titleCase(session.state)}
           </strong>
-          <small>{worker ? titleCase(worker.state) : t('Unavailable')}</small>
+          <small>{stream.port}</small>
         </div>
         <div className="actions">
           <button
@@ -315,6 +375,26 @@ function Acquisition({
           </button>
         </div>
       </div>
+      {!readOnly && (
+        <RfRecordingFacts
+          worker={awaitingStart ? undefined : worker}
+          saved={savedRows.at(-1)}
+          failure={failedStart}
+          starting={awaitingStart}
+        />
+      )}
+      {acquisitionError ? (
+        <div className="action-state error" role="alert">
+          <div>
+            <strong>{t('Acquisition')}</strong> {t(acquisitionError)} <span>{t(recovery)}</span>
+          </div>
+          {workerError && (
+            <button onClick={() => setRevision((value) => value + 1)}>{t('Refresh')}</button>
+          )}
+        </div>
+      ) : (
+        !commandAction && desk.action.state !== 'Ready' && actionStatus
+      )}
       {(surveySession || planned) && (
         <details className="rf-draft-preview">
           <summary>{t('Acquisition preview')}</summary>
@@ -326,16 +406,24 @@ function Acquisition({
           {t('Starting this survey requires a core with 10 kHz survey support.')}
         </p>
       )}
-      {acquisitionError && (
-        <p className="error-text" role="alert">
-          {t(acquisitionError)}
-        </p>
-      )}
       <div className="live-grid">
         <Panel
-          title={t(entire ? 'Survey panorama' : 'Live spectrum')}
+          title={t(entire ? 'Survey panorama' : 'Spectrum window')}
           className="spectrum-panel"
-          aside={<span className="live-badge">{t(entire ? 'Archive' : desk.live.state)}</span>}
+          aside={
+            entire ? (
+              <span className="live-badge">{t(frozen ? 'Display paused' : 'Archive')}</span>
+            ) : (
+              <SweepDisplayBadge
+                sweep={latest}
+                worker={worker}
+                running={session.state === 'running'}
+                transport={desk.live.state}
+                paused={!!frozen}
+                failure={failedStart}
+              />
+            )
+          }
         >
           <div className="actions rf-view-controls">
             {hasPanorama && surveySession && (
@@ -365,6 +453,9 @@ function Acquisition({
               {t(frozen ? 'Resume display' : 'Pause display')}
             </button>
           </div>
+          {desk.live.gaps > 0 && (
+            <p className="muted">{eventGapText(desk.live.gaps, desk.live.state)}</p>
+          )}
           {frozen && (
             <p className="muted">{t('Display paused. Acquisition continues independently.')}</p>
           )}
@@ -375,7 +466,7 @@ function Acquisition({
               api={desk.api}
               session={session.id}
               stream={stream.id}
-              running={session.state === 'running' && (readOnly || !worker || worker.alive)}
+              running={session.state === 'running' && (readOnly || !!worker?.alive)}
               paused={!!frozen}
               openOriginal={openOriginal}
               readOnly={readOnly}
@@ -547,12 +638,13 @@ export function RfExplorer({
           </select>
         </label>
       )}
-      {actionStatus}
+      {!desk.rfSession && !creating && actionStatus}
       {desk.rfSession && (
         <Acquisition
           key={JSON.stringify([desk.rfSession.id, desk.rfSession.streams[0].id])}
           desk={desk}
           session={desk.rfSession}
+          actionStatus={creating ? null : actionStatus}
           readOnly={readOnly}
           openOriginal={openOriginal}
         />

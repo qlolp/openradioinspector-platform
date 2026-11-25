@@ -3,6 +3,7 @@ import shared, { coreFixtureServer } from './playwright.config';
 
 export default defineConfig({
   ...shared,
+  projects: undefined,
   testMatch: 'station.spec.ts',
   webServer: [
     coreFixtureServer,

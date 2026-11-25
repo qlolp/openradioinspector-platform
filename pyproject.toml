@@ -33,7 +33,8 @@ classifiers = [
 dependencies = ["numpy>=1.21"]
 
 [project.optional-dependencies]
-test = ["tomli>=2; python_version < '3.11'", "jsonschema>=4.25,<5"]
+test = ["tomli>=2; python_version < '3.11'", "jsonschema>=4.25,<5", "zstandard>=0.23,<1; python_version < '3.14'"]
+archive = ["zstandard>=0.23,<1; python_version < '3.14'"]
 # Графики и отчёты: PNG/vector-вывод диаграмм без веб-интерфейса.
 plot = ["matplotlib>=3.5"]
 # Аппаратные драйверы.
@@ -45,6 +46,7 @@ rtl = ["pyrtlsdr>=0.1"]
 wifi = ["scapy>=2.5"]
 # Всё необязательное сразу.
 all = [
+    "zstandard>=0.23,<1; python_version < '3.14'",
     "sounddevice>=0.4,<1",
     "pyserial>=3.5,<4",
     "matplotlib>=3.5",
@@ -63,6 +65,8 @@ radioinspector-archive-export = "radioinspector.archive_export:main"
 radioinspector-archive-stream = "radioinspector.archive_stream:main"
 radioinspector-archive-export-stream = "radioinspector.archive_export_stream:main"
 radioinspector-archive-backup = "radioinspector.recovery_backup:main"
+radioinspector-archive-storage = "radioinspector.archive_storage:main"
+radioinspector-archive-history = "radioinspector.archive_history:main"
 radioinspector-task-scheduler = "radioinspector.task_scheduler:main"
 
 [project.urls]

@@ -75,7 +75,10 @@ class ChangeSelectionTests(unittest.TestCase):
                 ".gitattributes", "Cargo.toml", "Cargo.lock", ".cargo/config.toml", "rust-toolchain.toml",
                 "tools/build_modern_web.py", "crates/ori-core/src/lib.rs",
                 "clients/web/package-lock.json", "contracts/generated/runtime-openapi-v1.json",
-                "radioinspector/web/static/app.js", "radioinspector/monitoring/storage_window.sql",
+                "radioinspector/web/static/app.js", "radioinspector/compact_sweep_history.sql",
+                "radioinspector/history_catalog.sql",
+                "radioinspector/monitoring/storage_window.sql",
+                "radioinspector/monitoring/observation_storage_window.sql",
             ),
             ("true", "false"): (
                 ".gitignore", "pyproject.toml", "rustfmt.toml", "LICENSE", "deploy/windows/operator-window-fixture.json",
@@ -118,6 +121,7 @@ class PushPathTests(unittest.TestCase):
                 source = (ROOT / ".github/workflows" / (workflow + ".yml")).read_text(encoding="utf-8")
                 # The push paths are a JSON array inside YAML, so this check needs only the standard library.
                 push = source.split("  push:\n", 1)[1].split("  workflow_call:", 1)[0]
+                self.assertEqual(push.splitlines()[0].strip(), "branches: [main, 'release/0.4.0']")
                 patterns, _ = json.JSONDecoder().raw_decode(push.split("    paths:", 1)[1].lstrip())
                 expected = [path for path in PATHS[suite] if path != OPERATOR_GUIDE] + ["!**/*.md"]
                 if OPERATOR_GUIDE in PATHS[suite]:
@@ -173,3 +177,108 @@ class RequiredVerdictTests(unittest.TestCase):
             for conclusion in ("skipped", "failure", "cancelled"):
                 with self.subTest(suite=suite, conclusion=conclusion):
                     self.assertNotEqual(self.verdict(suite, "success", "true", conclusion, successful).returncode, 0)
+
+
+class SameRevisionEvidenceTests(unittest.TestCase):
+    base = 'a' * 40
+    head = 'b' * 40
+    repo = 'qlolp/openradioinspector-app'
+
+    def run_metadata(self, run_id=17):
+        return {'id': run_id, 'display_title': f'PR 2 / {self.base} / {self.head} / smoke',
+                'head_sha': self.head, 'repository': {'full_name': self.repo}, 'event': 'pull_request',
+                'path': '.github/workflows/pr-checks.yml', 'run_attempt': 2, 'run_started_at': '2026-11-24T10:00:00Z',
+                'pull_requests': [{'number': 2, 'base': {'sha': self.base}, 'head': {'sha': self.head}}],
+                'status': 'completed', 'conclusion': 'success'}
+
+    def jobs(self):
+        return [dict(name=name, status='completed', conclusion='success') for name in (
+            'PR / Modern clients', 'PR / Native reference load', 'PR / Test modern clients / web',
+            'PR / Test modern clients / native-bridge', 'PR / Test modern clients / windows-installer',
+            'PR / Test native reference load / reference (windows-latest, windows-x64)',
+            'PR / Test native reference load / reference (ubuntu-24.04-arm, linux-arm64)')]
+
+    def artifacts(self, run_id=17):
+        from tools.ci.pr_checks import CLIENT_ARTIFACTS, NATIVE_RUNNERS
+
+        names = CLIENT_ARTIFACTS | {f'{platform}-reference-{run_id}-2' for platform in NATIVE_RUNNERS}
+        return [{'name': name, 'expired': False, 'size_in_bytes': 80, 'digest': 'sha256:' + 'c' * 64,
+                 'created_at': '2026-11-24T11:00:00Z', 'workflow_run': {'head_sha': self.head, 'id': run_id}}
+                for name in names]
+
+    def prior(self, runs, jobs, total=None, artifacts=None, linked_jobs=None):
+        from tools.ci.pr_checks import prior_evidence
+
+        def read(path):
+            if '/workflows/pr-checks.yml/runs?' in path:
+                self.assertIn('head_sha=' + self.head, path)
+                return {'workflow_runs': runs}
+            if path.endswith('/actions/runs/17'):
+                return self.run_metadata(17)
+            if '/artifacts?' in path:
+                records = self.artifacts() if artifacts is None else artifacts
+                return {'total_count': len(records), 'artifacts': records}
+            self.assertIn('/attempts/2/jobs?', path)
+            if linked_jobs is not None and '/runs/19/' in path:
+                return {'total_count': len(linked_jobs), 'jobs': linked_jobs}
+            return {'total_count': len(jobs) if total is None else total, 'jobs': jobs}
+
+        return prior_evidence(self.repo, 23, 2, self.base, self.head, 'smoke', {'clients', 'reference'}, read)
+
+    def test_original_success_binds_all_inputs_and_original_attempt(self):
+        self.assertEqual(self.prior([self.run_metadata()], self.jobs()), '17/attempts/2')
+        for field, value in [('id', 23), ('display_title', 'edited'), ('head_sha', self.base),
+                             ('repository', {'full_name': 'another/repo'}), ('event', 'push'),
+                             ('path', '.github/workflows/modern-core.yml'), ('pull_requests', []),
+                             ('status', 'in_progress'), ('conclusion', 'failure')]:
+            with self.subTest(field=field):
+                self.assertEqual(self.prior([dict(self.run_metadata(), **{field: value})], self.jobs()), '')
+        for key, value in [('number', 3), ('base', {'sha': self.head}), ('head', {'sha': self.base})]:
+            with self.subTest(pr=key):
+                run = self.run_metadata()
+                run['pull_requests'][0][key] = value
+                self.assertEqual(self.prior([run], self.jobs()), '')
+        run = self.run_metadata()
+        run['display_title'] = run['display_title'].replace('smoke', 'full')
+        self.assertEqual(self.prior([run], self.jobs()), '')
+
+    def test_skipped_nested_jobs_partial_inventory_and_later_failure_cannot_reuse_success(self):
+        for index in range(len(self.jobs())):
+            jobs = self.jobs()
+            jobs[index]['conclusion'] = 'skipped'
+            with self.subTest(index=index):
+                self.assertEqual(self.prior([self.run_metadata()], jobs), '')
+        self.assertEqual(self.prior([self.run_metadata()], self.jobs(), total=1000), '')
+        runs = [self.run_metadata(16), dict(self.run_metadata(17), conclusion='failure')]
+        self.assertEqual(self.prior(runs, self.jobs()), '')
+
+    def test_expired_missing_wrong_revision_or_undigested_artifact_forces_a_fresh_run(self):
+        for change in ({'expired': True}, {'digest': 'sha256:bad'}, {'created_at': '2025-01-01T00:00:00Z'},
+                       {'workflow_run': {'head_sha': self.base, 'id': 17}}, {'size_in_bytes': 0}):
+            artifacts = self.artifacts()
+            artifacts[-1].update(change)
+            with self.subTest(change=change):
+                self.assertEqual(self.prior([self.run_metadata()], self.jobs(), artifacts=artifacts), '')
+        self.assertEqual(self.prior([self.run_metadata()], self.jobs(), artifacts=self.artifacts()[:-1]), '')
+
+    def test_later_metadata_run_points_to_the_original_attempt_and_artifacts(self):
+        verdicts = self.jobs()[:2]
+        for job in verdicts:
+            job['steps'] = [{'name': 'Verify original run 17/attempts/2', 'conclusion': 'success'}]
+        self.assertEqual(self.prior([self.run_metadata(19)], self.jobs(), linked_jobs=verdicts), '17/attempts/2')
+        verdicts[0]['steps'][0]['name'] = 'Verify original run 17/attempts/1'
+        self.assertEqual(self.prior([self.run_metadata(19)], self.jobs(), linked_jobs=verdicts), '')
+
+    def test_original_run_link_only_satisfies_successful_comparison_and_skipped_duplicate(self):
+        from unittest.mock import patch
+        from tools.ci.pr_checks import verify
+
+        with patch.dict('os.environ', GITHUB_REPOSITORY=self.repo):
+            with patch('builtins.print') as printed:
+                verify('reference', 'success', 'true', 'skipped', '{}', '17/attempts/2')
+                self.assertIn('/actions/runs/17/attempts/2', printed.call_args.args[0])
+            for comparison, result, prior in [('failure', 'skipped', '17/attempts/2'),
+                                               ('success', 'failure', '17/attempts/2'),
+                                               ('success', 'skipped', '17'), ('success', 'cancelled', '17/attempts/2')]:
+                with self.subTest(comparison=comparison, result=result, prior=prior), self.assertRaises(ValueError):
+                    verify('reference', comparison, 'true', result, '{}', prior)

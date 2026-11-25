@@ -1,6 +1,8 @@
 """Bounded concurrent-load evidence; these unit cases are not Core acceptance."""
 import copy
 from pathlib import Path
+import tempfile
+from types import SimpleNamespace
 import unittest
 
 from benchmarks.ori_bench.config import BenchmarkError, Config
@@ -29,6 +31,36 @@ class ConcurrentProofTests(unittest.TestCase):
             proof.observe(encode(record) + b'\n')
         return proof.finish()
 
+    def test_failed_backup_retains_core_receipt_when_shutdown_also_fails(self):
+        from benchmarks.ori_bench.concurrent import collect_background, restore
+        receipt = {'phase': 'failed', 'elapsed_ms': 300586, 'manifest': None,
+                   'error': 'archive query exceeded its time or response budget'}
+        node = SimpleNamespace(backup_requested=True, backup_state=lambda: receipt)
+        work = SimpleNamespace(node=node, join=lambda: None, report={'status':'failed', 'errors':[]})
+        outer = {'errors':[{'code':'candidate_close_failed', 'message':'Core exited nonzero'}]}
+        collect_background(outer, work)
+        self.assertEqual(outer['background']['backup'], receipt)
+        self.assertEqual(outer['restore'], {'status':'not_run', 'reason':'backup_failed'})
+        self.assertEqual(outer['errors'][0], {'code':'backup_failed', 'message':receipt['error']})
+        self.assertEqual(outer['errors'][1]['code'], 'candidate_close_failed')
+        with tempfile.TemporaryDirectory() as directory:
+            with self.assertRaises(BenchmarkError) as failure:
+                restore(node, Path(directory), 1)
+            self.assertEqual(failure.exception.code, 'backup_failed')
+            self.assertFalse((Path(directory)/'restored').exists())
+
+    def test_invalid_finished_receipt_keeps_the_original_controller_error(self):
+        from benchmarks.ori_bench.concurrent import BackgroundCandidate, collect_background
+        with tempfile.TemporaryDirectory() as directory:
+            node = BackgroundCandidate.__new__(BackgroundCandidate)
+            node.receipts = Path(directory)
+            node.backup_requested = True
+            (node.receipts/'backup-finished.json').write_text('[]')
+            work = SimpleNamespace(node=node, join=lambda: None, report={})
+            outer = {'errors':[{'code':'candidate_close_failed', 'message':'Core exited nonzero'}]}
+            collect_background(outer, work)
+            self.assertEqual([e['code'] for e in outer['errors']], ['candidate_close_failed','backup_receipt_invalid'])
+
     def test_default_still_uses_the_full_original_load_and_three_clients(self):
         config = reference_config('http://127.0.0.1:1', Path('/unused'), 'reference')
         self.assertEqual(config.planned_counts(), dict(sweep=18000, observation=18000, audio=180))
@@ -37,6 +69,19 @@ class ConcurrentProofTests(unittest.TestCase):
         self.assertEqual((config.request_timeout, config.bulk_timeout, config.drain_seconds), (10, 600, 60))
         self.assertTrue(config.observe_render)
         self.assertEqual(config.observer_clients, 3)
+
+    def test_zero_offers_preserve_the_preflight_error_before_wait_or_restore(self):
+        from benchmarks.ori_bench.concurrent import BackgroundWork
+        work = BackgroundWork(self.config, None, 0)
+        work.done.set()
+        report = {'counts': {kind: {'offered': 0} for kind in ('sweep', 'observation', 'audio')},
+                  'errors': [{'code': 'observer_failed', 'message': 'Observer closed before readiness'}]}
+        with self.assertRaises(BenchmarkError) as failure:
+            work.wait(report)
+        self.assertEqual(failure.exception.code, 'observer_failed')
+        # A partial run must still collect the original background results.
+        report['counts']['sweep']['offered'] = 1
+        work.wait(report)
 
     def test_original_midload_records_have_a_stable_boundary_and_hash(self):
         result = self.verify()

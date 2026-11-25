@@ -1,5 +1,9 @@
 include CHANGELOG.md NOTICE research/LICENSE
 include radioinspector/monitoring/storage_window.sql
+include radioinspector/compact_sweep_history.sql
+include radioinspector/history_catalog.sql
+include radioinspector/history_day.sql
+include radioinspector/monitoring/observation_storage_window.sql
 include run_tests.sh
 recursive-include requirements *.lock
 recursive-include docs *.md *.json *.tsv

@@ -567,6 +567,14 @@ async fn get(
                 json!({"status":"ok","api_version":"v1","contract_version":1,"backend":"rust-candidate","mode":"shadow","registry_available":false})
             }
         }
+        [
+            "api",
+            "v1",
+            "sessions",
+            id,
+            "archive",
+            action @ ("locations" | "original"),
+        ] => crate::cold_history::read(&core, id, action, &query).await?,
         ["api", "v1", "archive", "capacity"] => core.archive()?.capacity().await?,
         ["api", "v1", "archive", "status"] => core.archive()?.status().await?,
         ["api", "v1", "workers"] => {
@@ -942,6 +950,7 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["monitoring_draft_port_correction"] = Value::Bool(domains);
     value["features"]["archive_location"] = Value::Bool(archived);
     value["features"]["frequency_bookmarks"] = Value::Bool(domains);
+    value["features"]["archive_source_locations"] = Value::Bool(archived);
     value["features"]["rf_explorer_survey_panorama"] = Value::Bool(archived);
     let rf_explorer = core
         .devices

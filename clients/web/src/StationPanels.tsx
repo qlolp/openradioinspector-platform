@@ -1,10 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Api } from './api';
+import { ArchiveBudget30d } from './DutyPolicy';
 import { useArchiveRead } from './RfExplorerOriginals';
 import { encodePathSegment, originalObservationJSON } from './wire';
 import { Panel, hz, titleCase, utc } from './components';
 import { t } from './i18n';
-import { formatBytes, formatQuantity, measuredRate, recoveryNotices } from './station';
+import {
+  archiveBytesPerDay,
+  formatBytes,
+  formatQuantity,
+  measuredRate,
+  recoveryNotices,
+} from './station';
 import { PANORAMA_POINTS, panoramaColumns, type BandPanorama } from './panorama';
 import type { FrequencyRange } from './spectrum-view';
 import type { BandCoverage, MonitoringEvent, Observation, WorkerStatus } from './types';
@@ -233,7 +240,7 @@ export function StationStatus({ desk, analyzer }: { desk: Desk; analyzer?: Worke
         </div>
         <div>
           <dt>{t('Daily archive forecast')}</dt>
-          <dd>{formatBytes(storage?.projected_bytes_per_day)}</dd>
+          <dd>{formatBytes(archiveBytesPerDay(storage, desk.project?.active_session_id))}</dd>
         </div>
         <div>
           <dt>{t('Estimated retention')}</dt>
@@ -244,6 +251,9 @@ export function StationStatus({ desk, analyzer }: { desk: Desk; analyzer?: Worke
           </dd>
         </div>
       </dl>
+      {storage?.budget_30d && (
+        <ArchiveBudget30d report={storage} sessionId={desk.project?.active_session_id} />
+      )}
       <details>
         <summary>{t('Storage and measurement details')}</summary>
         <dl className="status-list">

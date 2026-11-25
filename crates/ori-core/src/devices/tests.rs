@@ -326,6 +326,15 @@ async fn receiver_scope_commits_the_final_point_before_releasing_its_port() {
         .unwrap();
     observations.sort_by_key(|row| row["metadata"]["scan_index"].as_u64().unwrap());
     assert_eq!(observations.len(), 3);
+    let status = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        status["first_measurement_at"],
+        observations[0]["interval"]["ended_at"]
+    );
+    assert_eq!(
+        status["last_measurement_at"],
+        observations[2]["interval"]["ended_at"]
+    );
     for (row, frequency) in observations
         .iter()
         .zip([88_000_000, 88_100_000, 88_150_000])

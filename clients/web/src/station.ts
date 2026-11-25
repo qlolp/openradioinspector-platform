@@ -5,15 +5,34 @@ export function preparationReady(preflight?: Preflight): boolean {
   return preflight?.preparation_ready ?? preflight?.ready ?? false;
 }
 
-export function formatQuantity(value: number, digits = 1): string {
-  return value.toLocaleString(getLocale(), { maximumFractionDigits: digits });
+export function formatQuantity(value: number | bigint, digits = 1): string {
+  return typeof value === 'bigint'
+    ? value.toLocaleString(getLocale())
+    : value.toLocaleString(getLocale(), { maximumFractionDigits: digits });
 }
 
-export function formatBytes(bytes?: number | null): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes < 0) return t('Unavailable');
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
-  const index = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(1, bytes)) / 10));
-  return formatQuantity(bytes / 1024 ** index, 2) + ' ' + t(units[index]);
+export function formatBytes(bytes?: number | bigint | null, exact = false): string {
+  if (bytes == null || !Number.isFinite(Number(bytes)) || bytes < 0) return t('Unavailable');
+  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB', 'PiB', 'EiB'];
+  const index = Math.min(units.length - 1, Math.floor(Math.log2(Math.max(1, Number(bytes))) / 10));
+  const scaled = formatQuantity(Number(bytes) / 1024 ** index, 2) + ' ' + t(units[index]);
+  return exact && index > 0
+    ? scaled + ' (' + formatQuantity(bytes, 0) + ' ' + t('B') + ')'
+    : scaled;
+}
+
+export function archiveBytesPerDay(report?: StorageReport, sessionId?: string) {
+  if (!report?.budget_30d) return report?.projected_bytes_per_day;
+  return report.budget_30d.session_id === sessionId ? report.budget_30d.bytes_per_day : undefined;
+}
+
+export function eventGapText(count: number, state: string): string {
+  return t(
+    state === 'Live · committed data'
+      ? 'Event stream interruptions · {count}. Updates resumed.'
+      : 'Event stream interruptions · {count}. Resynchronizing.',
+    { count: formatQuantity(count) },
+  );
 }
 
 export function measuredRate(worker?: WorkerStatus): number | undefined {
@@ -86,7 +105,9 @@ export function recoveryNotices(guard?: GuardStatus, storage?: StorageReport): R
     if (
       worker &&
       !held &&
-      (worker.state === 'error' || !!worker.last_error || (guard.active && !worker.alive))
+      (worker.state === 'error' ||
+        worker.state === 'degraded' ||
+        (!worker.alive && (!!worker.last_error || guard.active)))
     ) {
       const serial = worker.adapter?.endsWith('-serial');
       result.push({

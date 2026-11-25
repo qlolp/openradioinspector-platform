@@ -1,6 +1,6 @@
 import { t, getLocale } from './i18n';
 import { normalizeUTC } from './wire';
-import { useEffect, useRef, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 export const hz = (value?: number | bigint | null) =>
   value == null
@@ -14,6 +14,15 @@ export const utc = (value?: string) => {
     return t('Invalid UTC time');
   }
 };
+/** Repaint idle ages each second and use the actual clock on every source update. */
+export function useMeasurementTime() {
+  const [, setSecond] = useState(0);
+  useEffect(() => {
+    const timer = setInterval(() => setSecond((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, []);
+  return Date.now();
+}
 export const titleCase = (value?: string) =>
   t(value ? value.replaceAll('_', ' ').replace(/^./, (c) => c.toUpperCase()) : 'Unknown');
 export function Modal({

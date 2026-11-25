@@ -27,6 +27,7 @@ jobs:
     outputs:
       privacy: ${{ steps.build.outputs.privacy }}
       support: ${{ steps.build.outputs.support }}
+      site: ${{ steps.build.outputs.site }}
     steps:
       - name: Confirm the approved branch is publicly readable before checkout
         run: |
@@ -39,7 +40,10 @@ jobs:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
+            /clients/android/app/build.gradle.kts
             /clients/ios/Field.xcodeproj/project.pbxproj
+            /.github/workflows/field-pages.yml
+            /docs/field/public-site.txt
             /docs/field/privacy.md
             /docs/field/support.md
             /tests/__init__.py
@@ -54,6 +58,9 @@ jobs:
             sudo apt-get update
             sudo apt-get install --no-install-recommends -y pandoc
           fi
+          site=$(cat docs/field/public-site.txt)
+          test "${site%/}" = "https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}"
+          echo "site=${site%/}" >> "$GITHUB_OUTPUT"
           python3 -m unittest tests.test_field_pages
           python3 -m tools.field.build_pages "$RUNNER_TEMP/field-pages"
           cd "$RUNNER_TEMP/field-pages"
@@ -88,12 +95,15 @@ jobs:
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
       - name: Read both HTTPS addresses anonymously and verify the deployed bytes
         env:
+          DEPLOYED: ${{ steps.deployment.outputs.page_url }}
+          EXPECTED_SITE: ${{ needs.build.outputs.site }}
           PRIVACY_SHA: ${{ needs.build.outputs.privacy }}
           SUPPORT_SHA: ${{ needs.build.outputs.support }}
         run: |
+          test "${DEPLOYED%/}" = "$EXPECTED_SITE"
           cd "$RUNNER_TEMP"
           for page in privacy support; do
-            url="https://qlolp.github.io/openradioinspector-app/field/$page/"
+            url="$EXPECTED_SITE/field/$page/"
             response=$(curl -qfsS --retry 4 --retry-all-errors --max-time 20 -o "$page.html" \
               -w '%{http_code} %{content_type}' "$url")
             [[ "$response" == "200 text/html"* ]]

@@ -140,6 +140,15 @@ class MonitoringProjectTests(unittest.TestCase):
             connection.request('POST', '/api/v1/monitoring-projects', json.dumps(dict(name='Room', site='Office', session_id=session.id)), {'Content-Type':'application/json'})
             response = connection.getresponse(); self.assertEqual(response.status, 201)
             project = json.loads(response.read())['data']; connection.close()
+            connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
+            connection.request('GET', '/api/v1/monitoring-projects/' + project['id'] + '/storage')
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            budget = json.loads(response.read())['data']['budget_30d']
+            connection.close()
+            self.assertEqual((budget['session_id'], budget['target_days'], budget['status']),
+                             (session.id, 30, 'unknown'))
+            self.assertIsNone(budget['shortfall_bytes'])
             for path in ['/api/v1/monitoring-projects', '/api/v1/monitoring-projects/' + project['id'] + '/preflight', '/api/v1/health']:
                 connection = http.client.HTTPConnection('127.0.0.1', server.server_port, timeout=3)
                 connection.request('GET', path); response = connection.getresponse()

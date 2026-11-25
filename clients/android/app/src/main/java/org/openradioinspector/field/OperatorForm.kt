@@ -40,6 +40,16 @@ internal fun parseMHz(text: String): Long? {
 internal fun showMHz(hz: Long): String = BigDecimal.valueOf(hz, 6).stripTrailingZeros()
     .toPlainString().replace('.', ',')
 
+/** Inclusive 10 kHz grid. The final 112-point window may overlap the previous window. */
+internal fun rfSurveyWindows(startMHz: String, stopMHz: String): Long? {
+    val start = parseMHz(startMHz) ?: return null
+    val stop = parseMHz(stopMHz) ?: return null
+    if (start !in 15_000_000L..2_700_000_000L || stop !in 15_000_000L..2_700_000_000L) return null
+    val span = stop - start
+    if (start % 1_000 != 0L || span < 1_110_000 || span % 10_000 != 0L) return null
+    return (span / 10_000 + 1 + 111) / 112
+}
+
 internal fun level(value: Double) = String.format(Locale.forLanguageTag("ru"), "%.1f", value)
 
 internal data class ScanForm(

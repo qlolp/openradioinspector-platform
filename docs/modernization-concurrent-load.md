@@ -112,8 +112,44 @@ python -m unittest benchmarks.tests.test_concurrent \
   benchmarks.tests.test_endurance benchmarks.tests.test_benchmarks
 ```
 
-The Rust example still requires the coordinated actual all-target build and
-owned-process functional run. The complete thirty-minute concurrent workload,
-Pi acceptance and physical hardware/carrier acceptance are **not run** until
-their actual reports are observed. A source review or small functional run
-cannot substitute for that evidence.
+### Linux reference with cursor-paged history, 24 November 2026
+
+The production WebUI from `10b140f2e8aa93a28796ed26c72e41cab797795a` and the optimized native benchmark candidate (SHA-256 `eb7aa5b99b4f46267d00d6d495fc908c8cc3d0117043e6db5438bdafac588366`) ran the real-time reference with three Chromium clients. The host was Linux x86_64 using tmpfs for this synthetic archive. Production lasted 1,800.15 seconds. Overall result **failed**.
+
+| Source | Offered | Accepted and verified in archive | Dropped from producer queue before HTTP |
+| --- | ---: | ---: | ---: |
+| Sweeps of 4,096 points | 18,000 | 17,898 | 102 |
+| Receiver observations | 18,000 | 17,917 | 83 |
+| Ten-second audio segments, mono PCM at 48 kHz | 180 | 179 | 1 |
+
+The export checked the IDs and values of all acknowledged sweeps and observations. Audio verification compared 85,920,000 of 86,400,000 offered PCM frames. There were zero HTTP rejections or unknown transport outcomes. The missing offers occurred in two groups approximately 666–674 and 917–923 seconds from the start of production. The first preceded the midpoint backup, live export and history reads. These timings locate the gaps but do not establish what stalled the producer.
+
+The measured p95 upper bounds were 134.3 ms from offer to verified measurement acknowledgement and 432.0 ms from offer to observed presentation. The three clients showed respectively 17,830, 17,798 and 17,810 offered sweeps. This run did not measure the interval from commit to presentation or operator input latency. Cursor-paged history, simultaneous exports and the online backup completed and the midpoint backup restored with its exact original manifest (8,938 sweeps, 8,953 observations and 90 artifacts). Complete delivery remains open for acceptance on the target machines.
+
+For the next comparison, capture producer dequeue time, HTTP time, host scheduling and the browser's presentation counters around both intervals. Count every offered ID and compare all verified PCM bytes. The scientific-worker profile, native platform presentation, and independent physical backup media still require their own evidence.
+
+### Check where the pipeline stalled
+
+New synthetic offer ledgers store monotonic nanoseconds for dequeue, HTTP request start, decoded successful response and completed source verification in the same transaction as the original outcome. A queue drop retains its offered ID and empty HTTP stages. A client-injected gap has a dequeue time only. Old ledgers remain readable. Compare browser wall-clock markers against the original wall-clock offer for the same ID. The event's UTC `occurred_at` is assigned inside the SQLite transaction before commit.
+
+For the failed run above the original sweep events and all three client receipts locate two different delays. During seconds 655–675 the p95 from offer to creation of the event in the writer was 8.57 s, and from there to a verified producer ACK it was 0.50 s. In seconds 912–924 the corresponding values were 6.58 s and 0.52 s. The first slowdown started before the scheduled history/export/backup. There is no historical sample of host CPU pressure for these intervals.
+
+The producer now compares the complete frequency vectors, binary64 level bits and typed metadata in its hot path. The offline archive check still computes the original canonical hashes. PCM generation reuses the exact 65,536-sample period and retains each segment's original frame boundaries. WebUI skips a duplicate draw when a receiver update leaves the sweep, comparison and viewport identical. A new sweep, changed range, theme or graphics context still requests a draw with the original presentation barrier.
+
+On Linux, `producer/report.json` includes `resources.linux_scheduling`. Match the monotonic start/end of its eight longest sampling gaps to the offer ledger. The guest-wide counters come from `/proc/stat`. The producer's cgroup v2 supplies cumulative CPU use, throttled time, throttled periods and configured quota when available. Counter resets and unreadable intervals supply no deltas. Total throttled time can exceed wall time across runnable threads. These diagnostics do not change the delivery or latency verdict.
+
+The binary Web client reads packed levels through a shared little-endian view of each Protobuf field. A 4,096-point frame previously created 8,192 temporary input slices plus 8,192 DataView objects during validation and decoding. The regression checks unaligned input, exact binary64 bits, 64-bit frequencies and ownership of returned arrays.
+
+### Follow-up on a shared Linux VM
+
+With the WebUI and producer from `705d1d1`, three Chromium clients and the original 1,800-second profile, the archive retained 15,927 of 18,000 sweeps, 15,958 of 18,000 observations and 158 of 180 audio segments. All seven requests whose response headers timed out were present and verified by original ID. The sender rejected the remaining 2,073 sweeps, 2,042 observations and 22 audio segments at its bounded queue. The render observer recorded 47,452 of 54,000 expected ID/client pairs. The p95 for the pairs actually seen was 229.24 ms from offer to presentation. The complete delivery and presentation checks failed.
+
+All 200 sweeps scheduled between seconds 655 and 675 were acknowledged. Later, during seconds 790–990, an independent two-second sampler recorded gaps of up to 14.09 seconds. Linux reported frequent CPU quota throttling in these intervals, with no cgroup OOM events. Offer scheduling itself reached a 35.05-second p95 delay across the run. The first new queue losses preceded the midpoint backup; a simultaneous history request later timed out reading response headers. The closed midpoint backup restored 7,989 sweeps, 7,992 observations and 79 audio artifacts. These data establish where omissions occurred. They cannot identify every process competing for the shared host at the time.
+
+In alternating same-host CPU measurements, generating one ten-second reference PCM segment took a median of 82.21 ms before the change and 0.61 ms afterwards. The 180 corresponding segments matched byte for byte across all 86,400,000 mono samples. The verified acknowledgement comparison measured 3.43 ms and 0.49 ms respectively across 128 distinct 4,096-point sources. Decoding twenty 4,096-point Protobuf frames in Node took 100.62 ms and 61.63 ms of process CPU before and after reusing level views. These measurements cover the individual operations.
+
+The repeat with `461f0cd` (executable SHA-256 `0c874018109af5667cbf5dbca6f8000207cd4a7d85cae26e2d07bad0891e10d7`) offered the full stream over 1,800.08 seconds. The queue dropped 2,513 sweeps, 2,454 observations and 27 audio segments before HTTP. The archive verified 15,487 sweeps, 15,546 observations and 153 audio segments against their original values and IDs, including all four requests with missing response headers. The three browsers applied 15,487 sweeps each. They presented 15,123, 15,148 and 15,137 respectively. The p95 upper bounds were 137.0 ms to acknowledgement and 629.4 ms to observed presentation. Complete delivery and presentation both failed.
+
+The first 138 omissions were due between seconds 77.7 and 84.7, before any workload backup or history operation. During a directly overlapping 13.0-second sample, Linux attributed 68.8% of guest CPU ticks to hypervisor steal. A documentation-link check briefly ran during the midpoint operations (approximately seconds 935–960) and was stopped. Performance during that overlap is confounded. During the later slowdown, the producer's resource sampler went 117.12 seconds between actual samples. The guest reported 47,839 steal ticks out of 61,502 in that interval. The online copy failed after 300.59 seconds with a 300-second copy budget. No restorable bundle was produced. The owned process exited with status 1 and was joined. Its registry was empty.
+
+The controller now retains the terminal backup receipt when the Core exits nonzero. A failed backup reports its original error and restore status `not_run`. A completed backup still requires verification and restoration in a different destination. The dedicated Linux profile uses the same schedule, queue and three real browsers to check this workload on a host with reserved CPU time. [Azure agent setup](release/ci-cost-pilot.md)

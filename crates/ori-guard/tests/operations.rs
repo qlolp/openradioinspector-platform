@@ -12,6 +12,136 @@ fn operations_fixture() -> Value {
 }
 
 #[tokio::test]
+async fn thirty_days_measures_each_configured_source_and_keeps_its_own_horizon() {
+    let f = fixture();
+    for (with_analyzer, with_receiver) in [(true, false), (false, true), (true, true)] {
+        let mut session = f["session"].clone();
+        session["streams"][1]["settings"]["adapter"] = json!("ardv1-serial");
+        session["streams"].as_array_mut().unwrap().retain(|s| {
+            if s["role"] == "receiver" {
+                with_receiver
+            } else {
+                with_analyzer
+            }
+        });
+        let sid = session["id"].as_str().unwrap().to_owned();
+        let h = Harness::with_session(session).await;
+        let p = h
+            .service
+            .create(json!({"site":"Fixture","name":"Month","session_id":sid}))
+            .await
+            .unwrap();
+        let id = p["id"].as_str().unwrap();
+        let first = h.service.storage_report(id, true).await.unwrap();
+        assert_eq!(first["budget_30d"]["status"], "unknown");
+        assert!(first["budget_30d"]["shortfall_bytes"].is_null());
+        if with_analyzer {
+            h.archive
+                .append_sweeps(f["sweeps"].as_array().unwrap()[..2].to_vec())
+                .await
+                .unwrap();
+        }
+        if with_receiver {
+            let make_observation = |id: &str, offset: &str, end: &str| {
+                json!({
+                    "id":id,"session_id":sid,"stream_id":p["receiver_stream_id"],
+                    "interval":{"started_at":offset,"ended_at":end},"frequency_hz":145500000,
+                    "mode":"FM","level":34.5,"level_unit":"s_meter_count","squelch_open":true,
+                    "decoded_mode":null,"audio_uri":null,"metadata":{"source":"synthetic"}
+                })
+            };
+            h.archive
+                .append_observations(vec![
+                    make_observation(
+                        "a",
+                        "2026-01-02T01:00:00.000001+01:00",
+                        "2026-01-02T00:00:00.200001Z",
+                    ),
+                    make_observation(
+                        "b",
+                        "2026-01-02T00:00:00.000001Z",
+                        "2026-01-02T00:00:00.200001Z",
+                    ),
+                ])
+                .await
+                .unwrap();
+            h.sources.advance(6);
+            let partial = h.service.storage_report(id, true).await.unwrap();
+            assert_eq!(partial["budget_30d"]["status"], "unknown");
+            assert!(partial["budget_30d"]["bytes_per_day"].is_null());
+            h.archive
+                .append_observations(vec![make_observation(
+                    "c",
+                    "2026-01-02T00:00:01.000001Z",
+                    "2026-01-02T00:00:01.000002Z",
+                )])
+                .await
+                .unwrap();
+        }
+        h.service
+            .update_settings(
+                id,
+                json!({"archive":{"minimum_free_bytes":1048576,
+            "minimum_retention_seconds":60,"reserve_backup":true,"reserve_restore":true}}),
+            )
+            .await
+            .unwrap();
+        let report = h.service.storage_report(id, true).await.unwrap();
+        let typed = ori_contracts::from_json_slice::<ori_contracts::MonitoringStorageReport>(
+            &ori_contracts::to_json_vec(&report).unwrap(),
+            1024 * 1024,
+        )
+        .unwrap();
+        assert_eq!(typed.budget_30d.unwrap().target_days, 30);
+        let month = &report["budget_30d"];
+        assert_eq!(report["forecast_seconds"], 60);
+        assert_eq!(month["target_days"], 30);
+        assert_eq!(month["status"], "sufficient");
+        let sources = month["sources"].as_array().unwrap();
+        assert_eq!(
+            sources.len(),
+            with_analyzer as usize + with_receiver as usize
+        );
+        if with_analyzer {
+            assert_eq!(sources[0]["kind"], "analyzer");
+            assert_eq!(sources[0]["sample_count"], 2);
+            assert_eq!(sources[0]["level_unit"], "dBm");
+        }
+        if with_receiver {
+            let rx = sources.last().unwrap();
+            assert_eq!(rx["kind"], "ardv1");
+            assert_eq!(rx["level_unit"], "s_meter_count");
+            assert_eq!(rx["started_at"], "2026-01-02T00:00:00.000001Z");
+            assert_eq!(rx["ended_at"], "2026-01-02T00:00:01.000002Z");
+            let numerator = 2 * (rx["sampled_bytes"].as_u64().unwrap() + 256 * 3) * 86_400_000_000;
+            assert_eq!(rx["bytes_per_day"], numerator.div_ceil(1_000_001));
+        }
+        let daily: u64 = sources
+            .iter()
+            .map(|s| s["bytes_per_day"].as_u64().unwrap())
+            .sum();
+        let rate = daily.max(
+            month["observed_archive_bytes_per_day"]
+                .as_u64()
+                .unwrap_or(0),
+        );
+        assert_eq!(month["bytes_per_day"], rate);
+        let snapshot = report["capacity"]["database_bytes"].as_u64().unwrap() + 30 * rate;
+        assert_eq!(month["backup_reserve_bytes"], snapshot);
+        assert_eq!(month["restore_reserve_bytes"], snapshot);
+        let required =
+            1_048_576 + month["wal_reserve_bytes"].as_u64().unwrap() + 2 * snapshot + 30 * rate;
+        assert_eq!(month["required_free_bytes"], required);
+        h.control.storage.lock().unwrap().filesystem_free_bytes = Some(required - 1);
+        let short = h.service.storage_report(id, true).await.unwrap();
+        assert_eq!(short["budget_30d"]["shortfall_bytes"], 1);
+        assert_eq!(short["budget_30d"]["available_days"], 29);
+        assert_eq!(short["budget_30d"]["status"], "shortfall");
+        h.close().await;
+    }
+}
+
+#[tokio::test]
 async fn forecast_reserves_an_independent_restore_on_the_archive_volume() {
     let h = Harness::new().await;
     let id = h.prepared().await;
@@ -139,6 +269,14 @@ async fn forecast_accounts_for_wal_growth_while_a_real_reader_holds_its_snapshot
     h.service.storage_report(&id, true).await.unwrap();
     h.sources.advance(6);
     let quiet = h.service.storage_report(&id, true).await.unwrap();
+    let month = &quiet["budget_30d"];
+    let wal_peak = month["wal_peak_bytes"].as_u64().unwrap();
+    assert!(wal_peak >= growing["wal_bytes"].as_u64().unwrap());
+    assert_eq!(
+        month["wal_reserve_bytes"],
+        month["wal_peak_allocated_bytes"].as_u64().unwrap()
+            - quiet["wal_allocated_bytes"].as_u64().unwrap()
+    );
     assert_eq!(quiet["physical_growth_bytes_per_second"], 0.);
     assert_eq!(quiet["ready"], true);
     h.close().await;

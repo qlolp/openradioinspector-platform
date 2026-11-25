@@ -33,6 +33,45 @@ impl crate::RestoreKeys for BrowserPairingCredential {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColdSourceLocationsKind {
+    #[serde(rename = "sweep")]
+    Sweep,
+    #[serde(rename = "observation")]
+    Observation,
+    #[serde(rename = "artifact")]
+    Artifact,
+}
+impl crate::RestoreKeys for ColdSourceLocationsKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColdSourceLocationsRestoredCopyStatus {
+    #[serde(rename = "registered")]
+    Registered,
+    #[serde(rename = "untracked")]
+    Untracked,
+}
+impl crate::RestoreKeys for ColdSourceLocationsRestoredCopyStatus {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColdSourceLocationsStatus {
+    #[serde(rename = "located")]
+    Located,
+    #[serde(rename = "not_found")]
+    NotFound,
+    #[serde(rename = "catalog_unavailable")]
+    CatalogUnavailable,
+    #[serde(rename = "ambiguous_source")]
+    AmbiguousSource,
+}
+impl crate::RestoreKeys for ColdSourceLocationsStatus {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DutyNotificationTestRequestChannel {
     #[serde(rename = "telegram")]
     Telegram,
@@ -532,6 +571,47 @@ fn runtime_const_browserpairing_paired<'de, D: serde::Deserializer<'de>>(
         return Err(serde::de::Error::custom("Unsupported runtime value"));
     }
     Ok(value)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColdSourceLocation {
+    pub ended_at: UtcTimestamp,
+    pub node: String,
+    pub restored_registered: bool,
+    pub sha256: String,
+    pub started_at: UtcTimestamp,
+    pub stream_id: String,
+    pub utc_day: String,
+    pub volume_id: String,
+    pub volume_label: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ColdSourceLocation {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColdSourceLocations {
+    pub kind: ColdSourceLocationsKind,
+    pub locations: Vec<ColdSourceLocation>,
+    pub restored_copy_status: ColdSourceLocationsRestoredCopyStatus,
+    pub session_id: String,
+    pub source_id: String,
+    pub status: ColdSourceLocationsStatus,
+    pub truncated: bool,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ColdSourceLocations {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.locations);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -2943,6 +3023,30 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         features: &["session_archive_export"],
         capabilities: &[],
         query: &["stream_id"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_archive_locations",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/archive/locations",
+        backends: &["rust-candidate"],
+        features: &["archive_source_locations"],
+        capabilities: &[],
+        query: &["source_id", "kind"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_archive_original",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/archive/original",
+        backends: &["rust-candidate"],
+        features: &["archive_source_locations"],
+        capabilities: &[],
+        query: &["source_id", "kind", "segment_sha256", "node"],
         path_parameters: &["id"],
         max_request_bytes: None,
         request_features: &[],

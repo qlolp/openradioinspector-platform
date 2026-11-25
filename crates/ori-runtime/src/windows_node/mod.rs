@@ -2,6 +2,7 @@
 //! the Tauri UI. The installed node accepts status and graceful shutdown only.
 mod pipe;
 use pipe::Endpoint;
+pub(crate) use pipe::check_history_input;
 
 use crate::{
     Error, Result,

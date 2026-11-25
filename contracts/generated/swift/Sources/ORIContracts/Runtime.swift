@@ -29,6 +29,39 @@ public enum BrowserPairingCredential: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum ColdSourceLocationsKind: String, Sendable, Codable, CaseIterable {
+    case sweep = "sweep"
+    case observation = "observation"
+    case artifact = "artifact"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum ColdSourceLocationsRestoredCopyStatus: String, Sendable, Codable, CaseIterable {
+    case registered = "registered"
+    case untracked = "untracked"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum ColdSourceLocationsStatus: String, Sendable, Codable, CaseIterable {
+    case located = "located"
+    case not_found = "not_found"
+    case catalog_unavailable = "catalog_unavailable"
+    case ambiguous_source = "ambiguous_source"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum DutyNotificationTestRequestChannel: String, Sendable, Codable, CaseIterable {
     case telegram = "telegram"
     case webhook = "webhook"
@@ -507,6 +540,116 @@ public struct BrowserPairing: ContractModel, Equatable, Sendable {
         if let value = access_scope { object["access_scope"] = value.json }
         object["credential"] = credential.json
         object["paired"] = .bool(paired)
+        return .object(object)
+    }
+}
+
+public struct ColdSourceLocation: ContractModel, Equatable, Sendable {
+    public var ended_at: UtcTimestamp
+    public var node: String
+    public var restored_registered: Bool
+    public var sha256: String
+    public var started_at: UtcTimestamp
+    public var stream_id: String
+    public var utc_day: String
+    public var volume_id: String
+    public var volume_label: String
+    public var extra: JSONObject
+    public init(ended_at: UtcTimestamp, node: String, restored_registered: Bool, sha256: String, started_at: UtcTimestamp, stream_id: String, utc_day: String, volume_id: String, volume_label: String, extra: JSONObject = [:]) {
+        self.ended_at = ended_at
+        self.node = node
+        self.restored_registered = restored_registered
+        self.sha256 = sha256
+        self.started_at = started_at
+        self.stream_id = stream_id
+        self.utc_day = utc_day
+        self.volume_id = volume_id
+        self.volume_label = volume_label
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let ended_atValue = object.removeValue(forKey: "ended_at") else { throw ContractError.invalid("Missing ended_at") }
+        ended_at = try UtcTimestamp(json: ended_atValue)
+        guard let nodeValue = object.removeValue(forKey: "node") else { throw ContractError.invalid("Missing node") }
+        node = try nodeValue.requireString()
+        guard let restored_registeredValue = object.removeValue(forKey: "restored_registered") else { throw ContractError.invalid("Missing restored_registered") }
+        restored_registered = try restored_registeredValue.requireBool()
+        guard let sha256Value = object.removeValue(forKey: "sha256") else { throw ContractError.invalid("Missing sha256") }
+        sha256 = try sha256Value.requireString()
+        guard let started_atValue = object.removeValue(forKey: "started_at") else { throw ContractError.invalid("Missing started_at") }
+        started_at = try UtcTimestamp(json: started_atValue)
+        guard let stream_idValue = object.removeValue(forKey: "stream_id") else { throw ContractError.invalid("Missing stream_id") }
+        stream_id = try stream_idValue.requireString()
+        guard let utc_dayValue = object.removeValue(forKey: "utc_day") else { throw ContractError.invalid("Missing utc_day") }
+        utc_day = try utc_dayValue.requireString()
+        guard let volume_idValue = object.removeValue(forKey: "volume_id") else { throw ContractError.invalid("Missing volume_id") }
+        volume_id = try volume_idValue.requireString()
+        guard let volume_labelValue = object.removeValue(forKey: "volume_label") else { throw ContractError.invalid("Missing volume_label") }
+        volume_label = try volume_labelValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["ended_at"] = ended_at.json
+        object["node"] = .string(node)
+        object["restored_registered"] = .bool(restored_registered)
+        object["sha256"] = .string(sha256)
+        object["started_at"] = started_at.json
+        object["stream_id"] = .string(stream_id)
+        object["utc_day"] = .string(utc_day)
+        object["volume_id"] = .string(volume_id)
+        object["volume_label"] = .string(volume_label)
+        return .object(object)
+    }
+}
+
+public struct ColdSourceLocations: ContractModel, Equatable, Sendable {
+    public var kind: ColdSourceLocationsKind
+    public var locations: [ColdSourceLocation]
+    public var restored_copy_status: ColdSourceLocationsRestoredCopyStatus
+    public var session_id: String
+    public var source_id: String
+    public var status: ColdSourceLocationsStatus
+    public var truncated: Bool
+    public var extra: JSONObject
+    public init(kind: ColdSourceLocationsKind, locations: [ColdSourceLocation], restored_copy_status: ColdSourceLocationsRestoredCopyStatus, session_id: String, source_id: String, status: ColdSourceLocationsStatus, truncated: Bool, extra: JSONObject = [:]) {
+        self.kind = kind
+        self.locations = locations
+        self.restored_copy_status = restored_copy_status
+        self.session_id = session_id
+        self.source_id = source_id
+        self.status = status
+        self.truncated = truncated
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try ColdSourceLocationsKind(json: kindValue)
+        guard let locationsValue = object.removeValue(forKey: "locations") else { throw ContractError.invalid("Missing locations") }
+        locations = try locationsValue.requireArray().map { try ColdSourceLocation(json: $0) }
+        guard let restored_copy_statusValue = object.removeValue(forKey: "restored_copy_status") else { throw ContractError.invalid("Missing restored_copy_status") }
+        restored_copy_status = try ColdSourceLocationsRestoredCopyStatus(json: restored_copy_statusValue)
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let source_idValue = object.removeValue(forKey: "source_id") else { throw ContractError.invalid("Missing source_id") }
+        source_id = try source_idValue.requireString()
+        guard let statusValue = object.removeValue(forKey: "status") else { throw ContractError.invalid("Missing status") }
+        status = try ColdSourceLocationsStatus(json: statusValue)
+        guard let truncatedValue = object.removeValue(forKey: "truncated") else { throw ContractError.invalid("Missing truncated") }
+        truncated = try truncatedValue.requireBool()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["kind"] = kind.json
+        object["locations"] = .array(locations.map { $0.json })
+        object["restored_copy_status"] = restored_copy_status.json
+        object["session_id"] = .string(session_id)
+        object["source_id"] = .string(source_id)
+        object["status"] = status.json
+        object["truncated"] = .bool(truncated)
         return .object(object)
     }
 }
@@ -2771,6 +2914,8 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id",method: "GET",p
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_analytics_summary",method: "GET",path: "/api/v1/sessions/{id}/analytics/summary",backends: ["python-legacy", "rust-candidate"],features: ["session_analytics"],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_export",method: "GET",path: "/api/v1/sessions/{id}/archive/export",backends: ["python-legacy", "rust-candidate"],features: ["session_archive_export"],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_export_ndjson",method: "GET",path: "/api/v1/sessions/{id}/archive/export.ndjson",backends: ["python-legacy", "rust-candidate"],features: ["session_archive_export"],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_locations",method: "GET",path: "/api/v1/sessions/{id}/archive/locations",backends: ["rust-candidate"],features: ["archive_source_locations"],capabilities: [], requestFeatures: [], query: ["source_id", "kind"], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_original",method: "GET",path: "/api/v1/sessions/{id}/archive/original",backends: ["rust-candidate"],features: ["archive_source_locations"],capabilities: [], requestFeatures: [], query: ["source_id", "kind", "segment_sha256", "node"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_audio_segments",method: "POST",path: "/api/v1/sessions/{id}/audio-segments",backends: ["python-legacy", "rust-candidate"],features: ["audio_segment_ingest"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 16777216),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_audio_status",method: "GET",path: "/api/v1/sessions/{id}/audio/status",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_audio_stream",method: "GET",path: "/api/v1/sessions/{id}/audio/stream",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),

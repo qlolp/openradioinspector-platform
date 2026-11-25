@@ -184,6 +184,7 @@ pub struct WorkerStatus {
     pub consecutive_errors: u64,
     pub last_error: Option<String>,
     pub last_measurement_id: Option<String>,
+    pub first_measurement_at: Option<String>,
     pub last_measurement_at: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -226,6 +227,7 @@ impl WorkerStatus {
             consecutive_errors: 0,
             last_error: None,
             last_measurement_id: None,
+            first_measurement_at: None,
             last_measurement_at: None,
             started_at: None,
             ended_at: None,
@@ -2141,6 +2143,9 @@ impl Worker {
                         status.last_measurement_id = source["id"].as_str().map(str::to_owned);
                         status.last_measurement_at =
                             source["interval"]["ended_at"].as_str().map(str::to_owned);
+                        if status.measurements == 1 {
+                            status.first_measurement_at = status.last_measurement_at.clone();
+                        }
                         (
                             self.scope_points
                                 .is_some_and(|points| status.measurements == points as u64),

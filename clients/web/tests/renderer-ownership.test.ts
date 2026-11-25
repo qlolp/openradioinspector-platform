@@ -65,6 +65,21 @@ function fixture() {
   return { graph, canvas: fallback };
 }
 
+it('keeps receiver-only updates from repainting the same panorama while still drawing a changed view', async () => {
+  const { graph, canvas } = fixture();
+  const original = sweep(0);
+  graph.update(original, undefined, range);
+  for (let i = 0; i < 3; i++) await tick();
+  const firstFrame = canvas.dataset.renderFrame;
+  expect(canvas.dataset.sweepId).toBe(original.id);
+  graph.update(original, undefined, { ...range });
+  for (let i = 0; i < 3; i++) await tick();
+  expect(canvas.dataset.renderFrame).toBe(firstFrame);
+  graph.update(original, undefined, { low: range.low, high: range.high - 1000 });
+  for (let i = 0; i < 3; i++) await tick();
+  expect(Number(canvas.dataset.renderFrame)).toBeGreaterThan(Number(firstFrame));
+});
+
 it('reserves a source even when another source arrives before its first draw', async () => {
   const { graph, canvas } = fixture();
   graph.update(sweep(0), undefined, range);

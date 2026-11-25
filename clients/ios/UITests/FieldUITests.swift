@@ -14,6 +14,23 @@ final class FieldUITests: XCTestCase {
         }
     }
 
+    @MainActor func testBundledDocumentsLinkToEachOther() {
+        let app = XCUIApplication()
+        app.launch()
+        app.descendants(matching: .any)["privacy-policy"].firstMatch.tap()
+        for (label, title) in [("Поддержка OpenRadioInspector", "Поддержка"),
+                               ("Политика конфиденциальности", "Конфиденциальность")] {
+            let link = app.links.matching(NSPredicate(format: "label CONTAINS %@", label)).firstMatch
+            for _ in 0..<12 {
+                if link.exists && link.isHittable { break }
+                app.scrollViews.firstMatch.swipeUp()
+            }
+            XCTAssertTrue(link.isHittable)
+            link.tap()
+            XCTAssertTrue(app.navigationBars[title].waitForExistence(timeout: 8))
+        }
+    }
+
     @MainActor func testOfflineDemoNavigatesFromNoteToOriginalValuesAndGPS() throws {
         let app = XCUIApplication()
         app.launch()

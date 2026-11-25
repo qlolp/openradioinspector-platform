@@ -92,6 +92,7 @@ export interface Project {
   profile?: { analyzer?: Stream | null; receiver?: Stream | null };
 }
 export interface WorkerStatus {
+  session_id?: string;
   stream_id: string;
   device: string;
   state: string;
@@ -100,6 +101,9 @@ export interface WorkerStatus {
   last_error?: string;
   measurements: number;
   started_at?: string;
+  stopping?: boolean;
+  first_measurement_at?: string;
+  last_measurement_id?: string;
   last_measurement_at?: string;
   current: Record<string, unknown>;
 }
@@ -129,6 +133,7 @@ export interface BandCoverage {
   } | null;
 }
 export interface StorageReport {
+  budget_30d?: import('../../../contracts/generated/typescript/models').MonitoringStorageBudget;
   capacity?: { database_bytes?: number; state?: string };
   writer_queue?: {
     queued_operations: number;

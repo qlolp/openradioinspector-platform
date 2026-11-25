@@ -85,7 +85,18 @@ private enum FieldInformation: String, Hashable {
     case privacy, support
 
     var title: String { self == .privacy ? "Конфиденциальность" : "Поддержка" }
-    var publicURL: URL { URL(string: "https://qlolp.github.io/openradioinspector-app/field/\(rawValue)/")! }
+    private static let site: URL? = {
+        guard let file = Bundle.main.url(forResource: "public-site", withExtension: "txt"),
+              let text = try? String(contentsOf: file, encoding: .utf8),
+              let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }()
+
+    var publicURL: URL? {
+        Self.site?.appendingPathComponent("field", isDirectory: true).appendingPathComponent(rawValue, isDirectory: true)
+    }
+
 }
 
 private struct FieldInformationView: View {
@@ -108,7 +119,7 @@ private struct FieldInformationView: View {
                         }
                     }
                     .environment(\.openURL, OpenURLAction { url in
-                        for target in [FieldInformation.privacy, .support] where url == target.publicURL {
+                        for target in [FieldInformation.privacy, .support] where url == target.publicURL || url.relativeString == "\(target.rawValue).md" {
                             page = target
                             return .handled
                         }
@@ -117,7 +128,11 @@ private struct FieldInformationView: View {
                 } else {
                     Text("Не удалось открыть документ в приложении.")
                 }
-                Link("Открыть в браузере", destination: page.publicURL)
+                if let url = page.publicURL {
+                    Link("Открыть в браузере", destination: url)
+                } else {
+                    Text("Адрес публичного сайта пока не настроен.")
+                }
             }
             .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)

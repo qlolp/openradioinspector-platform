@@ -154,8 +154,19 @@ export class SpectrumRenderer {
     range: FrequencyRange,
   ) {
     if (this.disposed) return;
-    const snapshot = { sweep, comparison, range: { ...range } };
     const previous = this.latest;
+    // Receiver and status updates can publish the same immutable sweep again.
+    // Resize, theme and context restoration invalidate the canvas separately.
+    if (
+      sweep &&
+      previous &&
+      previous.sweep === sweep &&
+      previous.comparison === comparison &&
+      previous.range.low === range.low &&
+      previous.range.high === range.high
+    )
+      return;
+    const snapshot = { sweep, comparison, range: { ...range } };
     this.latest = snapshot;
     if (!sameSpectrumContext(previous?.sweep, sweep)) {
       this.invalidateCanvas();

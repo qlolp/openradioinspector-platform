@@ -3,6 +3,7 @@ import SpektrKomandy
 
 struct NativeRFExplorerRangeFields: View {
     @Binding var draft: NativeRFExplorerDraft
+    var measuredPasses: [PlatformRFExplorerPassSummary] = []
     @AppStorage("rf-explorer.survey-presets") private var savedPresets = Data()
     @State private var name = ""
     @State private var message = ""
@@ -62,9 +63,18 @@ struct NativeRFExplorerRangeFields: View {
                     }.disabled((try? draft.savedRange(name: name)) == nil)
                 }.controlSize(.small)
             }
-            if let tiles = draft.plannedSurveyTiles {
-                Text("План · \(tiles) окон по 112 точек, шаг 10 кГц").font(.caption)
-            }
+        }
+        if let tiles = draft.plannedSurveyTiles {
+            Text("План · \(tiles) окон по 112 точек · шаг 10 кГц · dBm").font(.caption)
+        } else if draft.mode == .survey, !draft.usesBounds {
+            Text("Шаг 10 кГц · dBm · число окон станет известно после чтения границ активного входа.").font(.caption)
+        } else if draft.mode != .survey {
+            Text("Одно окно · dBm · фактический шаг будет считан с прибора.").font(.caption)
+        }
+        if let seconds = draft.previousPassDuration(measuredPasses) {
+            Text("Время прохода по последнему завершённому обзору этого диапазона · \(seconds.formatted(.number.precision(.fractionLength(0...2)))) с").font(.caption)
+        } else {
+            Text("Время прохода · нет сопоставимых измерений").font(.caption).foregroundStyle(.secondary)
         }
         if !message.isEmpty { Text(message).font(.caption).foregroundStyle(.orange) }
     }

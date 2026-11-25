@@ -482,7 +482,7 @@ extension NativeNodeConnectionTests {
         XCTAssertTrue(stream.isRFExplorer3G)
         XCTAssertEqual(remote.displayInspectorSweeps.last?.id, "window")
         XCTAssertTrue(remote.followAnalyzerMeasurements)
-        XCTAssertEqual(remote.analyzerReceptionLabel, "Сеанс запущен · только чтение")
+        XCTAssertEqual(remote.analyzerReceptionLabel, "Только чтение · состояние приёма неизвестно")
         XCTAssertNil(remote.operatorClient)
         let workspace = MonitoringWorkspaceModel()
         await NativeMonitoringLifecycle.loadWorkspace(model: remote, workspace: workspace)

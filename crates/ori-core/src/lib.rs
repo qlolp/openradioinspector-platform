@@ -12,6 +12,7 @@ pub use audio::AudioOptions;
 mod automation_binding;
 mod background;
 mod checkpoint_budget;
+mod cold_history;
 mod core_backup;
 pub mod devices;
 mod domain_http;
@@ -194,6 +195,7 @@ pub struct Core {
         std::sync::OnceLock<Arc<acquisition_pressure::AcquisitionPressure>>,
     pub(crate) raw_exports: std::sync::OnceLock<Arc<raw_export::RawExports>>,
     pub(crate) effect_io: Arc<Semaphore>,
+    pub(crate) cold_history_reads: Arc<Semaphore>,
     pub(crate) webhook_slots: Arc<Semaphore>,
     pub(crate) webhook_client: reqwest::Client,
     writer: Mutex<Option<WriterLease>>,
@@ -325,6 +327,7 @@ impl Core {
                 }
             };
             let mut archive_config = ArchiveConfig::new(&config.database);
+            archive_config.prefer_compact_on_create = true;
             archive_config.require_existing =
                 config.database.parent() != Some(&config.data_directory);
             archive_config.max_database_bytes = config.max_archive_bytes;
@@ -390,6 +393,7 @@ impl Core {
             acquisition_pressure: std::sync::OnceLock::new(),
             raw_exports: std::sync::OnceLock::new(),
             effect_io: Arc::new(Semaphore::new(2)),
+            cold_history_reads: Arc::new(Semaphore::new(1)),
             webhook_slots: Arc::new(Semaphore::new(2)),
             webhook_client,
             writer: Mutex::new(writer.and_then(|mut starting| starting.0.take())),

@@ -373,6 +373,8 @@ struct MonitoringWorkspacePane: View {
                     .disabled(workspace.selected.isEmpty || workspace.operationsPending.contains("storage"))
                 if workspace.storage == .null { Text("Состояние хранения не получено.").foregroundStyle(.secondary) }
                 else {
+                    NativeArchiveBudget(report: workspace.projectStatusIsCurrent() ? workspace.storage : .null,
+                                        sessionID: workspace.project["active_session_id"].text)
                     Text(workspace.storage["ready"].bool == true ? "Хранилище: проверка ядра пройдена" : "Архив не готов: проверьте резерв и требуемый срок")
                         .foregroundStyle(workspace.storage["ready"].bool == true ? Color.primary : Color.orange)
                     Text("Свободно в файловой системе: \(workspace.storage["filesystem_free_bytes"].scalar) байт")

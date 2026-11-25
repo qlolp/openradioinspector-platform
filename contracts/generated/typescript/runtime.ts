@@ -5,6 +5,9 @@ export type {JSONValue, JSONObject, Integer} from './codec.ts';
 export type AudioEvidenceInfoEncoding = "pcm16_le";
 export type BrowserPairingAccessScope = "operator" | "reader";
 export type BrowserPairingCredential = "browser_cookie";
+export type ColdSourceLocationsKind = "sweep" | "observation" | "artifact";
+export type ColdSourceLocationsRestoredCopyStatus = "registered" | "untracked";
+export type ColdSourceLocationsStatus = "located" | "not_found" | "catalog_unavailable" | "ambiguous_source";
 export type DutyNotificationTestRequestChannel = "telegram" | "webhook";
 export type DutyScheduleConfigMode = "continuous" | "until" | "weekly";
 export type HistoryJobOperation = "export" | "summary" | "occupancy";
@@ -73,6 +76,30 @@ export interface BrowserPairing {
   access_scope?: BrowserPairingAccessScope;
   credential: BrowserPairingCredential;
   paired: true;
+  [key: string]: unknown;
+}
+
+export interface ColdSourceLocation {
+  ended_at: string;
+  node: string;
+  restored_registered: boolean;
+  sha256: string;
+  started_at: string;
+  stream_id: string;
+  utc_day: string;
+  volume_id: string;
+  volume_label: string;
+  [key: string]: unknown;
+}
+
+export interface ColdSourceLocations {
+  kind: ColdSourceLocationsKind;
+  locations: Array<ColdSourceLocation>;
+  restored_copy_status: ColdSourceLocationsRestoredCopyStatus;
+  session_id: string;
+  source_id: string;
+  status: ColdSourceLocationsStatus;
+  truncated: boolean;
   [key: string]: unknown;
 }
 
@@ -828,6 +855,106 @@ const schemas = {...baselineSchemas, ...{
     "required": [
       "paired",
       "credential"
+    ],
+    "type": "object"
+  },
+  "ColdSourceLocation": {
+    "properties": {
+      "ended_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "node": {
+        "type": "string"
+      },
+      "restored_registered": {
+        "type": "boolean"
+      },
+      "sha256": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+      },
+      "started_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "stream_id": {
+        "type": "string"
+      },
+      "utc_day": {
+        "type": "string"
+      },
+      "volume_id": {
+        "type": "string"
+      },
+      "volume_label": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "node",
+      "stream_id",
+      "started_at",
+      "ended_at",
+      "utc_day",
+      "sha256",
+      "volume_id",
+      "volume_label",
+      "restored_registered"
+    ],
+    "type": "object"
+  },
+  "ColdSourceLocations": {
+    "properties": {
+      "kind": {
+        "enum": [
+          "sweep",
+          "observation",
+          "artifact"
+        ],
+        "type": "string"
+      },
+      "locations": {
+        "items": {
+          "$ref": "#/components/schemas/ColdSourceLocation"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
+      "restored_copy_status": {
+        "enum": [
+          "registered",
+          "untracked"
+        ],
+        "type": "string"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "source_id": {
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "located",
+          "not_found",
+          "catalog_unavailable",
+          "ambiguous_source"
+        ],
+        "type": "string"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "session_id",
+      "kind",
+      "source_id",
+      "status",
+      "restored_copy_status",
+      "truncated",
+      "locations"
     ],
     "type": "object"
   },
@@ -3661,6 +3788,10 @@ export const decodeAudioRangeMark = (value: JSONValue): AudioRangeMark => walk(s
 export const encodeAudioRangeMark = (value: AudioRangeMark): string => stringifyJSON(walk(schemas.AudioRangeMark as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeBrowserPairing = (value: JSONValue): BrowserPairing => walk(schemas.BrowserPairing as unknown as Schema,value,false) as unknown as BrowserPairing;
 export const encodeBrowserPairing = (value: BrowserPairing): string => stringifyJSON(walk(schemas.BrowserPairing as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeColdSourceLocation = (value: JSONValue): ColdSourceLocation => walk(schemas.ColdSourceLocation as unknown as Schema,value,false) as unknown as ColdSourceLocation;
+export const encodeColdSourceLocation = (value: ColdSourceLocation): string => stringifyJSON(walk(schemas.ColdSourceLocation as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeColdSourceLocations = (value: JSONValue): ColdSourceLocations => walk(schemas.ColdSourceLocations as unknown as Schema,value,false) as unknown as ColdSourceLocations;
+export const encodeColdSourceLocations = (value: ColdSourceLocations): string => stringifyJSON(walk(schemas.ColdSourceLocations as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeCredentialRevocation = (value: JSONValue): CredentialRevocation => walk(schemas.CredentialRevocation as unknown as Schema,value,false) as unknown as CredentialRevocation;
 export const encodeCredentialRevocation = (value: CredentialRevocation): string => stringifyJSON(walk(schemas.CredentialRevocation as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeDutyNotificationReceipt = (value: JSONValue): DutyNotificationReceipt => walk(schemas.DutyNotificationReceipt as unknown as Schema,value,false) as unknown as DutyNotificationReceipt;
@@ -5333,6 +5464,50 @@ export const runtimeOperations = [
     ],
     "query": [
       "stream_id"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "archive_source_locations"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_archive_locations",
+    "path": "/api/v1/sessions/{id}/archive/locations",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "source_id",
+      "kind"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "archive_source_locations"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_archive_original",
+    "path": "/api/v1/sessions/{id}/archive/original",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "source_id",
+      "kind",
+      "segment_sha256",
+      "node"
     ],
     "request_features": []
   },

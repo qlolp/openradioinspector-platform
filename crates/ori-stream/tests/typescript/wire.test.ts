@@ -65,3 +65,21 @@ test('returned metadata and arrays own their buffers even for a Node Buffer inpu
   assert.deepEqual(Array.from(decoded.spectrum!.frequenciesHz),frequencies);
   assert.deepEqual(Array.from(decoded.spectrum!.levels,bits),levels);
 });
+
+test('packed levels use the frame window without allocating an input subarray for each double', () => {
+  let scalarViews = 0;
+  class CountedBytes extends Uint8Array {
+    override subarray(start?: number, end?: number) {
+      if (start !== undefined && end !== undefined && end - start === 8) scalarViews++;
+      return super.subarray(start, end);
+    }
+  }
+  const fixture = fixtures.valid.find((entry: {name: string}) => entry.name === 'uint64-limits-and-f64-bits');
+  const bytes = wire(fixture.wire_hex);
+  const storage = new CountedBytes(bytes.length + 11);
+  storage.set(bytes, 5);
+  const frame = decodeFrame(storage.subarray(5, 5 + bytes.length));
+  assert.deepEqual(Array.from(frame.spectrum!.frequenciesHz, String), fixture.frequencies_hz);
+  assert.deepEqual(Array.from(frame.spectrum!.levels, bits), fixture.level_bits);
+  assert.equal(scalarViews, 0);
+});
