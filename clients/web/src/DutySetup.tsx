@@ -1,5 +1,6 @@
 import { useCallback, useId, useRef, useState } from 'react';
 import {
+  ApiError,
   receiveSession,
   receiverGridCount,
   tinyDutyPlan,
@@ -292,11 +293,21 @@ function hzInput(value: string, decimals: number) {
 }
 type Archive = {
   storage_id: string;
+  archive_generation?: string;
   label: string;
   database: string;
   available_bytes: number | null;
   relocation: string;
 };
+function sameArchive(selection?: Archive, current?: Archive) {
+  return (
+    !!selection &&
+    !!current &&
+    selection.storage_id === current.storage_id &&
+    selection.database === current.database &&
+    selection.archive_generation === current.archive_generation
+  );
+}
 const headings = [
   'Choose instruments',
   'Range and spacing',
@@ -397,7 +408,7 @@ export function DutySetup({
       desk.capabilities?.features.scan_plan_grid_10khz === true || kind !== 'tinysa' ? '10' : '100',
     );
   const [board, setBoard] = useState<keyof typeof boardProfiles>('expansion'),
-    [storage, setStorage] = useState('');
+    [storage, setStorage] = useState<Archive>();
   const [checks, setChecks] = useState<PathChecks>({
       notes: resume?.preparation?.antenna_notes ?? '',
       receive: !!resume?.preparation?.receive_path_confirmed,
@@ -563,7 +574,7 @@ export function DutySetup({
       return 'This node does not publish its archive location. Use a core with node archive selection.';
     if (archive?.error) return archive.error;
     if (!archive?.value) return 'Reading the archive location from the node…';
-    if (!storage || storage !== archive.value.storage_id)
+    if (!sameArchive(storage, archive.value))
       return 'Choose the current archive on the recording node.';
     if (!checks.notes.trim()) return 'Describe the antenna and receive path.';
     if (!checks.receive) return 'Confirm that the antenna and receive path have been checked.';
@@ -572,66 +583,92 @@ export function DutySetup({
   }
   const receiveIssue =
     step === 2 && !first && p?.state !== 'collecting' ? receiveBlocker() : undefined;
-  async function start() {
-    if (desk.busy || starting || p?.state === 'collecting' || receiveBlocker()) return;
-    setStarting(true);
-    await desk.run(
-      'Start receive collection',
-      async () => {
-        const currentArchive = await desk.api.get<Archive>('/archive/location');
-        if (currentArchive.storage_id !== storage) {
-          setStorage('');
-          refreshArchive((revision) => revision + 1);
-          throw Error('Choose the current archive on the recording node.');
-        }
-        let project = createdProject.current;
-        if (!project) {
-          const session =
-            existing ??
-            createdSession.current ??
-            (await desk.api.post<Session>('/sessions', receiveSession(form)));
-          createdSession.current = session;
-          project = await desk.api.post<Project>('/monitoring-projects', {
-            name,
-            site,
-            session_id: session.id,
-          });
-          createdProject.current = project;
-          setPrepared(project);
-        }
-        if (!planSaved.current && !usingSaved && !existing && form.tinyGrid) {
-          await desk.api.project(project.id, 'scan-plan', tinyDutyPlan(form));
-          planSaved.current = true;
-        }
-        await desk.api.project(project.id, 'preparation', {
-          antenna_notes: checks.notes,
-          receive_path_confirmed: checks.receive,
-          location_confirmed: checks.location,
-        });
-        await desk.loadProjects('', [], project);
-        setPrepared(project);
-        const preflight = await desk.api.project<Preflight>(project.id, 'preflight');
-        if (!preparationReady(preflight))
-          throw Error(
-            preflight.checks
-              .filter((c) => !c.ok)
-              .map((c) => c.detail)
-              .join(' · ') || 'Preparation needs attention',
-          );
-        const started = await desk.api.project<{ project: Project }>(
-          project.id,
-          'preparation/start',
-          {},
-        );
-        project = started.project;
-        setPrepared(project);
-        createdProject.current = project;
-        await desk.loadProjects('', [], project);
-        await desk.reloadSessions();
-      },
-      ['status', 'preflight', 'storage'],
+  function selectArchive(next?: Archive) {
+    if (storage && !sameArchive(storage, next)) {
+      // A partially created draft belongs to the archive that acknowledged it.
+      createdSession.current = undefined;
+      createdProject.current = usingSaved ? resume : undefined;
+      planSaved.current = false;
+      setPrepared(createdProject.current);
+      setSessionId('');
+    }
+    setStorage(next);
+  }
+  async function beginCollection(selectedArchive: Archive) {
+    const current = await desk.api.get<Archive>('/archive/location');
+    if (!sameArchive(selectedArchive, current))
+      throw new ApiError('archive_changed', 'Choose the current archive on the recording node.');
+    const guard = current.archive_generation
+      ? { expected_archive_generation: current.archive_generation }
+      : {};
+    let project = createdProject.current;
+    if (!project) {
+      const session =
+        existing ??
+        createdSession.current ??
+        (await desk.api.post<Session>('/sessions', { ...receiveSession(form), ...guard }));
+      createdSession.current = session;
+      project = await desk.api.post<Project>('/monitoring-projects', {
+        name,
+        site,
+        session_id: session.id,
+        ...guard,
+      });
+      createdProject.current = project;
+      setPrepared(project);
+    }
+    if (!planSaved.current && !usingSaved && !existing && form.tinyGrid) {
+      await desk.api.project(project.id, 'scan-plan', { ...tinyDutyPlan(form), ...guard });
+      planSaved.current = true;
+    }
+    await desk.api.project(project.id, 'preparation', {
+      ...guard,
+      antenna_notes: checks.notes,
+      receive_path_confirmed: checks.receive,
+      location_confirmed: checks.location,
+    });
+    await desk.loadProjects('', [], project);
+    setPrepared(project);
+    const preflight = await desk.api.project<Preflight>(project.id, 'preflight');
+    if (!preparationReady(preflight))
+      throw Error(
+        preflight.checks
+          .filter((c) => !c.ok)
+          .map((c) => c.detail)
+          .join(' · ') || 'Preparation needs attention',
+      );
+    const started = await desk.api.project<{ project: Project }>(
+      project.id,
+      'preparation/start',
+      guard,
     );
-    setStarting(false);
+    project = started.project;
+    setPrepared(project);
+    createdProject.current = project;
+    await desk.loadProjects('', [], project);
+    await desk.reloadSessions();
+  }
+  async function start() {
+    if (desk.busy || starting || !storage || p?.state === 'collecting' || receiveBlocker()) return;
+    setStarting(true);
+    try {
+      await desk.run(
+        'Start receive collection',
+        async () => {
+          try {
+            await beginCollection(storage);
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.code !== 'archive_changed') throw error;
+            selectArchive(undefined);
+            refreshArchive((revision) => revision + 1);
+            throw Error('Choose the current archive on the recording node.');
+          }
+        },
+        ['status', 'preflight', 'storage'],
+      );
+    } finally {
+      setStarting(false);
+    }
   }
   async function background() {
     if (
@@ -975,11 +1012,11 @@ export function DutySetup({
                 required
                 disabled={starting || p?.state === 'collecting'}
                 value={
-                  p?.state === 'collecting' || storage === archive?.value?.storage_id
+                  p?.state === 'collecting' || sameArchive(storage, archive?.value)
                     ? (archive?.value?.storage_id ?? '')
                     : ''
                 }
-                onChange={(e) => setStorage(e.target.value)}
+                onChange={(e) => selectArchive(e.target.value ? archive?.value : undefined)}
               >
                 <option value="">{t('Choose the node archive')}</option>
                 {archive?.value && (
@@ -1084,7 +1121,7 @@ export function DutySetup({
                       setUsingSaved(false);
                       setSessionId('');
                       setPrepared(undefined);
-                      setStorage('');
+                      setStorage(undefined);
                       setConfirm(false);
                       createdProject.current = undefined;
                       createdSession.current = undefined;

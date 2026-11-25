@@ -67,6 +67,7 @@ jobs:
           repositories: openradioinspector-releases
           permission-contents: write
           permission-pull-requests: write
+          permission-administration: read
       - if: inputs.operation == 'propose'
         name: Open or reuse a public review containing the rendered HTML only
         env:

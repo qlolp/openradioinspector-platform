@@ -12,6 +12,12 @@ on:
       source_checksums:
         description: Approved SHA-256 of SHA256SUMS from that private release
         required: true
+      publication_run:
+        description: Successful private publication workflow run ID
+        required: true
+      publication_attempt:
+        description: Successful attempt that sealed the final asset inventory
+        required: true
       public_revision:
         description: Full public main commit to tag in the independent storefront history
         required: true
@@ -22,7 +28,7 @@ permissions:
   deployments: read
 
 concurrency:
-  group: public-storefront-publication
+  group: public-storefront-${{ inputs.tag }}
   cancel-in-progress: false
 
 jobs:
@@ -59,7 +65,9 @@ jobs:
         env:
           GH_TOKEN: ${{ steps.source_reader.outputs.token || github.token }}
           APPROVED_SUMS: ${{ inputs.source_checksums }}
-        run: python3 -m tools.release.storefront prepare "$TAG" "$SOURCE_REVISION" "$APPROVED_SUMS" "$RUNNER_TEMP/public"
+          PUBLICATION_RUN: ${{ inputs.publication_run }}
+          PUBLICATION_ATTEMPT: ${{ inputs.publication_attempt }}
+        run: python3 -m tools.release.storefront prepare "$TAG" "$SOURCE_REVISION" "$APPROVED_SUMS" "$RUNNER_TEMP/public" --publication-run "$PUBLICATION_RUN" --publication-attempt "$PUBLICATION_ATTEMPT"
       - id: storefront
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
         with:

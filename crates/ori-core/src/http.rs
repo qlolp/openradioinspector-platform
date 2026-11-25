@@ -334,7 +334,7 @@ async fn dispatch(
         .get(4)
         .is_some_and(|part| matches!(part.as_str(), "sweeps" | "observations" | "audio-segments"));
     let maximum = request_limit(uri.path());
-    let (payload, _budget) = read_json(
+    let (mut payload, _budget) = read_json(
         &core,
         &headers,
         request.into_body(),
@@ -345,6 +345,39 @@ async fn dispatch(
     .await?;
     let admitted = core.admission.enter()?;
     authentication.receipt().revalidate()?;
+    if payload.get("expected_archive_generation").is_some() {
+        let route: Vec<_> = parts.iter().map(String::as_str).collect();
+        if matches!(
+            route.as_slice(),
+            ["api", "v1", "sessions" | "monitoring-projects"]
+                | [
+                    "api",
+                    "v1",
+                    "monitoring-projects",
+                    _,
+                    "scan-plan" | "preparation"
+                ]
+                | [
+                    "api",
+                    "v1",
+                    "monitoring-projects",
+                    _,
+                    "preparation",
+                    "start"
+                ]
+        ) {
+            let expected = payload
+                .as_object_mut()
+                .and_then(|body| body.remove("expected_archive_generation"));
+            if expected.as_ref().and_then(Value::as_str) != Some(core.archive_generation.as_str()) {
+                return Err(ApiError::new(
+                    StatusCode::CONFLICT,
+                    "archive_changed",
+                    "Выберите текущий архив узла ещё раз.",
+                ));
+            }
+        }
+    }
     if crate::audio_http::handles(&Method::POST, &parts) {
         return crate::audio_http::post(&core, &parts, payload, authentication.receipt())
             .await?
@@ -635,7 +668,7 @@ async fn get(
             })
             .await
             .map_err(|_| ApiError::unavailable("archive_storage_unavailable"))?;
-            json!({"storage_id":"node-archive", "label":label,
+            json!({"storage_id":"node-archive", "archive_generation":core.archive_generation, "label":label,
                 "database":core.config.database.file_name().and_then(|n| n.to_str()),
                 "available_bytes":available, "relocation":"local-supervisor"})
         }

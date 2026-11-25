@@ -342,6 +342,7 @@ export interface NativePairing {
 }
 
 export interface NodeArchiveLocation {
+  archive_generation?: string;
   available_bytes: Integer | null;
   database: string;
   label: string;
@@ -550,6 +551,7 @@ export interface ScanBand {
 
 export interface ScanPlanConfig {
   bands: Array<ScanBand>;
+  expected_archive_generation?: string;
   name: string;
   [key: string]: unknown;
 }
@@ -2293,6 +2295,10 @@ const schemas = {...baselineSchemas, ...{
   },
   "NodeArchiveLocation": {
     "properties": {
+      "archive_generation": {
+        "description": "Opaque recording node generation. Pass it as expected_archive_generation on setup writes. A restarted node returns 409 archive_changed before writing.",
+        "type": "string"
+      },
       "available_bytes": {
         "format": "uint64",
         "type": [
@@ -3348,6 +3354,11 @@ const schemas = {...baselineSchemas, ...{
         "maxItems": 16,
         "minItems": 1,
         "type": "array"
+      },
+      "expected_archive_generation": {
+        "description": "Optional precondition from the recording node. Checked before saving the plan.",
+        "type": "string",
+        "writeOnly": true
       },
       "name": {
         "maxLength": 200,

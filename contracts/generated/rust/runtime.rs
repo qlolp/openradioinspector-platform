@@ -1298,6 +1298,8 @@ fn runtime_const_nativepairing_paired<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeArchiveLocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_generation: Option<String>,
     #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
     pub available_bytes: Option<u64>,
     pub database: String,
@@ -1897,6 +1899,8 @@ impl crate::RestoreKeys for ScanBand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanPlanConfig {
     pub bands: Vec<ScanBand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_archive_generation: Option<String>,
     pub name: String,
     #[serde(default, flatten)]
     pub extra: JSONObject,

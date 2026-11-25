@@ -3,6 +3,8 @@ from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from zipfile import ZipFile
 import unittest
 
 from tools.release import storefront
@@ -151,3 +153,63 @@ class PublicReleaseOrderTests(unittest.TestCase):
             storefront.require_prior("linux-amd64-v0.4.0", REV, {"linux-amd64": {}}, [])
         storefront.require_prior("linux-amd64-v0.4.0-rc.1", REV, {}, [])
         storefront.require_prior("android-field-v0.1.0", REV, {}, [])
+
+
+class TrustedPublicationTests(unittest.TestCase):
+    def test_only_matching_successful_protected_dispatch_and_immutable_inventory_qualify(self):
+        url = "qlolp/openradioinspector-app"
+        run = dict(id=123, run_attempt=2, path=".github/workflows/promote-release.yml", head_sha=REV,
+                   head_branch="release/0.4.0", head_repository={"full_name":url}, status="completed",
+                   conclusion="success", event="workflow_dispatch")
+        jobs = {"total_count": 1, "jobs": [dict(name="publish", conclusion="success", runner_id=9,
+                labels=["ubuntu-24.04"], steps=[dict(name="Seal the publication receipt", conclusion="success")])]}
+        storefront.trusted_publication(run, jobs, TAG, REV, 123, 2)
+        for change in [dict(id=124),dict(run_attempt=3),dict(head_sha="b"*40),dict(head_branch="feature/test"),
+                       dict(event="pull_request"),dict(conclusion="skipped"),dict(path=".github/workflows/other.yml"),
+                       dict(head_repository={"full_name": "other/repo"})]:
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                storefront.trusted_publication({**run, **change},jobs,TAG,REV,123,2)
+        for changed_job in [dict(runner_id=0),dict(labels=["self-hosted","ubuntu-24.04"]),dict(steps=[])]:
+            with self.subTest(job=changed_job), self.assertRaises(ValueError):
+                storefront.trusted_publication(run,{**jobs,"jobs":[{**jobs["jobs"][0],**changed_job}]},TAG,REV,123,2)
+
+    def test_public_review_requires_at_least_one_approver(self):
+        from tools.release import repository_settings as policy
+        target = dict(full_name=policy.STOREFRONT, visibility="public", fork=False, archived=False, default_branch="main")
+        def api(method, path):
+            if path == "repos/" + policy.STOREFRONT: return target
+            if "/rules/branches/" in path: return []
+            return {"required_approving_review_count": 0}
+        with patch.object(policy, "github", side_effect=api), self.assertRaises(ValueError):
+            policy.verify_storefront()
+
+    def test_actions_archive_binds_the_final_release_id_source_and_private_inventory(self):
+        from tools.release.publication_receipt import receipt_bytes
+        sums = "e" * 64
+        receipt = receipt_bytes(42, TAG, REV, sums)
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "receipt.zip"
+            with ZipFile(path, "w") as archive:
+                archive.writestr("receipt.json", receipt)
+            def metadata():
+                return dict(size_in_bytes=path.stat().st_size, digest="sha256:" + checksum(path.read_bytes()))
+            storefront.verify_receipt_archive(path, metadata(), receipt)
+            for other in (receipt_bytes(43, TAG, REV, sums), receipt_bytes(42, TAG, "b"*40, sums),
+                          receipt_bytes(42, TAG, REV, "d"*64), receipt_bytes(42, "v0.4.0", REV, sums)):
+                with self.assertRaises(ValueError):
+                    storefront.verify_receipt_archive(path, metadata(), other)
+            with self.assertRaises(ValueError):
+                storefront.verify_receipt_archive(path, {**metadata(), "digest": "sha256:" + sums}, receipt)
+            with ZipFile(path, "a") as archive:
+                archive.writestr("extra.html", "private")
+            with self.assertRaises(ValueError):
+                storefront.verify_receipt_archive(path, metadata(), receipt)
+
+    def test_effective_ruleset_and_classic_review_are_supported(self):
+        from tools.release import repository_settings as policy
+        target = dict(full_name=policy.STOREFRONT, visibility="public", fork=False, archived=False, default_branch="main")
+        rule = dict(type="pull_request", parameters={"required_approving_review_count": 1})
+        for responses in ([target, [rule]], [target, [], {"required_approving_review_count": 1}]):
+            with patch.object(policy, "github", side_effect=responses) as api:
+                policy.verify_storefront()
+                self.assertEqual(api.call_count, len(responses))

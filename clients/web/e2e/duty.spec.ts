@@ -576,11 +576,14 @@ test('five steps require an archived sample and confirmed baseline before schedu
     });
     await r.fulfill({ json: envelope(data) });
   });
-  let advertisedArchive = 'original-archive';
+  let archiveGeneration = 'a'.repeat(32);
+  let switchDuringWrite = false;
+  const attemptedGenerations: string[] = [];
   await page.route('**/api/v1/archive/location', (r) =>
     r.fulfill({
       json: envelope({
-        storage_id: advertisedArchive,
+        storage_id: 'node-archive',
+        archive_generation: archiveGeneration,
         label: 'Synthetic SSD',
         database: 'sessions.sqlite3',
         available_bytes: 8589934592,
@@ -590,7 +593,18 @@ test('five steps require an archived sample and confirmed baseline before schedu
   );
   await page.route('**/api/v1/sessions', async (r) => {
     if (r.request().method() !== 'POST') return r.continue();
-    writes.push({ path: 'sessions', body: r.request().postDataJSON() });
+    const body = r.request().postDataJSON();
+    attemptedGenerations.push(body.expected_archive_generation);
+    if (switchDuringWrite) {
+      switchDuringWrite = false;
+      archiveGeneration = 'd'.repeat(32);
+    }
+    if (body.expected_archive_generation !== archiveGeneration)
+      return r.fulfill({
+        status: 409,
+        json: { error: { code: 'archive_changed', message: 'Recording node changed' } },
+      });
+    writes.push({ path: 'sessions', body });
     await r.fulfill({ json: envelope({ id: sid, name: 'Synthetic duty', streams: [] }) });
   });
   await page.route('**/api/v1/monitoring-projects', async (r) => {
@@ -774,12 +788,12 @@ test('five steps require an archived sample and confirmed baseline before schedu
   );
   const startReceive = wizard.getByRole('button', { name: 'Start receive collection' });
   await expect(startReceive).toBeDisabled();
-  await wizard.getByLabel('Archive on the recording node').selectOption('original-archive');
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   await wizard.getByLabel('Antenna and receive path notes').fill('Synthetic fixture');
   await wizard.getByLabel('Receive path and antenna checked').check();
   await wizard.getByLabel('Location and ordinary RF environment checked').check();
   await expect(startReceive).toBeEnabled();
-  advertisedArchive = 'node-archive';
+  archiveGeneration = 'b'.repeat(32);
   await wizard.getByRole('button', { name: 'Back', exact: true }).click();
   await wizard.getByRole('button', { name: 'Next', exact: true }).click();
   await expect(wizard.locator('option[value="node-archive"]')).toBeAttached();
@@ -789,14 +803,17 @@ test('five steps require an archived sample and confirmed baseline before schedu
   );
   await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   await expect(startReceive).toBeEnabled();
-  advertisedArchive = 'changed-before-start';
+  archiveGeneration = 'c'.repeat(32);
   await startReceive.click();
-  await expect(wizard.locator('option[value="changed-before-start"]')).toBeAttached();
   await expect(startReceive).toBeDisabled();
   expect(writes).toEqual([]);
-  advertisedArchive = 'node-archive';
-  await wizard.getByRole('button', { name: 'Back', exact: true }).click();
-  await wizard.getByRole('button', { name: 'Next', exact: true }).click();
+  expect(attemptedGenerations).toEqual([]);
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  switchDuringWrite = true;
+  await startReceive.click();
+  await expect.poll(() => attemptedGenerations).toEqual(['c'.repeat(32)]);
+  await expect(startReceive).toBeDisabled();
+  expect(writes).toEqual([]);
   await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   await startReceive.click();
   await expect.poll(() => collecting).toBe(true);
@@ -868,6 +885,9 @@ test('five steps require an archived sample and confirmed baseline before schedu
   expect(writes.find((write) => write.path === 'settings')?.body).toEqual({
     archive: { minimum_retention_seconds: 36000, reserve_backup: true, reserve_restore: false },
   });
+  expect(writes.slice(0, 4).map((w) => w.body.expected_archive_generation)).toEqual(
+    Array(4).fill('d'.repeat(32)),
+  );
   expect(writes[0].body.streams).toHaveLength(1);
   expect(writes.at(-1)?.body).toEqual({
     resume_after_restart: false,
