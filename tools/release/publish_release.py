@@ -199,8 +199,10 @@ class Repository:
 
     def publish(self, folder, tag, prerelease):
         require_environment_approval(self, 'release-publication')
+        self.publish_files(folder, tag, prerelease, release_body(self.revision, digest(folder / 'SHA256SUMS')))
+
+    def publish_files(self, folder, tag, prerelease, body):
         self.immutable(tag)
-        body = release_body(self.revision, digest(folder / 'SHA256SUMS'))
         expected = dict(tag_name=tag, name=tag, body=body, target_commitish=self.revision, prerelease=prerelease)
         release = self.find_release(tag)
         if release is not None:
