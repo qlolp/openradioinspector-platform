@@ -1697,13 +1697,15 @@ public struct NativePairing: ContractModel, Equatable, Sendable {
 }
 
 public struct NodeArchiveLocation: ContractModel, Equatable, Sendable {
+    public var archive_generation: String?
     public var available_bytes: UInt64?
     public var database: String
     public var label: String
     public var relocation: String
     public var storage_id: String
     public var extra: JSONObject
-    public init(available_bytes: UInt64? = nil, database: String, label: String, relocation: String, storage_id: String, extra: JSONObject = [:]) {
+    public init(archive_generation: String? = nil, available_bytes: UInt64? = nil, database: String, label: String, relocation: String, storage_id: String, extra: JSONObject = [:]) {
+        self.archive_generation = archive_generation
         self.available_bytes = available_bytes
         self.database = database
         self.label = label
@@ -1713,6 +1715,7 @@ public struct NodeArchiveLocation: ContractModel, Equatable, Sendable {
     }
     public init(json: JSONValue) throws {
         var object = try json.requireObject()
+        if let value = object.removeValue(forKey: "archive_generation"), value != .null { archive_generation = try value.requireString() } else { archive_generation = nil }
         guard let available_bytesValue = object.removeValue(forKey: "available_bytes") else { throw ContractError.invalid("Missing available_bytes") }
         available_bytes = available_bytesValue == .null ? nil : try available_bytesValue.requireUInt64()
         guard let databaseValue = object.removeValue(forKey: "database") else { throw ContractError.invalid("Missing database") }
@@ -1727,6 +1730,7 @@ public struct NodeArchiveLocation: ContractModel, Equatable, Sendable {
     }
     public var json: JSONValue {
         var object = extra
+        if let value = archive_generation { object["archive_generation"] = .string(value) }
         if let value = available_bytes { object["available_bytes"] = .integer(String(value)) } else { object["available_bytes"] = .null }
         object["database"] = .string(database)
         object["label"] = .string(label)
@@ -2626,10 +2630,12 @@ public struct ScanBand: ContractModel, Equatable, Sendable {
 
 public struct ScanPlanConfig: ContractModel, Equatable, Sendable {
     public var bands: [ScanBand]
+    public var expected_archive_generation: String?
     public var name: String
     public var extra: JSONObject
-    public init(bands: [ScanBand], name: String, extra: JSONObject = [:]) {
+    public init(bands: [ScanBand], expected_archive_generation: String? = nil, name: String, extra: JSONObject = [:]) {
         self.bands = bands
+        self.expected_archive_generation = expected_archive_generation
         self.name = name
         self.extra = extra
     }
@@ -2637,6 +2643,7 @@ public struct ScanPlanConfig: ContractModel, Equatable, Sendable {
         var object = try json.requireObject()
         guard let bandsValue = object.removeValue(forKey: "bands") else { throw ContractError.invalid("Missing bands") }
         bands = try bandsValue.requireArray().map { try ScanBand(json: $0) }
+        if let value = object.removeValue(forKey: "expected_archive_generation"), value != .null { expected_archive_generation = try value.requireString() } else { expected_archive_generation = nil }
         guard let nameValue = object.removeValue(forKey: "name") else { throw ContractError.invalid("Missing name") }
         name = try nameValue.requireString()
         extra = object
@@ -2644,6 +2651,7 @@ public struct ScanPlanConfig: ContractModel, Equatable, Sendable {
     public var json: JSONValue {
         var object = extra
         object["bands"] = .array(bands.map { $0.json })
+        if let value = expected_archive_generation { object["expected_archive_generation"] = .string(value) }
         object["name"] = .string(name)
         return .object(object)
     }

@@ -1560,6 +1560,48 @@ async fn operator_can_inspect_the_active_archive_without_exposing_a_filesystem_p
 }
 
 #[tokio::test]
+async fn setup_rejects_an_archive_generation_from_a_previous_node_before_writing() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let mut old = Server::start(CoreConfig::replay(first.path())).await;
+    let old_location = old.request("GET", "/api/v1/archive/location", None).await.1;
+    old.stop().await;
+    let mut node = Server::start(CoreConfig::replay(second.path())).await;
+    let current = node
+        .request("GET", "/api/v1/archive/location", None)
+        .await
+        .1;
+    let before = &old_location["data"];
+    let after = &current["data"];
+    assert_eq!(before["storage_id"], after["storage_id"]);
+    assert_eq!(before["database"], after["database"]);
+    assert_ne!(before["archive_generation"], after["archive_generation"]);
+    let mut session = fixture()["session"].clone();
+    session["expected_archive_generation"] = before["archive_generation"].clone();
+    for route in [
+        "/api/v1/sessions",
+        "/api/v1/monitoring-projects",
+        "/api/v1/monitoring-projects/sample/scan-plan",
+        "/api/v1/monitoring-projects/sample/preparation",
+        "/api/v1/monitoring-projects/sample/preparation/start",
+    ] {
+        let (status, error) = node.request("POST", route, Some(&session)).await;
+        assert_eq!(status, 409, "{route}: {error}");
+        assert_eq!(error["error"]["code"], "archive_changed");
+    }
+    let list = node.request("GET", "/api/v1/sessions", None).await.1;
+    assert!(list["data"].as_array().unwrap().is_empty());
+    session["expected_archive_generation"] = after["archive_generation"].clone();
+    assert_eq!(
+        node.request("POST", "/api/v1/sessions", Some(&session))
+            .await
+            .0,
+        201
+    );
+    node.stop().await;
+}
+
+#[tokio::test]
 async fn operator_selects_node_serial_candidates_without_opening_a_transport() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::replay(directory.path());

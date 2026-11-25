@@ -19,7 +19,7 @@ API предназначен для Raspberry Pi WebUI, Windows GUI, macOS и д
 | Метод | Путь | Назначение |
 |---|---|---|
 | `GET` | `/api/v1/health` | Состояние службы, число сеансов, последний ID события |
-| `GET` | `/api/v1/archive/location` | Активный каталог архива Rust-узла и ёмкость его тома при доступной возможности `archive_location`. Перенос и возврат перед откатом выполняются локально после остановки службы. [Порядок отката](release/installation.md#откат-ядра-после-переноса-архива) |
+| `GET` | `/api/v1/archive/location` | Активный каталог архива Rust-узла и ёмкость его тома при доступной возможности `archive_location`. Поле `archive_generation` содержит непрозрачный идентификатор текущего экземпляра ядра. Перенос и возврат перед откатом выполняются локально после остановки службы. [Порядок отката](release/installation.md#откат-ядра-после-переноса-архива) |
 | `GET` | `/api/v1/capabilities` | Фактические возможности и режим хранения |
 | `GET` | `/api/v1/archive/capacity` | Глобальный размер SQLite, предел и предупреждение |
 | `GET`, `POST` | `/api/v1/task-scheduler` | Глобальный runtime-only TaskScheduler, статус и opt-in |
@@ -73,6 +73,8 @@ API предназначен для Raspberry Pi WebUI, Windows GUI, macOS и д
 | `POST` | `/api/v1/sessions/{id}/investigations/{investigation_id}/cancel` | Отмена открытого исследования |
 | `GET` | `/api/v1/events/history?after=0&limit=100` | История событий |
 | `GET` | `/api/v1/events` | SSE-поток событий с replay |
+
+При создании сеанса, проекта, плана обзора и подготовке к сбору клиент передаёт полученный `archive_generation` в необязательном поле `expected_archive_generation` тела POST. Поле поддерживают `/sessions`, `/monitoring-projects`, а также `/monitoring-projects/{id}/scan-plan`, `/preparation` и `/preparation/start` этого проекта. Если ядро сменилось между выбором папки и записью, запрос возвращает HTTP 409 с кодом `archive_changed` до любых изменений. Оператор повторно выбирает архив. Сравнение одного имени файла SQLite недостаточно для различения двух папок.
 
 ## Создание двухприборного сеанса
 
