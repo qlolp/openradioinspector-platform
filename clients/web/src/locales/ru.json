@@ -1064,5 +1064,11 @@
   "Multiple catalogue candidates. Match the event to a node and read the chosen segment locally.": "Найдено несколько вариантов исходника. Сверьте узел с происхождением события и прочитайте выбранный сегмент локально.",
   "The registered copy could not be verified. Register the segment again from the listed volume.": "Проверка зарегистрированной копии не прошла. Повторно зарегистрируйте сегмент с указанного тома.",
   "Mount the listed volume on the recording node and register a verified local copy.": "Подключите указанный том на узле записи и зарегистрируйте проверенную локальную копию.",
-  "CATALOG SEGMENT_SHA256 MOUNT": "КАТАЛОГ SHA256 ТОЧКА_МОНТИРОВАНИЯ"
+  "CATALOG SEGMENT_SHA256 MOUNT": "КАТАЛОГ SHA256 ТОЧКА_МОНТИРОВАНИЯ",
+  "Reading the archive location from the node…": "Узел сообщает расположение архива…",
+  "Choose the current archive on the recording node.": "Выберите действующий архив на узле записи.",
+  "Describe the antenna and receive path.": "Опишите антенну и приёмный тракт.",
+  "Confirm that the antenna and receive path have been checked.": "Подтвердите проверку антенны и приёмного тракта.",
+  "Confirm the location and ordinary radio environment.": "Подтвердите место измерения и обычную радиообстановку.",
+  "Retry archive lookup": "Запросить расположение архива ещё раз"
 }

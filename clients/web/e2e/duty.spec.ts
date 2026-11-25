@@ -576,10 +576,11 @@ test('five steps require an archived sample and confirmed baseline before schedu
     });
     await r.fulfill({ json: envelope(data) });
   });
+  let advertisedArchive = 'original-archive';
   await page.route('**/api/v1/archive/location', (r) =>
     r.fulfill({
       json: envelope({
-        storage_id: 'node-archive',
+        storage_id: advertisedArchive,
         label: 'Synthetic SSD',
         database: 'sessions.sqlite3',
         available_bytes: 8589934592,
@@ -771,12 +772,33 @@ test('five steps require an archived sample and confirmed baseline before schedu
   await expect(wizard.getByRole('region', { name: '30-day archive budget' })).toContainText(
     '30-day capacity unknown',
   );
-  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  const startReceive = wizard.getByRole('button', { name: 'Start receive collection' });
+  await expect(startReceive).toBeDisabled();
+  await wizard.getByLabel('Archive on the recording node').selectOption('original-archive');
   await wizard.getByLabel('Antenna and receive path notes').fill('Synthetic fixture');
   await wizard.getByLabel('Receive path and antenna checked').check();
   await wizard.getByLabel('Location and ordinary RF environment checked').check();
+  await expect(startReceive).toBeEnabled();
+  advertisedArchive = 'node-archive';
+  await wizard.getByRole('button', { name: 'Back', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(wizard.locator('option[value="node-archive"]')).toBeAttached();
+  await expect(startReceive).toBeDisabled();
+  await expect(startReceive).toHaveAccessibleDescription(
+    'Choose the current archive on the recording node.',
+  );
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  await expect(startReceive).toBeEnabled();
+  advertisedArchive = 'changed-before-start';
+  await startReceive.click();
+  await expect(wizard.locator('option[value="changed-before-start"]')).toBeAttached();
+  await expect(startReceive).toBeDisabled();
   expect(writes).toEqual([]);
-  await wizard.getByRole('button', { name: 'Start receive collection' }).click();
+  advertisedArchive = 'node-archive';
+  await wizard.getByRole('button', { name: 'Back', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Next', exact: true }).click();
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  await startReceive.click();
   await expect.poll(() => collecting).toBe(true);
   await expect(wizard.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0);
   await wizard.getByRole('button', { name: 'Close setup' }).click();

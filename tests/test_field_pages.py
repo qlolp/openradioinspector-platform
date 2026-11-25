@@ -63,6 +63,14 @@ class FieldPagesTests(unittest.TestCase):
         self.assertEqual(output.splitlines(), ["https://site.example/radio/field/privacy/",
                                                "https://site.example/radio/field/support/"])
 
+    def test_store_urls_are_served_by_the_public_binary_repository(self):
+        import subprocess
+        import sys
+        urls = subprocess.check_output([sys.executable, "-m", "tools.field.build_pages", "--print-urls"], text=True)
+        self.assertEqual(urls.splitlines(), [
+            "https://qlolp.github.io/openradioinspector-releases/field/privacy/",
+            "https://qlolp.github.io/openradioinspector-releases/field/support/"])
+
     def test_public_address_is_shared_with_both_mobile_packages(self):
         root = build_pages.DOCUMENTS.parents[1]
         self.assertEqual((build_pages.DOCUMENTS / "public-site.txt").read_text().strip(), build_pages.SITE_URL)
@@ -97,7 +105,7 @@ class FieldPagesTests(unittest.TestCase):
 
     def assert_reviewed_page(self, site, page, other, port):
         with closing(HTTPConnection("127.0.0.1", port, timeout=3)) as connection:
-            connection.request("GET", f"/openradioinspector-app/field/{page}/")
+            connection.request("GET", f"/openradioinspector-releases/field/{page}/")
             response = connection.getresponse()
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers.get_content_type(), "text/html")
@@ -119,7 +127,7 @@ class FieldPagesTests(unittest.TestCase):
     @unittest.skipUnless(shutil.which("pandoc"), "Field page rendering requires Pandoc")
     def test_anonymous_project_urls_serve_only_the_reviewed_pages(self):
         with TemporaryDirectory() as scratch:
-            site = Path(scratch) / "openradioinspector-app"
+            site = Path(scratch) / "openradioinspector-releases"
             build_pages.build(site)
             files = sorted(p.relative_to(site).as_posix() for p in site.rglob("*") if p.is_file())
             self.assertEqual(files, ["field/privacy/index.html", "field/support/index.html", "index.html"])

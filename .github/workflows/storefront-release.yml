@@ -1,0 +1,77 @@
+name: Copy accepted installers to the public storefront
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published immutable tag in the private source repository
+        required: true
+      source_revision:
+        description: Full commit named by the private release tag
+        required: true
+      source_checksums:
+        description: Approved SHA-256 of SHA256SUMS from that private release
+        required: true
+      public_revision:
+        description: Full public main commit to tag in the independent storefront history
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+  deployments: read
+
+concurrency:
+  group: public-storefront-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: >-
+      github.repository == 'qlolp/openradioinspector-app' && github.event.repository.private &&
+      github.ref_protected && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/release/0.4.0')
+    runs-on: ubuntu-24.04
+    environment: release-publication
+    timeout-minutes: 60
+    env:
+      TAG: ${{ inputs.tag }}
+      SOURCE_REVISION: ${{ inputs.source_revision }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: source_reader
+        if: vars.RELEASE_APP_ID != ''
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: qlolp
+          repositories: openradioinspector-app
+          permission-contents: read
+          permission-actions: read
+          permission-deployments: read
+          permission-administration: read
+      - id: prepare
+        name: Check source approval and stream the immutable package bytes
+        env:
+          GH_TOKEN: ${{ steps.source_reader.outputs.token || github.token }}
+          APPROVED_SUMS: ${{ inputs.source_checksums }}
+        run: python3 -m tools.release.storefront prepare "$TAG" "$SOURCE_REVISION" "$APPROVED_SUMS" "$RUNNER_TEMP/public"
+      - id: storefront
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          app-id: ${{ vars.STOREFRONT_APP_ID }}
+          private-key: ${{ secrets.STOREFRONT_APP_PRIVATE_KEY }}
+          owner: qlolp
+          repositories: openradioinspector-releases
+          permission-contents: write
+          permission-administration: read
+      - name: Publish or resume the immutable public release and verify anonymous downloads
+        env:
+          GH_TOKEN: ${{ steps.storefront.outputs.token }}
+          PUBLIC_REVISION: ${{ inputs.public_revision }}
+          PUBLIC_SUMS: ${{ steps.prepare.outputs.checksums }}
+        run: python3 -m tools.release.storefront publish "$TAG" "$SOURCE_REVISION" "$PUBLIC_SUMS" "$RUNNER_TEMP/public" --public-revision "$PUBLIC_REVISION"
