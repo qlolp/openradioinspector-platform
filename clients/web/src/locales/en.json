@@ -1064,5 +1064,11 @@
   "Multiple catalogue candidates. Match the event to a node and read the chosen segment locally.": "Multiple catalogue candidates. Match the event to a node and read the chosen segment locally.",
   "The registered copy could not be verified. Register the segment again from the listed volume.": "The registered copy could not be verified. Register the segment again from the listed volume.",
   "Mount the listed volume on the recording node and register a verified local copy.": "Mount the listed volume on the recording node and register a verified local copy.",
-  "CATALOG SEGMENT_SHA256 MOUNT": "CATALOG SEGMENT_SHA256 MOUNT"
+  "CATALOG SEGMENT_SHA256 MOUNT": "CATALOG SEGMENT_SHA256 MOUNT",
+  "Reading the archive location from the node…": "Reading the archive location from the node…",
+  "Choose the current archive on the recording node.": "Choose the current archive on the recording node.",
+  "Describe the antenna and receive path.": "Describe the antenna and receive path.",
+  "Confirm that the antenna and receive path have been checked.": "Confirm that the antenna and receive path have been checked.",
+  "Confirm the location and ordinary radio environment.": "Confirm the location and ordinary radio environment.",
+  "Retry archive lookup": "Retry archive lookup"
 }

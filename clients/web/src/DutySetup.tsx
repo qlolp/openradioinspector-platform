@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import {
   receiveSession,
   receiverGridCount,
@@ -444,9 +444,14 @@ export function DutySetup({
     false,
     portRevision,
   );
+  const [archiveRevision, refreshArchive] = useState(0);
+  const receiveHintId = useId();
   const archive = useArchiveRead<Archive>(
     desk.api,
     step === 2 && features.archive_location === true ? '/archive/location' : undefined,
+    0,
+    false,
+    archiveRevision,
   );
   const selectedGuard = p && desk.guard?.project.id === p.id ? desk.guard : undefined;
   const w = selectedGuard?.workers.find(
@@ -553,20 +558,32 @@ export function DutySetup({
     setLow(String(limits.low / 1e6));
     setHigh(String(limits.high / 1e6));
   }
+  function receiveBlocker(): string | undefined {
+    if (features.archive_location !== true)
+      return 'This node does not publish its archive location. Use a core with node archive selection.';
+    if (archive?.error) return archive.error;
+    if (!archive?.value) return 'Reading the archive location from the node…';
+    if (!storage || storage !== archive.value.storage_id)
+      return 'Choose the current archive on the recording node.';
+    if (!checks.notes.trim()) return 'Describe the antenna and receive path.';
+    if (!checks.receive) return 'Confirm that the antenna and receive path have been checked.';
+    if (!checks.location) return 'Confirm the location and ordinary radio environment.';
+    if (!usingSaved && !existing && invalid) return invalid;
+  }
+  const receiveIssue =
+    step === 2 && !first && p?.state !== 'collecting' ? receiveBlocker() : undefined;
   async function start() {
-    if (
-      !storage ||
-      storage !== archive?.value?.storage_id ||
-      !checks.notes.trim() ||
-      !checks.receive ||
-      !checks.location ||
-      (!usingSaved && !existing && invalid)
-    )
-      return;
+    if (desk.busy || starting || p?.state === 'collecting' || receiveBlocker()) return;
     setStarting(true);
     await desk.run(
       'Start receive collection',
       async () => {
+        const currentArchive = await desk.api.get<Archive>('/archive/location');
+        if (currentArchive.storage_id !== storage) {
+          setStorage('');
+          refreshArchive((revision) => revision + 1);
+          throw Error('Choose the current archive on the recording node.');
+        }
         let project = createdProject.current;
         if (!project) {
           const session =
@@ -957,7 +974,11 @@ export function DutySetup({
               <select
                 required
                 disabled={starting || p?.state === 'collecting'}
-                value={p?.state === 'collecting' ? (archive?.value?.storage_id ?? '') : storage}
+                value={
+                  p?.state === 'collecting' || storage === archive?.value?.storage_id
+                    ? (archive?.value?.storage_id ?? '')
+                    : ''
+                }
                 onChange={(e) => setStorage(e.target.value)}
               >
                 <option value="">{t('Choose the node archive')}</option>
@@ -981,14 +1002,11 @@ export function DutySetup({
                 {t('Leave setup for local archive settings')}
               </button>
             )}
-            {features.archive_location !== true && (
-              <p role="alert">
-                {t(
-                  'This node does not publish its archive location. Use a core with node archive selection.',
-                )}
-              </p>
+            {archive?.error && (
+              <button type="button" onClick={() => refreshArchive((revision) => revision + 1)}>
+                {t('Retry archive lookup')}
+              </button>
             )}
-            {archive?.error && <p role="alert">{t(archive.error)}</p>}
             <ArchiveBudget30d
               report={p && selectedGuard ? desk.storage : undefined}
               sessionId={activeSession}
@@ -1192,6 +1210,11 @@ export function DutySetup({
               {t(desk.action.text)}
             </p>
           )}
+        {receiveIssue && (
+          <p id={receiveHintId} className="muted" role="status">
+            {t(receiveIssue)}
+          </p>
+        )}
         <div className="actions">
           {step > 0 && step < 3 && !locked && (
             <button type="button" onClick={() => setStep(step - 1)}>
@@ -1201,17 +1224,12 @@ export function DutySetup({
           {step < 4 && !(step === 2 && p?.state === 'collecting' && !first) && (
             <button
               className="primary"
+              aria-describedby={receiveIssue ? receiveHintId : undefined}
               disabled={
                 desk.busy ||
                 starting ||
                 (step === 1 && !existing && !!invalid) ||
-                (step === 2 &&
-                  !first &&
-                  (!storage ||
-                    !checks.receive ||
-                    !checks.location ||
-                    !checks.notes.trim() ||
-                    p?.state === 'collecting')) ||
+                !!receiveIssue ||
                 (step === 3 &&
                   !acct?.baseline_ready &&
                   (!confirm ||
