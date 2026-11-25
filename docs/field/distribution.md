@@ -14,7 +14,7 @@ python3 -m tools.field.build_pages "$preview/openradioinspector-releases"
 python3 -m http.server --bind 127.0.0.1 --directory "$preview" 8000
 ```
 
-В публичном `qlolp/openradioinspector-releases` включите **Settings → Pages → Deploy from a branch → main → /docs**. Защитите `main` и включите обычное ревью. В закрытом `qlolp/openradioinspector-app` ограничьте окружение `github-pages` защищённой веткой `main`. Укажите полный проверенный SHA этой ветки в `FIELD_PAGES_APPROVED_SHA` после проверки прав на оба текста. Настройте `STOREFRONT_APP_ID` и секрет `STOREFRONT_APP_PRIVATE_KEY` для приложения GitHub, установленного на публичную витрину.
+В публичном `qlolp/openradioinspector-releases` включите **Settings → Pages → Deploy from a branch → main → /docs**. Настройте для `main` обязательное одобрение PR как минимум одним рецензентом. В закрытом `qlolp/openradioinspector-app` ограничьте окружение `github-pages` защищённой веткой `main`. Укажите полный проверенный SHA этой ветки в `FIELD_PAGES_APPROVED_SHA` после проверки прав на оба текста. Настройте `STOREFRONT_APP_ID` и секрет `STOREFRONT_APP_PRIVATE_KEY` для приложения GitHub, установленного на публичную витрину.
 
 Запустите в закрытом репозитории **Publish Field privacy and support** с операцией `propose`. В PR публичного репозитория проверьте три HTML-файла и русские тексты. После слияния и развёртывания Pages повторите workflow с операцией `verify`. Он скачивает главную страницу, политику и страницу поддержки без авторизации и проверяет тип ответа и SHA-256 каждого файла. Для локальной проверки уже развёрнутой версии используйте `python3 -m tools.field.storefront_pages verify "$preview/openradioinspector-releases"`.
 

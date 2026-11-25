@@ -5,8 +5,10 @@ from pathlib import Path
 import re
 import subprocess
 import tempfile
+from zipfile import ZipFile
 
 from . import publish_release as publish, repository_settings as policy
+from .publication_receipt import receipt_bytes
 from .macos_rc_package import digest, read_json, write_json
 from .release_artifacts import (ARTIFACTS, LINUX_AMD64, LINUX_RELEASE_TAG, STABLE_PLATFORMS,
                                 checksum_list, keys, platform_tag, require, sha, verify_sums, write_sums)
@@ -29,6 +31,63 @@ def platforms(tag):
             if tag == platform_tag(platform, int(match[1])):
                 return (platform,), True
     raise ValueError("unsupported storefront release tag")
+
+
+def trusted_publication(run, jobs, tag, revision, run_id, attempt):
+    android = tag == ANDROID_TAG
+    workflow = "android-field-release.yml" if android else "promote-release.yml"
+    branches = ("main",) if android else publish.BRANCHES
+    require(run.get("id") == run_id and run.get("run_attempt") == attempt
+            and run.get("path") == ".github/workflows/" + workflow and run.get("event") == "workflow_dispatch"
+            and run.get("head_branch") in branches and run.get("head_repository", {}).get("full_name") == policy.REPOSITORY
+            and sha(run.get("head_sha"), 40) and (android or run["head_sha"] == revision)
+            and run.get("status") == "completed" and run.get("conclusion") == "success",
+            "untrusted private publication workflow or attempt")
+    rows = jobs["jobs"]
+    publishers = [job for job in rows if job["name"] == "publish"]
+    require(jobs.get("total_count") == len(rows) and len(publishers) == 1, "missing or ambiguous publisher")
+    job = publishers[0]
+    require(job.get("conclusion") == "success" and type(job.get("runner_id")) is int and job["runner_id"] > 0
+            and job.get("labels") == ["ubuntu-24.04"] and
+            any(step.get("name") == "Seal the publication receipt" and step.get("conclusion") == "success"
+                for step in job.get("steps", [])), "trusted hosted publisher did not seal this publication")
+
+
+def verify_receipt_archive(path, artifact, expected):
+    require(path.stat().st_size == artifact["size_in_bytes"] and "sha256:" + digest(path) == artifact.get("digest"),
+            "publication receipt archive digest differs from Actions")
+    with ZipFile(path) as archive:
+        entries = archive.infolist()
+        require(len(entries) == 1 and entries[0].filename == "receipt.json" and entries[0].file_size == len(expected),
+                "unexpected receipt archive entries or size")
+        require(archive.read(entries[0]) == expected, "publisher receipt differs from the requested inventory")
+
+
+def verify_publisher(source, release, tag, revision, sums, run_id, attempt):
+    require(type(run_id) is int and run_id > 0 and type(attempt) is int and attempt > 0,
+            "private publisher run ID and attempt required")
+    path = f"actions/runs/{run_id}"
+    run = source.api(f"{path}/attempts/{attempt}")
+    trusted_publication(run, source.api(f"{path}/attempts/{attempt}/jobs?per_page=100"), tag, revision, run_id, attempt)
+    main = source.api("branches/main")
+    require(main.get("protected") is True and sha(main["commit"]["sha"], 40), "private main must be protected")
+    for ancestor, descendant in ((revision, run["head_sha"]), (run["head_sha"], main["commit"]["sha"])):
+        subprocess.run(["git", "merge-base", "--is-ancestor", ancestor, descendant], check=True)
+    name = f"storefront-publication-{run_id}-{attempt}"
+    listing = source.api(f"{path}/artifacts?name={name}&per_page=100")
+    rows = listing["artifacts"]
+    require(listing.get("total_count") == len(rows) == 1, "publication receipt is missing or ambiguous")
+    artifact = rows[0]
+    require(artifact.get("name") == name and artifact.get("expired") is False
+            and type(artifact.get("id")) is int and artifact["id"] > 0
+            and 0 < artifact["size_in_bytes"] <= 65536 and re.fullmatch(r"sha256:[0-9a-f]{64}", artifact.get("digest") or "")
+            and artifact.get("workflow_run", {}).get("id") == run_id,
+            "invalid or expired private publication receipt")
+    with tempfile.TemporaryDirectory() as folder:
+        path = Path(folder) / "receipt.zip"
+        with path.open("xb") as stream:
+            publish.github(source.base + f"actions/artifacts/{artifact['id']}/zip", output=stream)
+        verify_receipt_archive(path, artifact, receipt_bytes(release["id"], tag, revision, sums))
 
 
 def asset_row(asset):
@@ -202,6 +261,8 @@ def main():
     parser.add_argument("checksums", help="approved private SHA256SUMS for prepare, prepared public SHA256SUMS for publish")
     parser.add_argument("directory", type=Path)
     parser.add_argument("--public-revision")
+    parser.add_argument("--publication-run", type=int)
+    parser.add_argument("--publication-attempt", type=int)
     args = parser.parse_args()
     platforms(args.tag)
     require(sha(args.source_revision, 40) and sha(args.checksums), "invalid release identity")
@@ -211,6 +272,8 @@ def main():
         publish.authorize_environment(source, "release-publication")
         source.require_tag(args.tag, args.source_revision)
         release = source.api("releases/tags/" + args.tag)
+        verify_publisher(source, release, args.tag, args.source_revision, args.checksums,
+                         args.publication_run, args.publication_attempt)
         def download(asset, path):
             with path.open("xb") as stream:
                 publish.github("-H", "Accept: application/octet-stream", source.base + f"releases/assets/{asset['id']}", output=stream)

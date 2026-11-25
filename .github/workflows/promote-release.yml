@@ -86,8 +86,16 @@ jobs:
           ORI_WITNESS_LINUX_AMD64: ${{ vars.LINUX_AMD64_ACCEPTANCE_PUBLIC_KEY }}
           PLATFORM: ${{ inputs.platform }}
           RUN_ID: ${{ inputs.build_run }}
+          ORI_PUBLICATION_RECEIPT: ${{ runner.temp }}/receipt.json
           RC_NUMBERS: ${{ inputs.rc_numbers }}
           LINUX_RC: ${{ inputs.linux_rc }}
         run: |
           python3 -m tools.release.publish_release publish "$PLATFORM" --build-run "$RUN_ID" \
             --candidate "$RUNNER_TEMP/candidate" --numbers "$RC_NUMBERS" --linux-rc "$LINUX_RC"
+      - name: Seal the publication receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storefront-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          retention-days: 90

@@ -211,6 +211,14 @@ def verify_storefront():
             or repo.get("fork") is not False or repo.get("archived") is not False
             or repo.get("default_branch") != "main"):
         raise ValueError("expected the standalone public storefront")
+    base = f"repos/{STOREFRONT}"
+    rules = github("GET", base + "/rules/branches/main?per_page=100")
+    if any(rule.get("type") == "pull_request" and
+           rule.get("parameters", {}).get("required_approving_review_count", 0) >= 1 for rule in rules):
+        return
+    classic = github("GET", base + "/branches/main/protection/required_pull_request_reviews")
+    if classic.get("required_approving_review_count", 0) < 1:
+        raise ValueError("at least one approving review is required on public main")
 
 
 def main():
