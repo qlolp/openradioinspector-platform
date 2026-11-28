@@ -1,0 +1,121 @@
+name: Pi 5 synthetic archive checks
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit SHA in this private repository
+        required: true
+        default: 1acc0d1b5249c5ece7ed27a1b566d66f6d820951
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  synthetic:
+    name: pi5-synthetic-archive
+    runs-on: self-hosted
+    timeout-minutes: 15
+    container:
+      # Official python:3.12-bookworm, Linux ARM64 manifest. Includes Git.
+      image: docker.io/library/python@sha256:751d565b73e4ddfecda269fe092a507faf3813d666d59cd744e5de911772cb33
+      options: --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges
+    env:
+      OPENBLAS_NUM_THREADS: '1'
+      OMP_NUM_THREADS: '1'
+      PYTHONDONTWRITEBYTECODE: '1'
+    steps:
+      - name: Verify the assigned runner and its job container
+        shell: bash
+        env:
+          ASSIGNED_RUNNER: ${{ runner.name }}
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          RUN_ID: ${{ github.run_id }}
+          JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -euo pipefail
+          test "$(uname -sm)" = 'Linux aarch64'
+          test -f /.dockerenv || test -f /run/.containerenv
+          test -z "${DOCKER_HOST:-}"
+          test ! -S /var/run/docker.sock
+          test ! -S /run/podman/podman.sock
+          grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
+          python -I - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.request
+
+          if sys.version_info[:2] != (3, 12):
+              sys.exit("Python 3.12 is required")
+          if os.environ["ASSIGNED_RUNNER"] != "pi5-ai-runner":
+              # Some act_runner versions use a generic runner context. Check this job's assignment.
+              server = os.environ["SERVER"].rstrip("/")
+              repo = os.environ["REPOSITORY"]
+              run = os.environ["RUN_ID"]
+              if not server.startswith("https://") or repo != "evgeny/openradioinspector-migration-pilot" or not run.isdecimal():
+                  sys.exit("Unexpected Gitea job context")
+              class NoRedirect(urllib.request.HTTPRedirectHandler):
+                  def redirect_request(self, *args):
+                      return None
+              endpoint = f"{server}/api/v1/repos/{repo}/actions/runs/{run}/jobs"
+              req = urllib.request.Request(endpoint, headers={"Authorization": "token " + os.environ["JOB_TOKEN"]})
+              with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as response:
+                  jobs = json.load(response)["jobs"]
+              assigned = [(j.get("runner_id"), j.get("runner_name")) for j in jobs if j["name"] == "pi5-synthetic-archive"]
+              if assigned != [(1, "pi5-ai-runner")]:
+                  sys.exit("Gitea did not confirm assignment to pi5-ai-runner")
+          print("Verified Linux ARM64 job container on pi5-ai-runner")
+          PY
+
+      - name: Check out the requested revision
+        shell: bash
+        env:
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          SOURCE_SHA: ${{ github.event.inputs.source_sha }}
+          JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$SERVER" == https://* && "$REPOSITORY" == evgeny/openradioinspector-migration-pilot ]]
+          [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && -n "$JOB_TOKEN" ]]
+          work="$(mktemp -d)"
+          printf 'PI5_WORK=%s\n' "$work" >> "$GITHUB_ENV"
+          git init -q "$work/source"
+          url="${SERVER%/}/$REPOSITORY.git"
+          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
+          GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
+          export GIT_CONFIG_VALUE_0
+          GIT_TERMINAL_PROMPT=0 git -C "$work/source" fetch -q --no-tags --depth=1 "$url" "$SOURCE_SHA"
+          unset JOB_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT
+          git -C "$work/source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$work/source" rev-parse HEAD)" = "$SOURCE_SHA"
+
+      - name: Run project archive tests and verify 128 synthetic sweeps
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          cd "$PI5_WORK/source"
+          python -m venv "$PI5_WORK/venv"
+          py="$PI5_WORK/venv/bin/python"
+          "$py" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r requirements/core.lock
+          "$py" -m unittest tests.test_archive_storage tests.test_modernization_baseline
+          "$py" -m tests.modernization_baseline --report-dir "$PI5_WORK/report" --sweeps 128 --bins 290
+          "$py" -I - "$PI5_WORK/report/baseline.json" <<'PY'
+          import json
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          result = json.loads(Path(sys.argv[1]).read_text())
+          expected = dict(offered=128, persisted=128, verified=128)
+          if (result["sources"] != expected or result["raw_preserved"] is not True
+                  or result["workload"] != dict(sweeps=128, bins=290, synthetic=True)
+                  or result["hardware_tested"] is not False):
+              sys.exit("Incomplete synthetic archive verification")
+          sha = subprocess.check_output(["git", "rev-parse", "HEAD"], text=True).strip()
+          print("PI5_SYNTHETIC", sha, json.dumps(expected, sort_keys=True))
+          PY
