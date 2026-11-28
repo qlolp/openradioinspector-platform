@@ -21,6 +21,8 @@ jobs:
       image: docker.io/library/python@sha256:751d565b73e4ddfecda269fe092a507faf3813d666d59cd744e5de911772cb33
       options: --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges
     env:
+      # This Gitea can advertise HTTP clone URLs. Use its authenticated HTTPS endpoint.
+      GITEA_SITE: https://gitea.example.invalid/git
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -29,7 +31,6 @@ jobs:
         shell: bash
         env:
           ASSIGNED_RUNNER: ${{ runner.name }}
-          SERVER: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
@@ -51,10 +52,10 @@ jobs:
               sys.exit("Python 3.12 is required")
           if os.environ["ASSIGNED_RUNNER"] != "pi5-ai-runner":
               # Some act_runner versions use a generic runner context. Check this job's assignment.
-              server = os.environ["SERVER"].rstrip("/")
+              server = os.environ["GITEA_SITE"]
               repo = os.environ["REPOSITORY"]
               run = os.environ["RUN_ID"]
-              if not server.startswith("https://") or repo != "evgeny/openradioinspector-migration-pilot" or not run.isdecimal():
+              if repo != "evgeny/openradioinspector-migration-pilot" or not run.isdecimal():
                   sys.exit("Unexpected Gitea job context")
               class NoRedirect(urllib.request.HTTPRedirectHandler):
                   def redirect_request(self, *args):
@@ -72,19 +73,18 @@ jobs:
       - name: Check out the requested revision
         shell: bash
         env:
-          SERVER: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ github.event.inputs.source_sha }}
           JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
         run: |
           set -euo pipefail
           umask 077
-          [[ "$SERVER" == https://* && "$REPOSITORY" == evgeny/openradioinspector-migration-pilot ]]
+          [[ "$REPOSITORY" == evgeny/openradioinspector-migration-pilot ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && -n "$JOB_TOKEN" ]]
           work="$(mktemp -d)"
           printf 'PI5_WORK=%s\n' "$work" >> "$GITHUB_ENV"
           git init -q "$work/source"
-          url="${SERVER%/}/$REPOSITORY.git"
+          url="$GITEA_SITE/$REPOSITORY.git"
           export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
           GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
           export GIT_CONFIG_VALUE_0
