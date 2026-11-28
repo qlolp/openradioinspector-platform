@@ -102,7 +102,7 @@ jobs:
           python -m venv "$PI5_WORK/venv"
           py="$PI5_WORK/venv/bin/python"
           "$py" -m pip --isolated install --disable-pip-version-check --no-cache-dir --only-binary=:all: --require-hashes -r requirements/core.lock
-          "$py" -m unittest tests.test_archive_storage tests.test_modernization_baseline
+          "$py" -m unittest tests.test_archive_ingest tests.test_recovery_backup tests.test_modernization_baseline
           "$py" -m tests.modernization_baseline --report-dir "$PI5_WORK/report" --sweeps 128 --bins 290
           "$py" -I - "$PI5_WORK/report/baseline.json" <<'PY'
           import json
