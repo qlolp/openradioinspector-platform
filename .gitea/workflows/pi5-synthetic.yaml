@@ -102,6 +102,15 @@ jobs:
               except (OSError, ValueError) as error:
                   print("Gitea version request failed:", error, flush=True)
           else:
+              # The local service advertised by this runner can be diagnosed anonymously.
+              # Keep the job token and source checkout on the verified HTTPS path.
+              if advertised.geturl().rstrip("/") == "http://gitea:3000":
+                  try:
+                      with opener.open("http://gitea:3000/api/v1/version", timeout=5) as response:
+                          version = json.load(response).get("version")
+                          print("Anonymous local Gitea version:", version, flush=True)
+                  except (OSError, ValueError) as error:
+                      print("Anonymous local Gitea request failed:", error, flush=True)
               sys.exit("The job could not reach a verified Gitea HTTPS endpoint")
           if os.environ["ASSIGNED_RUNNER"] != "pi5-ai-runner":
               # Some act_runner versions use a generic runner context. Check this job's assignment.
