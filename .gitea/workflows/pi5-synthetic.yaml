@@ -19,7 +19,8 @@ jobs:
     container:
       # Official python:3.12-bookworm, Linux ARM64 manifest. Includes Git.
       image: docker.io/library/python@sha256:751d565b73e4ddfecda269fe092a507faf3813d666d59cd744e5de911772cb33
-      options: --user=10001:10001 --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges
+      # Resolve the HTTPS origin to this host's verified tailnet address inside the job network.
+      options: --user=10001:10001 --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges --add-host=closed-gitea-host.example-tailnet.ts.net:100.70.82.71
     env:
       # This Gitea can advertise HTTP clone URLs. Use its authenticated HTTPS endpoint.
       GITEA_SITE: https://gitea.example.invalid/git
@@ -32,6 +33,7 @@ jobs:
         shell: bash
         env:
           ASSIGNED_RUNNER: ${{ runner.name }}
+          ADVERTISED_SITE: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
           JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
@@ -43,8 +45,11 @@ jobs:
           import json
           import os
           from pathlib import Path
+          import socket
           import stat
           import sys
+          import urllib.error
+          import urllib.parse
           import urllib.request
 
           if os.getresuid() != (10001,) * 3 or os.getresgid() != (10001,) * 3:
@@ -68,24 +73,45 @@ jobs:
                   sys.exit("The job user could access a container engine socket")
           if sys.version_info[:2] != (3, 12):
               sys.exit("Python 3.12 is required")
+          print("Verified Linux ARM64, uid=10001, capabilities=0, engine socket inaccessible", flush=True)
+
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, *args):
+                  return None
+
+          opener = urllib.request.build_opener(NoRedirect)
+          server = os.environ["GITEA_SITE"]
+          origin = urllib.parse.urlsplit(server)
+          addresses = sorted({a[4][0] for a in socket.getaddrinfo(origin.hostname, 443, type=socket.SOCK_STREAM)})
+          print("Gitea HTTPS addresses:", ", ".join(addresses), flush=True)
+          try:
+              with opener.open(server + "/api/v1/version", timeout=8) as response:
+                  if not isinstance(json.load(response).get("version"), str):
+                      sys.exit("Unexpected Gitea version response")
+          except urllib.error.URLError as error:
+              # Compare only the advertised anonymous version endpoint. Source and job tokens always use TLS.
+              plain = origin._replace(scheme="http").geturl()
+              if os.environ["ADVERTISED_SITE"].rstrip("/") == plain:
+                  try:
+                      with opener.open(plain + "/api/v1/version", timeout=5) as response:
+                          print("Advertised HTTP version endpoint:", response.status, flush=True)
+                  except urllib.error.URLError as plain_error:
+                      print("Advertised HTTP version endpoint failed:", plain_error, flush=True)
+              sys.exit(f"Gitea HTTPS version endpoint failed: {error}")
           if os.environ["ASSIGNED_RUNNER"] != "pi5-ai-runner":
               # Some act_runner versions use a generic runner context. Check this job's assignment.
-              server = os.environ["GITEA_SITE"]
               repo = os.environ["REPOSITORY"]
               run = os.environ["RUN_ID"]
               if repo != "evgeny/openradioinspector-migration-pilot" or not run.isdecimal():
                   sys.exit("Unexpected Gitea job context")
-              class NoRedirect(urllib.request.HTTPRedirectHandler):
-                  def redirect_request(self, *args):
-                      return None
               endpoint = f"{server}/api/v1/repos/{repo}/actions/runs/{run}/jobs"
               req = urllib.request.Request(endpoint, headers={"Authorization": "token " + os.environ["JOB_TOKEN"]})
-              with urllib.request.build_opener(NoRedirect).open(req, timeout=10) as response:
+              with opener.open(req, timeout=10) as response:
                   jobs = json.load(response)["jobs"]
               assigned = [(j.get("runner_id"), j.get("runner_name")) for j in jobs if j["name"] == "pi5-synthetic-archive"]
               if assigned != [(1, "pi5-ai-runner")]:
                   sys.exit("Gitea did not confirm assignment to pi5-ai-runner")
-          print("Verified pi5-ai-runner, Linux ARM64, uid=10001, capabilities=0, engine socket inaccessible")
+          print("Gitea assignment verified for pi5-ai-runner")
           PY
 
       - name: Check out the requested revision
