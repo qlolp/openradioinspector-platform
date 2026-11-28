@@ -19,10 +19,11 @@ jobs:
     container:
       # Official python:3.12-bookworm, Linux ARM64 manifest. Includes Git.
       image: docker.io/library/python@sha256:751d565b73e4ddfecda269fe092a507faf3813d666d59cd744e5de911772cb33
-      options: --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges
+      options: --user=10001:10001 --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges
     env:
       # This Gitea can advertise HTTP clone URLs. Use its authenticated HTTPS endpoint.
       GITEA_SITE: https://gitea.example.invalid/git
+      PI5_WORK: /tmp/ori-pi5-${{ github.run_id }}-${{ github.run_attempt }}
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
       PYTHONDONTWRITEBYTECODE: '1'
@@ -38,16 +39,33 @@ jobs:
           set -euo pipefail
           test "$(uname -sm)" = 'Linux aarch64'
           test -f /.dockerenv || test -f /run/.containerenv
-          test -z "${DOCKER_HOST:-}"
-          test ! -S /var/run/docker.sock
-          test ! -S /run/podman/podman.sock
-          grep -Eq '^NoNewPrivs:[[:space:]]+1$' /proc/self/status
           python -I - <<'PY'
           import json
           import os
+          from pathlib import Path
+          import stat
           import sys
           import urllib.request
 
+          if os.getresuid() != (10001,) * 3 or os.getresgid() != (10001,) * 3:
+              sys.exit("Runner did not apply the unprivileged job user")
+          status = dict(line.split(":", 1) for line in Path("/proc/self/status").read_text().splitlines())
+          caps = ("CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb")
+          if status["NoNewPrivs"].strip() != "1" or any(int(status[k], 16) for k in caps):
+              sys.exit("Runner did not apply the capability and privilege restrictions")
+          sockets = ("/var/run/docker.sock", "/run/docker.sock", "/run/podman/podman.sock")
+          if os.environ.get("DOCKER_HOST", "") not in ("", *("unix://" + path for path in sockets)):
+              sys.exit("Unexpected container engine endpoint in the job environment")
+          for path in sockets:
+              try:
+                  node = os.stat(path)
+              except (FileNotFoundError, PermissionError):
+                  continue
+              # A Linux Unix stream socket requires write permission to connect.
+              # Check effective credentials and ownership without opening the socket.
+              if (not stat.S_ISSOCK(node.st_mode) or node.st_uid == os.geteuid()
+                      or os.access(path, os.W_OK, effective_ids=True)):
+                  sys.exit("The job user could access a container engine socket")
           if sys.version_info[:2] != (3, 12):
               sys.exit("Python 3.12 is required")
           if os.environ["ASSIGNED_RUNNER"] != "pi5-ai-runner":
@@ -67,7 +85,7 @@ jobs:
               assigned = [(j.get("runner_id"), j.get("runner_name")) for j in jobs if j["name"] == "pi5-synthetic-archive"]
               if assigned != [(1, "pi5-ai-runner")]:
                   sys.exit("Gitea did not confirm assignment to pi5-ai-runner")
-          print("Verified Linux ARM64 job container on pi5-ai-runner")
+          print("Verified pi5-ai-runner, Linux ARM64, uid=10001, capabilities=0, engine socket inaccessible")
           PY
 
       - name: Check out the requested revision
@@ -81,23 +99,25 @@ jobs:
           umask 077
           [[ "$REPOSITORY" == evgeny/openradioinspector-migration-pilot ]]
           [[ "$SOURCE_SHA" =~ ^[0-9a-f]{40}$ && -n "$JOB_TOKEN" ]]
-          work="$(mktemp -d)"
-          printf 'PI5_WORK=%s\n' "$work" >> "$GITHUB_ENV"
-          git init -q "$work/source"
+          mkdir -m 700 -- "$PI5_WORK"
+          export HOME="$PI5_WORK/home"
+          mkdir -m 700 -- "$HOME"
+          git init -q "$PI5_WORK/source"
           url="$GITEA_SITE/$REPOSITORY.git"
           export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
           GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 -w0)"
           export GIT_CONFIG_VALUE_0
-          GIT_TERMINAL_PROMPT=0 git -C "$work/source" fetch -q --no-tags --depth=1 "$url" "$SOURCE_SHA"
+          GIT_TERMINAL_PROMPT=0 git -C "$PI5_WORK/source" fetch -q --no-tags --depth=1 "$url" "$SOURCE_SHA"
           unset JOB_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT
-          git -C "$work/source" checkout -q --detach FETCH_HEAD
-          test "$(git -C "$work/source" rev-parse HEAD)" = "$SOURCE_SHA"
+          git -C "$PI5_WORK/source" checkout -q --detach FETCH_HEAD
+          test "$(git -C "$PI5_WORK/source" rev-parse HEAD)" = "$SOURCE_SHA"
 
       - name: Run project archive tests and verify 128 synthetic sweeps
         shell: bash
         run: |
           set -euo pipefail
           umask 077
+          export HOME="$PI5_WORK/home"
           cd "$PI5_WORK/source"
           python -m venv "$PI5_WORK/venv"
           py="$PI5_WORK/venv/bin/python"
