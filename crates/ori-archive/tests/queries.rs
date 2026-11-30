@@ -371,3 +371,49 @@ async fn summaries_freeze_ingestion_half_open_time_and_whole_source_first_peak_w
     );
     archive.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn native_writer_persists_exact_first_peak_and_legacy_updates_invalidate_it() {
+    let (_dir, path) = legacy();
+    let archive = Archive::open(ArchiveConfig::new(&path)).unwrap();
+    let mut value = archive.get_sweep("arrival-last").await.unwrap().unwrap();
+    value["id"] = json!("new-peak");
+    value["frequencies_hz"] = json!([1, 2, 3]);
+    value["levels"] = json!([-4.0, -0.0, 0.0]);
+    archive.append_sweeps(vec![value]).await.unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let cached: (i64, i64, String) = db.query_row(
+        "SELECT point_count,peak_hz,peak_level_json FROM ori_sweep_summaries_v1 WHERE sweep_id='new-peak'",
+        [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).unwrap();
+    assert_eq!(cached, (3, 2, "-0.0".into()));
+    let query = SweepQuery::session("fixture-сессия");
+    let boundary = archive
+        .sweep_ingestion_boundary("fixture-сессия")
+        .await
+        .unwrap();
+    let warm = archive
+        .sweep_summaries(query.clone(), boundary)
+        .await
+        .unwrap();
+    let item = warm.items.iter().find(|s| s["id"] == "new-peak").unwrap();
+    assert!(item["peak_level"].as_f64().unwrap().is_sign_negative());
+    db.execute(
+        "UPDATE sweeps SET levels_json='[-4,0,12]' WHERE id='new-peak'",
+        [],
+    )
+    .unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM ori_sweep_summaries_v1 WHERE sweep_id='new-peak'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    let cold = archive.sweep_summaries(query, boundary).await.unwrap();
+    let item = cold.items.iter().find(|s| s["id"] == "new-peak").unwrap();
+    assert_eq!(item["peak_frequency_hz"], 3);
+    assert_eq!(item["peak_level"], 12);
+    archive.close().await.unwrap();
+}

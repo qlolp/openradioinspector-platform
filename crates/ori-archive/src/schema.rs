@@ -185,6 +185,7 @@ pub(crate) fn writer(
     let initialize_compact = initialize_compact(&tx, config, main)?;
     // Only fixed canonical DDL from the actual Python empty archive.
     tx.execute_batch(include_str!("schema_v6.sql"))?;
+    tx.execute_batch(include_str!("../../../radioinspector/sweep_summary_index.sql"))?;
     crate::queries::install_scan_window_scope(&tx)?;
     crate::bookmarks::install(&tx)?;
     crate::duty_outbox::install(&tx)?;

@@ -6,8 +6,10 @@ import hashlib
 import heapq
 import json
 from datetime import datetime
+from importlib.resources import files
+import sqlite3
 
-from .contracts import ensure_utc, parse_time, to_primitive
+from .contracts import ensure_utc, format_time, parse_time, to_primitive
 from .spectral_mask import strict_json_loads
 
 
@@ -53,13 +55,74 @@ def query_parameters(session_id, *, stream_id=None, limit=100, after=None,
     return filters, digest, cursor
 
 
+def install_index(db):
+    # executescript would commit the surrounding archive migration.
+    schema = files(__package__).joinpath("sweep_summary_index.sql").read_text(encoding="utf-8")
+    statement = ""
+    for line in schema.splitlines(keepends=True):
+        statement += line
+        if sqlite3.complete_statement(statement):
+            db.execute(statement)
+            statement = ""
+
+
+def peak_bin(levels):
+    return max(range(len(levels)), key=levels.__getitem__)
+
+
+def insert_index(db, sweep, sequence, *, peak=None, level_json=None):
+    peak = peak_bin(sweep.levels) if peak is None else peak
+    frequencies = sweep.frequencies_hz
+    db.execute("""INSERT INTO ori_sweep_summaries_v1
+        (sweep_id, ingestion_sequence, point_count, min_hz, max_hz, peak_hz, peak_level_json)
+        VALUES (?, ?, ?, ?, ?, ?, ?)""", (
+        sweep.id, sequence, len(sweep.levels), frequencies[0], frequencies[-1], frequencies[peak],
+        json.dumps(sweep.levels[peak], allow_nan=False) if level_json is None else level_json))
+
+
+def backfill(store, limit=16):
+    """Visit at most limit ingestion ordinals in a resumable writer transaction."""
+    if type(limit) is not int or not 1 <= limit <= 128:
+        raise ValueError("Backfill size must be 1..128")
+    with store._measurement_transaction():
+        db = store._connection
+        rows = db.execute("""SELECT i.sequence, i.sweep_id, p.sweep_id IS NULL AS missing
+            FROM sweep_ingestion i LEFT JOIN ori_sweep_summaries_v1 p ON p.sweep_id=i.sweep_id
+            WHERE i.sequence > (SELECT last_sequence FROM ori_sweep_summary_progress_v1 WHERE singleton=1)
+            ORDER BY i.sequence LIMIT ?""", (limit,)).fetchall()
+        for row in rows:
+            if row["missing"]:
+                source = db.execute("SELECT * FROM sweeps WHERE id=?", (row["sweep_id"],)).fetchone()
+                sweep = store._sweep_from_row(source)
+                peak = peak_bin(sweep.levels)
+                # Preserve the original numeric spelling for native clients, including signed zero
+                # and integers beyond f64 precision. Cold Python reads normalize levels to float.
+                tokens = json.loads(source["levels_json"], parse_int=lambda x: (x,), parse_float=lambda x: (x,))
+                if not all(isinstance(token, tuple) for token in tokens):
+                    raise ValueError("Archive sweep levels must be JSON numbers")
+                insert_index(db, sweep, row["sequence"], peak=peak, level_json=tokens[peak][0])
+        if rows:
+            db.execute("UPDATE ori_sweep_summary_progress_v1 SET last_sequence=? WHERE singleton=1",
+                       (rows[-1]["sequence"],))
+        return len(rows)
+
+
 def summary(sweep):
-    peak = max(range(len(sweep.levels)), key=sweep.levels.__getitem__)
+    peak = peak_bin(sweep.levels)
     return dict(id=sweep.id, session_id=sweep.session_id, stream_id=sweep.stream_id,
                 interval=to_primitive(sweep.interval), level_unit=sweep.level_unit,
                 point_count=len(sweep.levels), min_frequency_hz=min(sweep.frequencies_hz),
                 max_frequency_hz=max(sweep.frequencies_hz),
                 peak_frequency_hz=sweep.frequencies_hz[peak], peak_level=sweep.levels[peak])
+
+
+def _indexed_summary(row):
+    return dict(id=row["sweep_id"], session_id=row["session_id"], stream_id=row["stream_id"],
+                interval=dict(started_at=format_time(parse_time(row["started_at"])),
+                              ended_at=format_time(parse_time(row["ended_at"]))),
+                level_unit=row["level_unit"], point_count=row["point_count"],
+                min_frequency_hz=row["min_hz"], max_frequency_hz=row["max_hz"],
+                peak_frequency_hz=row["peak_hz"], peak_level=float(json.loads(row["peak_level_json"])))
 
 
 def _page(items, extra, boundary, digest):
@@ -119,15 +182,44 @@ def sqlite_page(store, filters, digest, cursor, limit):
         if cursor:
             clauses.append('(m.started_at<? OR (m.started_at=? AND context_utf8(m.sweep_id)<?))')
             args.extend((cursor['time'], cursor['time'], cursor['id'].encode('utf-8')))
-        # Drive the portable normalized-time index first. Only bounded IDs are
-        # retained; decode one raw row at a time, never 100 large source arrays.
-        rows = db.execute('''SELECT m.sweep_id FROM monitoring_sweep_index m
-            INDEXED BY monitoring_sweep_index_scope_time CROSS JOIN sweeps s
-            CROSS JOIN sweep_ingestion i WHERE ''' + ' AND '.join(clauses) +
+        rows = db.execute('''SELECT m.sweep_id, s.session_id, s.stream_id, s.started_at, s.ended_at,
+            s.level_unit, p.point_count, p.min_hz, p.max_hz, p.peak_hz, p.peak_level_json
+            FROM monitoring_sweep_index m INDEXED BY monitoring_sweep_index_scope_time
+            CROSS JOIN sweeps s CROSS JOIN sweep_ingestion i
+            LEFT JOIN ori_sweep_summaries_v1 p ON p.sweep_id=m.sweep_id WHERE ''' + ' AND '.join(clauses) +
             ' ORDER BY m.started_at DESC,context_utf8(m.sweep_id) DESC LIMIT ?',
             (*args, limit+1)).fetchall()
         items = []
         for row in rows[:limit]:
-            source = db.execute('SELECT * FROM sweeps WHERE id=?', (row[0],)).fetchone()
-            items.append(summary(store._sweep_from_row(source)))
+            if row['point_count'] is not None:
+                items.append(_indexed_summary(row))
+            else:
+                source = db.execute('SELECT * FROM sweeps WHERE id=?', (row['sweep_id'],)).fetchone()
+                items.append(summary(store._sweep_from_row(source)))
         return _page(items, len(rows)>limit, boundary, digest)
+
+
+def main():
+    import argparse
+    from contextlib import closing
+    from .session_store import SQLiteSessionStore
+
+    parser = argparse.ArgumentParser(description="Build optional history summaries in bounded transactions")
+    parser.add_argument("archive")
+    parser.add_argument("--batch-size", default=16, type=int, choices=range(1, 129), metavar="1..128")
+    parser.add_argument("--batches", default=1, type=int, help="Maximum batches this invocation")
+    args = parser.parse_args()
+    if args.batches < 1:
+        parser.error("--batches must be positive")
+    visited = 0
+    with closing(SQLiteSessionStore(args.archive, compact_sweep_events=None, require_existing=True)) as store:
+        for _ in range(args.batches):
+            count = backfill(store, args.batch_size)
+            visited += count
+            if count < args.batch_size:
+                break
+    print(f"Visited {visited} archive records")
+
+
+if __name__ == "__main__":
+    main()
