@@ -61,8 +61,13 @@ pub(crate) fn digest(frequencies: &str, levels: &str) -> String {
     crate::backup::hex(&hash.finalize())
 }
 
+pub(crate) struct EncodedVectors {
+    pub digest: String,
+    pub json_bytes: usize,
+}
+
 // The writer has just inserted this exact sweep in the same transaction.
-pub(crate) fn encode(payload: &Value, hash: &str) -> Result<String> {
+pub(crate) fn encode(payload: &Value, vectors: &EncodedVectors) -> Result<(String, usize)> {
     let mut residual = serde_json::Map::new();
     for (key, value) in payload.as_object().ok_or_else(corrupt)? {
         if key == "sweep" {
@@ -77,7 +82,17 @@ pub(crate) fn encode(payload: &Value, hash: &str) -> Result<String> {
             residual.insert(key.clone(), value.clone());
         }
     }
-    Ok(serde_json::to_string(&(hash, residual))?)
+    let residual = serde_json::value::to_raw_value(&residual)?;
+    // Each restored field adds a comma to the nonempty sweep object. The source
+    // strings already contain the exact compact JSON encoding of both arrays.
+    let full_bytes = residual.get().len()
+        + br#","frequencies_hz":"#.len()
+        + br#","levels":"#.len()
+        + vectors.json_bytes;
+    Ok((
+        serde_json::to_string(&(&vectors.digest, residual))?,
+        full_bytes,
+    ))
 }
 
 pub(crate) fn payload(row: &Row<'_>) -> Result<Value> {

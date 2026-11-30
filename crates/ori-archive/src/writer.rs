@@ -47,7 +47,7 @@ fn store_event(
     db: &Connection,
     draft: EventDraft,
     output: &mut CommittedBatch,
-    source_hash: Option<String>,
+    vectors: Option<crate::panorama_events::EncodedVectors>,
 ) -> Result<()> {
     let sequence: i64 =
         db.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |r| {
@@ -56,14 +56,17 @@ fn store_event(
     if sequence < 1 {
         return Err(ArchiveError::Corrupt("event sequence exhausted".into()));
     }
-    if let Some(hash) = source_hash {
+    let payload_bytes = if let Some(vectors) = vectors {
         let id = string(&draft.payload["sweep"], "id");
-        let frame = crate::panorama_events::encode(&draft.payload, &hash)?;
+        let (frame, bytes) = crate::panorama_events::encode(&draft.payload, &vectors)?;
         db.execute("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json,ori_sweep_ref_v1) VALUES(?,?,?,?,?,?)",
             params![sequence,draft.event_type,draft.occurred_at,draft.session_id,frame,id])?;
+        bytes
     } else {
-        db.execute("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json) VALUES(?,?,?,?,?)",params![sequence,draft.event_type,draft.occurred_at,draft.session_id,encode(&draft.payload)?])?;
-    }
+        let raw = encode(&draft.payload)?;
+        db.execute("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json) VALUES(?,?,?,?,?)",params![sequence,draft.event_type,draft.occurred_at,draft.session_id,raw])?;
+        raw.len()
+    };
     output.first_sequence.get_or_insert(sequence as u64);
     output.last_sequence = Some(sequence as u64);
     if !output.events_complete || output.events.len() == 256 {
@@ -72,12 +75,16 @@ fn store_event(
     }
     let mut value = json!({"sequence":sequence,"event_type":draft.event_type,
         "occurred_at":draft.occurred_at,"session_id":draft.session_id});
-    // The SQL write has consumed the serialized form. Move the original vectors
-    // into the receipt and count its UTF-8 bytes without allocating another copy.
-    value["payload"] = draft.payload;
+    // The payload already has an exact byte count from persistence. Charge its
+    // member separator and key, then measure only the small event envelope.
+    let member = br#","payload":"#.len() + payload_bytes;
     let remaining = output.capture_budget - output.captured_event_bytes;
-    if let Ok(bytes) = crate::actor::check_response_size(&value, remaining) {
-        output.captured_event_bytes += bytes;
+    let envelope = remaining
+        .checked_sub(member)
+        .and_then(|available| crate::actor::check_response_size(&value, available).ok());
+    if let Some(bytes) = envelope {
+        output.captured_event_bytes += bytes + member;
+        value["payload"] = draft.payload;
         output.events.push(value);
     } else {
         output.events_complete = false;
@@ -96,7 +103,11 @@ fn session(db: &Connection, value: &Value, create: bool) -> Result<Value> {
     }
     rows::session(db, id)?.ok_or(ArchiveError::NotFound)
 }
-fn sweep(db: &Connection, value: &Value, compact: bool) -> Result<(u64, Option<String>)> {
+fn sweep(
+    db: &Connection,
+    value: &Value,
+    compact: bool,
+) -> Result<(u64, Option<crate::panorama_events::EncodedVectors>)> {
     let id = string(value, "id");
     let sid = string(value, "session_id");
     let stream = string(value, "stream_id");
@@ -105,7 +116,10 @@ fn sweep(db: &Connection, value: &Value, compact: bool) -> Result<(u64, Option<S
     let end = string(&value["interval"], "ended_at");
     let hz = encode(&value["frequencies_hz"])?;
     let levels = encode(&value["levels"])?;
-    let hash = compact.then(|| crate::panorama_events::digest(&hz, &levels));
+    let vectors = compact.then(|| crate::panorama_events::EncodedVectors {
+        digest: crate::panorama_events::digest(&hz, &levels),
+        json_bytes: hz.len() + levels.len(),
+    });
     db.execute("INSERT INTO sweeps(id,session_id,stream_id,started_at,ended_at,frequencies_json,levels_json,level_unit,settings_json) VALUES(?,?,?,?,?,?,?,?,?)",params![id,sid,stream,start,end,hz,levels,string(value,"level_unit"),encode(&value["settings"] )?])?;
     let frequencies = value["frequencies_hz"]
         .as_array()
@@ -129,7 +143,7 @@ fn sweep(db: &Connection, value: &Value, compact: bool) -> Result<(u64, Option<S
     let sequence = db.last_insert_rowid();
     crate::sweep_summaries::insert(db, value, sequence)?;
     crate::rf_explorer::insert(db, sequence, value)?;
-    Ok((sequence as u64, hash))
+    Ok((sequence as u64, vectors))
 }
 fn observation(db: &Connection, value: &Value) -> Result<()> {
     let id = string(value, "id");
@@ -297,17 +311,19 @@ pub(crate) fn apply(
             Mutation::Sweeps(values) => {
                 let compact = crate::panorama_events::enabled(&tx)?;
                 for value in values {
-                    let (boundary, hash) = sweep(&tx, &value, compact)?;
+                    let (boundary, vectors) = sweep(&tx, &value, compact)?;
+                    let mut payload = serde_json::Map::new();
+                    payload.insert("sweep".into(), value.clone());
                     result.ingestion_boundary = Some(boundary);
                     store_event(
                         &tx,
                         EventDraft::now(
                             "sweep.received",
                             Some(string(&value, "session_id").into()),
-                            json!({"sweep":value}),
+                            Value::Object(payload),
                         ),
                         &mut result,
-                        hash,
+                        vectors,
                     )?;
                     result.items.push(value);
                 }
