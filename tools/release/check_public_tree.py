@@ -47,21 +47,19 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
 
 def artifact_violations(path, blocked):
     bad = []
-    def check(name, data):
-        oid = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    def check(name, data=None):
+        oid = "" if data is None else hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         normalized = "/" + name.strip("/")
         if oid in blocked or any(normalized.endswith("/" + p) or "/" + p + "/" in normalized for p in FORBIDDEN):
             bad.append((oid, name))
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             for member in archive.infolist():
-                if not member.is_dir():
-                    check(member.filename, archive.read(member))
+                check(member.filename, None if member.is_dir() else archive.read(member))
     else:
         with tarfile.open(path) as archive:
             for member in archive:
-                if member.isfile():
-                    check(member.name, archive.extractfile(member).read())
+                check(member.name, archive.extractfile(member).read() if member.isfile() else None)
     return bad
 
 

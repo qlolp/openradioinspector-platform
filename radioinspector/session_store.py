@@ -811,6 +811,7 @@ class SQLiteSessionStore:
                 self._insert_event(event)
 
     def _insert_sweep(self, sweep: Sweep) -> tuple[str, str]:
+        peak = sweep.validated_peak_bin()
         hz = json.dumps(sweep.frequencies_hz, separators=(",", ":"), allow_nan=False)
         levels = json.dumps(sweep.levels, separators=(",", ":"), allow_nan=False)
         started = _archive_time(sweep.interval.started_at)
@@ -834,7 +835,7 @@ class SQLiteSessionStore:
             "INSERT INTO sweep_ingestion(sweep_id, session_id, stream_id) VALUES (?, ?, ?)",
             (sweep.id, sweep.session_id, sweep.stream_id),
         )
-        sweep_summaries.insert_index(self._connection, sweep, ingestion.lastrowid)
+        sweep_summaries.insert_index(self._connection, sweep, ingestion.lastrowid, peak=peak)
         return hz, levels
 
     def record_observation(

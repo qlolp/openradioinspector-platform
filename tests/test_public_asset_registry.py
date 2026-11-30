@@ -3,6 +3,7 @@
 import hashlib
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 import zipfile
@@ -18,6 +19,21 @@ class CandidateSourceTests(unittest.TestCase):
             with zipfile.ZipFile(package, "w") as archive:
                 archive.writestr("source/docs/images/rinspectorrt-light/changed.png", b"synthetic")
             self.assertEqual(len(check_public_tree.artifact_violations(package, set())), 1)
+
+    def test_forbidden_archive_names_are_checked_for_links_and_directories(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            forbidden = 'source/docs/commercial-help-texts.md'
+            for kind in (tarfile.SYMTYPE, tarfile.LNKTYPE, tarfile.DIRTYPE):
+                with self.subTest(kind=kind):
+                    package = root / 'sample.tar'
+                    with tarfile.open(package, 'w') as archive:
+                        item = tarfile.TarInfo(forbidden)
+                        item.type = kind
+                        item.linkname = 'source/allowed'
+                        archive.addfile(item)
+                    self.assertEqual([name for _, name in check_public_tree.artifact_violations(package, set())],
+                                     [forbidden])
 
     def test_history_checks_every_forbidden_path_even_when_contents_also_have_an_allowed_name(self):
         with tempfile.TemporaryDirectory() as root:

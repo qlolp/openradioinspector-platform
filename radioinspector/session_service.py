@@ -464,6 +464,14 @@ class SessionService:
                 immutable[id(vector)] = vector
         return copy.deepcopy(sweep, immutable)
 
+    @classmethod
+    def _input_sweep(cls, value: dict[str, Any] | Sweep) -> Sweep:
+        if isinstance(value, Sweep):
+            return cls._copy_sweep(value)
+        sweep = Sweep.from_dict(value)
+        sweep.settings = copy.deepcopy(sweep.settings)
+        return sweep
+
     def _sweep_event_locked(self, sweep: Sweep, sequence: int) -> SessionEvent:
         body = to_primitive(sweep)
         body["settings"] = copy.deepcopy(body["settings"])
@@ -471,7 +479,7 @@ class SessionService:
                                        payload={"sweep": body}, sequence=sequence, owned=True)
 
     def ingest_sweep(self, payload: dict[str, Any] | Sweep) -> Sweep:
-        sweep = payload if isinstance(payload, Sweep) else Sweep.from_dict(payload)
+        sweep = self._input_sweep(payload)
         with self._lock:
             self._validate_measurement_locked(
                 sweep.session_id, sweep.stream_id, sweep.level_unit
@@ -487,7 +495,7 @@ class SessionService:
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"Свип уже существует или нарушает связи: {sweep.id}") from exc
             self._publish_event_locked(event)
-            return self._copy_sweep(sweep)
+            return sweep
 
     def ingest_observation(
         self, payload: dict[str, Any] | ReceiverObservation
@@ -535,7 +543,7 @@ class SessionService:
     def ingest_sweeps(self, payloads: list[dict[str, Any] | Sweep]) -> list[Sweep]:
         """Атомарно принимает пакет свипов и публикует события после commit."""
         items = self._batch_payloads(payloads)
-        sweeps = [item if isinstance(item, Sweep) else Sweep.from_dict(item) for item in items]
+        sweeps = [self._input_sweep(item) for item in items]
         with self._lock:
             batch_ids: set[str] = set()
             for sweep in sweeps:
@@ -558,7 +566,7 @@ class SessionService:
                 raise ValueError("Пакет свипов содержит дубликат или нарушает связи") from exc
             for event in events:
                 self._publish_event_locked(event)
-            return [self._copy_sweep(sweep) for sweep in sweeps]
+            return sweeps
 
     def ingest_observations(
         self, payloads: list[dict[str, Any] | ReceiverObservation]
@@ -1066,6 +1074,8 @@ class SessionService:
             return copy.deepcopy(reference), True
 
     def _append_memory_sweeps(self, sweeps: list[Sweep]) -> None:
+        for sweep in sweeps:
+            sweep.validated_peak_bin()
         copies = [self._copy_sweep(sweep) for sweep in sweeps]
         for sweep in copies:
             self._sweep_sequence += 1

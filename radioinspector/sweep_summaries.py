@@ -70,8 +70,7 @@ def peak_bin(levels):
     return max(range(len(levels)), key=levels.__getitem__)
 
 
-def insert_index(db, sweep, sequence, *, peak=None, level_json=None):
-    peak = peak_bin(sweep.levels) if peak is None else peak
+def insert_index(db, sweep, sequence, *, peak, level_json=None):
     frequencies = sweep.frequencies_hz
     db.execute("""INSERT INTO ori_sweep_summaries_v1
         (sweep_id, ingestion_sequence, point_count, min_hz, max_hz, peak_hz, peak_level_json)
@@ -117,10 +116,10 @@ def summary(sweep):
 
 
 def _indexed_summary(row):
-    return dict(id=row["sweep_id"], session_id=row["session_id"], stream_id=row["stream_id"],
+    return dict(id=row["sweep_id"], session_id=row["session_id"].strip(), stream_id=row["stream_id"].strip(),
                 interval=dict(started_at=format_time(parse_time(row["started_at"])),
                               ended_at=format_time(parse_time(row["ended_at"]))),
-                level_unit=row["level_unit"], point_count=row["point_count"],
+                level_unit=row["level_unit"].strip(), point_count=row["point_count"],
                 min_frequency_hz=row["min_hz"], max_frequency_hz=row["max_hz"],
                 peak_frequency_hz=row["peak_hz"], peak_level=float(json.loads(row["peak_level_json"])))
 

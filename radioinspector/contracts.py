@@ -312,12 +312,36 @@ class Sweep:
         self.levels = tuple(_finite(item, "level") for item in self.levels)
         self.level_unit = _required_text(self.level_unit, "level_unit")
         self.settings = dict(self.settings)
-        if not self.frequencies_hz or len(self.frequencies_hz) != len(self.levels):
-            raise ValueError("Частоты и уровни должны быть непустыми массивами одной длины")
+        self._validate_dimensions()
         if self.frequencies_hz[0] < 0:
             raise ValueError("Частота не может быть отрицательной")
         if any(b < a for a, b in zip(self.frequencies_hz, self.frequencies_hz[1:])):
             raise ValueError("Частоты свипа должны идти в неубывающем порядке")
+
+    def _validate_dimensions(self) -> None:
+        if not self.frequencies_hz or len(self.frequencies_hz) != len(self.levels):
+            raise ValueError("Частоты и уровни должны быть непустыми массивами одной длины")
+
+    def validated_peak_bin(self) -> int:
+        """Recheck public, assignable vectors before acknowledging them and find the first peak."""
+        self._validate_dimensions()
+        previous_hz = -1
+        highest = -math.inf
+        peak = 0
+        for index, (hz, level) in enumerate(zip(self.frequencies_hz, self.levels)):
+            if type(hz) is not int:
+                _hz(hz, "frequencies_hz")
+            if hz < 0 or hz < previous_hz:
+                raise ValueError("Частоты свипа должны быть неотрицательными и идти в неубывающем порядке")
+            if not isinstance(level, (int, float)) or isinstance(level, bool):
+                raise ValueError("Уровень свипа должен быть конечным числом")
+            number = float(level)
+            if not math.isfinite(number):
+                raise ValueError("Уровень свипа должен быть конечным числом")
+            if number > highest:
+                highest, peak = number, index
+            previous_hz = hz
+        return peak
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> "Sweep":
