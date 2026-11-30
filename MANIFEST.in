@@ -3,6 +3,7 @@ include radioinspector/monitoring/storage_window.sql
 include radioinspector/compact_sweep_history.sql
 include radioinspector/history_catalog.sql
 include radioinspector/history_day.sql
+include radioinspector/sweep_summary_index.sql
 include radioinspector/monitoring/observation_storage_window.sql
 include run_tests.sh
 recursive-include requirements *.lock
@@ -22,7 +23,7 @@ global-exclude .DS_Store
 recursive-include third_party *
 recursive-include clients/android/notices *.md *.txt *.json *.sha256
 recursive-include contracts *.json *.ts *.swift *.rs *.toml *.proto *.py
-recursive-include crates *.rs *.toml *.json *.py *.md Cargo.lock
+recursive-include crates *.rs *.sql *.toml *.json *.py *.md Cargo.lock
 recursive-include crates/ori-archive/tests/fixtures *.sqlite
 recursive-include clients *.tsx *.ts *.json *.html *.css *.rs *.toml *.py *.mjs Cargo.lock *.ico
 recursive-include research *.py *.toml *.lock *.json *.in

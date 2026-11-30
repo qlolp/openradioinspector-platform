@@ -4,7 +4,11 @@ import sys
 import tarfile
 
 required = {
+    'LICENSE',
     'NOTICE',
+    'crates/ori-archive/src/schema_v6.sql',
+    'crates/ori-archive/src/receiver_panorama/schema.sql',
+    'radioinspector/sweep_summary_index.sql',
     'research/LICENSE',
     'third_party/webui-notices.json',
     'third_party/cargo-notices.json',
