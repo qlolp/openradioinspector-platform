@@ -36,10 +36,24 @@ the first original point. Responses contain `items` and nullable `next_cursor`,
 without raw arrays. A cursor freezes its filters and ingestion watermark, so
 late imports do not duplicate or change an already opened traversal.
 
-The existing normalized-time index selects bounded IDs. Only one raw spectrum
-is decoded at a time. Persistent archives permit two independent short WAL
-read transactions; a full read pool returns 503 and leaves ingestion available.
-No new full-archive scan or source rewrite runs during startup.
+The normalized-time index selects a bounded page. The Python and Rust writers
+store the point count, range and first peak alongside each new sweep in the
+same transaction as its original and event. The peak level is JSON text to
+preserve the native number and the sign of floating-point zero. A warm page
+reads scalar columns in one query. Older writers can continue to append to v6
+and v7 archives. Missing summaries are calculated from the original, one sweep
+at a time. SQLite triggers invalidate a projection when its source changes.
+Persistent archives permit two independent short WAL readers. A full read pool
+returns 503 and leaves ingestion available.
+
+To accelerate existing history, run the following on the writable archive.
+Each transaction visits at most 16 ingestion ordinals and records its progress.
+The next invocation resumes there. Readers can use the archive throughout.
+Opening an archive or reading a page performs no summary backfill.
+
+```sh
+python -m radioinspector.sweep_summaries /path/to/archive.sqlite --batch-size 16 --batches 64
+```
 
 Persistent SSE replay reads committed events from the durable cursor, including
 records older than the in-memory tail. Each HTTP subscriber holds a wakeup flag

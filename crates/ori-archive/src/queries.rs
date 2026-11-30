@@ -618,15 +618,23 @@ impl Archive {
             if let Some(maximum)=query.max_hz{clauses.push("m.min_hz<=?");arguments.push(SqlValue::Integer(maximum));}
             if let Some(after)=query.after{let stamp=validate::utc(&after.started_at)?;clauses.push("(m.started_at<? OR (m.started_at=? AND context_utf8(m.sweep_id)<?))");arguments.push(text(&stamp));arguments.push(text(stamp));arguments.push(SqlValue::Blob(after.id.into_bytes()));}
             arguments.push(SqlValue::Integer(query.limit as i64+1));
-            let sql=format!("SELECT m.sweep_id FROM monitoring_sweep_index m INDEXED BY monitoring_sweep_index_scope_time CROSS JOIN sweeps s CROSS JOIN sweep_ingestion i WHERE {} ORDER BY m.started_at DESC,context_utf8(m.sweep_id) DESC LIMIT ?",clauses.join(" AND "));
-            let ids=db.prepare(&sql)?.query_map(params_from_iter(arguments.iter()),|row|row.get::<_,String>(0))?.collect::<std::result::Result<Vec<_>,_>>()?;
-            let more=ids.len()>query.limit;let mut items=Vec::new();let mut remaining=maximum;
-            for id in ids.into_iter().take(query.limit){
-                let mut source=rows::get_sweep(db,&id)?.ok_or(ArchiveError::NotFound)?;validate::sweep(&mut source)?;
-                let levels=source["levels"].as_array().expect("validated levels");let frequencies=source["frequencies_hz"].as_array().expect("validated frequencies");
-                let mut peak=0;for i in 1..levels.len(){if levels[i].as_f64().unwrap()>levels[peak].as_f64().unwrap(){peak=i;}}
-                let summary=json!({"id":source["id"],"session_id":source["session_id"],"stream_id":source["stream_id"],"interval":source["interval"],"level_unit":source["level_unit"],"point_count":levels.len(),"min_frequency_hz":frequencies.first(),"max_frequency_hz":frequencies.last(),"peak_frequency_hz":frequencies[peak],"peak_level":levels[peak]});
-                push(&mut items,summary,&mut remaining)?;
+            let sql = format!("SELECT m.sweep_id, s.session_id, s.stream_id, s.started_at, s.ended_at,
+                s.level_unit, p.point_count, p.min_hz, p.max_hz, p.peak_hz, p.peak_level_json
+                FROM monitoring_sweep_index m INDEXED BY monitoring_sweep_index_scope_time
+                CROSS JOIN sweeps s CROSS JOIN sweep_ingestion i
+                LEFT JOIN ori_sweep_summaries_v1 p ON p.sweep_id=m.sweep_id
+                WHERE {} ORDER BY m.started_at DESC,context_utf8(m.sweep_id) DESC LIMIT ?", clauses.join(" AND "));
+            let mut statement = db.prepare(&sql)?;
+            let mut rows = statement.query(params_from_iter(arguments.iter()))?;
+            let mut items = Vec::new();
+            let mut remaining = maximum;
+            let mut more = false;
+            while let Some(row) = rows.next()? {
+                if items.len() == query.limit {
+                    more = true;
+                    break;
+                }
+                push(&mut items, crate::sweep_summaries::read(db, row)?, &mut remaining)?;
             }
             let next_cursor=if more{items.last().map(|value|MeasurementCursor{started_at:value["interval"]["started_at"].as_str().unwrap().into(),id:value["id"].as_str().unwrap().into()})}else{None};
             Ok(Page{items,next_cursor})

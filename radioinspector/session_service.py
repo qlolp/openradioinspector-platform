@@ -454,6 +454,22 @@ class SessionService:
             self._publish_event_locked(event)
             return copy.deepcopy(session)
 
+    @staticmethod
+    def _copy_sweep(sweep: Sweep) -> Sweep:
+        # Sharing normalized immutable numeric tuples avoids a deepcopy walk of every bin.
+        # Mutable/reassigned vectors and numeric subclasses retain normal deepcopy semantics.
+        immutable = {}
+        for vector, scalar in ((sweep.frequencies_hz, int), (sweep.levels, float)):
+            if type(vector) is tuple and all(type(value) is scalar for value in vector):
+                immutable[id(vector)] = vector
+        return copy.deepcopy(sweep, immutable)
+
+    def _sweep_event_locked(self, sweep: Sweep, sequence: int) -> SessionEvent:
+        body = to_primitive(sweep)
+        body["settings"] = copy.deepcopy(body["settings"])
+        return self._make_event_locked("sweep.received", session_id=sweep.session_id,
+                                       payload={"sweep": body}, sequence=sequence, owned=True)
+
     def ingest_sweep(self, payload: dict[str, Any] | Sweep) -> Sweep:
         sweep = payload if isinstance(payload, Sweep) else Sweep.from_dict(payload)
         with self._lock:
@@ -462,11 +478,7 @@ class SessionService:
             )
             if self._store is None and any(item.id == sweep.id for item in self._sweeps):
                 raise ValueError(f"Свип уже существует: {sweep.id}")
-            event = self._make_event_locked(
-                "sweep.received",
-                session_id=sweep.session_id,
-                payload={"sweep": to_primitive(sweep)},
-            )
+            event = self._sweep_event_locked(sweep, self._sequence + 1)
             try:
                 if self._store is not None:
                     self._store.record_sweep(sweep, event=event)
@@ -475,7 +487,7 @@ class SessionService:
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"Свип уже существует или нарушает связи: {sweep.id}") from exc
             self._publish_event_locked(event)
-            return copy.deepcopy(sweep)
+            return self._copy_sweep(sweep)
 
     def ingest_observation(
         self, payload: dict[str, Any] | ReceiverObservation
@@ -535,16 +547,8 @@ class SessionService:
                 batch_ids.add(sweep.id)
                 if self._store is None and any(item.id == sweep.id for item in self._sweeps):
                     raise ValueError(f"Свип уже существует: {sweep.id}")
-            events = [
-                SessionEvent(
-                    sequence=self._sequence + offset,
-                    event_type="sweep.received",
-                    occurred_at=self._clock(),
-                    session_id=sweep.session_id,
-                    payload={"sweep": to_primitive(sweep)},
-                )
-                for offset, sweep in enumerate(sweeps, start=1)
-            ]
+            events = [self._sweep_event_locked(sweep, self._sequence + offset)
+                      for offset, sweep in enumerate(sweeps, start=1)]
             try:
                 if self._store is not None:
                     self._store.record_sweeps(sweeps, events=events)
@@ -554,7 +558,7 @@ class SessionService:
                 raise ValueError("Пакет свипов содержит дубликат или нарушает связи") from exc
             for event in events:
                 self._publish_event_locked(event)
-            return copy.deepcopy(sweeps)
+            return [self._copy_sweep(sweep) for sweep in sweeps]
 
     def ingest_observations(
         self, payloads: list[dict[str, Any] | ReceiverObservation]
@@ -1062,7 +1066,7 @@ class SessionService:
             return copy.deepcopy(reference), True
 
     def _append_memory_sweeps(self, sweeps: list[Sweep]) -> None:
-        copies = copy.deepcopy(sweeps)
+        copies = [self._copy_sweep(sweep) for sweep in sweeps]
         for sweep in copies:
             self._sweep_sequence += 1
             entry = (self._sweep_sequence, sweep)
@@ -1930,7 +1934,8 @@ class SessionService:
         )
         if self._store is not None:
             self._store.append_event(event)
-        return self._publish_event_locked(event)
+        self._publish_event_locked(event)
+        return copy.deepcopy(event)
 
     def _make_event_locked(
         self,
@@ -1938,16 +1943,18 @@ class SessionService:
         *,
         session_id: Optional[str],
         payload: dict[str, Any],
+        sequence: Optional[int] = None,
+        owned: bool = False,
     ) -> SessionEvent:
         return SessionEvent(
-            sequence=self._sequence + 1,
+            sequence=self._sequence + 1 if sequence is None else sequence,
             event_type=event_type,
             occurred_at=self._clock(),
             session_id=session_id,
-            payload=copy.deepcopy(payload),
+            payload=payload if owned else copy.deepcopy(payload),
         )
 
-    def _publish_event_locked(self, event: SessionEvent) -> SessionEvent:
+    def _publish_event_locked(self, event: SessionEvent) -> None:
         """Обновляет replay и подписчиков только после успешного commit архива."""
         self._sequence = event.sequence
         self._events.append(event)
@@ -1957,7 +1964,6 @@ class SessionService:
             self._trim_registry_cache_locked()
         for subscriber in self._subscribers.values():
             self._offer(subscriber, event)
-        return copy.deepcopy(event)
 
     @staticmethod
     def _offer(

@@ -26,6 +26,14 @@ class ModernizationBaselineTests(unittest.TestCase):
             self.assertFalse(report['hardware_tested'])
             self.assertFalse(report['ui_tested'])
 
+    def test_compact_archive_reports_warm_summary_pages_and_raw_integrity(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            report = self.runner()(Path(temporary), sweeps=5, bins=8, compact=True)
+            self.assertEqual(report['workload']['archive_schema'], 7)
+            self.assertEqual(report['summary_page']['rows'], 5)
+            self.assertGreaterEqual(report['summary_page']['median_ms'], 0)
+            self.assertEqual(report['sources']['verified'], 5)
+
     def test_existing_archive_cannot_be_reused_or_modified(self):
         run = self.runner()
         with tempfile.TemporaryDirectory() as temporary:

@@ -330,3 +330,62 @@ store.close()
     assert!(init_compact_archive(&fresh).await.is_err());
     assert!(!fresh.exists());
 }
+
+#[tokio::test]
+async fn both_writers_share_summary_rows_and_python_backfill_preserves_native_numbers() {
+    for version in [6, 7] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("shared.sqlite");
+        let mut config = ArchiveConfig::new(&path);
+        config.compact_sweep_events = version == 7;
+        let archive = Archive::open(config).unwrap();
+        let fixture = fixture();
+        let mut session = fixture["session"].clone();
+        session["created_at"] = json!("2026-11-11T12:00:00Z");
+        archive.create_session(session).await.unwrap();
+        let mut native = fixture["sweep"].clone();
+        native["id"] = json!("native");
+        native["levels"] = json!([9007199254740993_i64, 9007199254740992_i64, 0, -1]);
+        archive.append_sweeps(vec![native]).await.unwrap();
+        archive.close().await.unwrap();
+        python(
+            r#"
+import json, sys
+from pathlib import Path
+from radioinspector.session_store import SQLiteSessionStore
+from radioinspector.session_service import SessionService
+from radioinspector.sweep_summaries import backfill
+fixture = json.loads(Path('contracts/fixtures/measurement-v1.json').read_text())
+store = SQLiteSessionStore(sys.argv[1], compact_sweep_events=None)
+service = SessionService(store=store)
+try:
+    page = service.sweep_summaries(fixture['session']['id'])
+    assert page['items'][0]['peak_frequency_hz'] == 100000001
+    with store._connection:
+        store._connection.execute("DELETE FROM ori_sweep_summaries_v1 WHERE sweep_id='native'")
+    assert backfill(store, 1) == 1
+    service.ingest_sweep(fixture['sweep'])
+finally:
+    service.close()
+"#,
+            &[&path],
+        );
+        let archive = Archive::open(ArchiveConfig::new(&path)).unwrap();
+        let sid = "fixture-сессия";
+        let boundary = archive.sweep_ingestion_boundary(sid).await.unwrap();
+        let page = archive
+            .sweep_summaries(ori_archive::SweepQuery::session(sid), boundary)
+            .await
+            .unwrap();
+        let native = page.items.iter().find(|row| row["id"] == "native").unwrap();
+        assert_eq!(native["peak_level"], 9007199254740993_i64);
+        let python = page
+            .items
+            .iter()
+            .find(|row| row["id"] == fixture["sweep"]["id"])
+            .unwrap();
+        assert!(python["peak_level"].as_f64().unwrap().is_sign_negative());
+        assert_eq!(python["peak_frequency_hz"], 100000002);
+        archive.close().await.unwrap();
+    }
+}

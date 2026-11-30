@@ -127,6 +127,7 @@ fn sweep(db: &Connection, value: &Value, compact: bool) -> Result<(u64, Option<S
         params![id, sid, stream],
     )?;
     let sequence = db.last_insert_rowid();
+    crate::sweep_summaries::insert(db, value, sequence)?;
     crate::rf_explorer::insert(db, sequence, value)?;
     Ok((sequence as u64, hash))
 }

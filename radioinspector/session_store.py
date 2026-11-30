@@ -26,9 +26,11 @@ from .contracts import (
     SessionEvent,
     Sweep,
     ensure_utc,
+    format_time,
     parse_time,
     to_primitive,
 )
+from . import sweep_summaries
 from .sweep_references import check_reference_creation
 from .observation_precision import decode_level
 from .sweep_context import ContextIncompatibleError, validate_context_request
@@ -128,6 +130,7 @@ class SQLiteSessionStore:
                 install_extension(self._connection)
                 candidate_precision.install_extension(self._connection)
                 self._create_ingestion_schema(backfill=version < 6)
+                sweep_summaries.install_index(self._connection)
                 if initialize:
                     self._connection.execute(panorama_events.INSTALL)
                 self._compact = compact or initialize
@@ -725,15 +728,14 @@ class SQLiteSessionStore:
 
     def _insert_event(self, event: SessionEvent) -> None:
         """Вставляет событие в транзакции вызывающего метода без отдельного commit."""
-        data = to_primitive(event)
         self._connection.execute(
             """
             INSERT INTO events (sequence, event_type, occurred_at, session_id, payload_json)
             VALUES (?, ?, ?, ?, ?)
             """,
             (
-                data["sequence"], data["event_type"], data["occurred_at"],
-                data["session_id"], _json(data["payload"]),
+                event.sequence, event.event_type, format_time(event.occurred_at),
+                event.session_id, _json(event.payload),
             ),
         )
 
@@ -809,9 +811,10 @@ class SQLiteSessionStore:
                 self._insert_event(event)
 
     def _insert_sweep(self, sweep: Sweep) -> tuple[str, str]:
-        data = to_primitive(sweep)
-        hz = _json(data["frequencies_hz"])
-        levels = _json(data["levels"])
+        hz = json.dumps(sweep.frequencies_hz, separators=(",", ":"), allow_nan=False)
+        levels = json.dumps(sweep.levels, separators=(",", ":"), allow_nan=False)
+        started = _archive_time(sweep.interval.started_at)
+        ended = _archive_time(sweep.interval.ended_at)
         self._connection.execute(
             """
             INSERT INTO sweeps (
@@ -820,21 +823,18 @@ class SQLiteSessionStore:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                data["id"], data["session_id"], data["stream_id"],
-                _archive_time(sweep.interval.started_at),
-                _archive_time(sweep.interval.ended_at),
-                hz, levels,
-                data["level_unit"], _json(data["settings"]),
+                sweep.id, sweep.session_id, sweep.stream_id, started, ended,
+                hz, levels, sweep.level_unit, _json(sweep.settings),
             ),
         )
         self._connection.execute('INSERT INTO monitoring_sweep_index VALUES (?,?,?,?,?,?)',
-            (sweep.id,sweep.session_id,_archive_time(sweep.interval.started_at),_archive_time(sweep.interval.ended_at),
-             min(sweep.frequencies_hz),max(sweep.frequencies_hz)))
+            (sweep.id, sweep.session_id, started, ended, sweep.frequencies_hz[0], sweep.frequencies_hz[-1]))
 
-        self._connection.execute(
+        ingestion = self._connection.execute(
             "INSERT INTO sweep_ingestion(sweep_id, session_id, stream_id) VALUES (?, ?, ?)",
             (sweep.id, sweep.session_id, sweep.stream_id),
         )
+        sweep_summaries.insert_index(self._connection, sweep, ingestion.lastrowid)
         return hz, levels
 
     def record_observation(
