@@ -389,3 +389,38 @@ finally:
         archive.close().await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn sweep_receipt_byte_limit_is_exact_for_inline_and_compact_events() {
+    let fixture = fixture();
+    for compact in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("budget.sqlite");
+        let mut config = ArchiveConfig::new(&path);
+        config.compact_sweep_events = compact;
+        let archive = Archive::open(config).unwrap();
+        let mut session = fixture["session"].clone();
+        session["created_at"] = json!("2026-11-11T12:00:00Z");
+        archive.create_session(session).await.unwrap();
+        let mut sweep = fixture["sweep"].clone();
+        sweep["id"] = json!("α-0");
+        sweep["settings"]["site"] = json!("точка \"☀\"");
+        let original = archive.append_sweeps(vec![sweep.clone()]).await.unwrap();
+        let bytes = serde_json::to_vec(&original.events[0]).unwrap().len();
+        archive.close().await.unwrap();
+        for (index, budget) in [bytes - 1, bytes].into_iter().enumerate() {
+            let mut config = ArchiveConfig::new(&path);
+            config.max_response_bytes = budget;
+            let archive = Archive::open(config).unwrap();
+            sweep["id"] = json!(format!("α-{}", index + 1));
+            let receipt = archive.append_sweeps(vec![sweep.clone()]).await.unwrap();
+            assert_eq!(receipt.events_complete, budget == bytes);
+            assert_eq!(receipt.events.len(), usize::from(budget == bytes));
+            if let Some(event) = receipt.events.first() {
+                assert_eq!(serde_json::to_vec(event).unwrap().len(), bytes);
+                assert_eq!(event["payload"]["sweep"], receipt.items[0]);
+            }
+            archive.close().await.unwrap();
+        }
+    }
+}

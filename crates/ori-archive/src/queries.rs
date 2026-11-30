@@ -606,39 +606,89 @@ impl Archive {
             return Err(error::invalid("summary time bounds"));
         }
         let maximum = self.inner.config.max_response_bytes;
-        self.inner.read(move|db|{
-            let current=db.query_row("SELECT COALESCE(MAX(sequence),0) FROM sweep_ingestion WHERE session_id=?",[&sid],|row|row.get::<_,i64>(0))?;
-            if boundary>current as u64{return Err(error::invalid("summary boundary exceeds archive state"));}
-            let mut clauses=vec!["m.session_id=?","i.sequence<=?","s.id=m.sweep_id","i.sweep_id=m.sweep_id"];
-            let mut arguments=vec![text(sid),SqlValue::Integer(boundary as i64)];
-            if let Some(stream)=query.stream_id{clauses.push("s.stream_id=?");arguments.push(text(stream));}
-            if let Some(start)=start{clauses.push("m.started_at>=?");arguments.push(text(start));}
-            if let Some(end)=end{clauses.push("m.started_at<?");arguments.push(text(end));}
-            if let Some(minimum)=query.min_hz{clauses.push("m.max_hz>=?");arguments.push(SqlValue::Integer(minimum));}
-            if let Some(maximum)=query.max_hz{clauses.push("m.min_hz<=?");arguments.push(SqlValue::Integer(maximum));}
-            if let Some(after)=query.after{let stamp=validate::utc(&after.started_at)?;clauses.push("(m.started_at<? OR (m.started_at=? AND context_utf8(m.sweep_id)<?))");arguments.push(text(&stamp));arguments.push(text(stamp));arguments.push(SqlValue::Blob(after.id.into_bytes()));}
-            arguments.push(SqlValue::Integer(query.limit as i64+1));
-            let sql = format!("SELECT m.sweep_id, s.session_id, s.stream_id, s.started_at, s.ended_at,
+        self.inner
+            .read(move |db| {
+                let current = db.query_row(
+                    "SELECT COALESCE(MAX(sequence),0) FROM sweep_ingestion WHERE session_id=?",
+                    [&sid],
+                    |row| row.get::<_, i64>(0),
+                )?;
+                if boundary > current as u64 {
+                    return Err(error::invalid("summary boundary exceeds archive state"));
+                }
+                let mut clauses = vec![
+                    "m.session_id=?",
+                    "i.sequence<=?",
+                    "s.id=m.sweep_id",
+                    "i.sweep_id=m.sweep_id",
+                ];
+                let mut arguments = vec![text(sid), SqlValue::Integer(boundary as i64)];
+                if let Some(stream) = query.stream_id {
+                    clauses.push("s.stream_id=?");
+                    arguments.push(text(stream));
+                }
+                if let Some(start) = start {
+                    clauses.push("m.started_at>=?");
+                    arguments.push(text(start));
+                }
+                if let Some(end) = end {
+                    clauses.push("m.started_at<?");
+                    arguments.push(text(end));
+                }
+                if let Some(minimum) = query.min_hz {
+                    clauses.push("m.max_hz>=?");
+                    arguments.push(SqlValue::Integer(minimum));
+                }
+                if let Some(maximum) = query.max_hz {
+                    clauses.push("m.min_hz<=?");
+                    arguments.push(SqlValue::Integer(maximum));
+                }
+                if let Some(after) = query.after {
+                    let stamp = validate::utc(&after.started_at)?;
+                    clauses.push(
+                        "(m.started_at<? OR (m.started_at=? AND context_utf8(m.sweep_id)<?))",
+                    );
+                    arguments.push(text(&stamp));
+                    arguments.push(text(stamp));
+                    arguments.push(SqlValue::Blob(after.id.into_bytes()));
+                }
+                arguments.push(SqlValue::Integer(query.limit as i64 + 1));
+                let sql = format!(
+                    "SELECT m.sweep_id, s.session_id, s.stream_id, s.started_at, s.ended_at,
                 s.level_unit, p.point_count, p.min_hz, p.max_hz, p.peak_hz, p.peak_level_json
                 FROM monitoring_sweep_index m INDEXED BY monitoring_sweep_index_scope_time
                 CROSS JOIN sweeps s CROSS JOIN sweep_ingestion i
                 LEFT JOIN ori_sweep_summaries_v1 p ON p.sweep_id=m.sweep_id
-                WHERE {} ORDER BY m.started_at DESC,context_utf8(m.sweep_id) DESC LIMIT ?", clauses.join(" AND "));
-            let mut statement = db.prepare(&sql)?;
-            let mut rows = statement.query(params_from_iter(arguments.iter()))?;
-            let mut items = Vec::new();
-            let mut remaining = maximum;
-            let mut more = false;
-            while let Some(row) = rows.next()? {
-                if items.len() == query.limit {
-                    more = true;
-                    break;
+                WHERE {} ORDER BY m.started_at DESC,context_utf8(m.sweep_id) DESC LIMIT ?",
+                    clauses.join(" AND ")
+                );
+                let mut statement = db.prepare(&sql)?;
+                let mut rows = statement.query(params_from_iter(arguments.iter()))?;
+                let mut items = Vec::new();
+                let mut remaining = maximum;
+                let mut more = false;
+                while let Some(row) = rows.next()? {
+                    if items.len() == query.limit {
+                        more = true;
+                        break;
+                    }
+                    push(
+                        &mut items,
+                        crate::sweep_summaries::read(db, row)?,
+                        &mut remaining,
+                    )?;
                 }
-                push(&mut items, crate::sweep_summaries::read(db, row)?, &mut remaining)?;
-            }
-            let next_cursor=if more{items.last().map(|value|MeasurementCursor{started_at:value["interval"]["started_at"].as_str().unwrap().into(),id:value["id"].as_str().unwrap().into()})}else{None};
-            Ok(Page{items,next_cursor})
-        }).await
+                let next_cursor = if more {
+                    items.last().map(|value| MeasurementCursor {
+                        started_at: value["interval"]["started_at"].as_str().unwrap().into(),
+                        id: value["id"].as_str().unwrap().into(),
+                    })
+                } else {
+                    None
+                };
+                Ok(Page { items, next_cursor })
+            })
+            .await
     }
     pub async fn sweep_page(&self, query: SweepQuery) -> Result<Page<Value>> {
         validate_limit(query.limit, 1000)?;
