@@ -49,6 +49,9 @@ async fn old_archive_migration_seeks_only_the_requested_event_marks() {
     let mut db = Connection::open(&path).unwrap();
     const QUERY: &str = "SELECT payload FROM monitoring_records WHERE kind=? AND project_id=? AND json_extract(payload,'$.event_id')=? AND id>? ORDER BY id LIMIT ?";
     let arguments = params!["audio-mark", "wanted-project", "wanted-event", "", 2];
+    // Preparing the first statement loads sqlite_schema for this new connection.
+    // Count the scoped page itself, independent of unrelated archive extensions.
+    drop(db.prepare(QUERY).unwrap());
     let instructions = Arc::new(AtomicUsize::new(0));
     let count = instructions.clone();
     db.progress_handler(
