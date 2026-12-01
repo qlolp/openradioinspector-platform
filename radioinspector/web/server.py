@@ -95,10 +95,30 @@ from ..panorama import PanoramaLibrary, PanoramaStore
 from ..signals import SignalList
 from ..threshold import ThresholdLine
 from .event_streams import EventStreams, peer_disconnected
+from . import frequency_routes
 
 STATIC_DIR = Path(__file__).parent / "static"
 MODERN_DIR = Path(__file__).parent / 'modern'
 _REJECTED_BODY_LINGER_SECONDS = 0.25
+
+_SESSION_ANALYSIS_BODY_LIMITS = {
+    "sweep-average-comparison": MAX_AVERAGE_REQUEST_BYTES,
+    "sweep-average-change-detection": MAX_AVERAGE_REQUEST_BYTES,
+    "sweep-mask-analysis": MAX_MASK_REQUEST_BYTES,
+    "sweep-tolerance-envelope": MAX_RESEARCH_REQUEST_BYTES,
+    "rf-explorer-band-power": MAX_RESEARCH_REQUEST_BYTES,
+    "sweep-three-thresholds": MAX_THREE_THRESHOLDS_REQUEST_BYTES,
+    "sweep-context": MAX_CONTEXT_REQUEST_BYTES,
+    "sweep-occupancy": MAX_CONTEXT_REQUEST_BYTES,
+    "candidate-frequency-rounding": MAX_ROUNDING_REQUEST_BYTES,
+    "frequency-rounding": MAX_RASTER_REQUEST_BYTES,
+    "frequency-counter": MAX_COUNTER_REQUEST_BYTES,
+    "field-strength-rms-v2": MAX_FIELD_REQUEST_BYTES,
+    "sweep-quality": MAX_QUALITY_REQUEST_BYTES,
+    "dvb-evaluation": MAX_DVB_REQUEST_BYTES,
+    "measurement-map": MAX_MAP_REQUEST_BYTES,
+    **frequency_routes.POST_BODY_LIMITS,
+}
 
 
 def state_locked(method):
@@ -786,33 +806,8 @@ class Handler(BaseHTTPRequestHandler):
                 and parts[4] == "streams" and parts[6] == "instrument"):
             allow_empty = False
         elif (len(parts) == 5 and parts[:3] == ["api", "v1", "sessions"]
-                and parts[4] in (
-                    "sweep-tolerance-envelope", "rf-explorer-band-power",
-                    "sweep-mask-analysis", "sweep-average-comparison", "sweep-three-thresholds",
-                    "sweep-average-change-detection", "sweep-context", "sweep-occupancy",
-                    "candidate-frequency-rounding", "frequency-rounding", "frequency-counter",
-                    "dvb-evaluation", "measurement-map", "sweep-quality", "field-strength-rms-v2",
-                    "frequency-history", "frequency-bookmarks",
-                )):
-            maximum = {
-                "sweep-average-comparison": MAX_AVERAGE_REQUEST_BYTES,
-                "sweep-average-change-detection": MAX_AVERAGE_REQUEST_BYTES,
-                "sweep-mask-analysis": MAX_MASK_REQUEST_BYTES,
-                "sweep-tolerance-envelope": MAX_RESEARCH_REQUEST_BYTES,
-                "rf-explorer-band-power": MAX_RESEARCH_REQUEST_BYTES,
-                "sweep-three-thresholds": MAX_THREE_THRESHOLDS_REQUEST_BYTES,
-                "sweep-context": MAX_CONTEXT_REQUEST_BYTES,
-                "sweep-occupancy": MAX_CONTEXT_REQUEST_BYTES,
-                "candidate-frequency-rounding": MAX_ROUNDING_REQUEST_BYTES,
-                "frequency-rounding": MAX_RASTER_REQUEST_BYTES,
-                "frequency-counter": MAX_COUNTER_REQUEST_BYTES,
-                "field-strength-rms-v2": MAX_FIELD_REQUEST_BYTES,
-                "sweep-quality": MAX_QUALITY_REQUEST_BYTES,
-                "dvb-evaluation": MAX_DVB_REQUEST_BYTES,
-                "measurement-map": MAX_MAP_REQUEST_BYTES,
-                "frequency-history": 24576,
-                "frequency-bookmarks": 8192,
-            }[parts[4]]
+                and parts[4] in _SESSION_ANALYSIS_BODY_LIMITS):
+            maximum = _SESSION_ANALYSIS_BODY_LIMITS[parts[4]]
             allow_empty = False
             if "?" in self.path:
                 # Headers and body can arrive in separate TCP frames. Consume
@@ -979,9 +974,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) >= 4 and parts[:3] == ["api", "v1", "sessions"]:
                 # Декодируем только ID после разделения: encoded slash остаётся внутри ID.
                 parts[3] = unquote(parts[3])
-            if len(parts)==5 and parts[:3]==["api","v1","sessions"] and parts[4]=="frequency-bookmarks":
-                if query: raise ValueError('Наборы частот не принимают параметры запроса')
-                self._send_json(api_payload(self.sessions.list_frequency_bookmarks(parts[3])))
+            if frequency_routes.get(self, parts, query):
                 return
             if (
                 len(parts) >= 6
@@ -1354,11 +1347,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) >= 4 and parts[:3] == ["api", "v1", "sessions"]:
                 # Декодируем только ID после разделения: encoded slash остаётся внутри ID.
                 parts[3] = unquote(parts[3])
-            if len(parts)==5 and parts[:3]==["api","v1","sessions"] and parts[4] in ("frequency-history","frequency-bookmarks"):
-                if parts[4]=="frequency-history":
-                    self._send_json(api_payload(self.sessions.frequency_history(parts[3],payload)))
-                else:
-                    self._send_json(api_payload(self.sessions.save_frequency_bookmarks(parts[3],payload)),201)
+            if frequency_routes.post(self, parts, payload):
                 return
             if (
                 len(parts) >= 6
