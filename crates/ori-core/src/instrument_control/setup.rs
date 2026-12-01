@@ -8,6 +8,7 @@ pub(super) async fn start(
     target: &Target,
     auth: AuthReceipt,
     grant: InstrumentControlGrant,
+    recovery: bool,
 ) -> ApiResult<Value> {
     let service = core
         .instrument_control
@@ -16,6 +17,20 @@ pub(super) async fn start(
         .clone();
     let cell = service.target_cell(target).map_err(super::http::api)?;
     let generation = cell.generation.load(Ordering::Acquire);
+    // Reserve the stopped worker before waiting for setup exclusion. A competing
+    // start cannot replace it, and a later stop invalidates this original ticket.
+    let recovery_ticket = if recovery {
+        let manager = core
+            .devices
+            .as_ref()
+            .ok_or_else(|| ApiError::unavailable("instrument_owner"))?;
+        Some(manager.admit_start(
+            devices::Target::new(&target.session_id, &target.stream_id),
+            true,
+        )?)
+    } else {
+        None
+    };
     let source = core.clone();
     let target = target.clone();
     let authority = Arc::downgrade(&service);
@@ -60,6 +75,7 @@ pub(super) async fn start(
                 &device_target,
                 check.clone(),
                 grant.manual_role() == Some("analyzer"),
+                recovery_ticket,
             )
             .await?;
         #[cfg(test)]

@@ -254,6 +254,7 @@ async fn held_terminal_commits_keep_reserved_off_and_both_actual_published_revis
             &devices::Target::new(&target.session_id, &target.stream_id),
             gate(auth.clone(), grant, None),
             true,
+            None,
         )
         .await
         .unwrap();

@@ -347,7 +347,7 @@ impl Default for Lifecycle {
         }
     }
 }
-struct Ticket {
+pub(crate) struct Ticket {
     target: Target,
     lifecycle: Arc<Lifecycle>,
     generation: u64,
@@ -527,12 +527,29 @@ impl DeviceManager {
             .ok_or_else(|| DeviceError::Worker(format!("Поток не принадлежит сеансу: {id}")))
     }
     fn admit(self: &Arc<Self>, target: Target) -> DeviceResult<Ticket> {
+        self.admit_start(target, false)
+    }
+    pub(crate) fn admit_start(
+        self: &Arc<Self>,
+        target: Target,
+        recovery: bool,
+    ) -> DeviceResult<Ticket> {
         let mut registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
         if registry.closed {
             return Err(DeviceError::Closed);
         }
         if registry.stopping.contains_key(&target.session_id) {
             return Err(DeviceError::Cancelled);
+        }
+        if recovery {
+            let previous = registry.workers.get(&target).ok_or_else(|| {
+                DeviceError::Worker("Нет остановленного исполнителя для восстановления".into())
+            })?;
+            if !previous.finished_ok() {
+                return Err(DeviceError::Worker(
+                    "Сначала явно остановите текущий приём".into(),
+                ));
+            }
         }
         // Cached/lifecycle entries are bounded too. Remove only fully drained,
         // unreferenced old targets; never evict a live/pending owner.

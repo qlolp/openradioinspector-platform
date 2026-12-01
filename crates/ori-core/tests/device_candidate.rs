@@ -218,3 +218,64 @@ async fn implicit_or_disabled_physical_adapters_never_open_at_session_start() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn explicit_recovery_requires_a_drained_worker_and_restarts_only_that_stream() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = Server::start(CoreConfig::replay(directory.path())).await;
+    setup(&server, fixture("rc")).await;
+    let (_, caps) = server.request("GET", "/api/v1/capabilities", None).await;
+    assert_eq!(caps["data"]["features"]["explicit_stream_recovery"], true);
+    let path = "/api/v1/sessions/rc/streams/analyzer/recover";
+    let empty = json!({});
+    for invalid in [
+        json!({"mode":"force"}),
+        json!({"control_owner":"owner"}),
+        json!([]),
+    ] {
+        assert_eq!(server.request("POST", path, Some(&invalid)).await.0, 400);
+    }
+    assert_eq!(
+        server.request("POST", path, Some(&empty)).await.1["error"]["code"],
+        "worker_error"
+    );
+    assert_eq!(
+        server
+            .request("POST", "/api/v1/sessions/rc/workers/start", Some(&empty))
+            .await
+            .0,
+        200
+    );
+    let sibling = wait_measurements(&server, "rc", "receiver").await;
+    assert_eq!(
+        server.request("POST", path, Some(&empty)).await.1["error"]["code"],
+        "worker_error"
+    );
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/api/v1/sessions/rc/streams/analyzer/stop",
+                Some(&empty)
+            )
+            .await
+            .0,
+        200
+    );
+    let (a, b) = tokio::join!(
+        server.request("POST", path, Some(&empty)),
+        server.request("POST", path, Some(&empty))
+    );
+    assert_ne!(a.0 == 200, b.0 == 200, "{a:?} {b:?}");
+    let started = if a.0 == 200 { a.1 } else { b.1 };
+    assert_eq!(
+        started["data"]["recovery"],
+        json!({"requires_new_measurement":true,"watch_resumed":false})
+    );
+    assert_eq!(started["data"]["alive"], true);
+    wait_measurements(&server, "rc", "analyzer").await;
+    let after = wait_measurements(&server, "rc", "receiver").await;
+    assert_eq!(sibling["started_at"], after["started_at"]);
+    assert!(after["alive"].as_bool().unwrap());
+    server.stop().await;
+}
