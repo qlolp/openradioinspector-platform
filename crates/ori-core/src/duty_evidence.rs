@@ -164,37 +164,50 @@ pub(crate) async fn read(
                 .ok_or_else(|| ApiError::invalid("frequency_hz requires positive integer Hz"))
         })
         .transpose()?;
+    let error = match archived_review(core, id, at, hz).await {
+        Ok(view) => return Ok(view),
+        Err(error) => error,
+    };
+    // An explicit time always refers to persisted history. Only a live
+    // latest cursor may switch to the bounded originals held by its workers.
+    if query.contains_key("at") {
+        return Err(error);
+    }
+    let deferred = match error.code.as_str() {
+        "acquisition_pressure" => "deferred_acquisition_pressure",
+        "duty_evidence_busy" | "archive_queue_full" => "deferred_analysis_busy",
+        _ => return Err(error),
+    };
+    let Some(snapshot) = core.devices.as_ref().and_then(|m| m.latest_duty_heads(id)) else {
+        return Err(error);
+    };
+    // Stamp after collecting the heads. Archive and QoS permits have been
+    // released even when contention arose after the initial registration.
+    project(
+        snapshot,
+        &crate::utc_now(),
+        hz,
+        &Cancellation::default(),
+        Some(deferred),
+    )
+}
+
+async fn archived_review(
+    core: &Arc<Core>,
+    id: &str,
+    at: String,
+    hz: Option<u64>,
+) -> ApiResult<Value> {
     let background = core
         .background
         .as_ref()
         .ok_or_else(|| ApiError::unavailable("duty_evidence_unavailable"))?
         .clone();
-    let latest = !query.contains_key("at");
-    let fallback = || {
-        if latest
-            && let Some(snapshot) = core.devices.as_ref().and_then(|m| m.latest_duty_heads(id))
-        {
-            // Stamp after collecting the heads. Historical cursors must always
-            // use SQLite as its committed history can differ from these heads.
-            project(
-                snapshot,
-                &crate::utc_now(),
-                hz,
-                &Cancellation::default(),
-                true,
-            )
-        } else {
-            Err(ApiError::unavailable("acquisition_pressure"))
-        }
-    };
-    if background.qos.under_acquisition_pressure() {
-        return fallback();
-    }
     let cancel = Cancellation::default();
     let _waiter = CancelOnDrop(cancel.clone());
     let guard = match background.qos.register(cancel.clone()) {
         Ok(guard) => guard,
-        Err(QosError::Pressure) => return fallback(),
+        Err(QosError::Pressure) => return Err(ApiError::unavailable("acquisition_pressure")),
         Err(QosError::Busy) => return Err(ApiError::unavailable("duty_evidence_busy")),
         Err(_) => return Err(ApiError::unavailable("duty_evidence_unavailable")),
     };
@@ -206,7 +219,7 @@ pub(crate) async fn read(
     let session = id.to_owned();
     // The owned task retains admission through its reader and bounded CPU work,
     // including when a client closes the connection while the snapshot is open.
-    let result = tokio::spawn(async move {
+    tokio::spawn(async move {
         let snapshot = archive.duty_snapshot(&session, &at).await?;
         background
             .qos
@@ -220,17 +233,13 @@ pub(crate) async fn read(
             })?;
         tokio::task::spawn_blocking(move || {
             let _held = (permit, guard);
-            project(snapshot, &at, hz, &cancel, false)
+            project(snapshot, &at, hz, &cancel, None)
         })
         .await
         .map_err(|_| ApiError::unavailable("duty_evidence_unavailable"))?
     })
     .await
-    .map_err(|_| ApiError::unavailable("duty_evidence_unavailable"))?;
-    match result {
-        Err(error) if error.code == "acquisition_pressure" => fallback(),
-        other => other,
-    }
+    .map_err(|_| ApiError::unavailable("duty_evidence_unavailable"))?
 }
 
 fn micros(value: &Value) -> Option<i64> {
@@ -548,8 +557,9 @@ fn project(
     at: &str,
     hz: Option<u64>,
     cancel: &Cancellation,
-    live_heads: bool,
+    deferred: Option<&str>,
 ) -> ApiResult<Value> {
+    let live_heads = deferred.is_some();
     let current = at
         .parse::<DateTime<Utc>>()
         .map_err(|_| ApiError::invalid("Invalid as-of time"))?
@@ -638,9 +648,9 @@ fn project(
     };
     let mut view = json!({"schema_version":1,"session_id":session["id"],"plan":session["metadata"]["duty_plan"],"as_of":at,
         "frequency_hz":hz,"classification":classification,"alert":false,"sources":rows});
-    if live_heads {
+    if let Some(reason) = deferred {
         view["evidence_source"] = json!("live_committed_heads");
-        view["analysis_state"] = json!("deferred_acquisition_pressure");
+        view["analysis_state"] = json!(reason);
     }
     Ok(view)
 }
@@ -681,7 +691,14 @@ fn deferred_default_uses_verified_receiver_before_an_unqualified_head() {
         ],
         input_bytes: 0,
     };
-    let view = project(snapshot, at, None, &Cancellation::default(), true).unwrap();
+    let view = project(
+        snapshot,
+        at,
+        None,
+        &Cancellation::default(),
+        Some("deferred_acquisition_pressure"),
+    )
+    .unwrap();
     assert_eq!(view["frequency_hz"], 145500000);
     assert_eq!(view["sources"][2]["quality"], "measured");
     assert_eq!(view["classification"], "observed");
