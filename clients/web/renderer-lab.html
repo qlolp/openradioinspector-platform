@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ORI waterfall renderer trial</title>
+  </head>
+  <body>
+    <main>
+      <h1>Waterfall renderer trial</h1>
+      <p>
+        Local synthetic replay · 72 sweeps × 4096 bins · 100–104.095 MHz. A single bin reaches −20
+        dBm on trial-17 at 102.347 MHz.
+      </p>
+      <form>
+        <label
+          >Renderer
+          <select id="kind">
+            <option>Current renderer</option>
+            <option>Worker OffscreenCanvas</option>
+            <option>WebGPU</option>
+          </select></label
+        >
+        <label
+          >Frequency view
+          <select id="view">
+            <option value="full">Full band</option>
+            <option value="zoom">Zoom ×2</option>
+            <option value="pan">Zoom ×2, pan +120 kHz</option>
+          </select></label
+        >
+        <label
+          >Raster width
+          <select id="width">
+            <option>1024</option>
+            <option>512</option>
+          </select></label
+        >
+        <button>Run replay</button>
+      </form>
+      <p id="status" role="status">Ready</p>
+      <figure>
+        <div
+          id="chart"
+          role="img"
+          aria-describedby="source"
+          aria-label="Synthetic waterfall, newest row at top"
+        ></div>
+        <figcaption id="source">Awaiting replay</figcaption>
+      </figure>
+      <h2>Replay results</h2>
+      <p>
+        Frame intervals include animation scheduling. Draw times include worker replies or GPU queue
+        completion. The first 12 frames warm up each renderer.
+      </p>
+      <table>
+        <thead>
+          <tr>
+            <th>Requested</th>
+            <th>Actual</th>
+            <th>Frame p95 (ms)</th>
+            <th>Draw p95 (ms)</th>
+            <th>Raster check</th>
+          </tr>
+        </thead>
+        <tbody id="results"></tbody>
+      </table>
+      <pre id="report"></pre>
+    </main>
+    <script type="module" src="./src/renderer-lab/lab.ts"></script>
+  </body>
+</html>
