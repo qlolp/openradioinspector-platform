@@ -34,6 +34,8 @@ class OperatorDutyFieldTests(unittest.TestCase):
         self.assertEqual([item["port"] for item in overlap["streams"]], list(ports.values()))
         tiny, rf, ar = [item["settings"] for item in split["streams"]]
         self.assertLess(tiny["stop_hz"], rf["start_hz"])
+        self.assertEqual(overlap["streams"][1]["settings"]["detector"], "normal")
+        self.assertEqual(rf["detector"], "normal")
         self.assertEqual(ar["adapter"], "ardv1-serial")
         self.assertTrue(ar["monitoring_rx_readback"])
         self.assertTrue(all(not {"generator", "replay", "simulated"} & item.keys()
@@ -43,9 +45,12 @@ class OperatorDutyFieldTests(unittest.TestCase):
 
     def test_requires_live_native_core_before_any_writes(self):
         flags = dict(duty_evidence=True, explicit_serial_adapters=True, serial_port_candidates=True,
-                     session_archive_export_ndjson=True)
+                     session_archive_export_ndjson=True, rf_explorer_normal_selection=True)
         live = {"features": flags, "candidate": {"mode": "live", "native_connector_enabled": True}}
         require_live(live)
+        flags["rf_explorer_normal_selection"] = False
+        with self.assertRaisesRegex(ValueError, "rf_explorer_normal_selection"):
+            require_live(live)
         live["candidate"]["mode"] = "replay"
         with self.assertRaisesRegex(ValueError, "live"):
             require_live(live)
