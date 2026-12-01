@@ -1039,6 +1039,7 @@ fn capabilities(core: &Core) -> Value {
     let instrument_control = core.instrument_control.get().is_some();
     value["features"]["runtime_owner_scoped_requests"] =
         Value::Bool(core.config.identity.is_some());
+    value["features"]["explicit_stream_recovery"] = Value::Bool(instrument_control);
     value["features"]["hardware_control"] = Value::Bool(instrument_control);
     value["features"]["tinysa_ultra_instrument_control"] = Value::Bool(instrument_control);
     value["features"]["tinysa_ultra_async_operations"] = Value::Bool(instrument_control);

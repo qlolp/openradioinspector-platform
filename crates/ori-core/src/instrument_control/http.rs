@@ -26,7 +26,7 @@ pub(crate) fn handles(method: &Method, parts: &[String]) -> bool {
                 _,
                 "streams",
                 _,
-                "start" | "stop" | "tune"
+                "start" | "stop" | "tune" | "recover"
             ]
         ))
 }
@@ -398,6 +398,9 @@ async fn connect(
     auth: AuthReceipt,
     mut payload: Value,
 ) -> ApiResult<Response> {
+    if operation == "recover" && !payload.as_object().is_some_and(|body| body.is_empty()) {
+        return Err(ApiError::invalid("recover принимает пустой объект"));
+    }
     let control_owner = control_owner(&mut payload)?;
     core.session(&target.session_id).await?;
     let guard = core.domain()?.guard.clone();
@@ -418,7 +421,14 @@ async fn connect(
         .clone();
     let device_target = devices::Target::new(&target.session_id, &target.stream_id);
     let value = match operation {
-        "start" => super::setup::start(core, target, auth, grant).await?,
+        "start" | "recover" => {
+            let recovery = operation == "recover";
+            let mut status = super::setup::start(core, target, auth, grant, recovery).await?;
+            if recovery {
+                status["recovery"] = json!({"requires_new_measurement":true,"watch_resumed":false});
+            }
+            status
+        }
         "stop" => {
             let graceful = crate::http::graceful_stop(&payload)?;
             grant.check().map_err(|_| api(ControlError::Denied))?;

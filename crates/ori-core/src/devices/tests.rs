@@ -549,8 +549,20 @@ async fn rejected_receiver_start_leaves_spectrum_recording_until_explicit_reconn
             .is_empty()
     );
     assert_eq!(factory.opens.load(Ordering::Acquire), 1);
+    assert_eq!(factory.drops.load(Ordering::Acquire), 1);
+    let target = Target::new("devices", "r");
+    let stale = manager.admit_start(target.clone(), true).unwrap();
+    manager.stop_stream("devices", "r").await.unwrap();
+    assert!(
+        manager
+            .start_instrument(&target, gate("r"), false, Some(stale))
+            .await
+            .is_err()
+    );
+    assert_eq!(factory.opens.load(Ordering::Acquire), 1);
+    let ticket = manager.admit_start(target.clone(), true).unwrap();
     manager
-        .start_stream("devices", "r", gate("r"))
+        .start_instrument(&target, gate("r"), false, Some(ticket))
         .await
         .unwrap();
     assert_eq!(factory.opens.load(Ordering::Acquire), 2);
