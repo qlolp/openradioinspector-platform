@@ -676,6 +676,10 @@
           "alert": {
             "type": "boolean"
           },
+          "analysis_state": {
+            "description": "deferred_acquisition_pressure indicates that only committed heads were reviewed and baseline analysis was deferred.",
+            "type": "string"
+          },
           "as_of": {
             "format": "date-time",
             "type": "string"
@@ -687,6 +691,10 @@
               "candidate",
               "corroborated_candidate"
             ],
+            "type": "string"
+          },
+          "evidence_source": {
+            "description": "live_committed_heads identifies the latest committed original held per native worker.",
             "type": "string"
           },
           "frequency_hz": {
@@ -33144,7 +33152,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "ddbf0d0b88ec31be68b89b87a44ad4515ffa3948fec87e568b7cf9c9256418c8",
+  "x-ori-baseline-schema-sha256": "56370ea6bd27b61de018b33287407618b4fa881b194595244c486f29842ce9b6",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,

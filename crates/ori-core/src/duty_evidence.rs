@@ -8,7 +8,7 @@ use ori_contracts::encode_path_segment;
 use ori_monitoring::{
     Baseline, DetectionStep, Detector, Parameters, Sweep, build_baseline, fingerprint,
 };
-use ori_runtime::worker::Cancellation;
+use ori_runtime::{qos::QosError, worker::Cancellation};
 use serde_json::{Value, json};
 use std::{
     collections::{BTreeMap, HashSet},
@@ -18,7 +18,7 @@ use std::{
 const TINY: &str = "tinysa-serial";
 const RF: &str = "rf-explorer-3g-serial";
 const AR: &str = "ardv1-serial";
-const FRESH_SECONDS: f64 = 10.;
+pub(crate) const FRESH_SECONDS: f64 = 10.;
 const MAX_SKEW_US: i64 = 2_000_000;
 
 pub(crate) fn validate_plan(metadata: &Value, streams: &[Value]) -> ApiResult<()> {
@@ -164,41 +164,73 @@ pub(crate) async fn read(
                 .ok_or_else(|| ApiError::invalid("frequency_hz requires positive integer Hz"))
         })
         .transpose()?;
-    let archive = core.archive()?.clone();
-    let permit = core
-        .research_pool
-        .try_reserve()
-        .map_err(|_| ApiError::unavailable("duty_evidence_busy"))?;
-    let cancel = Cancellation::default();
-    let _waiter = CancelOnDrop(cancel.clone());
     let background = core
         .background
         .as_ref()
         .ok_or_else(|| ApiError::unavailable("duty_evidence_unavailable"))?
         .clone();
-    let guard = background
-        .qos
-        .register(cancel.clone())
-        .map_err(|_| ApiError::unavailable("acquisition_pressure"))?;
-    let id = id.to_owned();
+    let latest = !query.contains_key("at");
+    let fallback = || {
+        if latest
+            && let Some(snapshot) = core.devices.as_ref().and_then(|m| m.latest_duty_heads(id))
+        {
+            // Stamp after collecting the heads. Historical cursors must always
+            // use SQLite as its committed history can differ from these heads.
+            project(
+                snapshot,
+                &crate::utc_now(),
+                hz,
+                &Cancellation::default(),
+                true,
+            )
+        } else {
+            Err(ApiError::unavailable("acquisition_pressure"))
+        }
+    };
+    if background.qos.under_acquisition_pressure() {
+        return fallback();
+    }
+    let cancel = Cancellation::default();
+    let _waiter = CancelOnDrop(cancel.clone());
+    let guard = match background.qos.register(cancel.clone()) {
+        Ok(guard) => guard,
+        Err(QosError::Pressure) => return fallback(),
+        Err(QosError::Busy) => return Err(ApiError::unavailable("duty_evidence_busy")),
+        Err(_) => return Err(ApiError::unavailable("duty_evidence_unavailable")),
+    };
+    let permit = core
+        .research_pool
+        .try_reserve()
+        .map_err(|_| ApiError::unavailable("duty_evidence_busy"))?;
+    let archive = core.archive()?.clone();
+    let session = id.to_owned();
     // The owned task retains admission through its reader and bounded CPU work,
     // including when a client closes the connection while the snapshot is open.
-    tokio::spawn(async move {
-        let snapshot = archive.duty_snapshot(&id, &at).await?;
+    let result = tokio::spawn(async move {
+        let snapshot = archive.duty_snapshot(&session, &at).await?;
         background
             .qos
             .account(snapshot.input_bytes as u64, &cancel)
             .await
-            .map_err(|_| ApiError::unavailable("acquisition_pressure"))?;
+            .map_err(|error| match error {
+                QosError::Pressure | QosError::Cancelled => {
+                    ApiError::unavailable("acquisition_pressure")
+                }
+                _ => ApiError::unavailable("duty_evidence_unavailable"),
+            })?;
         tokio::task::spawn_blocking(move || {
             let _held = (permit, guard);
-            project(snapshot, &at, hz, &cancel)
+            project(snapshot, &at, hz, &cancel, false)
         })
         .await
         .map_err(|_| ApiError::unavailable("duty_evidence_unavailable"))?
     })
     .await
-    .map_err(|_| ApiError::unavailable("duty_evidence_unavailable"))?
+    .map_err(|_| ApiError::unavailable("duty_evidence_unavailable"))?;
+    match result {
+        Err(error) if error.code == "acquisition_pressure" => fallback(),
+        other => other,
+    }
 }
 
 fn micros(value: &Value) -> Option<i64> {
@@ -496,6 +528,7 @@ fn project(
     at: &str,
     hz: Option<u64>,
     cancel: &Cancellation,
+    live_heads: bool,
 ) -> ApiResult<Value> {
     let current = at
         .parse::<DateTime<Utc>>()
@@ -507,8 +540,19 @@ fn project(
         .as_array()
         .ok_or_else(|| ApiError::invalid("Invalid stream list"))?;
     let mut sources = vec![];
-    for (stream, raws) in streams.iter().zip(snapshot.records) {
-        let (eligible, analysis) = if stream["role"] == "spectrum_analyzer" {
+    for (stream, mut raws) in streams.iter().zip(snapshot.records) {
+        if live_heads {
+            raws.retain(|raw| {
+                micros(&raw["interval"]["ended_at"]).is_some_and(|end| end <= current)
+            });
+        }
+        let (eligible, analysis) = if live_heads {
+            (
+                raws.first()
+                    .is_some_and(|raw| prepared(stream, raw, replay).is_some()),
+                None,
+            )
+        } else if stream["role"] == "spectrum_analyzer" {
             analyze(stream, &raws, replay, cancel)?
         } else {
             (false, None)
@@ -543,7 +587,17 @@ fn project(
                 .find_map(Source::fallback)
         })
         .or_else(|| sources.iter().find_map(Source::fallback));
-    let rows: Vec<_> = sources.iter().map(|s| s.row(hz, replay)).collect();
+    let rows: Vec<_> = sources
+        .iter()
+        .map(|s| {
+            let mut row = s.row(hz, replay);
+            if live_heads && row["quality"] == "insufficient_baseline" {
+                // The baseline was deliberately deferred. Only the original was evaluated.
+                row["quality"] = json!("measured");
+            }
+            row
+        })
+        .collect();
     let candidates: Vec<_> = rows.iter().filter(|r| r["candidate"] == true).collect();
     let corroborated = session["metadata"]["duty_plan"] == "crosscheck"
         && candidates.len() == 2
@@ -563,9 +617,13 @@ fn project(
     } else {
         "insufficient_evidence"
     };
-    Ok(
-        json!({"schema_version":1,"session_id":session["id"],"plan":session["metadata"]["duty_plan"],"as_of":at,"frequency_hz":hz,"classification":classification,"alert":false,"sources":rows}),
-    )
+    let mut view = json!({"schema_version":1,"session_id":session["id"],"plan":session["metadata"]["duty_plan"],"as_of":at,
+        "frequency_hz":hz,"classification":classification,"alert":false,"sources":rows});
+    if live_heads {
+        view["evidence_source"] = json!("live_committed_heads");
+        view["analysis_state"] = json!("deferred_acquisition_pressure");
+    }
+    Ok(view)
 }
 fn intervals_match(a: &Value, b: &Value) -> bool {
     let Some((a0, a1)) = micros(&a["started_at"]).zip(micros(&a["ended_at"])) else {

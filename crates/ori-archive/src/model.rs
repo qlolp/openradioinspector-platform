@@ -198,6 +198,17 @@ pub struct CommittedBatch {
     pub(crate) capture_budget: usize,
 }
 
+impl CommittedBatch {
+    /// Includes the persisted payload and its event envelope, measured by the
+    /// writer before returning. Incomplete capture cannot attest to the size.
+    pub fn single_event_fits(&self, bytes: usize) -> bool {
+        self.events_complete
+            && self.events.len() == 1
+            && self.items.len() == 1
+            && self.captured_event_bytes <= bytes
+    }
+}
+
 #[derive(Clone, Copy, Debug, Serialize)]
 pub struct CommitNotice {
     pub first_sequence: u64,

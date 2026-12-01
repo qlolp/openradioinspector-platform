@@ -5,6 +5,7 @@ mod receipt;
 pub(crate) use receipt::RetainedWorkerHandle;
 mod acquisition;
 mod cyclic_scan;
+mod duty_heads;
 mod rf_explorer;
 mod scan;
 mod simulator;
@@ -899,6 +900,7 @@ impl DeviceManager {
             stream: stream.clone(),
             instance,
             control,
+            duty_head: duty_heads::DutyHead::new(&session),
             native,
             released,
             port,
@@ -1423,6 +1425,7 @@ struct Worker {
     stream: DeviceStream,
     instance: String,
     native: Option<Native>,
+    duty_head: Option<duty_heads::DutyHead>,
     released: Option<Arc<transport::Released>>,
     port: Option<String>,
     status: Mutex<WorkerStatus>,
@@ -1508,6 +1511,9 @@ impl Worker {
                     self.confirmed_tunes.load(Ordering::Acquire).into();
             }
             self.control.project(Some(native), &mut status.current);
+        }
+        if self.duty_head.is_some() {
+            status.current["acquisition"] = self.duty_acquisition_status(status.alive);
         }
         status.worker_instance = Some(self.instance.clone());
         if let Some(scan) = &self.cyclic_scan {
@@ -2167,7 +2173,7 @@ impl Worker {
             };
             let mut continue_band = false;
             match committed {
-                Ok(committed) => {
+                Ok(mut committed) => {
                     let source = &committed.items[0];
                     if let (Some(scan), Some(point)) = (&self.cyclic_scan, cyclic_point) {
                         scan.committed(point, source);
@@ -2207,6 +2213,9 @@ impl Worker {
                             status.state == "running",
                         )
                     };
+                    if let Some(head) = &self.duty_head {
+                        head.committed(&mut committed);
+                    }
                     if scope_complete {
                         break;
                     }

@@ -90,8 +90,10 @@ export interface DeviceStream {
 
 export interface DutyEvidence {
   alert: boolean;
+  analysis_state?: string;
   as_of: string;
   classification: DutyEvidenceClassification;
+  evidence_source?: string;
   frequency_hz: Integer | null;
   plan: string | null;
   schema_version: 1;
