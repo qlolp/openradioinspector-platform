@@ -523,6 +523,26 @@ impl Source {
         out
     }
 }
+fn fallback_frequency(sources: &[Source], live_heads: bool) -> Option<u64> {
+    let mut ordered = sources
+        .iter()
+        .filter(|s| s.definition["role"] == "spectrum_analyzer")
+        .chain(
+            sources
+                .iter()
+                .filter(|s| s.definition["role"] != "spectrum_analyzer"),
+        );
+    if live_heads
+        && let Some(hz) = ordered
+            .clone()
+            .filter(|s| s.eligible && s.age.is_some_and(|age| age <= FRESH_SECONDS))
+            .find_map(Source::fallback)
+    {
+        return Some(hz);
+    }
+    ordered.find_map(Source::fallback)
+}
+
 fn project(
     snapshot: ori_archive::DutySnapshot,
     at: &str,
@@ -548,8 +568,13 @@ fn project(
         }
         let (eligible, analysis) = if live_heads {
             (
-                raws.first()
-                    .is_some_and(|raw| prepared(stream, raw, replay).is_some()),
+                raws.first().is_some_and(|raw| {
+                    if stream["role"] == "receiver" {
+                        ori_archive::verified_receiver_readback(raw)
+                    } else {
+                        prepared(stream, raw, replay).is_some()
+                    }
+                }),
                 None,
             )
         } else if stream["role"] == "spectrum_analyzer" {
@@ -580,13 +605,7 @@ fn project(
     }
     let hz = hz
         .or(preferred.map(|(hz, _)| hz))
-        .or_else(|| {
-            sources
-                .iter()
-                .filter(|s| s.definition["role"] == "spectrum_analyzer")
-                .find_map(Source::fallback)
-        })
-        .or_else(|| sources.iter().find_map(Source::fallback));
+        .or_else(|| fallback_frequency(&sources, live_heads));
     let rows: Vec<_> = sources
         .iter()
         .map(|s| {
@@ -633,4 +652,37 @@ fn intervals_match(a: &Value, b: &Value) -> bool {
         return false;
     };
     a0.max(b0) - a1.min(b1) <= MAX_SKEW_US
+}
+
+#[test]
+fn deferred_default_uses_verified_receiver_before_an_unqualified_head() {
+    let at = "2026-12-01T12:04:00Z";
+    let interval = json!({"started_at": at,"ended_at":at});
+    let snapshot = ori_archive::DutySnapshot {
+        session: json!({"id":"one","metadata":{"duty_plan":"coverage_split"},"streams":[
+            {"id":"a","device":"tinySA Ultra","role":"spectrum_analyzer","level_unit":"dBm","settings":{"adapter":"tinysa-serial"}},
+            {"id":"b","device":"RF Explorer","role":"spectrum_analyzer","level_unit":"dBm","settings":{"adapter":"rf-explorer-3g-serial"}},
+            {"id":"r","device":"AR-DV1","role":"receiver","level_unit":"s_meter_count","settings":{"adapter":"ardv1-serial"}}]}),
+        records: vec![
+            vec![
+                json!({"id":"unqualified","stream_id":"a","session_id":"one","interval":interval,
+                "frequencies_hz":[100000000,100010000],"levels":[-55,-65],"level_unit":"dBm",
+                "settings":{"adapter":"tinysa-serial","simulated":false,"generator_output":"on"}}),
+            ],
+            vec![],
+            vec![
+                json!({"id":"receiver","stream_id":"r","session_id":"one","interval":interval,
+                "frequency_hz":145500000,"mode":"FM","level_unit":"s_meter_count","level":123,
+                "metadata":{"adapter":"ardv1-serial","simulated":false,"frequency_readback":true,
+                    "receiver_profile":"ardv1-monitor-v1","receiver_firmware":"2504A","observed_mode":"FM",
+                    "mode_source":"receiver_RX","observed_frequency_hz":145500000,"frequency_source":"receiver_RX",
+                    "raw_receiver_status":"RX VFA RF0145.50000 ST010.00 MD0F0 LM1231"}}),
+            ],
+        ],
+        input_bytes: 0,
+    };
+    let view = project(snapshot, at, None, &Cancellation::default(), true).unwrap();
+    assert_eq!(view["frequency_hz"], 145500000);
+    assert_eq!(view["sources"][2]["quality"], "measured");
+    assert_eq!(view["classification"], "observed");
 }

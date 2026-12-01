@@ -210,6 +210,17 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
         later["sources"][2]["level"].as_f64()
     );
     assert_eq!(original_rx["interval"], later["sources"][2]["interval"]);
+    let default_cursor = crate::duty_evidence::read(&node, "three", &BTreeMap::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        default_cursor["frequency_hz"], 100_000_000,
+        "default cursor should use the fresh RF Explorer original in its separate band"
+    );
+    assert_eq!(default_cursor["sources"][1]["quality"], "measured");
+    assert_eq!(default_cursor["classification"], "observed");
+    assert_eq!(default_cursor["sources"][0]["source_id"], last_tiny);
+    assert_eq!(default_cursor["sources"][0]["coverage"], "unmeasured");
     let rf_query = BTreeMap::from([("frequency_hz".to_owned(), "100000000".to_owned())]);
     let rf = crate::duty_evidence::read(&node, "three", &rf_query)
         .await
