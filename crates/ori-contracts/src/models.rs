@@ -321,8 +321,12 @@ impl crate::RestoreKeys for DeviceStream {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DutyEvidence {
     pub alert: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub analysis_state: Option<String>,
     pub as_of: UtcTimestamp,
     pub classification: DutyEvidenceClassification,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence_source: Option<String>,
     #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
     pub frequency_hz: Option<u64>,
     #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]

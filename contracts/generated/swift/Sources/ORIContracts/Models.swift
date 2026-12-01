@@ -465,18 +465,22 @@ public struct DeviceStream: ContractModel, Equatable, Sendable {
 
 public struct DutyEvidence: ContractModel, Equatable, Sendable {
     public var alert: Bool
+    public var analysis_state: String?
     public var as_of: UtcTimestamp
     public var classification: DutyEvidenceClassification
+    public var evidence_source: String?
     public var frequency_hz: UInt64?
     public var plan: String?
     public var schema_version: UInt64
     public var session_id: String
     public var sources: [DutyEvidenceSource]
     public var extra: JSONObject
-    public init(alert: Bool, as_of: UtcTimestamp, classification: DutyEvidenceClassification, frequency_hz: UInt64? = nil, plan: String? = nil, schema_version: UInt64, session_id: String, sources: [DutyEvidenceSource], extra: JSONObject = [:]) {
+    public init(alert: Bool, analysis_state: String? = nil, as_of: UtcTimestamp, classification: DutyEvidenceClassification, evidence_source: String? = nil, frequency_hz: UInt64? = nil, plan: String? = nil, schema_version: UInt64, session_id: String, sources: [DutyEvidenceSource], extra: JSONObject = [:]) {
         self.alert = alert
+        self.analysis_state = analysis_state
         self.as_of = as_of
         self.classification = classification
+        self.evidence_source = evidence_source
         self.frequency_hz = frequency_hz
         self.plan = plan
         self.schema_version = schema_version
@@ -488,10 +492,12 @@ public struct DutyEvidence: ContractModel, Equatable, Sendable {
         var object = try json.requireObject()
         guard let alertValue = object.removeValue(forKey: "alert") else { throw ContractError.invalid("Missing alert") }
         alert = try alertValue.requireBool()
+        if let value = object.removeValue(forKey: "analysis_state"), value != .null { analysis_state = try value.requireString() } else { analysis_state = nil }
         guard let as_ofValue = object.removeValue(forKey: "as_of") else { throw ContractError.invalid("Missing as_of") }
         as_of = try UtcTimestamp(json: as_ofValue)
         guard let classificationValue = object.removeValue(forKey: "classification") else { throw ContractError.invalid("Missing classification") }
         classification = try DutyEvidenceClassification(json: classificationValue)
+        if let value = object.removeValue(forKey: "evidence_source"), value != .null { evidence_source = try value.requireString() } else { evidence_source = nil }
         guard let frequency_hzValue = object.removeValue(forKey: "frequency_hz") else { throw ContractError.invalid("Missing frequency_hz") }
         frequency_hz = frequency_hzValue == .null ? nil : try frequency_hzValue.requireUInt64()
         guard let planValue = object.removeValue(forKey: "plan") else { throw ContractError.invalid("Missing plan") }
@@ -508,8 +514,10 @@ public struct DutyEvidence: ContractModel, Equatable, Sendable {
     public var json: JSONValue {
         var object = extra
         object["alert"] = .bool(alert)
+        if let value = analysis_state { object["analysis_state"] = .string(value) }
         object["as_of"] = as_of.json
         object["classification"] = classification.json
+        if let value = evidence_source { object["evidence_source"] = .string(value) }
         if let value = frequency_hz { object["frequency_hz"] = .integer(String(value)) } else { object["frequency_hz"] = .null }
         if let value = plan { object["plan"] = .string(value) } else { object["plan"] = .null }
         object["schema_version"] = .integer(String(schema_version))

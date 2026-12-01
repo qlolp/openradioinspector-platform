@@ -38,6 +38,7 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
         tiny: Factory::new(false),
         receiver: Factory::new(false),
     });
+    *ports.tiny.pause_command.lock().unwrap() = "scan 100k 100020 3 3".into();
     ports.tiny.pause_open.store(true, Ordering::Release);
     let mut config = CoreConfig::live(dir.path());
     config.devices.transport = Some(ports.clone());
@@ -128,5 +129,198 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
     assert_eq!(row["source_id"], original["id"]);
     assert_eq!(row["quality"], "insufficient_baseline", "{row}");
     assert_eq!(row["coverage"], "measured");
+    let manager = node.devices.as_ref().unwrap();
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while manager
+            .list(Some("three"))
+            .await
+            .unwrap()
+            .iter()
+            .any(|w| w.measurements < 12)
+        {
+            tokio::time::sleep(Duration::from_millis(30)).await;
+        }
+    })
+    .await
+    .unwrap();
+    ports.tiny.pause_poll.store(true, Ordering::Release);
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while ports.tiny.poll_started.load(Ordering::Acquire) == 0 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let qos = &node.background.as_ref().unwrap().qos;
+    // Calibrated observers close derivative admission on the real pending serial read.
+    tokio::time::timeout(Duration::from_secs(15), async {
+        while !qos.status().acquisition_pressure {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let held = node.research_pool.try_reserve().unwrap();
+    let latest = BTreeMap::from([("frequency_hz".to_owned(), "100000".to_owned())]);
+    let bytes_before = qos.status().logical_bytes;
+    let cached = crate::duty_evidence::read(&node, "three", &latest)
+        .await
+        .unwrap();
+    assert_eq!(qos.status().logical_bytes, bytes_before);
+    assert_eq!(cached["analysis_state"], "deferred_acquisition_pressure");
+    assert_eq!(cached["evidence_source"], "live_committed_heads");
+    let last_tiny = cached["sources"][0]["source_id"].clone();
+    let first_rx = cached["sources"][2]["source_id"].clone();
+    assert_eq!(cached["sources"][2]["quality"], "measured");
+    tokio::time::timeout(Duration::from_secs(13), async {
+        loop {
+            let workers = manager.list(Some("three")).await.unwrap();
+            let tiny = workers
+                .iter()
+                .find(|worker| worker.stream_id == "a")
+                .unwrap();
+            let phase = &tiny.current["acquisition"];
+            assert_eq!(phase["phase"], "poll");
+            assert!(tiny.alive);
+            assert_eq!(tiny.consecutive_errors, 0);
+            if phase["freshness"] == "stale" {
+                assert!(phase["last_commit_age_seconds"].as_f64().unwrap() >= 10.);
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let later = crate::duty_evidence::read(&node, "three", &latest)
+        .await
+        .unwrap();
+    assert_eq!(later["sources"][0]["source_id"], last_tiny);
+    assert_eq!(later["sources"][0]["quality"], "stale");
+    assert_eq!(later["sources"][0]["baseline_source_ids"], json!([]));
+    assert_ne!(later["sources"][2]["source_id"], first_rx);
+    assert_eq!(later["sources"][2]["quality"], "measured");
+    let original_rx = archive
+        .get_observation(later["sources"][2]["source_id"].as_str().unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original_rx["level"], later["sources"][2]["level"]);
+    assert_eq!(original_rx["interval"], later["sources"][2]["interval"]);
+    let rf_query = BTreeMap::from([("frequency_hz".to_owned(), "100000000".to_owned())]);
+    let rf = crate::duty_evidence::read(&node, "three", &rf_query)
+        .await
+        .unwrap();
+    assert_eq!(rf["sources"][1]["quality"], "measured");
+    assert_eq!(rf["sources"][1]["candidate"], false);
+    assert_eq!(rf["sources"][2]["coverage"], "unmeasured");
+    assert!(
+        crate::duty_evidence::read(&node, "three", &query)
+            .await
+            .is_err(),
+        "a historical cursor cannot serve current originals"
+    );
+    drop(held);
+    ports.tiny.pause_poll.store(false, Ordering::Release);
+    ports.tiny.poll_release.add_permits(1);
+    tokio::time::timeout(Duration::from_secs(8), async {
+        while qos.status().acquisition_pressure {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let recovered = crate::duty_evidence::read(&node, "three", &latest)
+        .await
+        .unwrap();
+    assert!(recovered["analysis_state"].is_null());
+    assert_ne!(recovered["sources"][0]["source_id"], last_tiny);
+    node.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn expired_tiny_scan_releases_port_for_identified_restart() {
+    let dir = tempfile::tempdir().unwrap();
+    let factory = Factory::new(false);
+    *factory.pause_command.lock().unwrap() = "scan 100k 100020 3 3".into();
+    let mut config = CoreConfig::live(dir.path());
+    config.devices.transport = Some(factory.clone());
+    // A short injected deadline exercises the same failure path as 90 s on hardware.
+    config.devices.io_limits.scan_timeout = Duration::from_millis(400);
+    let node = Core::open(config).await.unwrap();
+    let mut setup = session("timeout");
+    setup["streams"][1]["settings"] = json!({"adapter":"tinysa-serial","start_hz":100_000,"stop_hz":100_020,"points":3,"rbw_hz":10_000,"period_s":0.03});
+    setup["streams"][1]["port"] = json!("fixture-tiny");
+    let archive = node.archive().unwrap();
+    archive.create_session(setup).await.unwrap();
+    let manager = node.devices.as_ref().unwrap();
+    manager
+        .start_stream(
+            "timeout",
+            "a",
+            manager.public_gate(Target::new("timeout", "a")),
+        )
+        .await
+        .unwrap();
+    until(|| {
+        factory
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|command| command.starts_with("scan "))
+    })
+    .await;
+    factory.pause_poll.store(true, Ordering::Release);
+    until(|| factory.poll_started.load(Ordering::Acquire) > 0).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        loop {
+            let workers = manager.list(Some("timeout")).await.unwrap();
+            let worker = workers.iter().find(|w| w.stream_id == "a").unwrap();
+            if !worker.alive && worker.state == "error" {
+                assert_eq!(worker.consecutive_errors, 1);
+                assert!(
+                    worker
+                        .last_error
+                        .as_deref()
+                        .unwrap()
+                        .contains("deadline exceeded")
+                );
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    let old = archive.list_sweeps("timeout", Some("a"), 1).await.unwrap()[0]["id"].clone();
+    factory.pause_poll.store(false, Ordering::Release);
+    factory.poll_release.add_permits(1);
+    manager
+        .start_stream(
+            "timeout",
+            "a",
+            manager.public_gate(Target::new("timeout", "a")),
+        )
+        .await
+        .unwrap();
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while archive.list_sweeps("timeout", Some("a"), 1).await.unwrap()[0]["id"] == old {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    assert_eq!(factory.opens.load(Ordering::Acquire), 2);
+    assert_eq!(
+        factory
+            .commands
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|command| command.as_str() == "info")
+            .count(),
+        2
+    );
     node.close().await.unwrap();
 }

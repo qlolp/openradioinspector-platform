@@ -84,7 +84,10 @@ def duty_evidence_schemas():
             'insufficient_evidence', 'observed', 'candidate', 'corroborated_candidate']},
         'alert': flag, 'sources': {**array(ref('DutyEvidenceSource')), 'maxItems': 3},
     }
-    return {'DutyEvidenceSource': obj(source, source), 'DutyEvidence': obj(view, view)}
+    required = list(view)
+    view['evidence_source'] = {'type': 'string', 'description': 'live_committed_heads identifies the latest committed original held per native worker.'}
+    view['analysis_state'] = {'type': 'string', 'description': 'deferred_acquisition_pressure indicates that only committed heads were reviewed and baseline analysis was deferred.'}
+    return {'DutyEvidenceSource': obj(source, source), 'DutyEvidence': obj(view, required)}
 
 
 def monitoring_storage_schemas():

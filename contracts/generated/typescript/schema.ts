@@ -290,6 +290,10 @@ export const schemas = {
       "alert": {
         "type": "boolean"
       },
+      "analysis_state": {
+        "description": "deferred_acquisition_pressure indicates that only committed heads were reviewed and baseline analysis was deferred.",
+        "type": "string"
+      },
       "as_of": {
         "format": "date-time",
         "type": "string"
@@ -301,6 +305,10 @@ export const schemas = {
           "candidate",
           "corroborated_candidate"
         ],
+        "type": "string"
+      },
+      "evidence_source": {
+        "description": "live_committed_heads identifies the latest committed original held per native worker.",
         "type": "string"
       },
       "frequency_hz": {
