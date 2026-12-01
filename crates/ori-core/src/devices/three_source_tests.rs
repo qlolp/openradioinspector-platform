@@ -68,6 +68,10 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
             if !r.is_empty() && !b.is_empty() {
                 assert!(ori_archive::verified_receiver_readback(&r[0]));
                 assert_eq!(b[0]["settings"]["detector"], "normal");
+                let mut original = b[0].clone();
+                assert!(ori_monitoring::rfe::normal_readback(&original["settings"]));
+                original["settings"]["generator_output"] = json!("on");
+                assert!(!ori_monitoring::rfe::normal_readback(&original["settings"]));
                 break;
             }
             tokio::time::sleep(Duration::from_millis(10)).await;

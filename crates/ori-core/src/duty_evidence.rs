@@ -250,22 +250,26 @@ fn prepared(stream: &Value, raw: &Value, replay: bool) -> Option<Sweep> {
                 .insert("adapter".into(), json!("rf-explorer-synthetic"));
         }
         RF if ori_monitoring::rfe::normal_sweep(&sweep) => {}
-        TINY if !synthetic
-            && (settings["simulated"] != false
-                || !matches!(
-                    settings["receive_profile"].as_str(),
-                    Some(ori_instruments::RECEIVE_PROFILE | ori_instruments::CONTROL_PROFILE)
-                )
-                || !settings["device_identity"].is_object()
-                || settings["settings_source"] != "command_acknowledged") =>
-        {
-            return None;
+        TINY if !synthetic => {
+            let recorded = &settings["measurement_qualification"];
+            let computed = ori_guard::measurement_qualification(Some(adapter), first, last);
+            if !ori_instruments::acknowledged_tinysa_receive(settings, &sweep.frequencies_hz)
+                || computed["status"] != "supported"
+                || recorded["status"] != computed["status"]
+                || !recorded["reason"].is_null()
+                || recorded
+                    .get("verified_through_hz")
+                    .is_some_and(|hz| *hz != computed["verified_through_hz"])
+            {
+                return None;
+            }
         }
         TINY | "tinysa-sim"
-            if ["supported", "synthetic"].contains(
-                &ori_guard::measurement_qualification(Some(adapter), first, last)["status"]
-                    .as_str()?,
-            ) => {}
+            if synthetic
+                && ["supported", "synthetic"].contains(
+                    &ori_guard::measurement_qualification(Some(adapter), first, last)["status"]
+                        .as_str()?,
+                ) => {}
         _ => return None,
     }
     Some(sweep)

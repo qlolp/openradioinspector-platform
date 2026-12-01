@@ -153,6 +153,11 @@ pub fn verified_receiver_readback(raw: &Value) -> bool {
         (100_000..=1_300_000_000).contains(&hz)
             && hz % 10 == 0
             && raw["level_unit"] == "s_meter_count"
+            && raw["mode"] == "FM"
+            && meta["receiver_profile"] == "ardv1-monitor-v1"
+            && meta["receiver_firmware"] == "2504A"
+            && meta["observed_mode"] == "FM"
+            && meta["mode_source"] == "receiver_RX"
             && meta["adapter"] == "ardv1-serial"
             && meta["simulated"] == false
             && meta["frequency_readback"] == true
