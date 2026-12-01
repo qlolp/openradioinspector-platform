@@ -4,6 +4,7 @@ import argparse
 from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
+from random import Random
 from time import perf_counter_ns
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -19,6 +20,8 @@ SHIFTS = {
     "eval-coverage-split-a": ("coverage_split", 4),
     "eval-coverage-split-b": ("coverage_split", 5),
 }
+CONFIRMATION = {f"confirmation-crosscheck-{scene:02}": ("crosscheck", 10 + scene)
+                for scene in range(1, 9)}
 FRAME_PERIOD = 3_000
 DWELL = 2_400
 BURN_IN = 78_000
@@ -45,9 +48,12 @@ class StudyClient(ArchiveIngestClient):
         return self._request("GET", f"/sessions/{quote(session_id, safe='')}/duty-evidence?{query}")
 
 
-def split():
-    return {stage: [key for key in SHIFTS if key.startswith(prefix)]
-            for stage, prefix in (("calibration", "cal-"), ("evaluation", "eval-"))}
+def split(cohort="original"):
+    if cohort not in ("original", "confirmation"):
+        raise ValueError("unknown replay cohort")
+    return {"calibration": [key for key in SHIFTS if key.startswith("cal-")],
+            "evaluation": ([key for key in SHIFTS if key.startswith("eval-")]
+                           if cohort == "original" else list(CONFIRMATION))}
 
 
 def utc(epoch, milliseconds):
@@ -91,12 +97,25 @@ def truth_events(grid, variant):
     ]
 
 
+def vary_events(cases, random):
+    for name, kind, hz, start, end, amplitude, reason in cases:
+        offset = random.randint(-300, 300) if kind == "interference" and reason is None else 0
+        if name == "weak":
+            amplitude = round(random.uniform(7.5, 11.5), 2)
+        yield name, kind, hz, start + offset, end + offset, amplitude, reason
+
+
 def build_shift(identifier):
-    plan, variant = SHIFTS[identifier]
-    epoch = datetime(2026, 11, 20, 12, tzinfo=timezone.utc) + timedelta(days=variant)
+    confirmation = identifier in CONFIRMATION
+    plan, variant = (CONFIRMATION if confirmation else SHIFTS)[identifier]
+    month = 10 if confirmation else 11
+    day = 1 if confirmation else 20
+    epoch = datetime(2026, month, day, 12, tzinfo=timezone.utc) + timedelta(days=variant)
     grid = [120_000_000 + variant * 2_000_000 + i * 100_000 for i in range(8)]
     grids = {"tiny": grid, "rf": grid} if plan == "crosscheck" else {"tiny": grid[:4], "rf": grid[4:]}
     cases = truth_events(grid, variant)
+    if confirmation:
+        cases = list(vary_events(cases, Random(f"ori-duty-independent-v1:scene:{identifier}")))
     target = grid[2]
     primary = {hz: "tiny" if hz in grids["tiny"] else "rf" for hz in grid}
     streams = {role: source_payload(role, grids.get(role), target, identifier) for role in ("tiny", "rf", "ar")}
@@ -105,6 +124,10 @@ def build_shift(identifier):
              **({"uncovered_reason": reason} if reason else {}))
         for name, kind, hz, start, end, _, reason in cases
     ]
+    for label in labels:
+        if label["kind"] == "interference":
+            label["visible_on"] = ([primary[label["hz"]]] if label["id"] == "isolated-rf" else
+                                   [role for role in grids if label["hz"] in grids[role]])
 
     # All other selected-channel periods are independently labeled quiet. Instrument
     # intervals are constructed below and determine how much of each label was observable.
@@ -114,15 +137,20 @@ def build_shift(identifier):
         for start, end in zip(boundaries[::2], boundaries[1::2]):
             labels.append(dict(id=f"quiet-{hz}-{start}", kind="quiet", hz=hz, start_ms=start, end_ms=end))
 
-    sweeps, coverage = [], []
+    sweeps = []
+    coverage = []
+    coverage_by_source = {role: [] for role in grids}
     for role, frequencies in grids.items():
+        noise = Random(f"ori-duty-independent-v1:source:{identifier}:{role}") if confirmation else None
+        floor = noise.uniform(-103, -97) if noise else -100
         for frame, start in enumerate(range(0, STOP, FRAME_PERIOD)):
             if role == "tiny" and 168_000 <= start < 192_000:
                 continue
             begin = start + (250 if role == "rf" else 0)
             end = begin + DWELL
             quality_flags = {192_000: {"overload": True}, 195_000: {"stitched": True}}.get(start, {})
-            levels = [-100] * len(frequencies)
+            levels = ([round(floor + noise.uniform(-0.5, 0.5), 3) for _ in frequencies]
+                      if noise else [-100] * len(frequencies))
             for name, _, hz, event_start, event_end, amplitude, _ in cases:
                 if not intersects((event_start, event_end), (begin, end)):
                     continue
@@ -136,8 +164,11 @@ def build_shift(identifier):
                 elif hz in frequencies:
                     levels[frequencies.index(hz)] += amplitude
             for hz in frequencies:
-                if role == primary[hz] and begin >= BURN_IN and not quality_flags:
-                    coverage.append(dict(hz=hz, start_ms=begin, end_ms=end))
+                if begin >= BURN_IN and not quality_flags:
+                    sampled = dict(hz=hz, start_ms=begin, end_ms=end)
+                    coverage_by_source[role].append(sampled)
+                    if role == primary[hz]:
+                        coverage.append(sampled)
             settings = {**streams[role]["settings"],
                         "simulated": True, "artifact_kind": "raw_spectrum", "detector": "normal",
                         "settings_source": "synthetic_fixture", **quality_flags}
@@ -158,7 +189,8 @@ def build_shift(identifier):
         "session": {"name": f"ORI synthetic duty study {identifier}", "streams": list(streams.values()),
                     "metadata": {"duty_plan": plan, "receive_only": True, "replay": True}},
         "archive": {"format": ARCHIVE_FORMAT, "format_version": 1, "sweeps": sweeps, "observations": observations},
-        "packet": {"shift_id": identifier, "plan": plan, "coverage": coverage, "truth": labels,
+        "packet": {"shift_id": identifier, "plan": plan, "coverage": coverage,
+                   "coverage_by_source": coverage_by_source, "truth": labels,
                    "rows": [], "episode_gap_ms": FRAME_PERIOD, "planned_ms": STOP - BURN_IN,
                    "epoch_utc": utc(epoch, 0)},
     }
@@ -206,11 +238,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, help="private loopback ORI core with the duty-evidence endpoint")
     parser.add_argument("--output-dir", required=True, type=Path, help="new local evidence directory")
+    parser.add_argument("--cohort", choices=("original", "confirmation"), default="original")
     args = parser.parse_args()
     if urlsplit(args.server).hostname not in {"127.0.0.1", "localhost", "::1"}:
         parser.error("--server must be loopback")
     client = StudyClient(args.server)
-    manifest = split()
+    manifest = split(args.cohort)
     validate_split(manifest)
     args.output_dir.mkdir()
     shifts = []

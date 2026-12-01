@@ -27,6 +27,22 @@ class OperatorStudyReplayTests(unittest.TestCase):
             self.assertEqual(result["quality_excluded"], 2)
         self.assertNotEqual(shifts[0]["packet"]["truth"], shifts[1]["packet"]["truth"])
 
+    def test_validation_scenes_have_new_shift_ids_and_independently_generated_baselines(self):
+        original, confirmation = split(), split("confirmation")
+        validate_split(confirmation)
+        self.assertEqual(original["calibration"], confirmation["calibration"])
+        self.assertFalse(set(original["evaluation"]) & set(confirmation["evaluation"]))
+        scenes = [build_shift(key) for key in confirmation["evaluation"]]
+        self.assertEqual(len(scenes), 8)
+        traces = {tuple(fixture["archive"]["sweeps"][0]["levels"]) for fixture in scenes}
+        self.assertEqual(len(traces), 8)
+        for fixture in scenes:
+            measurements = fixture["packet"]["coverage_by_source"]
+            self.assertTrue(measurements["tiny"])
+            self.assertTrue(measurements["rf"])
+        self.assertEqual(sum(event["visible_on"] == ["tiny"] for event in scenes[0]["packet"]["truth"]
+                             if event["kind"] == "interference"), 1)
+
     def test_synthetic_measurements_round_trip_through_real_archive_ingest(self):
         service = SessionService()
         server = create_server(sessions=service, port=0)
