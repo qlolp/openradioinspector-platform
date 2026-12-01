@@ -36,6 +36,7 @@ class FrozenHealthTests(unittest.TestCase):
             (200, 'broken JSON', False),
             (200, '{"data":{"status":"starting"}}', False),
             (200, '{"data":null}', False),
+            (200, '{"data":{"status":"ok"},"value":NaN}', False),
         ]
         with tempfile.TemporaryDirectory() as directory:
             script = Path(directory) / "fixture.py"
