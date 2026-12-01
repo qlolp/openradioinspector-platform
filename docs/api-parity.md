@@ -174,7 +174,7 @@ All seven hashes must match one snapshot together; mixing individually approved
 files, an unknown edit or a missing file fails before any node starts. The report
 records the matched revision and these actual source hashes. This pins the route
 inventory and reviewed transport code, rather than every file in the repository.
-The bounded history retains fifteen additional complete seven-file maps. The candidate
+The bounded history retains sixteen additional complete seven-file maps. The candidate
 list pagination map pins the Python HTTP and OpenAPI sources at `097fc436c63e8c5e18831a6fb393021c2a6c9641`.
 The live-capability schema adds no HTTP operation. Its complete source map is
 pinned at `bb64f27716b510c1b5580fa299c17017bf3314d1`; the earlier maps remain intact.
@@ -184,7 +184,9 @@ Historical source snapshots remain recorded, but a producer without the new RMS
 method cannot pass the extended public profile. The original source-only profile
 remains available; unavailable routes never satisfy a required successful case.
 
-The committed inventory records **124 Python v1 paths and 143 operations**, ten
+The three-source pilot adds an evidence cursor, a stream-scoped original and a read-only backup receipt. The reviewed source map for this extension is `e7f8ddbcc601c398e41655e7c9cb13ce9843b47c`. The two duty endpoints also have exact cross-backend replay comparisons in the pilot.
+
+The committed inventory records **127 Python v1 paths and 146 operations**, ten
 legacy `/api/*` operations, 17 `radioinspector` subcommands and twelve console entry
 points, with authority-source hashes. A changed authority fails before launch
 until its inventory is explicitly regenerated and reviewed. The 182 public profile cases cover
