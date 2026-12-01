@@ -236,6 +236,7 @@ pub(super) enum Frame {
     Detector(Detector),
     Reset,
     Auxiliary,
+    LostBoundary(&'static str),
 }
 
 async fn read_crlf(io: &mut (impl AsyncRead + Unpin)) -> Result<()> {
@@ -279,10 +280,29 @@ async fn read_binary(
             "RF Explorer binary frame exceeds configured limit",
         ));
     }
-    if header[0] == b'S' {
+    let counts = if header[0] == b'S' {
         let mut counts = vec![0; length];
         io.read_exact(&mut counts).await?;
-        read_crlf(io).await?;
+        Some(counts)
+    } else {
+        // Calibration can contain any binary data, including valid-looking headers.
+        let mut discarded = [0; 256];
+        let mut remaining = length;
+        while remaining > 0 {
+            let take = remaining.min(discarded.len());
+            io.read_exact(&mut discarded[..take]).await?;
+            remaining -= take;
+        }
+        None
+    };
+    let mut terminal = [0; 2];
+    io.read_exact(&mut terminal).await?;
+    if terminal != *b"\r\n" {
+        return Ok(Frame::LostBoundary(
+            "missing RF Explorer binary frame terminator",
+        ));
+    }
+    if let Some(counts) = counts {
         // FW 01.34 can abort a partial sweep with the vendor EEOT sequence.
         // A following record can supply the expected length and CRLF by chance.
         const EARLY_END: &[u8] = b"\xff\xfe\xff\xfe\x00";
@@ -290,7 +310,7 @@ async fn read_binary(
             .windows(EARLY_END.len())
             .any(|bytes| bytes == EARLY_END)
         {
-            return Err(protocol("RF Explorer interrupted the sweep"));
+            return Ok(Frame::LostBoundary("RF Explorer interrupted the sweep"));
         }
         let ended_at = Utc::now();
         if ended_at < started_at {
@@ -306,15 +326,6 @@ async fn read_binary(
             },
         ));
     }
-    // Calibration can contain any binary data, including CRLF and valid-looking headers.
-    let mut discarded = [0; 256];
-    let mut remaining = length;
-    while remaining > 0 {
-        let take = remaining.min(discarded.len());
-        io.read_exact(&mut discarded[..take]).await?;
-        remaining -= take;
-    }
-    read_crlf(io).await?;
     Ok(Frame::Auxiliary)
 }
 
@@ -348,7 +359,16 @@ pub(super) async fn next_frame(
     limits: &IoLimits,
 ) -> Result<Frame> {
     let started_at = Utc::now();
-    let mut byte = io.read_u8().await?;
+    let first = io.read_u8().await?;
+    frame_after_first(io, limits, first, started_at).await
+}
+
+pub(super) async fn frame_after_first(
+    io: &mut (impl AsyncRead + Unpin),
+    limits: &IoLimits,
+    mut byte: u8,
+    started_at: chrono::DateTime<Utc>,
+) -> Result<Frame> {
     if byte == b'$' {
         return read_binary(io, limits.max_binary_bytes, started_at).await;
     }
@@ -359,6 +379,9 @@ pub(super) async fn next_frame(
         if line == b"#C+" && byte <= 5 {
             read_crlf(io).await?;
             return Detector::new(u64::from(byte)).map(Frame::Detector);
+        }
+        if !(0x20..=0x7e).contains(&byte) && !line.starts_with(b"#") {
+            return Ok(Frame::LostBoundary("unframed RF Explorer binary input"));
         }
         if !(0x20..=0x7e).contains(&byte) || line.len() >= limits.max_text_bytes.min(512) {
             return Err(protocol("non-ASCII or oversized RF Explorer text frame"));

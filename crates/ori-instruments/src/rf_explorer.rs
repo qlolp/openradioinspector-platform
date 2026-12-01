@@ -1,4 +1,5 @@
 //! Receive-only RF Explorer 3G Combo Standard on a single Core-owned transport.
+mod latest;
 mod protocol;
 mod survey;
 
@@ -89,6 +90,7 @@ pub struct RfExplorer<T> {
     detector_policy: RfExplorerDetectorPolicy,
     config: Option<Configuration>,
     silent_c0: bool,
+    stats: latest::StreamStats,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
@@ -99,6 +101,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             acquisition: Acquisition::Window(window),
             config: None,
             silent_c0: false,
+            stats: latest::StreamStats::default(),
             detector_policy: RfExplorerDetectorPolicy::FollowDevice,
         })
     }
@@ -115,6 +118,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             },
             config: None,
             silent_c0: false,
+            stats: latest::StreamStats::default(),
             detector_policy: RfExplorerDetectorPolicy::FollowDevice,
         })
     }
@@ -145,6 +149,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         status["profile_verified"] = json!(config.is_some());
         status["restart_required"] = json!(self.connection.tainted());
         status["closed"] = json!(self.connection.closed());
+        status["skipped_complete_sweeps"] = json!(self.stats.skipped);
+        status["stream_resynchronizations"] = json!(self.stats.resynchronizations);
         if self.silent_c0 {
             status["startup_failure"] = json!("no_c0_reply");
         }
@@ -216,7 +222,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         self.poll().await
     }
 
+    /// A paced fixed-window Normal stream samples the freshest validated sweep at each poll.
+    /// Survey tiles and follow-device capture retain their ordered, one-record semantics.
+    pub async fn poll_latest_checked(&mut self, check: ExecutionCheck) -> Result<SpectrumSample> {
+        let _scope = self.connection.execution_scope(check)?;
+        let latest = self.detector_policy == RfExplorerDetectorPolicy::Normal
+            && matches!(self.acquisition, Acquisition::Window(_));
+        self.poll_mode(latest).await
+    }
+
     pub async fn poll(&mut self) -> Result<SpectrumSample> {
+        self.poll_mode(false).await
+    }
+
+    async fn poll_mode(&mut self, latest: bool) -> Result<SpectrumSample> {
         self.connection.ensure()?;
         let config = self.config.as_mut().ok_or_else(|| {
             InstrumentError::UnsafeState(
@@ -236,6 +255,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         let (counts, interval) = self
             .connection
             .streaming(limits.scan_timeout, async |io| {
+                if latest {
+                    return latest::read_latest(io, &limits, config, &mut self.stats).await;
+                }
                 for _ in 0..MAX_INTERVENING_FRAMES {
                     match next_frame(io, &limits).await? {
                         Frame::Sweep(counts, interval) => {
@@ -278,6 +300,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
                         }
                         Frame::Detector(mode) => config.detector = mode,
                         Frame::Reset => return Err(reset_error()),
+                        Frame::LostBoundary(reason) => {
+                            return Err(InstrumentError::Protocol(reason.into()));
+                        }
                         Frame::Model | Frame::Auxiliary => {}
                     }
                 }
@@ -355,6 +380,7 @@ async fn read_profile(
                 }
             }
             Frame::Reset => return Err(reset_error()),
+            Frame::LostBoundary(reason) => return Err(InstrumentError::Protocol(reason.into())),
             Frame::Auxiliary | Frame::Sweep(_, _) => {}
         }
         if identified
@@ -428,6 +454,7 @@ async fn tune_window(
                 ));
             }
             Frame::Reset => return Err(reset_error()),
+            Frame::LostBoundary(reason) => return Err(InstrumentError::Protocol(reason.into())),
             // Sweeps already in flight cannot confirm that the command took effect.
             _ => {}
         }
