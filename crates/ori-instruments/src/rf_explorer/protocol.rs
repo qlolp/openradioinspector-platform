@@ -329,7 +329,22 @@ async fn read_binary(
     Ok(Frame::Auxiliary)
 }
 
-fn text_frame(line: &[u8]) -> Result<Frame> {
+fn standard_status(text: &str) -> bool {
+    let decimal = |field: &str| {
+        !field.is_empty() && field.len() <= 3 && field.bytes().all(|b| b.is_ascii_digit())
+    };
+    matches!(text, "#a0" | "#OK")
+        || ["#CAL:", "#BAT:", "#QA:"]
+            .iter()
+            .any(|prefix| text.strip_prefix(prefix).is_some_and(decimal))
+        || text.strip_prefix("#Sn").is_some_and(|serial| {
+            !serial.is_empty()
+                && serial.len() <= 32
+                && serial.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+fn text_frame(line: &[u8], strict_status: bool) -> Result<Frame> {
     // Only printable ASCII was admitted by the line reader.
     let text = std::str::from_utf8(line).expect("validated ASCII");
     if line == MODEL {
@@ -349,7 +364,12 @@ fn text_frame(line: &[u8]) -> Result<Frame> {
     } else if text.starts_with("(C) Ariel Rocholl ") || text.starts_with("RF Explorer ") {
         Ok(Frame::Reset)
     } else {
-        // Printable banner, serial number, calibration flags and status notifications.
+        if strict_status && !standard_status(text) {
+            return Ok(Frame::LostBoundary(
+                "unrecognized RF Explorer text between fixed Normal sweeps",
+            ));
+        }
+        // Ordered capture keeps its previous handling of printable status lines.
         Ok(Frame::Auxiliary)
     }
 }
@@ -360,7 +380,7 @@ pub(super) async fn next_frame(
 ) -> Result<Frame> {
     let started_at = Utc::now();
     let first = io.read_u8().await?;
-    frame_after_first(io, limits, first, started_at).await
+    frame_after_first(io, limits, first, started_at, false).await
 }
 
 pub(super) async fn frame_after_first(
@@ -368,6 +388,7 @@ pub(super) async fn frame_after_first(
     limits: &IoLimits,
     mut byte: u8,
     started_at: chrono::DateTime<Utc>,
+    strict_status: bool,
 ) -> Result<Frame> {
     if byte == b'$' {
         return read_binary(io, limits.max_binary_bytes, started_at).await;
@@ -392,7 +413,7 @@ pub(super) async fn frame_after_first(
     if io.read_u8().await? != b'\n' {
         return Err(protocol("missing RF Explorer text frame terminator"));
     }
-    text_frame(&line)
+    text_frame(&line, strict_status)
 }
 
 // C0 can arrive while the Standard is already pushing sweeps. Only during
