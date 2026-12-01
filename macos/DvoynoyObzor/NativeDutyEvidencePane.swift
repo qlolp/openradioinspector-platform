@@ -87,10 +87,16 @@ struct NativeDutyEvidencePane: View {
     }
 
     private func summary(_ evidence: PlatformDutyEvidence) -> some View {
-        HStack {
-            Label(classification(evidence.classification), systemImage: "scope")
+        let deferred = evidence.analysisDeferredForAcquisition
+        return HStack {
+            Label(deferred ? "Анализ отложен на время приёма" : classification(evidence.classification),
+                  systemImage: deferred ? "pause.circle" : "scope")
                 .font(.headline).accessibilityIdentifier("duty.classification")
-            Text("Проверка оператором").foregroundStyle(.secondary)
+            if deferred && evidence.evidenceSource == "live_committed_heads" {
+                Text("Последние записанные измерения").foregroundStyle(.secondary)
+            } else if !deferred {
+                Text("Проверка оператором").foregroundStyle(.secondary)
+            }
             Spacer()
             if let hz = evidence.frequencyHz { Text("\(hz) Гц").monospacedDigit() }
             Text(evidence.asOf).foregroundStyle(.secondary).monospacedDigit().textSelection(.enabled)
