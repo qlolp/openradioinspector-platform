@@ -9,7 +9,7 @@ import {
   type ReactNode,
 } from 'react';
 import { flushSync } from 'react-dom';
-import { hz } from './components';
+import { FrequencyCursor, hz } from './components';
 import { getLocale, t, useLocale } from './i18n';
 import { sameSpectrumContext, SpectrumRenderer, type DrawnSpectrum } from './spectrum-renderer';
 import {
@@ -26,6 +26,7 @@ import { LiveSourceCursor, type LiveSources } from './live-presentation';
 interface SpectrumProps {
   sweep?: DisplaySweep;
   comparison?: Comparison;
+  cursorHz?: number | null;
   liveSources?: LiveSources;
   belowPlot?: ReactNode;
   onSelectPoint?: (sweep: DisplaySweep, displayIndex: number) => void;
@@ -35,6 +36,7 @@ export function Spectrum({
   comparison,
   liveSources,
   belowPlot,
+  cursorHz,
   onSelectPoint,
 }: SpectrumProps) {
   const locale = useLocale();
@@ -304,6 +306,7 @@ export function Spectrum({
           role="img"
           aria-label={label}
         />
+        {drawn && cursorHz != null && <FrequencyCursor hz={cursorHz} {...range} />}
         <span className="spectrum-unit" aria-hidden="true">
           {displayedSweep?.level_unit}
         </span>

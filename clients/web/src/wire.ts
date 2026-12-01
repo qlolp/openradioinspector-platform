@@ -71,6 +71,31 @@ export function responseValue(path: string, raw: string | Uint8Array): unknown {
   if (!Object.hasOwn(envelope, 'data')) return envelope;
   const route = path.split('?')[0];
   let data = envelope.data;
+  if (/^\/api\/v1\/sessions\/[^/]+\/streams\/[^/]+\/duty-source\/sweep\/[^/]+$/.test(route))
+    return { ...envelope, data: sweepValue(data) };
+  if (/^\/api\/v1\/sessions\/[^/]+\/streams\/[^/]+\/duty-source\/observation\/[^/]+$/.test(route))
+    return { ...envelope, data: observationValue(data) };
+  if (/^\/api\/v1\/sessions\/[^/]+\/duty-evidence$/.test(route)) {
+    const report = object(data);
+    return {
+      ...envelope,
+      data: {
+        ...report,
+        sources: array(report.sources).map((item) =>
+          numbers(item, [
+            'level',
+            'threshold_db',
+            'age_seconds',
+            'baseline_p95_dbm',
+            'mad_db',
+            'excess_db',
+            'step_hz',
+            'rbw_hz',
+          ]),
+        ),
+      },
+    };
+  }
   if (/^\/api\/v1\/sessions\/[^/]+\/archive\/locations$/.test(route))
     return { ...envelope, data: decodeColdSourceLocations(data) };
   if (/^\/api\/v1\/sessions\/[^/]+\/archive\/original$/.test(route)) {

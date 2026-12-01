@@ -12,17 +12,20 @@ export function Prepare({
   close,
   resume,
   onLocalArchiveSettings,
+  onThreeInstruments,
 }: {
   desk: Desk;
   close: () => void;
   resume?: Project;
   onLocalArchiveSettings?: () => void;
+  onThreeInstruments?: () => void;
 }) {
   return desk.capabilities?.features.single_source_duty === true ? (
     <DutySetup
       desk={desk}
       close={close}
       resume={resume}
+      onThreeInstruments={onThreeInstruments}
       onLocalArchiveSettings={onLocalArchiveSettings}
     />
   ) : (
