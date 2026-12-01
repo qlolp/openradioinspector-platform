@@ -6,6 +6,32 @@ export const hz = (value?: number | bigint | null) =>
   value == null
     ? '—'
     : value.toLocaleString(getLocale() === 'ru' ? 'ru-RU' : 'en-US') + ' ' + t('Hz');
+export function FrequencyCursor({
+  hz: frequency,
+  low,
+  high,
+}: {
+  hz?: number | null;
+  low: number;
+  high: number;
+}) {
+  if (
+    frequency == null ||
+    !Number.isFinite(low) ||
+    high <= low ||
+    frequency < low ||
+    frequency > high
+  )
+    return null;
+  return (
+    <span className="frequency-cursor" aria-hidden="true">
+      <i
+        data-cursor-hz={frequency}
+        style={{ left: ((frequency - low) / (high - low)) * 100 + '%' }}
+      />
+    </span>
+  );
+}
 export const utc = (value?: string) => {
   if (!value) return '—';
   try {

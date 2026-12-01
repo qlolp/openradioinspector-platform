@@ -1,0 +1,234 @@
+import { expect, test } from '@playwright/test';
+import { openDesk } from './helpers';
+
+test('prepares a separate three-instrument session, reopens it, and reads an exact source from its cursor', async ({
+  page,
+}) => {
+  await page.addInitScript(() => localStorage.setItem('ori-modern-locale', 'en'));
+  const envelope = (data: unknown) => ({
+    contract: 'openradioinspector-platform',
+    contract_version: 1,
+    data,
+  });
+  await page.route('**/api/v1/capabilities', async (route) => {
+    const response = await route.fetch(),
+      { data } = await response.json();
+    Object.assign(data.features, {
+      three_source_duty: true,
+      duty_evidence: true,
+      explicit_serial_adapters: true,
+      rf_explorer_3g_spectrum: true,
+      rf_explorer_10khz_survey: true,
+    });
+    await route.fulfill({ response, json: envelope(data) });
+  });
+  const writes: string[] = [];
+  page.on('request', (request) => {
+    if (request.method() === 'POST') writes.push(new URL(request.url()).pathname);
+  });
+  const at = '2026-11-20T12:00:01.000000Z',
+    interval = { started_at: '2026-11-20T12:00:00.000000Z', ended_at: at };
+  const sid = 'three-study';
+  const source = (stream: string) => ({
+    id: 'sample-' + stream,
+    session_id: sid,
+    stream_id: stream,
+    interval,
+    frequencies_hz: [100000000, 100010000],
+    levels: [-90, -50.5],
+    level_unit: 'dBm',
+    settings: { rbw_hz: 10000 },
+  });
+  let recording = false;
+  let session:
+    | {
+        id: string;
+        name: string;
+        state: string;
+        streams: { id: string; device: string; role: string; level_unit: string }[];
+        metadata: Record<string, unknown>;
+      }
+    | undefined;
+  await page.route('**/api/v1/sessions', async (route) => {
+    if (route.request().method() === 'POST') {
+      const body = route.request().postDataJSON();
+      session = {
+        ...body,
+        id: sid,
+        state: 'draft',
+        created_at: at,
+        started_at: null,
+        ended_at: null,
+        streams: body.streams.map((s: object, i: number) => ({
+          ...s,
+          id: 's' + i,
+          session_id: sid,
+        })),
+      };
+      return route.fulfill({ json: envelope(session) });
+    }
+    const response = await route.fetch(),
+      { data } = await response.json();
+    return route.fulfill({ response, json: envelope(session ? [session, ...data] : data) });
+  });
+  await page.route('**/api/v1/sessions/three-study/**', async (route) => {
+    const url = new URL(route.request().url()),
+      path = url.pathname;
+    if (path.endsWith('/duty-evidence')) {
+      const frequency = Number(url.searchParams.get('frequency_hz') ?? 100010000);
+      return route.fulfill({
+        json: envelope({
+          schema_version: 1,
+          session_id: sid,
+          plan: 'crosscheck',
+          as_of: at,
+          frequency_hz: frequency,
+          classification: 'candidate',
+          alert: false,
+          sources: session!.streams.map((s, i) => ({
+            stream_id: s.id,
+            device: s.device,
+            role: s.role,
+            level_unit: s.level_unit,
+            source_kind: i === 2 ? 'observation' : 'sweep',
+            source_id: i === 2 ? null : 'sample-' + s.id,
+            source_href:
+              i === 2
+                ? null
+                : '/api/v1/sessions/' +
+                  sid +
+                  '/streams/' +
+                  s.id +
+                  '/duty-source/sweep/sample-' +
+                  s.id,
+            interval: i === 2 ? null : interval,
+            frequency_hz: i === 2 ? null : frequency,
+            level: i === 2 ? null : -50.5,
+            coverage: i === 2 ? 'missing' : 'measured',
+            quality: ['candidate', 'measured', 'missing'][i],
+            baseline_p95_dbm: i === 2 ? null : -84,
+            mad_db: i === 2 ? null : 2,
+            excess_db: i === 2 ? null : 33.5,
+            age_seconds: i === 2 ? null : 0,
+            rbw_hz: i === 2 ? null : 10000,
+            step_hz: i === 2 ? null : 10000,
+            bin_index: i === 2 ? null : 1,
+            candidate: i === 0,
+          })),
+        }),
+      });
+    }
+    const workers = () =>
+      session!.streams.map((s) => ({
+        stream_id: s.id,
+        session_id: sid,
+        device: s.device,
+        alive: recording,
+        state: recording ? 'running' : 'idle',
+        measurements: 0,
+        current: {},
+      }));
+    if (path.endsWith('/workers')) return route.fulfill({ json: envelope(workers()) });
+    if (route.request().method() === 'POST') {
+      if (path.endsWith('/workers/start')) recording = true;
+      else if (path.endsWith('/workers/stop')) recording = false;
+      else if (path.endsWith('/start')) session!.state = 'running';
+      else if (path.endsWith('/stop')) session!.state = 'stopped';
+      else return route.abort();
+      return route.fulfill({ json: envelope(path.includes('/workers/') ? workers() : session) });
+    }
+    if (path.endsWith('/sweeps'))
+      return route.fulfill({ json: envelope([source(url.searchParams.get('stream_id')!)]) });
+    if (path.includes('/duty-source/sweep/'))
+      return route.fulfill({ json: envelope(source(path.split('/')[6])) });
+    return route.abort();
+  });
+  await openDesk(page);
+  await page.getByTestId('project-select').selectOption({ label: 'North laboratory' });
+  const project = await page.getByTestId('project-select').inputValue();
+  await page.getByRole('button', { name: 'Three-instrument desk' }).click();
+  await page.getByRole('button', { name: 'Prepare three instruments' }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.getByLabel('Session name').fill('Three originals');
+  await dialog.getByLabel('tinySA serial port').fill('COM4');
+  await dialog.getByLabel('RF Explorer serial port').fill('COM5');
+  await dialog.getByLabel('AR-DV1 serial port').fill('COM6');
+  await dialog.getByRole('button', { name: 'Review session' }).click();
+  await dialog.getByRole('button', { name: 'Create session' }).click();
+  await expect(page.getByLabel('Three-instrument session')).toHaveValue(sid);
+  await expect(page.getByRole('heading', { name: 'Recent review queue' })).toBeVisible();
+  await expect(page.locator('.spectrum-plot [data-cursor-hz="100010000"]')).toBeVisible();
+  await expect(page.locator('.waterfall [data-cursor-hz="100010000"]')).toBeVisible();
+  await page.getByRole('button', { name: 'Open original · tinySA Ultra' }).click();
+  await expect(page.getByRole('dialog').locator('pre')).toContainText('sample-s0');
+  await page.keyboard.press('Escape');
+  await page.getByRole('button', { name: 'Monitoring', exact: true }).click();
+  await expect(page.getByTestId('project-select')).toHaveValue(project);
+  await page.getByRole('button', { name: 'Three-instrument desk' }).click();
+  await expect(page.getByLabel('Three-instrument session')).toHaveValue(sid);
+  expect(writes.filter((p) => !p.includes('/security/'))).toEqual(['/api/v1/sessions']);
+  await page.getByRole('button', { name: 'Start session', exact: true }).click();
+  await page.getByRole('button', { name: 'Start recording', exact: true }).click();
+  await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
+  await page.getByRole('button', { name: 'Finish session', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Start recording', exact: true })).toHaveCount(0);
+  expect(writes.filter((p) => !p.includes('/security/'))).toEqual([
+    '/api/v1/sessions',
+    ...['/start', '/workers/start', '/workers/stop', '/stop'].map(
+      (action) => '/api/v1/sessions/' + sid + action,
+    ),
+  ]);
+});
+
+test('paired reader can switch from RF archive to three-instrument evidence without worker or project access', async ({
+  page,
+  baseURL,
+}) => {
+  const origin = 'https://study-reader.synthetic.invalid',
+    denied: string[] = [];
+  await page.addInitScript(() => localStorage.setItem('ori-modern-locale', 'en'));
+  const wrap = (data: unknown) => ({
+    contract: 'openradioinspector-platform',
+    contract_version: 1,
+    data,
+  });
+  await page.route(origin + '/**', async (route) => {
+    const url = new URL(route.request().url());
+    const path = url.pathname;
+    if (!path.startsWith('/api/'))
+      return route.fulfill({
+        response: await route.fetch({ url: new URL(path + url.search, baseURL).toString() }),
+      });
+    if (path.endsWith('/security/status'))
+      return route.fulfill({
+        json: wrap({ mode: 'lan_tls', access_scope: 'reader', pairing_required: false }),
+      });
+    if (path.endsWith('/capabilities'))
+      return route.fulfill({
+        json: wrap({
+          features: {
+            three_source_duty: true,
+            duty_evidence: true,
+            rf_explorer_3g_spectrum: true,
+            rf_explorer_10khz_survey: true,
+            explicit_serial_adapters: true,
+          },
+        }),
+      });
+    if (path.endsWith('/health'))
+      return route.fulfill({ json: wrap({ status: 'ok', last_event_id: 0 }) });
+    if (path.endsWith('/sessions')) return route.fulfill({ json: wrap([]) });
+    if (path.endsWith('/events'))
+      return route.fulfill({ contentType: 'text/event-stream', body: ': heartbeat\n\n' });
+    denied.push(path);
+    return route.abort();
+  });
+  await page.goto(origin + '/modern/');
+  await page.getByRole('button', { name: 'Three-instrument desk' }).click();
+  await expect(page.getByRole('heading', { name: 'Three-instrument desk' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Prepare three instruments' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Monitoring', exact: true })).toHaveCount(0);
+  await page.getByRole('button', { name: 'RF Explorer', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Three-instrument desk' })).toHaveCount(0);
+  expect(denied).toEqual([]);
+});

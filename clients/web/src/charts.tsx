@@ -1,11 +1,20 @@
 export { Spectrum } from './spectrum';
+import { FrequencyCursor } from './components';
 import { t } from './i18n';
 import { useEffect, useRef, useState } from 'react';
 import type { DisplaySweep } from './types';
 import type { FrequencyRange } from './spectrum-view';
 import { WaterfallRenderer } from './waterfall-renderer';
 
-export function Waterfall({ rows, band }: { rows: DisplaySweep[]; band?: FrequencyRange }) {
+export function Waterfall({
+  rows,
+  band,
+  cursorHz,
+}: {
+  rows: DisplaySweep[];
+  band?: FrequencyRange;
+  cursorHz?: number | null;
+}) {
   const canvas = useRef<HTMLCanvasElement>(null),
     fallback = useRef<HTMLCanvasElement>(null),
     renderer = useRef<WaterfallRenderer | null>(null);
@@ -44,6 +53,7 @@ export function Waterfall({ rows, band }: { rows: DisplaySweep[]; band?: Frequen
       >
         <canvas ref={canvas} hidden={!mode.startsWith('WebGL2')} />
         <canvas ref={fallback} hidden={mode.startsWith('WebGL2')} />
+        {band && cursorHz != null && <FrequencyCursor hz={cursorHz} {...band} />}
       </div>
       <div className="chart-caption">
         <span>

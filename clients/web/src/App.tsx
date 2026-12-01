@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
 import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
+import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { Prepare } from './Prepare';
+import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
 import { eventGapText, preparationReady } from './station';
 import { BaselineCounts, sourceNames } from './DutySetup';
 import {
@@ -381,15 +383,25 @@ export function App({
   connectionLabel?: string;
 }) {
   useLocale();
-  const [requestedWorkspace, setWorkspace] = useState(() => remember('workspace', 'monitoring'));
+  const [requestedWorkspace, setWorkspace] = useState(() =>
+    readOnly ? 'rf-explorer' : remember('workspace', 'monitoring'),
+  );
   const [rfSelection, setRfSelection] = useState(() => remember('rf-explorer-session', ''));
   const desk = useDesk(
     transport,
-    readOnly || requestedWorkspace === 'rf-explorer' ? rfSelection : undefined,
+    requestedWorkspace === 'rf-explorer' ? rfSelection : undefined,
     readOnly,
   );
+  const tripleAvailable =
+    desk.capabilities?.features.three_source_duty === true &&
+    desk.capabilities?.features.duty_evidence === true;
+  const [prepareTriple, setPrepareTriple] = useState(false);
   const workspace =
-    requestedWorkspace === 'rf-explorer' && !desk.rfActive ? 'monitoring' : requestedWorkspace;
+    requestedWorkspace === 'three-instrument' && !tripleAvailable
+      ? 'monitoring'
+      : requestedWorkspace === 'rf-explorer' && !desk.rfActive
+        ? 'monitoring'
+        : requestedWorkspace;
   const availableRf = rfExplorerAvailable(desk.capabilities?.features);
   const [theme, setTheme] = useState(() => remember('theme', 'system'));
   const [scanBand, setScanBand] = useState('');
@@ -509,9 +521,10 @@ export function App({
     </>
   );
   const setScreen = (value: string) => {
-    if (readOnly) return;
+    if (readOnly && !['rf-explorer', 'three-instrument'].includes(value)) return;
+    setPrepareTriple(false);
     setWorkspace(value);
-    save('workspace', value);
+    if (!readOnly) save('workspace', value);
   };
   function legacy(event: MouseEvent<HTMLAnchorElement>) {
     if (transport.native) {
@@ -901,6 +914,14 @@ export function App({
                 </button>
               </>
             )}
+            {tripleAvailable && (
+              <button
+                aria-pressed={workspace === 'three-instrument'}
+                onClick={() => setScreen('three-instrument')}
+              >
+                {t('Three-instrument desk')}
+              </button>
+            )}
             {availableRf && (
               <button aria-pressed={desk.rfActive} onClick={() => setScreen('rf-explorer')}>
                 RF Explorer
@@ -915,7 +936,7 @@ export function App({
       </header>
     </>
   );
-  if (readOnly && !desk.rfActive)
+  if (readOnly && !desk.rfActive && !(workspace === 'three-instrument' && tripleAvailable))
     return (
       <div className="app-shell">
         {header}
@@ -925,6 +946,18 @@ export function App({
             {desk.capabilities ? t('RF Explorer archive unavailable') : t('Connecting')}
           </p>
         </main>
+      </div>
+    );
+  if (workspace === 'three-instrument' && tripleAvailable)
+    return (
+      <div className="app-shell">
+        {header}
+        <ThreeInstrumentDesk
+          key={desk.connectionVersion}
+          desk={desk}
+          readOnly={readOnly}
+          prepare={prepareTriple}
+        />
       </div>
     );
   if (desk.rfActive)
@@ -1406,6 +1439,13 @@ export function App({
             <PreparationPanel desk={desk} />
             {!receiverOnly && !rfPrimary && <ScanPlan desk={desk} />}
             <AllowedPanel desk={desk} />
+            <PrivateBackupStatus api={desk.api} />
+            <section className="panel">
+              <h2>{t('Diagnostics')}</h2>
+              <a href={transport.native ? './renderer-lab.html' : '/modern/renderer-lab.html'}>
+                {t('Renderer experiment')}
+              </a>
+            </section>
           </div>
         </section>
         <footer className="page-footer">
@@ -1418,6 +1458,15 @@ export function App({
           desk={desk}
           onLocalArchiveSettings={localWindows ? onConnectionSettings : undefined}
           resume={wizard === 'resume' ? p : undefined}
+          onThreeInstruments={
+            tripleAvailable && physicalDutyAvailable(desk)
+              ? () => {
+                  setWizard(undefined);
+                  setScreen('three-instrument');
+                  setPrepareTriple(true);
+                }
+              : undefined
+          }
           close={() => setWizard(undefined)}
         />
       )}

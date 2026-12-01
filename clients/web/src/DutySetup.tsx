@@ -386,11 +386,13 @@ export function DutySetup({
   close,
   resume,
   onLocalArchiveSettings,
+  onThreeInstruments,
 }: {
   desk: Desk;
   close: () => void;
   resume?: Project;
   onLocalArchiveSettings?: () => void;
+  onThreeInstruments?: () => void;
 }) {
   const [usingSaved, setUsingSaved] = useState(!!resume);
   const [step, setStep] = useState(resume ? (resume.baseline_id ? 4 : 2) : 0),
@@ -731,6 +733,11 @@ export function DutySetup({
         {t('Prepare a receive-only project')} · {step + 1} / 5
       </div>
       <h2>{t(headings[step])}</h2>
+      {step === 0 && !resume && onThreeInstruments && (
+        <button type="button" onClick={onThreeInstruments}>
+          {t('Prepare three instruments')}
+        </button>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
