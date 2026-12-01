@@ -15,6 +15,7 @@ POPULATIONS = ("all_positive", "primary_measured", "both_measured", "both_measur
 SOURCE_ROLES = {"tiny", "rf"}
 COHORTS = {"novice", "experienced"}
 OUTCOMES = {"correct", "incorrect", "timeout", "abandoned", "technical_loss"}
+OPERATOR_TRIAL_LIMIT_SECONDS = 600
 
 
 def percentile95(values):
@@ -292,9 +293,10 @@ def score_operator_trials(rows):
     participants = defaultdict(list)
     for row in rows:
         seconds = row["elapsed_seconds"]
-        if (row["outcome"] not in OUTCOMES or row["cohort"] not in COHORTS
-                or type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds <= 0):
-            raise ValueError("invalid operator outcome, cohort or duration")
+        if row["outcome"] not in OUTCOMES or row["cohort"] not in COHORTS:
+            raise ValueError("invalid operator outcome or cohort")
+        if type(seconds) not in (int, float) or not 0 < seconds <= OPERATOR_TRIAL_LIMIT_SECONDS:
+            raise ValueError(f"operator duration must be positive and no more than {OPERATOR_TRIAL_LIMIT_SECONDS} seconds")
         participants[row["participant"]].append(row)
 
     cohorts = Counter()
@@ -337,6 +339,7 @@ def score_operator_trials(rows):
     technical_loss = sum(counter["technical_loss"] for counter in outcomes.values())
     return {
         "pairs_by_cohort": dict(cohorts), "novices_30pct_faster": novice_pass,
+        "trial_limit_seconds": OPERATOR_TRIAL_LIMIT_SECONDS,
         "passes_novice_gate": novice_pass >= 4 and not technical_loss,
         **trial_summary(outcomes, times),
         "by_cohort": {cohort: trial_summary(cohort_outcomes[cohort], cohort_times[cohort])

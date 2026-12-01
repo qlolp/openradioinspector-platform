@@ -5,6 +5,21 @@ import unittest
 from tools.operator_study import score_operator_trials, score_shift, summarize_scenes, validate_split
 
 
+def operator_trials(current=100, prototype=70):
+    rows = []
+    assignments = ("CA PB", "CB PA", "PA CB", "PB CA", "CA PB",
+                   "CB PA", "PA CB", "PB CA", "CA PB", "PB CA")
+    for idx, order in enumerate(assignments, 1):
+        for run_number, key in enumerate(order.split(), 1):
+            rows.append({
+                "participant": f"p{idx}", "cohort": "novice" if idx <= 5 else "experienced",
+                "period": run_number, "interface": {"C": "current", "P": "prototype"}[key[0]],
+                "case": key[1], "outcome": "timeout" if idx == 5 and key[0] == "P" else "correct",
+                "elapsed_seconds": current if key[0] == "C" else prototype,
+            })
+    return rows
+
+
 class OperatorStudyTests(unittest.TestCase):
     def test_recall_uses_eligible_truth_and_reports_every_kind_of_error(self):
         truth = [
@@ -108,18 +123,17 @@ class OperatorStudyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "distinct shift"):
             validate_split({"calibration": ["shift"], "evaluation": ["shift"]})
 
+    def test_operator_duration_is_inclusive_at_600_and_rejects_overtime(self):
+        result = score_operator_trials(operator_trials(600, 420))
+        self.assertTrue(result["passes_novice_gate"])
+        self.assertEqual(result["trial_limit_seconds"], 600)
+        for current, proto in ((600.00001, 420), (600, 600.00001), (1_200, 800)):
+            with self.subTest(current=current, prototype=proto):
+                with self.assertRaisesRegex(ValueError, "600 seconds"):
+                    score_operator_trials(operator_trials(current, proto))
+
     def test_predeclared_time_gate_counts_failures_and_requires_complete_crossover(self):
-        rows = []
-        assignments = ("CA PB", "CB PA", "PA CB", "PB CA", "CA PB",
-                       "CB PA", "PA CB", "PB CA", "CA PB", "PB CA")
-        for idx, order in enumerate(assignments, 1):
-            for run_number, key in enumerate(order.split(), 1):
-                rows.append({
-                    "participant": f"p{idx}", "cohort": "novice" if idx <= 5 else "experienced",
-                    "period": run_number, "interface": {"C": "current", "P": "prototype"}[key[0]],
-                    "case": key[1], "outcome": "timeout" if idx == 5 and key[0] == "P" else "correct",
-                    "elapsed_seconds": 100 if key[0] == "C" else 70,
-                })
+        rows = operator_trials()
         result = score_operator_trials(rows)
         self.assertEqual(result["novices_30pct_faster"], 4)
         self.assertEqual(result["pairs_by_cohort"], {"novice": 5, "experienced": 5})
