@@ -21,6 +21,14 @@ class RuntimeContractTests(unittest.TestCase):
     def documents(self):
         return json.loads(BASELINE.read_text()), json.loads(SOURCE.read_text())
 
+    def test_stream_recovery_requires_native_feature_and_operator_authorization(self):
+        baseline, extension = self.documents()
+        runtime = self.composer().compose_runtime_document(baseline, extension)
+        operation = runtime['paths']['/api/v1/sessions/{id}/streams/{stream_id}/recover']['post']
+        self.assertIn('rust-candidate', operation['x-ori-backends'])
+        self.assertEqual(operation['x-ori-feature-requirements'], ['explicit_stream_recovery'])
+        self.assertFalse(operation.get('x-ori-reader-access', False))
+
     def test_cold_location_and_restored_original_use_read_scope_and_explicit_lineage(self):
         baseline, extension = self.documents()
         runtime = self.composer().compose_runtime_document(baseline, extension)

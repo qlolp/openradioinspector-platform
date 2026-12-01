@@ -653,6 +653,12 @@
         "signal_list_exchange"
       ]
     },
+    "post_api_v1_sessions_id_streams_stream_id_recover": {
+      "capabilities": [],
+      "features": [
+        "explicit_stream_recovery"
+      ]
+    },
     "post_api_v1_sessions_id_streams_stream_id_start": {
       "capabilities": [],
       "features": [

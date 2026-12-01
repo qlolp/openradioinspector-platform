@@ -6831,10 +6831,13 @@ export const runtimeOperations = [
   },
   {
     "backends": [
-      "python-legacy"
+      "python-legacy",
+      "rust-candidate"
     ],
     "capabilities": [],
-    "features": [],
+    "features": [
+      "explicit_stream_recovery"
+    ],
     "max_request_bytes": 65536,
     "method": "POST",
     "operation_id": "post_api_v1_sessions_id_streams_stream_id_recover",
