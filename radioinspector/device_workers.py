@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import queue
@@ -30,6 +31,9 @@ from .contracts import (
 )
 from .session_service import SessionService
 from .serial_ports import serial_port_identity
+
+
+_logger = logging.getLogger(__name__)
 
 
 class WorkerError(RuntimeError):
@@ -499,7 +503,19 @@ class DeviceWorker:
             self._state = state
         self.sessions.set_stream_state(self.session_id, self.stream_id, state)
 
+    def _log_secondary_failure(self, operation: str, error: Exception) -> None:
+        exception_type = type(error).__name__
+        _logger.warning(
+            "Device worker secondary failure during %s (%s)", operation, exception_type,
+            extra={
+                "operation": operation,
+                "diagnostic_type": "secondary_failure",
+                "exception_type": exception_type,
+            },
+        )
+
     def _run(self) -> None:
+        terminal_error: Optional[Exception] = None
         try:
             self._set_state(DeviceState.RUNNING)
             while not self._stop_event.is_set():
@@ -544,21 +560,29 @@ class DeviceWorker:
                 except Exception as exc:  # ошибка одного прибора изолирована от остальных
                     if isinstance(exc, WorkerCancelled) and self._stop_event.is_set():
                         break
-                    self._consecutive_errors += 1
-                    self._last_error = str(exc)
-                    self._set_state(DeviceState.DEGRADED)
-                    self.sessions.publish(
-                        "device.error",
-                        session_id=self.session_id,
-                        payload={
-                            "stream_id": self.stream_id,
-                            "adapter": self.adapter.adapter_name,
-                            "error": str(exc),
-                            "consecutive_errors": self._consecutive_errors,
-                        },
-                    )
+                    with self._lock:
+                        self._consecutive_errors += 1
+                        self._last_error = str(exc)
+                    operation = "set_degraded_state"
+                    try:
+                        self._set_state(DeviceState.DEGRADED)
+                        operation = "publish_device_error"
+                        self.sessions.publish(
+                            "device.error",
+                            session_id=self.session_id,
+                            payload={
+                                "stream_id": self.stream_id,
+                                "adapter": self.adapter.adapter_name,
+                                "error": self._last_error,
+                                "consecutive_errors": self._consecutive_errors,
+                            },
+                        )
+                    except Exception as reporting_error:
+                        terminal_error = exc
+                        self._log_secondary_failure(operation, reporting_error)
+                        break
                     if isinstance(exc, CommittedAnalysisError) or self._consecutive_errors >= self.adapter.max_consecutive_errors:
-                        self._terminal_state = DeviceState.ERROR
+                        terminal_error = exc
                         break
                 else:
                     with self._lock:
@@ -571,8 +595,9 @@ class DeviceWorker:
                     continue
                 self._execute_command(request)
         except Exception as exc:  # защитная граница потока
-            self._last_error = str(exc)
-            self._terminal_state = DeviceState.ERROR
+            terminal_error = exc
+            with self._lock:
+                self._last_error = str(exc)
             try:
                 self.sessions.publish(
                     "device.error",
@@ -584,10 +609,10 @@ class DeviceWorker:
                         "fatal": True,
                     },
                 )
-            except Exception:
-                pass
+            except Exception as reporting_error:
+                self._log_secondary_failure("publish_device_error", reporting_error)
         finally:
-            self._finish()
+            self._finish(terminal_error)
 
     def _finish(self, error: Optional[Exception] = None) -> None:
         """Освобождает адаптер ровно один раз, в том числе до старта потока ОС."""
@@ -603,18 +628,19 @@ class DeviceWorker:
         try:
             self.adapter.close()
         except Exception as exc:
-            with self._lock:
-                self._last_error = (
-                    f"{self._last_error}; {exc}" if self._last_error else str(exc)
-                )
-                self._terminal_state = DeviceState.ERROR
+            if error is None:
+                with self._lock:
+                    self._last_error = str(exc)
+                    self._terminal_state = DeviceState.ERROR
+            else:
+                self._log_secondary_failure("close_adapter", exc)
         finally:
-            self._ended_at = format_time(self._clock())
+            with self._lock:
+                self._ended_at = format_time(self._clock())
             try:
                 self._set_state(self._terminal_state)
-            except Exception:
-                # Служба может уже закрываться; локальное состояние всё равно сохранено.
-                pass
+            except Exception as exc:
+                self._log_secondary_failure("set_terminal_state", exc)
 
     def _drain_commands(self) -> None:
         while not self._stop_event.is_set():
