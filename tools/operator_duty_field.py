@@ -23,6 +23,7 @@ DEVICES = dict(zip(ROLES, ("tinySA Ultra", "RF Explorer 3G Combo", "AR-DV1")))
 PLANS = ("crosscheck", "coverage_split")
 MIN_SHIFT_SECONDS = 28_800
 RECEIVER_HZ = 100_010_000
+TINY_RECEIVE_PROFILE = "tinysa-ultra-zs405-receive-v1"
 
 
 class FieldClient(ArchiveIngestClient):
@@ -54,7 +55,7 @@ def duty_session(identifier, plan, ports):
     rf_start = 100_000_000 if plan == "crosscheck" else 101_120_000
     settings = {
         "tiny": {"start_hz": 100_000_000, "stop_hz": 101_110_000, "points": 112, "rbw_hz": 10_000,
-                 "receive_profile": "tinysa-ultra-zs405-receive-v1"},
+                 "receive_profile": TINY_RECEIVE_PROFILE},
         "rf": {"start_hz": rf_start, "stop_hz": rf_start + 1_110_000,
                "baud": 500_000, "survey_step_hz": 10_000},
         "ar": {"frequency_hz": RECEIVER_HZ, "mode": "FM", "receiver_profile": "ardv1-monitor-v1",
@@ -92,8 +93,8 @@ def watch_frequencies(session):
 def qualified(role, kind, row, hz):
     receiver = role == "ar"
     metadata = row["metadata" if receiver else "settings"]
-    if (kind, row["level_unit"], metadata.get("adapter"), metadata.get("simulated")) != (
-            "observation" if receiver else "sweep", "s_meter_count" if receiver else "dBm", ADAPTERS[role], False):
+    if metadata.get("simulated") is not False or (kind, row["level_unit"], metadata.get("adapter")) != (
+            "observation" if receiver else "sweep", "s_meter_count" if receiver else "dBm", ADAPTERS[role]):
         return False
     if receiver:
         return (row["frequency_hz"] == hz == metadata.get("observed_frequency_hz")
@@ -102,8 +103,21 @@ def qualified(role, kind, row, hz):
                                                for key in ("overload", "incomplete", "stitched"))):
         return False
     if role == "tiny":
-        # The safe-prepare command ACK and input state are logged separately from physical output readback.
-        return metadata.get("device_mode") == "input" and metadata.get("generator_output") != "on"
+        # The core's legacy-monitoring projection only emits this receipt after
+        # verified identity and an acknowledged receive-mode preparation.
+        identity = metadata.get("device_identity")
+        measured = metadata.get("measurement_qualification")
+        return (
+            metadata.get("receive_profile") == TINY_RECEIVE_PROFILE
+            and metadata.get("device_mode", "input") == "input"
+            and metadata.get("settings_source") == "command_acknowledged"
+            and metadata.get("generator_output") == "off"
+            and metadata.get("generator_output_source") == "command_acknowledged"
+            and metadata.get("generator_output_readback") is False
+            and isinstance(identity, dict) and all(isinstance(identity.get(key), str) and identity[key].strip()
+                                                   for key in ("info", "firmware"))
+            and (measured is None or (isinstance(measured, dict) and measured.get("status") == "supported"))
+        )
     return (metadata.get("settings_readback") is True and metadata.get("detector") == "normal"
             and metadata.get("artifact_kind") == "raw_spectrum")
 
