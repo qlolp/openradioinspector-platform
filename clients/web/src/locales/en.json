@@ -1159,5 +1159,6 @@
   "Refresh sessions": "Refresh sessions",
   "Applied RBW": "Applied RBW",
   "Normal detector requested by core": "Normal detector requested by core",
-  "Select Normal on the analyzer before recording": "Select Normal on the analyzer before recording"
+  "Select Normal on the analyzer before recording": "Select Normal on the analyzer before recording",
+  "Some archived sweeps exceed the waterfall read budget.": "Some archived sweeps exceed the waterfall read budget."
 }
