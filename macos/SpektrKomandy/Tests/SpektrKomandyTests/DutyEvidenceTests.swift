@@ -51,6 +51,7 @@ struct DutyEvidenceTests {
         }
         let evidence = try await client.dutyEvidence(sessionID: "а/one", at: "2026-01-01T01:01:37+01:00", frequencyHz: 433_010_000)
         #expect(evidence.classification == .observed)
+        #expect(!evidence.analysisDeferredForAcquisition)
         #expect(evidence.sources.first?.quality == .measured)
         let row = try #require(evidence.sources.first)
         #expect(row.smallerIsStronger)
@@ -73,6 +74,30 @@ struct DutyEvidenceTests {
         await #expect(throws: PlatformError.self) {
             try await client.dutyEvidence(sessionID: "s", at: nil, frequencyHz: nil)
         }
+    }
+
+    @Test func acquisitionPressureKeepsTheCommittedOriginalVisible() async throws {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [ProtocolStub.self]
+        let transport = URLSession(configuration: configuration)
+        defer { transport.invalidateAndCancel(); ProtocolStub.handler = nil }
+        let client = try PlatformClient(baseURL: "http://127.0.0.1:8770", session: transport)
+        ProtocolStub.handler = { request in
+            #expect(request.url?.query == nil)
+            let source = "/api/v1/sessions/s/streams/rf/duty-source/observation/raw%2F%23"
+            let reply = report(href: source, session: "s").replacingOccurrences(
+                of: #""classification":"observed""#,
+                with: #""classification":"insufficient_evidence","analysis_state":"deferred_acquisition_pressure","evidence_source":"live_committed_heads""#
+            )
+            return envelope(reply)
+        }
+        let evidence = try await client.dutyEvidence(sessionID: "s")
+        #expect(evidence.analysisDeferredForAcquisition)
+        #expect(evidence.evidenceSource == "live_committed_heads")
+        #expect(evidence.classification == .insufficientEvidence)
+        #expect(evidence.sources.first?.quality == .measured)
+        #expect(evidence.sources.first?.sourceId == "raw/#")
+        #expect(evidence.sources.first?.level == 7)
     }
 }
 

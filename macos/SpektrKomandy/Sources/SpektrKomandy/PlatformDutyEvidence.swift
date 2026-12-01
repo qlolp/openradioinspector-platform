@@ -16,6 +16,10 @@ public struct PlatformDutyEvidence: Decodable, Sendable {
     public let classification: Classification
     public let alert: Bool
     public let sources: [PlatformDutyEvidenceSource]
+    public let analysisState: String?
+    public let evidenceSource: String?
+
+    public var analysisDeferredForAcquisition: Bool { analysisState == "deferred_acquisition_pressure" }
 }
 
 public struct PlatformDutyEvidenceSource: Decodable, Identifiable, Sendable {

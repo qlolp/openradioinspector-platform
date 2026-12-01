@@ -72,6 +72,10 @@ receiver observation for that exact session and stream. The result remains
 an operator review cue. The workbench can use a Python replay node or a Rust
 receiving node that advertises duty evidence.
 
+If the receiving node defers analysis to protect acquisition, the current
+view labels the analysis as deferred and shows each instrument's latest
+committed measurement with its original unit and age.
+
 ## RF Explorer 3G Combo
 
 With the bundled Rust development core, first open **Подключение → Локальное
