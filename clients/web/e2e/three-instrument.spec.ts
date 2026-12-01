@@ -54,6 +54,7 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
   };
   const pinnedDetails: string[] = [];
   let recording = false;
+  let deferral = 'deferred_acquisition_pressure';
   let session:
     | {
         id: string;
@@ -101,7 +102,7 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
           classification: deferred ? 'observed' : 'candidate',
           ...(deferred && {
             evidence_source: 'live_committed_heads',
-            analysis_state: 'deferred_acquisition_pressure',
+            analysis_state: deferral,
           }),
           alert: false,
           sources: session!.streams.map((s, i) => ({
@@ -268,6 +269,24 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
     .getByRole('button', { name: 'Open original · RF Explorer 3G Combo', exact: true })
     .click();
   await expect(page.getByRole('dialog').locator('pre')).toContainText('sample-s1');
+  await page.keyboard.press('Escape');
+  deferral = 'deferred_analysis_busy';
+  const pending = page.getByRole('status').filter({ hasText: 'Baseline analysis deferred' });
+  await expect(pending).toContainText('The analysis service is busy.');
+  await expect(pending).toContainText('latest committed originals');
+  await expect(pending).not.toContainText('Acquisition is busy');
+  await expect(page.locator('.duty-queue strong')).toHaveText('Candidate assessment pending');
+  await expect(page.locator('.duty-source')).toHaveCount(3);
+  await expect(tiny).not.toContainText('Baseline P95');
+  await page.getByRole('button', { name: 'Open original · tinySA Ultra', exact: true }).click();
+  const original = page.getByRole('dialog').locator('pre');
+  await expect(original).toContainText('sample-s0');
+  expect(JSON.parse((await original.textContent())!)).toMatchObject({
+    session_id: sid,
+    stream_id: 's0',
+    id: 'sample-s0',
+    level_unit: 'dBm',
+  });
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
   await page.getByRole('button', { name: 'Finish session', exact: true }).click();

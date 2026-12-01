@@ -335,7 +335,8 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
     evidence?.value && evidenceMatches(session, evidence.value, cursor)
       ? evidence.value
       : undefined;
-  const deferred = report?.analysis_state === 'deferred_acquisition_pressure';
+  const analysisBusy = report?.analysis_state === 'deferred_analysis_busy';
+  const deferred = analysisBusy || report?.analysis_state === 'deferred_acquisition_pressure';
   const plotStream =
     session.streams.find((s) => s.id === plot && s.role === 'spectrum_analyzer') ??
     session.streams.find((s) => s.role === 'spectrum_analyzer');
@@ -450,7 +451,9 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
               <h3>{t('Baseline analysis deferred')}</h3>
               <p>
                 {t(
-                  'Acquisition is busy. The core will assess candidates when baseline analysis resumes.',
+                  analysisBusy
+                    ? 'The analysis service is busy. Candidate assessment is pending.'
+                    : 'Acquisition is busy. The core will assess candidates when baseline analysis resumes.',
                 )}
               </p>
               {report.evidence_source === 'live_committed_heads' && (
