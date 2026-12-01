@@ -4,7 +4,7 @@ export * from './codec.ts';
 export {operations} from './schema.ts';
 import type {JSONValue} from './codec.ts';
 import {decodeModel, encodeModel} from './codec.ts';
-import type {ArtifactSummary, AudioSegmentInput, Candidate, CoreCandidateInfo, CoreCapabilities, DeviceStream, Envelope, ErrorEnvelope, FieldStrengthCalibration, FieldStrengthCalibrationEvidence, FieldStrengthCalibrationPoint, FieldStrengthRequest, FieldStrengthResult, FieldStrengthSource, FrequencyBookmarkEntry, FrequencyBookmarkPage, FrequencyBookmarkSet, FrequencyHistoryPage, FrequencyHistoryRow, FrequencyHistorySample, Investigation, MonitoringProject, MonitoringStorageBudget, MonitoringStorageReport, MonitoringStorageSource, NewSession, RFExplorerBandPowerRequest, RFExplorerBandPowerResult, ReceiverObservation, Session, SessionEvent, Sweep, SweepSummary, SweepSummaryPage, SweepToleranceBin, SweepToleranceCounts, SweepToleranceRequest, SweepToleranceResult, TimeInterval} from './models.ts';
+import type {ArtifactSummary, AudioSegmentInput, Candidate, CoreCandidateInfo, CoreCapabilities, DeviceStream, Envelope, ErrorEnvelope, FieldStrengthCalibration, FieldStrengthCalibrationEvidence, FieldStrengthCalibrationPoint, FieldStrengthRequest, FieldStrengthResult, FieldStrengthSource, FrequencyBookmarkEntry, FrequencyBookmarkPage, FrequencyBookmarkSet, FrequencyHistoryPage, FrequencyHistoryRow, FrequencyHistorySample, Investigation, MonitoringProject, MonitoringStorageBudget, MonitoringStorageReport, MonitoringStorageSource, NewSession, PrivateBackupStatus, RFExplorerBandPowerRequest, RFExplorerBandPowerResult, ReceiverObservation, Session, SessionEvent, Sweep, SweepSummary, SweepSummaryPage, SweepToleranceBin, SweepToleranceCounts, SweepToleranceRequest, SweepToleranceResult, TimeInterval} from './models.ts';
 export const decodeArtifactSummary = (value: JSONValue): ArtifactSummary => decodeModel('ArtifactSummary', value) as unknown as ArtifactSummary;
 export const encodeArtifactSummary = (value: ArtifactSummary): string => encodeModel('ArtifactSummary', value);
 export const decodeAudioSegmentInput = (value: JSONValue): AudioSegmentInput => decodeModel('AudioSegmentInput', value) as unknown as AudioSegmentInput;
@@ -57,6 +57,8 @@ export const decodeMonitoringStorageSource = (value: JSONValue): MonitoringStora
 export const encodeMonitoringStorageSource = (value: MonitoringStorageSource): string => encodeModel('MonitoringStorageSource', value);
 export const decodeNewSession = (value: JSONValue): NewSession => decodeModel('NewSession', value) as unknown as NewSession;
 export const encodeNewSession = (value: NewSession): string => encodeModel('NewSession', value);
+export const decodePrivateBackupStatus = (value: JSONValue): PrivateBackupStatus => decodeModel('PrivateBackupStatus', value) as unknown as PrivateBackupStatus;
+export const encodePrivateBackupStatus = (value: PrivateBackupStatus): string => encodeModel('PrivateBackupStatus', value);
 export const decodeRFExplorerBandPowerRequest = (value: JSONValue): RFExplorerBandPowerRequest => decodeModel('RFExplorerBandPowerRequest', value) as unknown as RFExplorerBandPowerRequest;
 export const encodeRFExplorerBandPowerRequest = (value: RFExplorerBandPowerRequest): string => encodeModel('RFExplorerBandPowerRequest', value);
 export const decodeRFExplorerBandPowerResult = (value: JSONValue): RFExplorerBandPowerResult => decodeModel('RFExplorerBandPowerResult', value) as unknown as RFExplorerBandPowerResult;

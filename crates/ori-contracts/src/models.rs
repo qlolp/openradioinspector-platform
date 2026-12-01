@@ -707,6 +707,26 @@ impl crate::RestoreKeys for NewSession {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrivateBackupStatus {
+    pub configured: bool,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub last_error: Option<String>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub last_restored_utc: Option<UtcTimestamp>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub last_uploaded_utc: Option<UtcTimestamp>,
+    pub pending: u64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for PrivateBackupStatus {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RFExplorerBandPowerRequest {
     pub start_hz: u64,
     pub stop_hz: u64,

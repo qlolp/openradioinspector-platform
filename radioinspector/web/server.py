@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import mimetypes
+import os
 import queue
 import re
 import socket
@@ -901,12 +902,27 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/v1/archive/capacity":
                 self._send_json(api_payload(self.sessions.archive_capacity()))
                 return
+            if route == "/api/v1/private-backup/status":
+                from ..private_backup_status import read_status
+                if urlparse(self.path).query:
+                    self._send_api_error(400, "invalid_request", "Backup status accepts no parameters")
+                    return
+                directory = os.environ.get("ORI_PRIVATE_BACKUP_STATE") or (
+                    Path.home() / ".local" / "state" / "openradioinspector" / "private-backup")
+                try:
+                    status = read_status(Path(directory).expanduser())
+                except (ValueError, OSError):
+                    self._send_api_error(503, "private_backup_status_unavailable", "Backup status is unavailable")
+                    return
+                self._send_json(api_payload(status))
+                return
             if route == "/api/v1/health":
                 self._send_json(api_payload(self.sessions.health()))
                 return
             if route == "/api/v1/capabilities":
                 capabilities = self.sessions.capabilities()
                 capabilities["features"]["openapi_v1"] = True
+                capabilities["features"]["private_backup_status"] = True
                 capabilities["features"].update(self.workers.capabilities())
                 capabilities["features"]["monitoring_projects"] = True
                 capabilities["features"]["monitoring_guard"] = True

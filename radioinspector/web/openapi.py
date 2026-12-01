@@ -267,6 +267,17 @@ def schemas():
         **sweep_research_schemas(),
         **frequency_history_schemas(),
         **monitoring_storage_schemas(),
+        'PrivateBackupStatus': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['configured', 'pending', 'last_uploaded_utc', 'last_restored_utc', 'last_error'],
+            'properties': {
+                'configured': {'type': 'boolean'},
+                'pending': {'type': 'integer', 'minimum': 0, 'maximum': 2**53 - 1},
+                'last_uploaded_utc': {'type': ['string', 'null'], 'format': 'date-time'},
+                'last_restored_utc': {'type': ['string', 'null'], 'format': 'date-time'},
+                'last_error': {'type': ['string', 'null'],
+                               'pattern': '^(authorization|quota|network|source|encryption|integrity|storage|unavailable)$'},
+            }},
         'Envelope': obj({'contract': {'type': 'string', 'const': CONTRACT_NAME},
             'contract_version': {'type': 'integer', 'const': CONTRACT_VERSION}, 'data': {}},
             ('contract', 'contract_version', 'data')),
@@ -311,6 +322,7 @@ def document():
     for route in ('health', 'capabilities', 'archive/capacity', 'task-scheduler'):
         add('/'+route, response=ref('CoreCapabilities') if route == 'capabilities' else None)
     add('/openapi.json')
+    add('/private-backup/status', response=ref('PrivateBackupStatus'))
     paths['/api/v1/openapi.json']['get']['responses']['200']['content']['application/json']['schema'] = \
         obj({'openapi': {'type': 'string'}, 'info': obj(), 'paths': obj()}, ('openapi', 'info', 'paths'))
     add('/measurement-catalog')

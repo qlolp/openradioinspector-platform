@@ -5270,6 +5270,23 @@ export const runtimeOperations = [
   },
   {
     "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "private_backup_status"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_private_backup_status",
+    "path": "/api/v1/private-backup/status",
+    "path_parameters": [],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
       "rust-candidate"
     ],
     "capabilities": [

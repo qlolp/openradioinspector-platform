@@ -1226,6 +1226,48 @@ export const schemas = {
     "required": [],
     "type": "object"
   },
+  "PrivateBackupStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "configured": {
+        "type": "boolean"
+      },
+      "last_error": {
+        "pattern": "^(authorization|quota|network|source|encryption|integrity|storage|unavailable)$",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_restored_utc": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_uploaded_utc": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "pending": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "configured",
+      "pending",
+      "last_uploaded_utc",
+      "last_restored_utc",
+      "last_error"
+    ],
+    "type": "object"
+  },
   "RFExplorerBandPowerRequest": {
     "additionalProperties": false,
     "properties": {
@@ -2034,6 +2076,12 @@ export const operations = {
     "max_request_bytes": null,
     "method": "GET",
     "path": "/api/v1/openapi.json",
+    "query": []
+  },
+  "get_api_v1_private_backup_status": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/private-backup/status",
     "query": []
   },
   "get_api_v1_sessions": {

@@ -2888,6 +2888,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "get_api_v1_private_backup_status",
+        method: "GET",
+        path: "/api/v1/private-backup/status",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["private_backup_status"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "post_api_v1_security_browser_session",
         method: "POST",
         path: "/api/v1/security/browser-session",

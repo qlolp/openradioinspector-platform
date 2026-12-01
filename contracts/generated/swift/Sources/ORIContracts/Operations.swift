@@ -46,6 +46,7 @@ public let operations: [String: OperationDescriptor] = [
     "get_api_v1_monitoring_projects_project_id_status": OperationDescriptor(method: "GET", path: "/api/v1/monitoring-projects/{project_id}/status", query: [], maxRequestBytes: nil),
     "get_api_v1_monitoring_projects_project_id_storage": OperationDescriptor(method: "GET", path: "/api/v1/monitoring-projects/{project_id}/storage", query: [], maxRequestBytes: nil),
     "get_api_v1_openapi_json": OperationDescriptor(method: "GET", path: "/api/v1/openapi.json", query: [], maxRequestBytes: nil),
+    "get_api_v1_private_backup_status": OperationDescriptor(method: "GET", path: "/api/v1/private-backup/status", query: [], maxRequestBytes: nil),
     "get_api_v1_sessions": OperationDescriptor(method: "GET", path: "/api/v1/sessions", query: [], maxRequestBytes: nil),
     "post_api_v1_sessions": OperationDescriptor(method: "POST", path: "/api/v1/sessions", query: [], maxRequestBytes: 65536),
     "get_api_v1_sessions_id": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}", query: [], maxRequestBytes: nil),

@@ -61,6 +61,7 @@ impl AuthContext {
                 | ("GET", ["health" | "capabilities" | "sessions" | "events"])
                 | ("GET", ["events", "history" | "ws"])
                 | ("GET", ["sessions", _])
+                | ("GET", ["private-backup", "status"])
                 | ("GET", ["sessions", _, "archive", "locations" | "original"])
                 | (
                     "GET",

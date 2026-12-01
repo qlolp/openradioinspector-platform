@@ -1625,3 +1625,43 @@ async fn operator_selects_node_serial_candidates_without_opening_a_transport() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn private_backup_status_distinguishes_missing_and_corrupt_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::replay(dir.path());
+    config.private_backup_state = Some(dir.path().into());
+    let server = Server::start(config).await;
+    let (code, packet) = server
+        .request("GET", "/api/v1/private-backup/status", None)
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(
+        packet["data"],
+        json!({"configured":false,"pending":0,"last_uploaded_utc":null,
+        "last_restored_utc":null,"last_error":null})
+    );
+    assert_eq!(
+        server
+            .request("GET", "/api/v1/private-backup/status?file=other", None)
+            .await
+            .0,
+        400
+    );
+    let path = dir.path().join("public-status.json");
+    std::fs::write(&path, br#"{"configured":true,"pending":1,"last_uploaded_utc":"2026-12-01T02:00:00Z","last_restored_utc":null,"last_error":"do not expose url","private":"never emit"}"#).unwrap();
+    let (status, packet) = server
+        .request("GET", "/api/v1/private-backup/status", None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        packet["data"],
+        json!({"configured":true,"pending":1,"last_uploaded_utc":"2026-12-01T02:00:00Z","last_restored_utc":null,"last_error":"unavailable"})
+    );
+    std::fs::write(path, "unreadable private string").unwrap();
+    let (code, packet) = server
+        .request("GET", "/api/v1/private-backup/status", None)
+        .await;
+    assert_eq!(code, 503);
+    assert!(!packet.to_string().contains("unreadable private string"));
+}
