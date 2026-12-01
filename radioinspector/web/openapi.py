@@ -86,7 +86,14 @@ def duty_evidence_schemas():
     }
     required = list(view)
     view['evidence_source'] = {'type': 'string', 'description': 'live_committed_heads identifies the latest committed original held per native worker.'}
-    view['analysis_state'] = {'type': 'string', 'description': 'deferred_acquisition_pressure indicates that only committed heads were reviewed and baseline analysis was deferred.'}
+    view['analysis_state'] = {
+        'type': 'string',
+        'description': (
+            'deferred_acquisition_pressure reserves resources for measurement. '
+            'deferred_analysis_busy means another analysis holds the reader. '
+            'Both return only committed originals and defer baseline analysis.'
+        ),
+    }
     return {'DutyEvidenceSource': obj(source, source), 'DutyEvidence': obj(view, required)}
 
 

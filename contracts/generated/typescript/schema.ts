@@ -291,7 +291,7 @@ export const schemas = {
         "type": "boolean"
       },
       "analysis_state": {
-        "description": "deferred_acquisition_pressure indicates that only committed heads were reviewed and baseline analysis was deferred.",
+        "description": "deferred_acquisition_pressure reserves resources for measurement. deferred_analysis_busy means another analysis holds the reader. Both return only committed originals and defer baseline analysis.",
         "type": "string"
       },
       "as_of": {
