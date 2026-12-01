@@ -529,11 +529,15 @@ impl DeviceManager {
     fn admit(self: &Arc<Self>, target: Target) -> DeviceResult<Ticket> {
         self.admit_start(target, false)
     }
-    pub(crate) fn admit_start(
+    pub(crate) fn admit_recovery(
         self: &Arc<Self>,
         target: Target,
-        recovery: bool,
+        session: &Value,
     ) -> DeviceResult<Ticket> {
+        Self::stream(&parse_session(session)?, &target.stream_id)?;
+        self.admit_start(target, true)
+    }
+    fn admit_start(self: &Arc<Self>, target: Target, recovery: bool) -> DeviceResult<Ticket> {
         let mut registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
         if registry.closed {
             return Err(DeviceError::Closed);

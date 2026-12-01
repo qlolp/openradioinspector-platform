@@ -402,7 +402,7 @@ async fn connect(
         return Err(ApiError::invalid("recover принимает пустой объект"));
     }
     let control_owner = control_owner(&mut payload)?;
-    core.session(&target.session_id).await?;
+    let session = core.session(&target.session_id).await?;
     let guard = core.domain()?.guard.clone();
     auth.revalidate()?;
     let grant = guard
@@ -423,7 +423,9 @@ async fn connect(
     let value = match operation {
         "start" | "recover" => {
             let recovery = operation == "recover";
-            let mut status = super::setup::start(core, target, auth, grant, recovery).await?;
+            let mut status =
+                super::setup::start(core, target, auth, grant, recovery.then_some(&session))
+                    .await?;
             if recovery {
                 status["recovery"] = json!({"requires_new_measurement":true,"watch_resumed":false});
             }
