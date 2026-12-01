@@ -2,12 +2,14 @@
 
 from contextlib import closing
 from copy import deepcopy
+from datetime import datetime, timezone
 import http.client
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
+from urllib.parse import quote
 
 from radioinspector.web.server import create_server
 from radioinspector.tinysa_profile import FIRMWARE
@@ -52,7 +54,7 @@ class ThreeSourceDutyTests(unittest.TestCase):
     def populate(self, plan="crosscheck", session_id="duty", *, offset=0, active=True,
                  mixed=False, readback=True, tiny_live_patch=None):
         setup = duty_session(plan, session_id)
-        prefix = f"/sessions/{session_id}"
+        prefix = f"/sessions/{quote(session_id, safe='')}"
         self.request("POST", "/sessions", setup, expected=201)
         tiny, rf, ar = setup["streams"]
         rf_grid = RF_GRID if plan == "crosscheck" else [434_000_000, 434_010_000, 434_020_000]
@@ -92,6 +94,46 @@ class ThreeSourceDutyTests(unittest.TestCase):
 
     def original(self, source, *, expected=200):
         return self.request("GET", source["source_href"].removeprefix("/api/v1"), expected=expected)
+
+    def test_duty_evidence_missing_session_uses_archive_error_contract(self):
+        path = "/sessions/missing-%C3%A9"
+        expected = {"code": "not_found", "message": "Запись не найдена"}
+        self.assertEqual(self.request("GET", path + "/duty-evidence", expected=404), expected)
+        self.assertEqual(
+            self.request("GET", path + "/duty-evidence?at=" + stamp(97), expected=404),
+            expected,
+        )
+        legacy_error = self.request("GET", path, expected=404)
+        self.assertEqual(legacy_error["code"], "session_not_found")
+        self.assertIn("missing-é", legacy_error["message"])
+
+    def test_original_errors_keep_missing_and_wrong_scopes_indistinguishable(self):
+        expected = {"code": "source_not_found", "message": "Запись не найдена"}
+        path = "/sessions/missing-%C3%A9/streams/missing-%C3%A9/duty-source/missing-%C3%A9/missing-%C3%A9"
+        self.assertEqual(self.request("GET", path, expected=404), expected)
+
+        prefix, _, _, original = self.populate(session_id="station/%é")
+        before = datetime.now(timezone.utc)
+        latest = self.request("GET", prefix + "/duty-evidence")
+        after = datetime.now(timezone.utc)
+        as_of = datetime.fromisoformat(latest["as_of"].replace("Z", "+00:00"))
+        self.assertLessEqual(before, as_of)
+        self.assertLessEqual(as_of, after)
+        pinned = self.evidence(prefix)
+        self.assertEqual(pinned["as_of"], stamp(97))
+        source = pinned["sources"][2]
+        self.assertEqual(self.original(source)["id"], original["id"])
+        self.assertIn("station%2F%25%C3%A9", source["source_href"])
+        self.assertIn("%2Fraw", source["source_href"])
+        path = source["source_href"].removeprefix("/api/v1")
+        for unknown in (
+            path.replace("/streams/station%2F%25%C3%A9-ar/", "/streams/missing-%C3%A9/"),
+            path.replace("/observation/", "/sweep/"),
+            path.replace("%2Fraw", "%252Fraw"),
+            path.replace(prefix, "/sessions/missing-%C3%A9"),
+        ):
+            with self.subTest(path=unknown):
+                self.assertEqual(self.request("GET", unknown, expected=404), expected)
 
     def test_three_archived_originals_survive_restart_and_support_a_candidate(self):
         prefix, tiny, rf, ar = self.populate()

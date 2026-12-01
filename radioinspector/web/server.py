@@ -991,7 +991,12 @@ class Handler(BaseHTTPRequestHandler):
                 parts[5] = unquote(parts[5])
             if len(parts) == 5 and parts[:3] == ["api", "v1", "sessions"] and parts[4] == "duty-evidence":
                 parameters = parse_qs(urlparse(self.path).query, keep_blank_values=True)
-                self._send_json(api_payload(self.sessions.duty_evidence(parts[3], parameters)))
+                try:
+                    evidence = self.sessions.duty_evidence(parts[3], parameters)
+                except SessionNotFoundError:
+                    self._send_api_error(404, "not_found", "Запись не найдена")
+                else:
+                    self._send_json(api_payload(evidence))
                 return
             if (len(parts) == 9 and parts[:3] == ["api", "v1", "sessions"]
                     and parts[4] == "streams" and parts[6] == "duty-source"):
@@ -1299,8 +1304,8 @@ class Handler(BaseHTTPRequestHandler):
             self._send_api_error(503, "duty_evidence_busy", str(exc))
         except SessionNotFoundError as exc:
             self._send_api_error(404, "session_not_found", str(exc.args[0]))
-        except DutySourceNotFoundError as exc:
-            self._send_api_error(404, "source_not_found", str(exc.args[0]))
+        except DutySourceNotFoundError:
+            self._send_api_error(404, "source_not_found", "Запись не найдена")
         except SweepNotFoundError as exc:
             self._send_api_error(404, "sweep_not_found", str(exc.args[0]))
         except ThresholdIncompatibleError as exc:
