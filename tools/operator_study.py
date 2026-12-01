@@ -11,6 +11,8 @@ from statistics import median
 
 MODES = ("baseline", "corroborated")
 KINDS = {"interference", "known", "artifact", "quiet", "unknown"}
+POPULATIONS = ("all_positive", "primary_measured", "both_measured", "both_measured_and_visible")
+SOURCE_ROLES = {"tiny", "rf"}
 COHORTS = {"novice", "experienced"}
 OUTCOMES = {"correct", "incorrect", "timeout", "abandoned", "technical_loss"}
 
@@ -67,6 +69,22 @@ def overlaps(items, span, bounds):
         index += 1
 
 
+def group_coverage(records):
+    grouped = defaultdict(list)
+    for exposure in records:
+        grouped[exposure["hz"]].append(interval(exposure))
+    return {hz: merge(windows) for hz, windows in grouped.items()}
+
+
+def shared_exposure(records):
+    if set(records) != SOURCE_ROLES:
+        raise ValueError("expected eligibility coverage for both analyzer sources")
+    tiny, rf = (group_coverage(records[role]) for role in ("tiny", "rf"))
+    return {hz: [part for window in tiny[hz]
+                 for _, part in overlaps(rf[hz], window, lambda item: item)]
+            for hz in tiny.keys() & rf.keys()}
+
+
 def classify_alert(label, covered):
     if covered and label:
         return {
@@ -83,10 +101,9 @@ def score_shift(packet):
     gap = packet["episode_gap_ms"]
     if type(gap) is not int or gap <= 0:
         raise ValueError("episode_gap_ms must be a positive integer")
-    coverage = defaultdict(list)
-    for exposure in packet["coverage"]:
-        coverage[exposure["hz"]].append(interval(exposure))
-    coverage = {hz: merge(windows) for hz, windows in coverage.items()}
+    coverage = group_coverage(packet["coverage"])
+    joint_coverage = (shared_exposure(packet["coverage_by_source"])
+                      if "coverage_by_source" in packet else None)
     all_windows = merge(window for windows in coverage.values() for window in windows)
     covered_ms = window_ms(all_windows)
 
@@ -105,6 +122,16 @@ def score_shift(packet):
             labeled_ms[label["hz"]] += exposure_ms
         events[identifier] = {"kind": label["kind"], "scenario": label.get("scenario", label["kind"]),
                               "eligible": eligible}
+        if label["kind"] == "interference" and joint_coverage is not None:
+            roles = label.get("visible_on")
+            if roles is not None and (not isinstance(roles, list) or set(roles) - SOURCE_ROLES
+                                      or len(roles) != len(set(roles))):
+                raise ValueError("visible_on requires distinct analyzer source names")
+            events[identifier].update(
+                both_measured=any(overlaps(joint_coverage.get(label["hz"], ()), span, lambda item: item)),
+                dual_visible=(set(roles) == SOURCE_ROLES if roles is not None else None),
+                visible_on=roles,
+            )
         if label["kind"] == "interference" and not eligible:
             reason = label.get("uncovered_reason", "between_visits")
             if reason not in ("between_visits", "usb_gap", "quality_excluded"):
@@ -190,6 +217,16 @@ def score_shift(packet):
         }
 
     uncovered = Counter(item["uncovered_reason"] for item in events.values() if "uncovered_reason" in item)
+    positives = {identifier: item for identifier, item in events.items() if item["kind"] == "interference"}
+    cohorts = {
+        "all_positive": set(positives),
+        "primary_measured": {identifier for identifier, item in positives.items() if item["eligible"]},
+    }
+    if joint_coverage is not None:
+        shared = {identifier for identifier, item in positives.items() if item["both_measured"]}
+        cohorts["both_measured"] = shared
+        cohorts["both_measured_and_visible"] = {identifier for identifier in shared
+                                                if positives[identifier]["dual_visible"] is True}
     return {
         "shift_id": packet["shift_id"], "plan": packet["plan"], "covered_ms": covered_ms,
         "planned_ms": packet.get("planned_ms"), "coverage_by_hz_ms": coverage_by_hz,
@@ -199,7 +236,56 @@ def score_shift(packet):
         "usb_gap": uncovered["usb_gap"], "quality_excluded": uncovered["quality_excluded"],
         "queries": {"n": len(http), "p95_http_ms": percentile95(http)},
         "modes": output, "truth_by_id": events, "episodes": audit,
+        "recall_populations": {
+            mode: {name: recall_result(len(identifiers & discoveries[mode].keys()), len(identifiers))
+                   for name, identifiers in cohorts.items()} for mode in MODES
+        },
+        "shared_coverage_ms": (window_ms(merge(span for windows in joint_coverage.values() for span in windows))
+                               if joint_coverage is not None else None),
+        "shared_visibility_unknown": sum(item.get("both_measured", False) and item.get("dual_visible") is None
+                                         for item in positives.values()),
     }
+
+
+def recall_result(detected, total):
+    return {"detected": detected, "total": total, "recall": detected / total if total else None}
+
+
+def wilson_95(successes, trials):
+    if not trials:
+        return None
+    ratio = successes / trials
+    z = 1.959963984540054
+    scale = 1 + z * z / trials
+    center = (ratio + z * z / (2 * trials)) / scale
+    radius = z * math.sqrt((ratio * (1 - ratio) + z * z / (4 * trials)) / trials) / scale
+    return [max(0.0, center - radius), min(1.0, center + radius)]
+
+
+def summarize_scenes(shifts):
+    """Keep shifts independent when estimating the proportion meeting the recall target."""
+    groups = defaultdict(list)
+    for shift in shifts:
+        groups[shift["plan"]].append(shift)
+    summary = {}
+    for plan, scenes in groups.items():
+        summary[plan] = arms = {mode: {} for mode in MODES}
+        for mode, panels in arms.items():
+            for name in POPULATIONS:
+                tallies = [(scene["shift_id"], scene["recall_populations"][mode][name]) for scene in scenes
+                           if name in scene["recall_populations"][mode]]
+                if not tallies:
+                    continue
+                detected = sum(row["detected"] for _, row in tallies)
+                total = sum(row["total"] for _, row in tallies)
+                eligible = [row for _, row in tallies if row["total"]]
+                passing = sum(row["detected"] * 10 >= row["total"] * 9 for row in eligible)
+                panels[name] = {
+                    **recall_result(detected, total), "by_scene": dict(tallies),
+                    "scenes_with_denominator": len(eligible), "scenes_meeting_90pct": passing,
+                    "scene_pass_95pct_wilson": wilson_95(passing, len(eligible)),
+                }
+    return summary
 
 
 def score_operator_trials(rows):
@@ -285,8 +371,8 @@ def main():
         if sorted(ids) != sorted(data["split"]["calibration"] + data["split"]["evaluation"]):
             raise ValueError("shift data must match the predeclared split")
         held_out = set(data["split"]["evaluation"])
-        result = {"split": data["split"], "shifts": [score_shift(shift) for shift in shifts
-                                                    if shift["shift_id"] in held_out]}
+        scored = [score_shift(shift) for shift in shifts if shift["shift_id"] in held_out]
+        result = {"split": data["split"], "shifts": scored, "by_plan": summarize_scenes(scored)}
     print(json.dumps(result, ensure_ascii=False, indent=2))
 
 

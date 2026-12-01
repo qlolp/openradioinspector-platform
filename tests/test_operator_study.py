@@ -2,7 +2,7 @@
 
 import unittest
 
-from tools.operator_study import score_operator_trials, score_shift, validate_split
+from tools.operator_study import score_operator_trials, score_shift, summarize_scenes, validate_split
 
 
 class OperatorStudyTests(unittest.TestCase):
@@ -46,6 +46,34 @@ class OperatorStudyTests(unittest.TestCase):
         self.assertEqual(comparison["false_alarms"], 0)
         self.assertEqual(comparison["recall"], 0.5)
         self.assertEqual(base["indeterminate_reasons"], ["unknown_alerts", "incomplete_ground_truth"])
+
+    def test_shared_measured_exposure_and_independent_visibility_have_separate_denominators(self):
+        events = [(10, 15, "two-visible", ["tiny", "rf"]), (30, 35, "one-visible", ["tiny"]),
+                  (50, 55, "primary-only-window", ["tiny", "rf"]), (70, 75, "no-visit", ["tiny", "rf"])]
+        truth = [{"hz": 100, "start_ms": start, "end_ms": end, "id": identifier,
+                  "kind": "interference", "visible_on": roles}
+                 for start, end, identifier, roles in events]
+        primary = [{"hz": 100, "start_ms": start, "end_ms": end} for start, end, _, _ in events[:3]]
+        partner = [{"hz": 100, "start_ms": 9, "end_ms": 38}]
+        rows = [{"hz": 100, "at_ms": end + 1, "source_start_ms": start, "source_end_ms": end,
+                 "baseline": True, "corroborated": identifier == "two-visible", "http_ms": 1}
+                for start, end, identifier, _ in events[:3]]
+        result = score_shift({"shift_id": "joint", "plan": "crosscheck", "coverage": primary,
+                              "coverage_by_source": {"tiny": primary, "rf": partner},
+                              "truth": truth, "rows": rows, "episode_gap_ms": 5})
+        recalls = result["recall_populations"]["corroborated"]
+        self.assertEqual(recalls["all_positive"], {"detected": 1, "total": 4, "recall": 0.25})
+        self.assertEqual(recalls["primary_measured"], {"detected": 1, "total": 3, "recall": 1 / 3})
+        self.assertEqual(recalls["both_measured"], {"detected": 1, "total": 2, "recall": 0.5})
+        self.assertEqual(recalls["both_measured_and_visible"], {"detected": 1, "total": 1, "recall": 1.0})
+        self.assertEqual(result["shared_coverage_ms"], 10)
+        self.assertFalse(result["truth_by_id"]["one-visible"]["dual_visible"])
+        summarized = summarize_scenes([result])["crosscheck"]["corroborated"]
+        self.assertEqual(summarized["both_measured"]["scenes_meeting_90pct"], 0)
+        self.assertEqual(summarized["both_measured_and_visible"]["scenes_meeting_90pct"], 1)
+        lo, hi = summarized["both_measured_and_visible"]["scene_pass_95pct_wilson"]
+        self.assertAlmostEqual(lo, 0.2065, places=4)
+        self.assertEqual(hi, 1.0)
 
     def test_uses_single_event_crossing_the_quiet_boundary(self):
         result = score_shift({
