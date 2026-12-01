@@ -132,7 +132,7 @@ def configure(state, source, recipient, pans, *, reserve_bytes=None):
         raise ValueError('Duplicate or excess workspaces')
     # Have age verify the recipient checksum before enabling a daily job.
     private_bundle.validate_recipient(recipient)
-    result = subprocess.run(['age','--encrypt','--recipient',recipient], input=b'',
+    result = subprocess.run([private_bundle.age_executable(),'--encrypt','--recipient',recipient], input=b'',
                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     if result.returncode:
         raise DriveError('encryption')
@@ -237,14 +237,15 @@ def _classify(exc):
     return 'unavailable'
 
 
-def operate(state, mode, *, drive=None):
+def operate(state, mode, *, drive=None, daily_at='00:00'):
     state = Path(state).expanduser()
     if mode not in ('enqueue','run','tick','retry'):
         raise ValueError('Unknown worker command')
     with _state(state) as db:
         try:
-            today = private_bundle.utc()[:10]
-            daily_due = not db.execute('SELECT 1 FROM jobs WHERE day=?', (today,)).fetchone()
+            now = private_bundle.utc()
+            today = now[:10]
+            daily_due = now[11:16] >= daily_at and not db.execute('SELECT 1 FROM jobs WHERE day=?', (today,)).fetchone()
             flush_due = mode != 'enqueue' and (mode != 'tick' or time.time() >= _settings(db,'retry_at',0))
             if mode in ('enqueue','run') or mode == 'tick' and daily_due:
                 try:
