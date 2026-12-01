@@ -1096,22 +1096,34 @@ def approved_source_snapshot(source_root, inventory):
     if not isinstance(additional,list) or len(additional)>MAX_REVIEWED_SOURCE_SNAPSHOTS:
         raise ProtocolError("Invalid reviewed source snapshots")
     snapshots += additional
-    for snapshot in snapshots:
+    historic_paths = set(original)
+    current_paths = historic_paths | {"radioinspector/web/frequency_routes.py"}
+    reviewed_maps = [(snapshot, historic_paths) for snapshot in snapshots]
+    if "current_source_snapshot" in inventory:
+        reviewed_maps.append((inventory["current_source_snapshot"], current_paths))
+    for snapshot, expected_paths in reviewed_maps:
         if not isinstance(snapshot,dict) or set(snapshot)!={"revision","source_sha256"}:
             raise ProtocolError("Invalid reviewed source snapshot")
         hashes=snapshot["source_sha256"]
         if (not isinstance(snapshot["revision"],str) or not re.fullmatch(r"[0-9a-f]{40}",snapshot["revision"])
-                or not isinstance(hashes,dict) or set(hashes)!=set(original)
+                or not isinstance(hashes,dict) or set(hashes)!=expected_paths
                 or any(not isinstance(digest,str) or not re.fullmatch(r"[0-9a-f]{64}",digest)
                        for digest in hashes.values())):
             raise ProtocolError("Invalid reviewed source snapshot hashes")
-    actual={name:file_sha256(Path(source_root)/name) if (Path(source_root)/name).is_file() else None
-            for name in original}
-    for snapshot in snapshots:
-        if actual==snapshot["source_sha256"]:
-            return snapshot["revision"],actual
-    stale=[name for name,digest in original.items() if actual[name]!=digest]
-    return None,stale
+    root = Path(source_root).resolve()
+    actual = {}
+    closest = None
+    for snapshot, paths in reviewed_maps:
+        hashes = snapshot["source_sha256"]
+        for name in paths - actual.keys():
+            path = root / name
+            actual[name] = file_sha256(path) if path.is_file() and path.resolve().is_relative_to(root) else None
+        stale = [name for name, digest in hashes.items() if actual[name] != digest]
+        if not stale:
+            return snapshot["revision"], {name: actual[name] for name in hashes}
+        if closest is None or len(stale) <= len(closest):
+            closest = stale
+    return None, closest
 
 
 def run_parity(producer:NodeSpec,candidate:NodeSpec|None,artifacts:Path,*,profile="sources"):

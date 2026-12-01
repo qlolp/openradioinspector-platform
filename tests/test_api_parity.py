@@ -80,6 +80,39 @@ class ExactWireTests(unittest.TestCase):
             (root/'two.py').unlink()
             self.assertIsNone(approved_source_snapshot(root,inventory)[0])
 
+    def test_current_snapshot_requires_the_reviewed_frequency_helper(self):
+        helper = 'radioinspector/web/frequency_routes.py'
+        old = {'route.py': hashlib.sha256(b'old').hexdigest()}
+        current = {'route.py': hashlib.sha256(b'new').hexdigest(),
+                   helper: hashlib.sha256(b'helper').hexdigest()}
+        snapshot = {'revision': 'b'*40, 'source_sha256': current}
+        inventory = {'python_source_revision': 'a'*40, 'source_sha256': old,
+                     'current_source_snapshot': snapshot}
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'route.py').write_bytes(b'new')
+            self.assertIsNone(approved_source_snapshot(root, inventory)[0])
+            (root / helper).parent.mkdir(parents=True)
+            (root / helper).write_bytes(b'helper')
+            self.assertEqual(approved_source_snapshot(root, inventory), ('b'*40, current))
+            for malformed in (None, {}, {**snapshot, 'revision': 'bad'},
+                              {**snapshot, 'source_sha256': old},
+                              {**snapshot, 'source_sha256': {**current, '../x': '1'*64}},
+                              {**snapshot, 'source_sha256': {**current, helper: False}}):
+                with self.subTest(malformed=malformed), self.assertRaises(ProtocolError):
+                    approved_source_snapshot(root, {**inventory, 'current_source_snapshot': malformed})
+            (root / helper).write_bytes(b'changed')
+            self.assertIsNone(approved_source_snapshot(root, inventory)[0])
+            (root / helper).unlink()
+            with tempfile.TemporaryDirectory() as external:
+                target = Path(external) / 'unreviewed-location.py'
+                target.write_bytes(b'helper')
+                (root / helper).symlink_to(target)
+                self.assertIsNone(approved_source_snapshot(root, inventory)[0])
+                (root / helper).unlink()
+            (root / 'route.py').write_bytes(b'old')
+            self.assertEqual(approved_source_snapshot(root, inventory), ('a'*40, old))
+
     def test_malformed_reviewed_source_snapshot_fails_closed(self):
         base={'python_source_revision':'a'*40,'source_sha256':{'one.py':'1'*64}}
         malformed=[None,{},[{'revision':'b'*40,'source_sha256':{}}],

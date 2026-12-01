@@ -170,10 +170,14 @@ still precedes JSON parsing, and Origin/Content-Type checks remain before reads.
 The RMS extension adds one operation to the original 135; the ten legacy
 operations and CLI inventory are unchanged. A complete reviewed snapshot
 pins the integrated RMS authority at `fb0c0e3471c976e57d3687d5520c1027ecbd7fb4`.
-All seven hashes must match one snapshot together; mixing individually approved
+All hashes must match one snapshot together; mixing individually approved
 files, an unknown edit or a missing file fails before any node starts. The report
 records the matched revision and these actual source hashes. This pins the route
 inventory and reviewed transport code, rather than every file in the repository.
+The current source map at `2d4f7bd7549445a8df9f01a5b895192826bab60c` adds
+`radioinspector/web/frequency_routes.py` to the seven historical paths. The gate
+checks all eight hashes together for this producer. Historical producers still
+match their complete seven-file maps.
 The bounded history retains sixteen additional complete seven-file maps. The candidate
 list pagination map pins the Python HTTP and OpenAPI sources at `097fc436c63e8c5e18831a6fb393021c2a6c9641`.
 The live-capability schema adds no HTTP operation. Its complete source map is
