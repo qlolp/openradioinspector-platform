@@ -42,6 +42,7 @@ fn signed(field: &str) -> Result<i16> {
 pub(super) struct Detector(u8);
 
 impl Detector {
+    pub(super) const NORMAL: Self = Self(0);
     fn new(code: u64) -> Result<Self> {
         if code <= 5 {
             Ok(Self(code as u8))
@@ -68,7 +69,7 @@ impl Detector {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Configuration {
     pub(super) start_hz: u64,
     pub(super) step_hz: u64,
@@ -353,6 +354,12 @@ pub(super) async fn next_frame(
     }
     let mut line = Vec::new();
     while byte != b'\r' {
+        // The vendor SDK also decodes a single raw calculator code in #C+.
+        // Other text records remain strict printable ASCII.
+        if line == b"#C+" && byte <= 5 {
+            read_crlf(io).await?;
+            return Detector::new(u64::from(byte)).map(Frame::Detector);
+        }
         if !(0x20..=0x7e).contains(&byte) || line.len() >= limits.max_text_bytes.min(512) {
             return Err(protocol("non-ASCII or oversized RF Explorer text frame"));
         }

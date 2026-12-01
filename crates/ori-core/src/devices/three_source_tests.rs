@@ -96,5 +96,33 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
     })
     .await
     .unwrap();
+    let original = archive
+        .list_sweeps("three", Some("a"), 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let settings = &original["settings"];
+    assert_eq!(settings["generator_output"], "off");
+    assert_eq!(settings["generator_output_source"], "command_acknowledged");
+    assert_eq!(settings["generator_output_readback"], false);
+    assert_eq!(settings["rbw_applied_state"], "unknown");
+    assert!(settings.get("device_mode").is_none());
+    let query = BTreeMap::from([
+        (
+            "at".to_owned(),
+            original["interval"]["ended_at"]
+                .as_str()
+                .unwrap()
+                .to_owned(),
+        ),
+        ("frequency_hz".to_owned(), "100010".to_owned()),
+    ]);
+    let evidence = crate::duty_evidence::read(&node, "three", &query)
+        .await
+        .unwrap();
+    let row = &evidence["sources"][0];
+    assert_eq!(row["source_id"], original["id"]);
+    assert_eq!(row["quality"], "insufficient_baseline", "{row}");
+    assert_eq!(row["coverage"], "measured");
     node.close().await.unwrap();
 }

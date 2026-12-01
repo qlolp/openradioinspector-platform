@@ -845,3 +845,36 @@ async fn the_configuration_query_and_receive_retune_each_get_one_response_deadli
         peer_task.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn normal_policy_preserves_an_already_normal_device_and_refuses_subsequent_changes() {
+    // Normal configuration requires no setter. An observed calculator change
+    // must invalidate the next sample for both forms used by vendor SDKs.
+    for change in [b"#C+4\r\n".as_slice(), b"#C+\x04\r\n", CONFIG.as_bytes()] {
+        let (device, mut peer) = setup(None);
+        let mut device =
+            device.with_detector_policy(ori_instruments::RfExplorerDetectorPolicy::Normal);
+        let producer = tokio::spawn(async move {
+            expect_bytes(&mut peer, QUERY).await;
+            let config = CONFIG.replace(",004\r\n", ",000\r\n");
+            peer.write_all(BANNER).await.unwrap();
+            peer.write_all(MODEL).await.unwrap();
+            peer.write_all(config.as_bytes()).await.unwrap();
+            peer.write_all(&sweep(&[161; 112])).await.unwrap();
+            peer.write_all(change).await.unwrap();
+            peer.write_all(&sweep(&[10; 112])).await.unwrap();
+            let mut outgoing = Vec::new();
+            peer.read_to_end(&mut outgoing).await.unwrap();
+            assert!(outgoing.is_empty());
+        });
+        device.prepare().await.unwrap();
+        assert_eq!(device.poll().await.unwrap().kind, SpectrumKind::RawSpectrum);
+        assert!(matches!(
+            device.poll().await,
+            Err(InstrumentError::Rejected(_))
+        ));
+        assert_eq!(device.status()["restart_required"], true);
+        device.close().await.unwrap();
+        producer.await.unwrap();
+    }
+}

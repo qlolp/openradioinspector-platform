@@ -9,8 +9,8 @@ use crate::{
     transport::Connection,
 };
 use protocol::{
-    Configuration, Frame, MAX_HZ, MAX_SPAN_HZ, MIN_HZ, MIN_SPAN_HZ, drain_before_query, next_frame,
-    send, synchronize,
+    Configuration, Detector, Frame, MAX_HZ, MAX_SPAN_HZ, MIN_HZ, MIN_SPAN_HZ, drain_before_query,
+    next_frame, send, synchronize,
 };
 use serde_json::{Value, json};
 use survey::Survey;
@@ -74,11 +74,19 @@ impl Acquisition {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Default)]
+pub enum RfExplorerDetectorPolicy {
+    #[default]
+    FollowDevice,
+    Normal,
+}
+
 /// A pushed stream of length-delimited sweeps. In follow-device mode the sole
 /// outgoing command is the C0 readback request.
 pub struct RfExplorer<T> {
     connection: Connection<T>,
     acquisition: Acquisition,
+    detector_policy: RfExplorerDetectorPolicy,
     config: Option<Configuration>,
     silent_c0: bool,
 }
@@ -91,6 +99,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             acquisition: Acquisition::Window(window),
             config: None,
             silent_c0: false,
+            detector_policy: RfExplorerDetectorPolicy::FollowDevice,
         })
     }
 
@@ -106,7 +115,13 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             },
             config: None,
             silent_c0: false,
+            detector_policy: RfExplorerDetectorPolicy::FollowDevice,
         })
+    }
+
+    pub fn with_detector_policy(mut self, policy: RfExplorerDetectorPolicy) -> Self {
+        self.detector_policy = policy;
+        self
     }
 
     pub fn cancellation_handle(&self) -> CancellationHandle {
@@ -157,13 +172,38 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
                 waiting_for_first_byte = true;
                 let first_byte = io.read_u8().await?;
                 waiting_for_first_byte = false;
-                let original = read_profile(io, first_byte, &limits).await?;
+                let original = read_profile(io, first_byte, &limits, false).await?;
                 acquisition.prepare(&original)?;
                 Ok(original)
             })
             .await;
         self.silent_c0 = waiting_for_first_byte && matches!(profile, Err(InstrumentError::Timeout));
         let mut config = profile?;
+        if self.detector_policy == RfExplorerDetectorPolicy::Normal
+            && config.detector != Detector::NORMAL
+        {
+            // The official Standard SDK's SendCommand_Realtime sends C+ with a
+            // binary zero. Demand a new C0 identity and configuration boundary
+            // before consuming any levels, including already queued sweeps.
+            let mut expected = config.clone();
+            expected.detector = Detector::NORMAL;
+            config = self
+                .connection
+                .streaming(limits.text_timeout, async |io| {
+                    send(io, b"#\x05C+\x00", &limits).await?;
+                    send(io, b"#\x04C0", &limits).await?;
+                    let first = io.read_u8().await?;
+                    let actual = read_profile(io, first, &limits, true).await?;
+                    if actual != expected {
+                        return Err(InstrumentError::Rejected(
+                            "RF Explorer changed other receive settings during Normal selection"
+                                .into(),
+                        ));
+                    }
+                    Ok(actual)
+                })
+                .await?;
+        }
         if let Some(window) = acquisition.window() {
             tune_if_needed(&mut self.connection, &mut config, window).await?;
         }
@@ -191,6 +231,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             tune_if_needed(&mut self.connection, config, survey.window()).await?;
         }
         let surveying = survey.is_some();
+        let require_normal = self.detector_policy == RfExplorerDetectorPolicy::Normal;
         let limits = self.connection.limits.clone();
         let (counts, interval) = self
             .connection
@@ -205,6 +246,11 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
                                 ));
                             }
                             return Ok((counts, interval));
+                        }
+                        Frame::Configuration(updated)
+                            if require_normal && updated.detector != Detector::NORMAL =>
+                        {
+                            return Err(normal_required());
                         }
                         Frame::Configuration(updated) if surveying && updated != *config => {
                             return Err(InstrumentError::UnsafeState(
@@ -221,6 +267,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
                                 ));
                             }
                             *config = updated;
+                        }
+                        Frame::Detector(mode) if require_normal && mode != Detector::NORMAL => {
+                            return Err(normal_required());
                         }
                         Frame::Detector(mode) if surveying && mode != config.detector => {
                             return Err(InstrumentError::UnsafeState(
@@ -270,10 +319,17 @@ fn reset_error() -> InstrumentError {
     )
 }
 
+fn normal_required() -> InstrumentError {
+    InstrumentError::Rejected(
+        "RF Explorer device readback did not confirm the required Normal calculator".into(),
+    )
+}
+
 async fn read_profile(
     io: &mut (impl AsyncRead + Unpin),
     first_byte: u8,
     limits: &IoLimits,
+    require_normal: bool,
 ) -> Result<Configuration> {
     let buffered = synchronize(io, first_byte, limits).await?;
     // A false binary length at open can require reading past the banner to
@@ -284,6 +340,14 @@ async fn read_profile(
     for _ in 0..MAX_INTERVENING_FRAMES {
         match next_frame(&mut response, limits).await? {
             Frame::Model => identified = true,
+            Frame::Configuration(updated)
+                if require_normal && updated.detector != Detector::NORMAL =>
+            {
+                return Err(normal_required());
+            }
+            Frame::Detector(mode) if require_normal && mode != Detector::NORMAL => {
+                return Err(normal_required());
+            }
             Frame::Configuration(updated) => config = Some(updated),
             Frame::Detector(mode) => {
                 if let Some(config) = &mut config {

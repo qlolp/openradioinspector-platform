@@ -5,7 +5,8 @@ mod settings;
 pub use provenance::{TinySaProvenanceContext, legacy_monitoring_settings};
 mod types;
 pub use rf_explorer::{
-    RfExplorer, validate_rf_explorer_survey_bounds, validate_rf_explorer_window,
+    RfExplorer, RfExplorerDetectorPolicy, validate_rf_explorer_survey_bounds,
+    validate_rf_explorer_window,
 };
 pub use settings::setting_command;
 mod actor;

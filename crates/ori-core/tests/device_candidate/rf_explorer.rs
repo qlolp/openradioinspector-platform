@@ -26,6 +26,8 @@ impl TransportFactory for DuplexFactory {
             let silent = stream.port.as_deref() == Some("silent-device");
             let tuned = stream.port.as_deref() == Some("owned-window");
             let survey = stream.port.as_deref() == Some("owned-survey");
+            let normal = matches!(stream.port.as_deref(), Some("normal-on" | "normal-refused"));
+            let refused = stream.port.as_deref() == Some("normal-refused");
             let (host, mut peer) = tokio::io::duplex(4096);
             tokio::spawn(async move {
                 let mut command = [0; 4];
@@ -46,6 +48,30 @@ impl TransportFactory for DuplexFactory {
                 };
                 let banner = b"RF Explorer 01.34 27-Apr-22 01.04.05\r\n";
                 let mut reply = [banner.as_slice(), model, CONFIG].concat();
+                if normal {
+                    peer.write_all(&reply).await.unwrap();
+                    let mut change = [0; 5];
+                    peer.read_exact(&mut change).await.unwrap();
+                    assert_eq!(&change, b"#\x05C+\x00");
+                    let mut query = [0; 4];
+                    peer.read_exact(&mut query).await.unwrap();
+                    assert_eq!(&query, b"#\x04C0");
+                    // A queued held sweep and an optimistic mode notification
+                    // cannot substitute for the fresh full working configuration.
+                    let stale = [b"$S\x70".as_slice(), &[42; 112], b"\r\n#C+0\r\n"].concat();
+                    peer.write_all(&stale).await.unwrap();
+                    reply.extend_from_slice(b"$S\x70");
+                    reply.extend_from_slice(&[165; 112]);
+                    reply.extend_from_slice(b"\r\n");
+                    if !refused {
+                        let mode = reply.windows(5).position(|w| w == b"004\r\n").unwrap();
+                        reply[mode + 2] = b'0';
+                    }
+                    peer.write_all(&reply).await.unwrap();
+                    let mut rest = Vec::new();
+                    peer.read_to_end(&mut rest).await.unwrap();
+                    return;
+                }
                 if survey {
                     peer.write_all(&reply).await.unwrap();
                     for (start, stop) in
@@ -723,4 +749,41 @@ async fn named_frequency_sets_are_session_scoped_versioned_and_idempotent() {
         .await;
     assert_eq!(other["data"]["items"], json!([]));
     server.stop().await;
+}
+
+#[tokio::test]
+async fn selected_normal_mode_requires_full_readback_before_archiving_real_time_levels() {
+    for (port, accepted) in [("normal-on", true), ("normal-refused", false)] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::live(directory.path());
+        config.devices.transport = Some(Arc::new(DuplexFactory::default()));
+        let server = Server::start(config).await;
+        let mut stream = explorer(port);
+        stream["settings"]["detector"] = json!("normal");
+        setup(
+            &server,
+            json!({"id":"normal-select","name":"Detector fixture","streams":[stream]}),
+        )
+        .await;
+        let (code, result) = worker(&server, "normal-select", "rfe", "start").await;
+        assert_eq!(code, if accepted { 200 } else { 400 }, "{result}");
+        if accepted {
+            wait_measurements(&server, "normal-select", "rfe").await;
+        }
+        let (code, result) = server
+            .request("GET", "/api/v1/sessions/normal-select/sweeps", None)
+            .await;
+        assert_eq!(code, 200);
+        if accepted {
+            assert_eq!(result["data"][0]["settings"]["detector"], "normal");
+            assert_eq!(
+                result["data"][0]["settings"]["artifact_kind"],
+                "raw_spectrum"
+            );
+            assert_eq!(result["data"][0]["levels"][0], -82.5);
+        } else {
+            assert_eq!(result["data"].as_array().unwrap().len(), 0);
+        }
+        server.stop().await;
+    }
 }
