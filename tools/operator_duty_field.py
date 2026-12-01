@@ -38,7 +38,8 @@ def require_live(capabilities):
     candidate, features = capabilities["candidate"], capabilities["features"]
     if candidate.get("mode") != "live" or candidate.get("native_connector_enabled") is not True:
         raise ValueError("requires ori-core --mode live --allow-serial")
-    required = ("duty_evidence", "explicit_serial_adapters", "serial_port_candidates", "session_archive_export_ndjson")
+    required = ("duty_evidence", "explicit_serial_adapters", "serial_port_candidates",
+                "session_archive_export_ndjson", "rf_explorer_normal_selection")
     missing = [name for name in required if features.get(name) is not True]
     if missing:
         raise ValueError("native duty core capability missing: " + ", ".join(missing))
@@ -57,7 +58,7 @@ def duty_session(identifier, plan, ports):
         "tiny": {"start_hz": 100_000_000, "stop_hz": 101_110_000, "points": 112, "rbw_hz": 10_000,
                  "receive_profile": TINY_RECEIVE_PROFILE},
         "rf": {"start_hz": rf_start, "stop_hz": rf_start + 1_110_000,
-               "baud": 500_000, "survey_step_hz": 10_000},
+               "baud": 500_000, "survey_step_hz": 10_000, "detector": "normal"},
         "ar": {"frequency_hz": RECEIVER_HZ, "mode": "FM", "receiver_profile": "ardv1-monitor-v1",
                "monitoring_rx_readback": True},
     }
