@@ -2,10 +2,30 @@
 
 import unittest
 
-from tools.operator_duty_field import analyze_archive, duty_session, require_live
+from tools.operator_duty_field import analyze_archive, duty_session, qualified, require_live
+
+
+NATIVE_TINY = {
+    "adapter": "tinysa-serial", "simulated": False,
+    "receive_profile": "tinysa-ultra-zs405-receive-v1",
+    "settings_source": "command_acknowledged", "settings_readback": False,
+    "generator_output": "off", "generator_output_source": "command_acknowledged",
+    "generator_output_readback": False, "rbw_applied_state": "unknown",
+    "device_identity": {"info": "tinySA Ultra", "firmware": "tinySA4_v1.4-192-gc46083a"},
+    "measurement_qualification": {"status": "supported"},
+}
 
 
 class OperatorDutyFieldTests(unittest.TestCase):
+    def test_accepts_native_tiny_receive_projection_and_rejects_unverified_off(self):
+        row = {"level_unit": "dBm", "frequencies_hz": [100_010_000], "settings": NATIVE_TINY}
+        self.assertTrue(qualified("tiny", "sweep", row, 100_010_000))
+        for change in ({"generator_output_source": "unknown"}, {"generator_output": "on"},
+                       {"generator_output_readback": True}, {"simulated": 0}, {"device_mode": "output"}):
+            with self.subTest(change=change):
+                item = {**row, "settings": {**NATIVE_TINY, **change}}
+                self.assertFalse(qualified("tiny", "sweep", item, 100_010_000))
+
     def test_overlap_and_split_keep_only_native_independent_receive_profiles(self):
         ports = {"tiny": "/dev/cu.tiny", "rf": "/dev/cu.rf", "ar": "/dev/cu.ar"}
         overlap, split = [duty_session("fixture", plan, ports)
@@ -40,8 +60,7 @@ class OperatorDutyFieldTests(unittest.TestCase):
                 "interval": {"started_at": f"2026-11-23T12:00:{start:02d}Z",
                              "ended_at": f"2026-11-23T12:00:{end:02d}Z"},
                 "frequencies_hz": [100_000_000, 100_010_000, 100_020_000],
-                "settings": {"adapter": "tinysa-serial", "simulated": simulated, "device_mode": "input",
-                             "generator_output": "off"},
+                "settings": {**NATIVE_TINY, "simulated": simulated},
             }}
         result = analyze_archive(iter([record("a", 0, 2), record("b", 1, 3), record("b", 1, 3),
                                        record("c", 3, 5, True), record("d", 17, 19)]),
