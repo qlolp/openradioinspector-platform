@@ -56,9 +56,10 @@ export function ThreeInstrumentSetup({
       />
     </label>
   );
+  const normalDetectorSelection = desk.capabilities?.features.rf_explorer_normal_selection === true;
   async function submit() {
     try {
-      const body = buildDutySession(form);
+      const body = buildDutySession(form, { normalDetectorSelection });
       if (!review) {
         setReview(true);
         return;
@@ -107,7 +108,12 @@ export function ThreeInstrumentSetup({
                 <dt>RF Explorer 3G Combo</dt>
                 <dd>
                   {form.rfPort} · {hz(+form.rfStart)} – {hz(+form.rfStop)} ·{' '}
-                  {t(boardProfiles[form.board].label)}
+                  {t(boardProfiles[form.board].label)} ·{' '}
+                  {t(
+                    normalDetectorSelection
+                      ? 'Normal detector requested by core'
+                      : 'Select Normal on the analyzer before recording',
+                  )}
                 </dd>
               </div>
               <div>
