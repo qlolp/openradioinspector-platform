@@ -17,7 +17,7 @@ from .contracts import (
 from .monitoring.detector import Detector, build_baseline, fingerprint
 from .sweep_research import RF_EXPLORER, RF_EXPLORER_PROFILE
 from .tinysa_profile import MAX_FREQUENCY_HZ as TINYSA_MAX_HZ
-from .tinysa_profile import PROFILE_ID as TINYSA_RECEIVE_PROFILE
+from .tinysa_profile import PROFILE_ID as TINYSA_RECEIVE_PROFILE, matches_identity
 
 
 WINDOW_LIMIT = 70
@@ -205,6 +205,34 @@ def _normal_rf(sweep: Sweep) -> bool:
             and all(0 <= (offset - v) * 2 <= 255 and ((offset - v) * 2).is_integer() for v in sweep.levels))
 
 
+def _verified_tinysa_receive(settings: dict[str, Any]) -> bool:
+    """Admit the archived receive acknowledgement supported by the ZS405 profile."""
+    if (settings.get("simulated") is not False
+            or settings.get("receive_profile") != TINYSA_RECEIVE_PROFILE
+            or settings.get("settings_source") != "command_acknowledged"
+            or settings.get("generator_output_source") != "command_acknowledged"
+            or settings.get("generator_output") != "off"
+            or settings.get("settings_readback") is not False
+            or settings.get("generator_output_readback") is not False
+            or settings.get("device_mode_readback", False) is not False
+            or settings.get("rbw_applied_state") != "unknown"):
+        return False
+    for context in (settings, settings.get("instrument", {}), settings.get("scan_rx_evidence", {})):
+        if not isinstance(context, dict) or context.get("device_mode", "input") != "input":
+            return False
+    identity = settings.get("device_identity")
+    if not isinstance(identity, dict):
+        return False
+    info, firmware = identity.get("info"), identity.get("firmware")
+    if not isinstance(info, str) or not isinstance(firmware, str) or not matches_identity(info, firmware):
+        return False
+    qualification = settings.get("measurement_qualification")
+    if not isinstance(qualification, dict) or qualification.get("status") != "supported":
+        return False
+    verified_through = qualification.get("verified_through_hz", TINYSA_MAX_HZ)
+    return qualification.get("reason") is None and type(verified_through) is int and verified_through == TINYSA_MAX_HZ
+
+
 def _eligible_sweep(sweep: Sweep, stream: DeviceStream, replay: bool) -> Sweep | None:
     settings = sweep.settings
     adapter = stream.settings.get("adapter")
@@ -223,13 +251,8 @@ def _eligible_sweep(sweep: Sweep, stream: DeviceStream, replay: bool) -> Sweep |
     if adapter == "tinysa-sim":
         return sweep
     if adapter == "tinysa-serial":
-        verified_settings = (
-            settings.get("simulated") is False
-            and settings.get("receive_profile") in (TINYSA_RECEIVE_PROFILE, "tinysa-ultra-zs405-control-v1")
-            and isinstance(settings.get("device_identity"), dict)
-            and settings.get("settings_source") == "command_acknowledged"
-        )
-        return sweep if (simulated or verified_settings) and sweep.frequencies_hz[-1] <= TINYSA_MAX_HZ else None
+        return (sweep if sweep.frequencies_hz[-1] <= TINYSA_MAX_HZ
+                and (simulated or _verified_tinysa_receive(settings)) else None)
     if adapter != RF_EXPLORER:
         return None
     if simulated:

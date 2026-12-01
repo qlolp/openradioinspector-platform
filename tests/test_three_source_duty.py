@@ -10,6 +10,7 @@ from threading import Thread
 import unittest
 
 from radioinspector.web.server import create_server
+from radioinspector.tinysa_profile import FIRMWARE
 
 
 from tests.three_source_duty_fixture import (
@@ -49,7 +50,7 @@ class ThreeSourceDutyTests(unittest.TestCase):
         return document["data"] if status < 400 else document["error"]
 
     def populate(self, plan="crosscheck", session_id="duty", *, offset=0, active=True,
-                 mixed=False, readback=True):
+                 mixed=False, readback=True, tiny_live_patch=None):
         setup = duty_session(plan, session_id)
         prefix = f"/sessions/{session_id}"
         self.request("POST", "/sessions", setup, expected=201)
@@ -64,7 +65,16 @@ class ThreeSourceDutyTests(unittest.TestCase):
                     "simulated": False,
                     "settings_source": "command_acknowledged",
                     "receive_profile": "tinysa-ultra-zs405-receive-v1",
-                    "device_identity": {},
+                    "device_identity": {"info": "tinySA Ultra ZS405", "firmware": FIRMWARE},
+                    "settings_readback": False,
+                    "generator_output": "off",
+                    "generator_output_source": "command_acknowledged",
+                    "generator_output_readback": False,
+                    "rbw_applied_state": "unknown",
+                    "measurement_qualification": {
+                        "status": "supported", "verified_through_hz": 800_000_000, "reason": None,
+                    },
+                    **(tiny_live_patch or {}),
                 }
         for series in (tiny_sources, rf_sources):
             self.request("POST", prefix + "/sweeps/batch", {"items": series}, expected=201)
@@ -152,6 +162,25 @@ class ThreeSourceDutyTests(unittest.TestCase):
         self.assertEqual(evidence["classification"], "candidate")
         self.assertEqual([row["candidate"] for row in evidence["sources"]], [True, True, False])
         self.assertEqual([row["simulated"] for row in evidence["sources"]], [False, True, True])
+
+    def test_tinysa_output_or_unverified_provenance_cannot_vote(self):
+        invalid = (
+            {"generator_output": "on", "device_mode": "output", "device_identity": {}},
+            {"generator_output": "on"},
+            {"device_mode": "output"},
+            {"device_identity": {"info": "tinySA Ultra ZS405", "firmware": "unverified"}},
+            {"scan_rx_evidence": {"device_mode": "output"}},
+            {"measurement_qualification": {"status": "unverified"}},
+            {"generator_output_readback": True},
+        )
+        for index, metadata in enumerate(invalid):
+            with self.subTest(settings=metadata):
+                prefix, _, _, _ = self.populate(session_id=f"invalid-tiny-{index}",
+                                                mixed=True, tiny_live_patch=metadata)
+                row = self.evidence(prefix)["sources"][0]
+                self.assertEqual(row["quality"], "unqualified")
+                self.assertFalse(row["candidate"])
+                self.assertEqual(self.original(row)["levels"], [-100, -91, -100])
 
     def test_unverified_receiver_retains_original_without_claiming_coverage(self):
         prefix, _, _, _ = self.populate(readback=False)
