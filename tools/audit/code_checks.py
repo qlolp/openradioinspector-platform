@@ -41,6 +41,20 @@ FindingKey = tuple[str, str, str, str]
 Scope = dict[str, str]
 
 
+def syntax_key(node: object) -> object:
+    """Represent syntax independently of ast.dump formatting and optional empty fields."""
+    if isinstance(node, ast.AST):
+        fields = (
+            (name, syntax_key(value))
+            for name, value in sorted(ast.iter_fields(node))
+            if value is not None and value != []
+        )
+        return type(node).__name__, tuple(fields)
+    if isinstance(node, list):
+        return tuple(syntax_key(item) for item in node)
+    return node
+
+
 @dataclass
 class Finding:
     """Находка статического анализа."""
@@ -79,14 +93,18 @@ class Checker(ast.NodeVisitor):
         finally:
             self.parents.pop()
 
-    def add(self, rule: str, node: ast.AST, message: str, *, identity: str = "") -> None:
+    def add(
+        self, rule: str, node: ast.AST, message: str, *, identity: str = "", resolved_callee: str = "",
+    ) -> None:
         symbol = ".".join(parent.name for parent in self.parents if isinstance(parent, SYMBOL_NODES))
         fingerprint = ""
         if rule in BASELINED_RULES:
-            syntax = identity or ast.dump(node)
+            syntax = identity or repr(syntax_key(node))
+            if resolved_callee:
+                syntax = f"{resolved_callee}:{syntax}"
             if isinstance(node, ast.ExceptHandler):
                 # A silent handler's syntax alone does not identify the operation it protects.
-                syntax += repr([ast.dump(stmt) for stmt in self.parents[-2].body])
+                syntax += repr(syntax_key(self.parents[-2].body))
             fingerprint = hashlib.sha256(syntax.encode("utf-8")).hexdigest()
         self.findings.append(Finding(rule, self.path, node.lineno, message, symbol or "<module>", fingerprint))
 
@@ -141,7 +159,7 @@ class Checker(ast.NodeVisitor):
                     "MUTABLE-DEFAULT",
                     node,
                     f"изменяемый аргумент по умолчанию в {node.name}()",
-                    identity=f"{argument.arg}={ast.dump(default)}",
+                    identity=f"{argument.arg}={syntax_key(default)!r}",
                 )
         branches = sum(
             1
@@ -172,16 +190,16 @@ class Checker(ast.NodeVisitor):
         else:
             name = ""
         if name in ("eval", "exec", "compile", "builtins.eval", "builtins.exec", "builtins.compile"):
-            self.add("DYNAMIC-CODE", node, f"{name}() — динамическая обработка кода")
+            self.add("DYNAMIC-CODE", node, f"{name}() — динамическая обработка кода", resolved_callee=name)
         if name in ("pickle.load", "pickle.loads", "marshal.load", "marshal.loads", "shelve.open"):
-            self.add("UNSAFE-PICKLE", node, f"{name}() — десериализация данных")
+            self.add("UNSAFE-PICKLE", node, f"{name}() — десериализация данных", resolved_callee=name)
         shell_functions = ("subprocess.run", "subprocess.Popen", "subprocess.call",
                            "subprocess.check_call", "subprocess.check_output")
         if name in ("os.system", "os.popen") or (name in shell_functions and any(
             kw.arg == "shell" and isinstance(kw.value, ast.Constant) and kw.value.value is True
             for kw in node.keywords
         )):
-            self.add("SHELL", node, f"{name}() — вызов оболочки")
+            self.add("SHELL", node, f"{name}() — вызов оболочки", resolved_callee=name)
         self.generic_visit(node)
 
     def visit_Global(self, node: ast.Global) -> None:

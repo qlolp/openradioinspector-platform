@@ -61,6 +61,18 @@ class AuditBaselineTests(unittest.TestCase):
         self.source(source.replace("read()", "write()"))
         self.assertIn("SWALLOW-EXC", self.run_audit("--baseline", BASELINE, status=1))
 
+    def test_replacing_the_resolved_callee_is_new(self):
+        for module, old, new, rule in (
+            ("os", "system", "popen", "SHELL"),
+            ("pickle", "load", "loads", "UNSAFE-PICKLE"),
+            ("builtins", "eval", "exec", "DYNAMIC-CODE"),
+        ):
+            with self.subTest(rule=rule):
+                self.source(f"from {module} import {old} as launch\nlaunch(command)\n")
+                self.run_audit("--write-baseline", BASELINE)
+                self.source(f"from {module} import {new} as launch\nlaunch(command)\n")
+                self.assertIn(rule, self.run_audit("--baseline", BASELINE, status=1))
+
     def test_informational_findings_are_excluded(self):
         self.source("pass\n")
         self.run_audit("--write-baseline", BASELINE)
