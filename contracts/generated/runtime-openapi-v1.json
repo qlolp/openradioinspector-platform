@@ -677,7 +677,7 @@
             "type": "boolean"
           },
           "analysis_state": {
-            "description": "deferred_acquisition_pressure indicates that only committed heads were reviewed and baseline analysis was deferred.",
+            "description": "deferred_acquisition_pressure reserves resources for measurement. deferred_analysis_busy means another analysis holds the reader. Both return only committed originals and defer baseline analysis.",
             "type": "string"
           },
           "as_of": {
@@ -33152,7 +33152,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "56370ea6bd27b61de018b33287407618b4fa881b194595244c486f29842ce9b6",
+  "x-ori-baseline-schema-sha256": "85d6d096b7f1bb72c03d216bdf050ae21556f01b7687652e65bc70e5dbc36bb5",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,
