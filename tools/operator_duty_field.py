@@ -15,7 +15,10 @@ from uuid import uuid4
 
 from radioinspector.archive_export_stream import fetch_archive_ndjson
 from radioinspector.archive_ingest import ArchiveIngestClient, ArchiveIngestError
+from radioinspector.contracts import ReceiverObservation, Sweep
+from radioinspector.sweep_research import _rf_window
 from tools.operator_study import merge, percentile95, window_ms
+from tools.release.hardware_runs import receiver_identity, valid_id
 
 ROLES = ("tiny", "rf", "ar")
 ADAPTERS = dict(zip(ROLES, ("tinysa-serial", "rf-explorer-3g-serial", "ardv1-serial")))
@@ -92,20 +95,38 @@ def watch_frequencies(session):
 
 
 def qualified(role, kind, row, hz):
-    receiver = role == "ar"
-    metadata = row["metadata" if receiver else "settings"]
-    if metadata.get("simulated") is not False or (kind, row["level_unit"], metadata.get("adapter")) != (
-            "observation" if receiver else "sweep", "s_meter_count" if receiver else "dBm", ADAPTERS[role]):
-        return False
-    if receiver:
-        return (row["frequency_hz"] == hz == metadata.get("observed_frequency_hz")
-                and metadata.get("frequency_readback") is True and metadata.get("frequency_source") == "receiver_RX")
-    if (hz not in row["frequencies_hz"] or any(metadata.get(key) is True
-                                               for key in ("overload", "incomplete", "stitched"))):
-        return False
-    if role == "tiny":
-        # The core's legacy-monitoring projection only emits this receipt after
-        # verified identity and an acknowledged receive-mode preparation.
+    try:
+        if not isinstance(row, dict) or not all(valid_id(row.get(key)) for key in ("id", "session_id", "stream_id")):
+            return False
+        receiver = role == "ar"
+        metadata = row["metadata" if receiver else "settings"]
+        if not isinstance(metadata, dict) or metadata.get("simulated") is not False:
+            return False
+        if (kind, row["level_unit"], metadata.get("adapter")) != (
+                "observation" if receiver else "sweep", "s_meter_count" if receiver else "dBm", ADAPTERS[role]):
+            return False
+        if receiver:
+            observation = ReceiverObservation.from_dict(row)
+            if (observation.frequency_hz != hz or type(observation.squelch_open) is not bool
+                    or observation.mode != "FM" or metadata.get("receiver_profile") != "ardv1-monitor-v1"
+                    or metadata.get("mode_source") != "receiver_RX"):
+                return False
+            receiver_identity(row, primary=True)
+            return metadata.get("raw_mode_status") == metadata["raw_receiver_status"].split(" ")[4]
+
+        sweep = Sweep.from_dict(row)
+        if hz not in sweep.frequencies_hz or any(metadata.get(key) is True
+                                                 for key in ("overload", "incomplete", "stitched")):
+            return False
+        if role == "rf":
+            if (len(sweep.frequencies_hz) != 112 or metadata.get("step_hz") != 10_000
+                    or metadata.get("detector_code") != 0):
+                return False
+            _rf_window(sweep)
+            return True
+
+        # The legacy-monitoring projection emits this receipt after verified
+        # identity and an acknowledged receive-mode preparation.
         identity = metadata.get("device_identity")
         measured = metadata.get("measurement_qualification")
         return (
@@ -119,8 +140,8 @@ def qualified(role, kind, row, hz):
                                                    for key in ("info", "firmware"))
             and (measured is None or (isinstance(measured, dict) and measured.get("status") == "supported"))
         )
-    return (metadata.get("settings_readback") is True and metadata.get("detector") == "normal"
-            and metadata.get("artifact_kind") == "raw_spectrum")
+    except (AttributeError, KeyError, OverflowError, TypeError, ValueError):
+        return False
 
 
 def summarize_intervals(intervals, start, stop, permitted_gap):
@@ -153,22 +174,26 @@ def analyze_archive(records, session, measured_started_at, measured_ended_at, pe
     digests = {role: hashlib.sha256() for role in ROLES}
     for record in records:
         row = record["measurement"]
-        role = roles_by_id[row["stream_id"]]
-        if row.get("session_id") != session["id"]:
-            raise ValueError("source session mismatch")
+        stream_id = row.get("stream_id")
+        role = roles_by_id.get(stream_id) if isinstance(stream_id, str) else None
+        if role is None or row.get("session_id") != session["id"]:
+            raise ValueError("source session or stream mismatch")
         current = stats[role]
         current["records"] += 1
-        identifier = row["id"]
+        identifier = row.get("id")
+        if not valid_id(identifier):
+            current["unqualified"] += 1
+            continue
         if identifier in ids[role]:
             current["duplicates"] += 1
             continue
         ids[role].add(identifier)
         digests[role].update((identifier + "\n").encode("utf-8"))
-        start = max(begin, timestamp(row["interval"]["started_at"]))
-        stop = min(end, timestamp(row["interval"]["ended_at"]))
         if not qualified(role, record["kind"], row, watch[role]):
             current["unqualified"] += 1
             continue
+        start = max(begin, timestamp(row["interval"]["started_at"]))
+        stop = min(end, timestamp(row["interval"]["ended_at"]))
         if start < stop:
             windows[role].append((start, stop))
 
@@ -210,7 +235,7 @@ def worker_originals(client, session, workers):
         stream = definition["id"]
         worker = by_id.get(stream, {})
         source_id = worker.get("last_measurement_id")
-        if not worker.get("alive") or not source_id:
+        if not worker.get("alive") or not valid_id(source_id):
             continue
         kind = "observation" if role == "ar" else "sweep"
         href = locate_source(session["id"], stream, kind, source_id)
@@ -220,6 +245,18 @@ def worker_originals(client, session, workers):
         if qualified(role, kind, raw, watch_frequencies(session)[role]):
             records[role] = {"href": f"/api/v1{href}", "measurement": raw}
     return records
+
+
+def shift_status(report):
+    seconds = report["requested_seconds"]
+    if not report.get("coverage") or report.get("observed_seconds", 0) < seconds or report["failures"]:
+        return "incomplete"
+    sources = report["coverage"]["sources"]
+    if report.get("sample_errors") or any(
+            not source["qualified_intervals"] or source["duplicates"] or source["unqualified"] or source["long_gap_count"]
+            for source in sources.values()):
+        return "measured_with_exceptions"
+    return "measured_full_duration" if seconds >= MIN_SHIFT_SECONDS else "smoke_measured"
 
 
 def observe(client, session, folder, seconds, sample_every, startup_seconds, permitted_gap, cancel):
@@ -318,13 +355,7 @@ def observe(client, session, folder, seconds, sample_every, startup_seconds, per
 
     report["api_latency_ms"] = {label: {"n": len(values), "p95": percentile95(values)}
                                 for label, values in timing.items()}
-    if report.get("coverage") and report.get("observed_seconds", 0) >= seconds and not report["failures"]:
-        sources = report["coverage"]["sources"]
-        if all(source["qualified_intervals"] and not source["duplicates"] and not source["unqualified"]
-               and not source["long_gap_count"] for source in sources.values()) and not report.get("sample_errors"):
-            report["status"] = "measured_full_duration" if seconds >= MIN_SHIFT_SECONDS else "smoke_measured"
-        else:
-            report["status"] = "measured_with_exceptions"
+    report["status"] = shift_status(report)
     report["closed_at"] = now()
     save_json(folder / "report.json", report)
     return report
