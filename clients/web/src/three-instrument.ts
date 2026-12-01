@@ -26,7 +26,7 @@ function portKey(port: string) {
   const plain = port.trim().replace(/^\\\\[.?]\\/, '');
   return /^com\d+$/i.test(plain) ? plain.toUpperCase() : port.trim();
 }
-export function buildDutySession(form: DutyForm) {
+export function buildDutySession(form: DutyForm, { normalDetectorSelection = false } = {}) {
   if (new Set([form.tinyPort, form.rfPort, form.arPort].map(portKey)).size !== 3)
     throw Error('Choose three distinct serial ports.');
   const startHz = integerHz(form.tinyStart),
@@ -83,7 +83,9 @@ export function buildDutySession(form: DutyForm) {
     metadata: { ...tiny.metadata, duty_plan: form.plan },
     streams: [
       analyzer,
-      rf.streams[0],
+      normalDetectorSelection
+        ? { ...rf.streams[0], settings: { ...rf.streams[0].settings, detector: 'normal' } }
+        : rf.streams[0],
       { ...receiver, settings: { ...receiver.settings, frequency_hz: ar } },
     ],
   };

@@ -17,6 +17,7 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
       three_source_duty: true,
       duty_evidence: true,
       explicit_serial_adapters: true,
+      rf_explorer_normal_selection: true,
       rf_explorer_3g_spectrum: true,
       rf_explorer_10khz_survey: true,
     });
@@ -156,6 +157,13 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
   await dialog.getByRole('button', { name: 'Review session' }).click();
   await dialog.getByRole('button', { name: 'Create session' }).click();
   await expect(page.getByLabel('Three-instrument session')).toHaveValue(sid);
+  expect(session?.streams).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({
+        settings: expect.objectContaining({ adapter: 'rf-explorer-3g-serial', detector: 'normal' }),
+      }),
+    ]),
+  );
   await expect(page.getByRole('heading', { name: 'Recent review queue' })).toBeVisible();
   await expect(page.locator('.spectrum-plot [data-cursor-hz="100010000"]')).toBeVisible();
   await expect(page.locator('.waterfall [data-cursor-hz="100010000"]')).toBeVisible();

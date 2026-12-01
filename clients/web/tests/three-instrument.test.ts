@@ -178,3 +178,20 @@ it('declines cross-cursor, malformed, and wrong-stream evidence without displayi
     expect(evidenceMatches(session, invalid as typeof report, cursor)).toBe(false);
   }
 });
+
+it.each(['crosscheck', 'coverage_split'] as const)(
+  'requests Normal only on a capable node for %s',
+  (plan) => {
+    const draft = {
+      ...form,
+      plan,
+      ...(plan === 'coverage_split' && { rfStart: '249000000', rfStop: '250110000' }),
+    };
+    expect(
+      buildDutySession(draft, { normalDetectorSelection: true }).streams[1].settings,
+    ).toMatchObject({ detector: 'normal', adapter: 'rf-explorer-3g-serial' });
+    expect(
+      buildDutySession(draft, { normalDetectorSelection: false }).streams[1].settings,
+    ).not.toHaveProperty('detector');
+  },
+);

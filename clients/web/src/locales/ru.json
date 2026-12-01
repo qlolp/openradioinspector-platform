@@ -1157,5 +1157,7 @@
   "Age at cursor": "Возраст на время курсора",
   "Threshold": "Порог",
   "Refresh sessions": "Обновить сеансы",
-  "Applied RBW": "Применённая RBW"
+  "Applied RBW": "Применённая RBW",
+  "Normal detector requested by core": "Ядро запросит детектор Normal",
+  "Select Normal on the analyzer before recording": "Перед записью выберите Normal на анализаторе"
 }

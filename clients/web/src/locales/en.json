@@ -1157,5 +1157,7 @@
   "Age at cursor": "Age at cursor",
   "Threshold": "Threshold",
   "Refresh sessions": "Refresh sessions",
-  "Applied RBW": "Applied RBW"
+  "Applied RBW": "Applied RBW",
+  "Normal detector requested by core": "Normal detector requested by core",
+  "Select Normal on the analyzer before recording": "Select Normal on the analyzer before recording"
 }
