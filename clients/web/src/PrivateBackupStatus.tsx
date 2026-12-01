@@ -50,10 +50,9 @@ export function PrivateBackupStatus({ api }: { api: Api }) {
             <p>{t('Loading backup status')}</p>
           ) : value === null ? (
             <p>{t('Backup status is unavailable on this node')}</p>
-          ) : !value.configured ? (
-            <p>{t('Configure private backup on the archive node')}</p>
           ) : (
             <>
+              {!value.configured && <p>{t('Configure private backup on the archive node')}</p>}
               <dl>
                 <dt>{t('Last verified upload')}</dt>
                 <dd>
