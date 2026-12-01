@@ -90,6 +90,7 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
       path = url.pathname;
     if (path.endsWith('/duty-evidence')) {
       const frequency = Number(url.searchParams.get('frequency_hz') ?? 100010000);
+      const deferred = recording && !url.searchParams.has('at');
       return route.fulfill({
         json: envelope({
           schema_version: 1,
@@ -97,7 +98,11 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
           plan: 'crosscheck',
           as_of: at,
           frequency_hz: frequency,
-          classification: 'candidate',
+          classification: deferred ? 'observed' : 'candidate',
+          ...(deferred && {
+            evidence_source: 'live_committed_heads',
+            analysis_state: 'deferred_acquisition_pressure',
+          }),
           alert: false,
           sources: session!.streams.map((s, i) => ({
             stream_id: s.id,
@@ -119,15 +124,15 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
             frequency_hz: i === 2 ? null : frequency,
             level: i === 2 ? null : -50.5,
             coverage: i === 2 ? 'missing' : 'measured',
-            quality: ['candidate', 'measured', 'missing'][i],
-            baseline_p95_dbm: i === 2 ? null : -84,
-            mad_db: i === 2 ? null : 2,
-            excess_db: i === 2 ? null : 33.5,
+            quality: [deferred ? 'stale' : 'candidate', 'measured', 'missing'][i],
+            baseline_p95_dbm: deferred || i === 2 ? null : -84,
+            mad_db: deferred || i === 2 ? null : 2,
+            excess_db: deferred || i === 2 ? null : 33.5,
             age_seconds: i === 2 ? null : 0,
             rbw_hz: i === 2 ? null : 10000,
             step_hz: i === 2 ? null : 10000,
             bin_index: i === 2 ? null : 1,
-            candidate: i === 0,
+            candidate: !deferred && i === 0,
           })),
         }),
       });
@@ -138,9 +143,27 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
         session_id: sid,
         device: s.device,
         alive: recording,
+        last_error: recording && s.id === 's0' ? 'Previous read timed out' : null,
         state: recording ? 'running' : 'idle',
         measurements: 0,
-        current: {},
+        current: recording
+          ? {
+              acquisition:
+                s.id === 's0'
+                  ? {
+                      phase: 'poll',
+                      phase_elapsed_seconds: 31.25,
+                      last_commit_age_seconds: 47.5,
+                      freshness: 'stale',
+                    }
+                  : {
+                      phase: 'commit',
+                      phase_elapsed_seconds: 0.5,
+                      last_commit_age_seconds: 1.25,
+                      freshness: 'fresh',
+                    },
+            }
+          : {},
       }));
     if (path.endsWith('/workers')) return route.fulfill({ json: envelope(workers()) });
     if (route.request().method() === 'POST') {
@@ -227,6 +250,25 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
   expect(writes.filter((p) => !p.includes('/security/'))).toEqual(['/api/v1/sessions']);
   await page.getByRole('button', { name: 'Start session', exact: true }).click();
   await page.getByRole('button', { name: 'Start recording', exact: true }).click();
+  await expect(page.getByRole('heading', { name: 'Baseline analysis deferred' })).toBeVisible();
+  await expect(page.locator('.duty-queue strong')).toHaveText('Candidate assessment pending');
+  const tiny = page
+    .locator('.duty-source')
+    .filter({ has: page.getByRole('heading', { name: 'tinySA Ultra', exact: true }) });
+  await expect(tiny).toContainText('Instrument fault');
+  await expect(tiny).toContainText('Waiting for instrument response');
+  await expect(
+    page
+      .locator('.duty-source')
+      .filter({ has: page.getByRole('heading', { name: 'RF Explorer 3G Combo', exact: true }) }),
+  ).toContainText('Saving measurement');
+  await expect(tiny).toContainText('31.3 s');
+  await expect(tiny).toContainText('Last commit · stale · 47.5 s');
+  await page
+    .getByRole('button', { name: 'Open original · RF Explorer 3G Combo', exact: true })
+    .click();
+  await expect(page.getByRole('dialog').locator('pre')).toContainText('sample-s1');
+  await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'Stop recording', exact: true }).click();
   await page.getByRole('button', { name: 'Finish session', exact: true }).click();
   await expect(page.getByRole('button', { name: 'Start recording', exact: true })).toHaveCount(0);

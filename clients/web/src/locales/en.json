@@ -1160,5 +1160,19 @@
   "Applied RBW": "Applied RBW",
   "Normal detector requested by core": "Normal detector requested by core",
   "Select Normal on the analyzer before recording": "Select Normal on the analyzer before recording",
-  "Some archived sweeps exceed the waterfall read budget.": "Some archived sweeps exceed the waterfall read budget."
+  "Some archived sweeps exceed the waterfall read budget.": "Some archived sweeps exceed the waterfall read budget.",
+  "Waiting for instrument response": "Waiting for instrument response",
+  "Saving measurement": "Saving measurement",
+  "Preparing instrument": "Preparing instrument",
+  "Worker idle": "Worker idle",
+  "Worker stopped": "Worker stopped",
+  "Worker now": "Worker now",
+  "Last commit": "Last commit",
+  "fresh": "fresh",
+  "stale": "stale",
+  "missing": "missing",
+  "Baseline analysis deferred": "Baseline analysis deferred",
+  "Acquisition is busy. The core will assess candidates when baseline analysis resumes.": "Acquisition is busy. The core will assess candidates when baseline analysis resumes.",
+  "The source cards show the latest committed originals available from each instrument.": "The source cards show the latest committed originals available from each instrument.",
+  "Candidate assessment pending": "Candidate assessment pending"
 }

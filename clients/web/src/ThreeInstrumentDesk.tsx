@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Float64 } from '../../../contracts/generated/typescript/index';
 import { Spectrum, Waterfall } from './charts';
 import { hz, Modal, utc } from './components';
 import { t } from './i18n';
@@ -246,14 +247,52 @@ function SourcePlot({
     </div>
   );
 }
-function workerLabel(worker: WorkerStatus | undefined, failed: boolean, loaded: boolean) {
+const acquisitionPhases: Record<string, string> = {
+  poll: 'Waiting for instrument response',
+  commit: 'Saving measurement',
+  preparing: 'Preparing instrument',
+  idle: 'Worker idle',
+  stopped: 'Worker stopped',
+};
+function ageText(raw: unknown) {
+  const value = raw instanceof Float64 ? raw.value : raw;
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0
+    ? value.toFixed(1) + ' ' + t('s')
+    : undefined;
+}
+function workerAcquisition(worker: WorkerStatus | undefined) {
+  const value = worker?.current?.acquisition;
+  if (!value || typeof value !== 'object') return;
+  const fields = value as Record<string, unknown>;
+  const phase = fields.phase;
+  if (typeof phase !== 'string' || !Object.hasOwn(acquisitionPhases, phase)) return;
+  const freshness = fields.freshness;
+  return {
+    phase: t(acquisitionPhases[phase]),
+    elapsed: ageText(fields.phase_elapsed_seconds),
+    freshness:
+      typeof freshness === 'string' && ['fresh', 'stale', 'missing'].includes(freshness)
+        ? freshness
+        : undefined,
+    lastCommitAge: ageText(fields.last_commit_age_seconds),
+  };
+}
+function workerLabel(
+  worker: WorkerStatus | undefined,
+  failed: boolean,
+  loaded: boolean,
+  acquisition: ReturnType<typeof workerAcquisition>,
+) {
   if (failed) return t('Worker status unavailable');
   if (!loaded) return t('Loading');
-  if (
+  const fault =
     worker?.last_error ||
-    ['error', 'degraded', 'disconnected', 'failed'].includes(worker?.state ?? '')
-  )
-    return t('Instrument fault');
+    ['error', 'degraded', 'disconnected', 'failed'].includes(worker?.state ?? '');
+  if (acquisition)
+    return [t(fault ? 'Instrument fault' : 'Worker now'), acquisition.phase, acquisition.elapsed]
+      .filter(Boolean)
+      .join(' · ');
+  if (fault) return t('Instrument fault');
   return worker?.alive ? t('Receiving') : worker?.state ? t(worker.state) : t('Idle');
 }
 function Study({ desk, session, readOnly }: { desk: Desk; session: Session; readOnly: boolean }) {
@@ -296,6 +335,7 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
     evidence?.value && evidenceMatches(session, evidence.value, cursor)
       ? evidence.value
       : undefined;
+  const deferred = report?.analysis_state === 'deferred_acquisition_pressure';
   const plotStream =
     session.streams.find((s) => s.id === plot && s.role === 'spectrum_analyzer') ??
     session.streams.find((s) => s.role === 'spectrum_analyzer');
@@ -309,6 +349,7 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
   useEffect(() => {
     if (
       !report ||
+      deferred ||
       evidence?.error ||
       !['candidate', 'corroborated_candidate'].includes(report.classification) ||
       report.frequency_hz === null
@@ -324,7 +365,7 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
       if (previous.some((r) => identity(r) === identity(report))) return previous;
       return [report, ...previous].slice(0, 16);
     });
-  }, [report, evidence?.error]);
+  }, [report, evidence?.error, deferred]);
   async function command(suffix: string, label: string) {
     await desk.run(label, () => desk.api.post(path + suffix, {}), []);
     refresh((r) => r + 1);
@@ -404,12 +445,30 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
       </section>
       {report && (
         <>
+          {deferred && (
+            <section className="callout" role="status">
+              <h3>{t('Baseline analysis deferred')}</h3>
+              <p>
+                {t(
+                  'Acquisition is busy. The core will assess candidates when baseline analysis resumes.',
+                )}
+              </p>
+              {report.evidence_source === 'live_committed_heads' && (
+                <p>
+                  {t(
+                    'The source cards show the latest committed originals available from each instrument.',
+                  )}
+                </p>
+              )}
+            </section>
+          )}
           <div className="duty-source-grid">
             {report.sources.map((r) => {
               const w = workers?.value?.find(
                 (w) =>
                   w.stream_id === r.stream_id && (!w.session_id || w.session_id === session.id),
               );
+              const acquisition = !workers?.error ? workerAcquisition(w) : undefined;
               const ar = r.source_kind === 'observation',
                 stream = session.streams.find((s) => s.id === r.stream_id)!;
               return (
@@ -418,9 +477,15 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
                   <p>
                     {replay || readOnly
                       ? t('Archived source')
-                      : workerLabel(w, !!workers?.error, !!workers?.value)}{' '}
+                      : workerLabel(w, !!workers?.error, !!workers?.value, acquisition)}{' '}
                     · {label(r.coverage)}
                   </p>
+                  {acquisition?.freshness && (
+                    <small>
+                      {t('Last commit')} · {t(acquisition.freshness)}
+                      {acquisition.lastCommitAge && <> · {acquisition.lastCommitAge}</>}
+                    </small>
+                  )}
                   {w?.last_error && <p role="alert">{w.last_error}</p>}
                   <strong className="duty-level">
                     {r.level ?? '—'} <small>{t(r.level_unit)}</small>
@@ -467,10 +532,12 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
                         )}{' '}
                         · {t('Bin spacing')} {hz(r.step_hz)}
                       </small>
-                      <small>
-                        {t('Baseline P95')} {r.baseline_p95_dbm ?? '—'} dBm · MAD {r.mad_db ?? '—'}{' '}
-                        dB · {t('Excess')} {r.excess_db ?? '—'} dB
-                      </small>
+                      {!deferred && (
+                        <small>
+                          {t('Baseline P95')} {r.baseline_p95_dbm ?? '—'} dBm · MAD{' '}
+                          {r.mad_db ?? '—'} dB · {t('Excess')} {r.excess_db ?? '—'} dB
+                        </small>
+                      )}
                     </>
                   )}
                   {r.threshold_db != null && (
@@ -529,7 +596,10 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
             <section className="panel duty-queue">
               <h2>{t('Recent review queue')}</h2>
               <p>
-                {t('Core assessment')} · <strong>{label(report.classification)}</strong>
+                {t('Core assessment')} ·{' '}
+                <strong>
+                  {deferred ? t('Candidate assessment pending') : label(report.classification)}
+                </strong>
               </p>
               <small>
                 {t(
@@ -552,7 +622,7 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
                   ))}
                 </ol>
               ) : (
-                <p>{t('No candidates in this view')}</p>
+                !deferred && <p>{t('No candidates in this view')}</p>
               )}
             </section>
           </div>
