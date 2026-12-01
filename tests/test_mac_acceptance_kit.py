@@ -117,6 +117,28 @@ with (r/'process.log').open('xb') as log:
             with self.assertRaises(ValueError):builder.resolve_dependency(str(external),source,prefix,[])
             with self.assertRaises(ValueError):builder.resolve_dependency('@rpath/missing.dylib',source,prefix,[])
 
+    def test_standalone_python_resolves_executable_relative_rpath_inside_its_prefix(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            prefix = root / "runtime"
+            python = prefix / "bin/python3"
+            extension = prefix / "lib/python3.12/lib-dynload/_sqlite3.so"
+            library = prefix / "lib/libpython3.12.dylib"
+            for path in (python, extension, library):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+            paths = ["@executable_path/../lib"]
+            for source in (python, extension):
+                with self.subTest(source=source):
+                    self.assertEqual(builder.resolve_dependency(
+                        "@rpath/libpython3.12.dylib", source, prefix, paths, executable=python
+                    ), library)
+            external = root / "outside.dylib"
+            external.touch()
+            (prefix / "lib/escape.dylib").symlink_to(external)
+            with self.assertRaises(ValueError):
+                builder.resolve_dependency("@rpath/escape.dylib", extension, prefix, paths, executable=python)
+
     def test_payload_is_self_contained_and_does_not_include_test_archives_or_bytecode(self):
         with tempfile.TemporaryDirectory() as d:
             destination=Path(d)/'payload';builder.copy_payload(destination)
