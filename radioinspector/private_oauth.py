@@ -17,7 +17,7 @@ from .recovery_backup import _sync_directory
 
 SCOPE = 'https://www.googleapis.com/auth/drive.file'
 AUTHORIZE = 'https://accounts.google.com/o/oauth2/v2/auth'
-TOKEN = 'https://oauth2.googleapis.com/token'
+TOKEN_ENDPOINT = 'https://oauth2.googleapis.com/token'
 
 
 def replace_json(path, value):
@@ -34,7 +34,7 @@ def replace_json(path, value):
 
 
 def exchange_token(fields):
-    req = Request(TOKEN, data=urlencode(fields).encode(),
+    req = Request(TOKEN_ENDPOINT, data=urlencode(fields).encode(),
                   headers={'Content-Type':'application/x-www-form-urlencoded'})
     with request(req) as response:
         if response.status in (400, 401, 403):
