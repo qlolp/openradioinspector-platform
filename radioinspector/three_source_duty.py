@@ -17,7 +17,7 @@ from .contracts import (
 from .monitoring.detector import Detector, build_baseline, fingerprint
 from .sweep_research import RF_EXPLORER, RF_EXPLORER_PROFILE
 from .tinysa_profile import MAX_FREQUENCY_HZ as TINYSA_MAX_HZ
-from .tinysa_profile import PROFILE_ID as TINYSA_RECEIVE_PROFILE, matches_identity
+from .tinysa_profile import PROFILE_ID as TINYSA_RECEIVE_PROFILE, matches_identity, validate_receive_settings
 
 
 WINDOW_LIMIT = 70
@@ -168,7 +168,7 @@ def _normal_rf(sweep: Sweep) -> bool:
     """RF Explorer Standard 01.34 Normal frame qualification, as in ori-monitoring."""
     settings = sweep.settings
     identity = settings.get("device_identity")
-    if not isinstance(identity, dict):
+    if not isinstance(identity, dict) or settings.get("generator_output", "off") != "off":
         return False
     facts = {
         "receive_profile": RF_EXPLORER_PROFILE, "device_mode": "spectrum_analyzer",
@@ -205,8 +205,11 @@ def _normal_rf(sweep: Sweep) -> bool:
             and all(0 <= (offset - v) * 2 <= 255 and ((offset - v) * 2).is_integer() for v in sweep.levels))
 
 
-def _verified_tinysa_receive(settings: dict[str, Any]) -> bool:
+def _verified_tinysa_receive(sweep: Sweep) -> bool:
     """Admit the archived receive acknowledgement supported by the ZS405 profile."""
+    settings = sweep.settings
+    rbw = settings.get("rbw_hz")
+    requested_rbw = settings.get("rbw_requested_hz")
     if (settings.get("simulated") is not False
             or settings.get("receive_profile") != TINYSA_RECEIVE_PROFILE
             or settings.get("settings_source") != "command_acknowledged"
@@ -214,11 +217,22 @@ def _verified_tinysa_receive(settings: dict[str, Any]) -> bool:
             or settings.get("generator_output") != "off"
             or settings.get("settings_readback") is not False
             or settings.get("generator_output_readback") is not False
+            or settings.get("device_mode", "input") != "input"
             or settings.get("device_mode_readback", False) is not False
-            or settings.get("rbw_applied_state") != "unknown"):
+            or settings.get("rbw_applied_state") != "unknown"
+            or "instrument" in settings
+            or type(requested_rbw) is not int or requested_rbw != rbw):
         return False
-    for context in (settings, settings.get("instrument", {}), settings.get("scan_rx_evidence", {})):
-        if not isinstance(context, dict) or context.get("device_mode", "input") != "input":
+    try:
+        validate_receive_settings(dict(start_hz=sweep.frequencies_hz[0], stop_hz=sweep.frequencies_hz[-1],
+                                       points=len(sweep.frequencies_hz), rbw_hz=rbw))
+    except ValueError:
+        return False
+    if "scan_rx_evidence" in settings:
+        scan = settings["scan_rx_evidence"]
+        if (not isinstance(scan, dict) or scan.get("device_mode") != "input"
+                or scan.get("source") != "command_acknowledged" or scan.get("calculation") != "off"
+                or type(scan.get("rbw_hz")) is not int or scan["rbw_hz"] != rbw):
             return False
     identity = settings.get("device_identity")
     if not isinstance(identity, dict):
@@ -249,10 +263,10 @@ def _eligible_sweep(sweep: Sweep, stream: DeviceStream, replay: bool) -> Sweep |
     if simulated and not replay and adapter != "tinysa-sim":
         return None
     if adapter == "tinysa-sim":
-        return sweep
+        return sweep if simulated else None
     if adapter == "tinysa-serial":
         return (sweep if sweep.frequencies_hz[-1] <= TINYSA_MAX_HZ
-                and (simulated or _verified_tinysa_receive(settings)) else None)
+                and (simulated or _verified_tinysa_receive(sweep)) else None)
     if adapter != RF_EXPLORER:
         return None
     if simulated:
@@ -271,13 +285,16 @@ def _eligible_sweep(sweep: Sweep, stream: DeviceStream, replay: bool) -> Sweep |
 
 def _verified_receiver(sample: ReceiverObservation, replay: bool) -> bool:
     metadata = sample.metadata
-    if (metadata.get("observed_frequency_hz") != sample.frequency_hz or sample.level_unit != "s_meter_count"
+    observed_hz = metadata.get("observed_frequency_hz")
+    if (type(observed_hz) is not int or observed_hz != sample.frequency_hz or sample.level_unit != "s_meter_count"
             or sample.level is None or sample.level < 0 or not sample.level.is_integer()):
         return False
     if metadata.get("simulated") is True:
         return replay
     if (metadata.get("simulated") is not False or metadata.get("adapter") != "ardv1-serial"
             or metadata.get("frequency_readback") is not True or metadata.get("frequency_source") != "receiver_RX"
+            or metadata.get("receiver_profile") != "ardv1-monitor-v1" or metadata.get("receiver_firmware") != "2504A"
+            or sample.mode != "FM" or metadata.get("observed_mode") != "FM" or metadata.get("mode_source") != "receiver_RX"
             or not 100_000 <= sample.frequency_hz <= 1_300_000_000 or sample.frequency_hz % 10):
         return False
     raw = metadata.get("raw_receiver_status")

@@ -71,6 +71,8 @@ class ThreeSourceDutyTests(unittest.TestCase):
                     "generator_output_source": "command_acknowledged",
                     "generator_output_readback": False,
                     "rbw_applied_state": "unknown",
+                    "rbw_hz": 10_000,
+                    "rbw_requested_hz": 10_000,
                     "measurement_qualification": {
                         "status": "supported", "verified_through_hz": 800_000_000, "reason": None,
                     },
@@ -172,6 +174,11 @@ class ThreeSourceDutyTests(unittest.TestCase):
             {"scan_rx_evidence": {"device_mode": "output"}},
             {"measurement_qualification": {"status": "unverified"}},
             {"generator_output_readback": True},
+            {"rbw_requested_hz": 30_000},
+            {"rbw_hz": 3_000, "rbw_requested_hz": 3_000},
+            {"instrument": {"device_mode": "input"}},
+            {"scan_rx_evidence": {"device_mode": "input", "source": "command_acknowledged",
+                                  "calculation": "max", "rbw_hz": 10_000}},
         )
         for index, metadata in enumerate(invalid):
             with self.subTest(settings=metadata):
@@ -181,6 +188,58 @@ class ThreeSourceDutyTests(unittest.TestCase):
                 self.assertEqual(row["quality"], "unqualified")
                 self.assertFalse(row["candidate"])
                 self.assertEqual(self.original(row)["levels"], [-100, -91, -100])
+
+    def test_receiver_readback_requires_the_saved_mode_and_firmware_to_agree(self):
+        plan = duty_session()
+        receiver = plan["streams"][2]
+        self.request("POST", "/sessions", plan, expected=201)
+        sample = {**receiver_sample(receiver), "squelch_open": True, "metadata": {
+            "adapter": "ardv1-serial", "simulated": False, "observed_frequency_hz": TARGET_HZ,
+            "frequency_source": "receiver_RX", "frequency_readback": True,
+            "receiver_profile": "ardv1-monitor-v1", "receiver_firmware": "2504A",
+            "observed_mode": "FM", "mode_source": "receiver_RX",
+            "raw_receiver_status": "RX VFA RF0433.01000 ST010.00 MD0F0 LM71",
+        }}
+        self.request("POST", "/sessions/duty/observations", sample, expected=201)
+        self.assertEqual(self.evidence()["sources"][2]["quality"], "measured")
+        for index, metadata in enumerate(({"observed_mode": "AM"}, {"receiver_firmware": "unknown"})):
+            new = {**sample, "id": "mismatch-" + str(index), "interval": interval(100 + index),
+                   "metadata": {**sample["metadata"], **metadata}}
+            self.request("POST", "/sessions/duty/observations", new, expected=201)
+            row = self.evidence(seconds=101 + index)["sources"][2]
+            self.assertEqual(row["quality"], "unverified_readback")
+            self.assertIsNone(row["level"])
+            self.assertEqual(self.original(row)["level"], 7)
+
+    def test_rf_explorer_normal_readback_with_generator_output_stays_unqualified(self):
+        plan = duty_session()
+        rf = plan["streams"][1]
+        grid = [433_000_000 + index * 10_000 for index in range(112)]
+        rf["settings"].update(start_hz=grid[0], stop_hz=grid[-1])
+        self.request("POST", "/sessions", plan, expected=201)
+        spectrum = {
+            "id": "rf-normal", "stream_id": rf["id"],
+            "interval": interval(96), "frequencies_hz": grid, "levels": [-100] * 112, "level_unit": "dBm",
+            "settings": {
+                "adapter": "rf-explorer-3g-serial", "active_board": "main", "active_input": "left",
+                "board_min_hz": 240_000_000, "board_max_hz": 960_000_000, "board_max_span_hz": 600_000_000,
+                "start_hz": grid[0], "stop_hz": grid[-1], "step_hz": 10_000, "points": 112, "rbw_hz": 3_000,
+                "amplitude_top_dbm": -5, "amplitude_bottom_dbm": -120, "offset_db": 0,
+                "level_encoding": "dBm = offset_db - u8 / 2", "simulated": False,
+                "receive_profile": "rf-explorer-3g-combo-standard-1.34", "device_mode": "spectrum_analyzer",
+                "settings_readback": True, "settings_source": "device_readback", "timing_source": "host_frame_read",
+                "device_identity": {"firmware": "01.34", "main_model": 3, "expansion_model": 5},
+                "detector": "normal", "detector_code": 0, "artifact_kind": "raw_spectrum",
+            },
+        }
+        self.request("POST", "/sessions/duty/sweeps", spectrum, expected=201)
+        self.assertEqual(self.evidence()["sources"][1]["quality"], "insufficient_baseline")
+        output = {**spectrum, "id": "rf-output", "interval": interval(100),
+                  "settings": {**spectrum["settings"], "generator_output": "on"}}
+        self.request("POST", "/sessions/duty/sweeps", output, expected=201)
+        row = self.evidence(seconds=101)["sources"][1]
+        self.assertEqual(row["quality"], "unqualified")
+        self.assertEqual(self.original(row)["settings"]["generator_output"], "on")
 
     def test_unverified_receiver_retains_original_without_claiming_coverage(self):
         prefix, _, _, _ = self.populate(readback=False)
