@@ -4,6 +4,7 @@ import argparse
 from http.client import HTTPConnection
 import json
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import time
@@ -29,9 +30,10 @@ with tempfile.TemporaryDirectory(prefix='ori-frozen-core-') as directory:
         if not ready.exists():
             raise RuntimeError('Frozen core did not confirm startup')
         url = ready.read_text().strip()
-        if not url.startswith('http://127.0.0.1:'):
+        address = re.fullmatch(r'http://127\.0\.0\.1:([1-9][0-9]{0,4})', url)
+        if address is None or int(address[1]) > 65535:
             raise RuntimeError('Frozen readiness must be owned loopback')
-        connection = HTTPConnection('127.0.0.1', int(url.rsplit(':',1)[1]), timeout=5)
+        connection = HTTPConnection('127.0.0.1', int(address[1]), timeout=5)
         try:
             connection.request('GET','/api/v1/health')
             response = connection.getresponse()

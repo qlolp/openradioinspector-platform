@@ -20,7 +20,7 @@ class Health(BaseHTTPRequestHandler):
 
 ready = Path(sys.argv[sys.argv.index("--ready-file") + 1])
 with HTTPServer(("127.0.0.1", 0), Health) as server:
-    ready.write_text(f"http://127.0.0.1:{server.server_port}")
+    ready.write_text(os.environ.get("TEST_READY_PREFIX", "http://127.0.0.1:") + str(server.server_port))
     server.handle_request()
 sys.stdin.buffer.read()
 ready.unlink()
@@ -56,3 +56,11 @@ class FrozenHealthTests(unittest.TestCase):
                             capture_output=True, text=True, timeout=45,
                         )
                         self.assertEqual(result.returncode == 0, healthy, result.stderr)
+                with self.subTest(flags=flags, readiness="malformed authority"):
+                    result = subprocess.run(
+                        [sys.executable, *flags, str(SMOKE), str(launcher)],
+                        env={**os.environ, "TEST_READY_PREFIX": "http://127.0.0.1:extra:",
+                             "TEST_HEALTH_HTTP": "200", "TEST_HEALTH_BODY": '{"data":{"status":"ok"}}'},
+                        capture_output=True, text=True, timeout=45,
+                    )
+                    self.assertNotEqual(result.returncode, 0)
