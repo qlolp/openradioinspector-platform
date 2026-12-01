@@ -1135,6 +1135,58 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         off.and(closed)
     }
 }
+/// Verify the receive-only driver's archived settings against its acknowledged
+/// input profile. The canonical projection omits device_mode and never claims
+/// physical readback of the generator or applied RBW.
+pub fn acknowledged_tinysa_receive(settings: &Value, frequencies_hz: &[u64]) -> bool {
+    let identity = &settings["device_identity"];
+    let (Some(info), Some(firmware), Some(&start_hz), Some(&stop_hz), Some(rbw_hz)) = (
+        identity["info"].as_str(),
+        identity["firmware"].as_str(),
+        frequencies_hz.first(),
+        frequencies_hz.last(),
+        settings["rbw_hz"]
+            .as_u64()
+            .and_then(|v| u32::try_from(v).ok()),
+    ) else {
+        return false;
+    };
+    let Ok(points) = u32::try_from(frequencies_hz.len()) else {
+        return false;
+    };
+    let config = ReceiveConfig {
+        start_hz,
+        stop_hz,
+        points,
+        rbw_hz,
+    };
+    settings["adapter"] == "tinysa-serial"
+        && settings["simulated"] == false
+        && settings["receive_profile"] == RECEIVE_PROFILE
+        && matches_identity(info, firmware)
+        && validate_receive(config, 800_000_000).is_ok()
+        && settings["settings_source"] == "command_acknowledged"
+        && settings["settings_readback"] == false
+        && settings["generator_output"] == "off"
+        && settings["generator_output_source"] == "command_acknowledged"
+        && settings["generator_output_readback"] == false
+        && settings["rbw_applied_state"] == "unknown"
+        && settings["rbw_requested_hz"].as_u64() == Some(u64::from(rbw_hz))
+        && settings
+            .get("device_mode")
+            .is_none_or(|mode| mode == "input")
+        && settings
+            .get("device_mode_readback")
+            .is_none_or(|value| value == false)
+        && settings.get("instrument").is_none()
+        && settings.get("scan_rx_evidence").is_none_or(|scan| {
+            scan["device_mode"] == "input"
+                && scan["source"] == "command_acknowledged"
+                && scan["calculation"] == "off"
+                && scan["rbw_hz"] == settings["rbw_hz"]
+        })
+}
+
 pub(crate) fn matches_identity(info: &str, firmware: &str) -> bool {
     let versions: Vec<&str> = firmware.trim().lines().collect();
     info.lines()

@@ -75,6 +75,7 @@ pub fn normal_sweep(sweep: &Sweep) -> bool {
 fn detector_readback(s: &Value, detector: &str, code: u8, kind: &str) -> bool {
     s["adapter"] == "rf-explorer-3g-serial"
         && s["device_mode"] == "spectrum_analyzer"
+        && s.get("generator_output").is_none_or(|value| value == "off")
         && s["device_identity"]["main_model"] == 3
         && s["device_identity"]["expansion_model"] == 5
         && s["device_identity"]["firmware"] == "01.34"
