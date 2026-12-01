@@ -12,7 +12,7 @@ import uuid
 from ..contracts import format_time
 from ..tinysa_profile import matches_identity
 from .commands import CONTROL_PROFILE, catalog, setting_command
-from .protocol import capture_png, read_binary, decode_scanraw, MAX_RAW_POINTS
+from .protocol import capture_png, read_binary
 from .forms import OPERATIONS,validate_parameters
 
 
@@ -306,9 +306,7 @@ class Controller(ReceiveOperations):
             if op=='preset.load':self._device_mode='unknown';self._trace_processed=True
             self._output_confirmed.clear();self._source='unknown';self.revision+=1;self._publish();return self.status()
         if op in {'acquire.raw','acquire.zero'}:
-            if self.mode=='lab':
-                self._require_lease(payload)
-            return self._raw(params,zero_span=op=='acquire.zero')
+            return self.acquire_scanraw(params, payload, zero_span=op=='acquire.zero')
         if op in {'trace','marker'}:
             return self._trace_marker(op,params,payload)
         if op=='preset.export':
@@ -317,15 +315,7 @@ class Controller(ReceiveOperations):
             return self._artifact('diagnostic',json.dumps(data,allow_nan=False).encode(),'application/json','tinysa-preset.json')
         if op=='preset.import':return self._import_preset(params,payload)
         if op=='measurement':
-            if self.mode!='monitoring':raise ValueError('Измерение ядра требует monitoring; lab сначала завершить')
-            from .measurements import analyze
-            artifact=self._raw({k:v for k,v in params.items() if k!='method'})['artifact']
-            data=json.loads(base64.b64decode(artifact['data_base64']))
-            rbw=self._read_rbw()
-            result=analyze(data,params['method'],rbw_hz=rbw)
-            result['source']=data
-            return {**self._artifact('measurement',json.dumps(result,allow_nan=False).encode(),'application/json','tinysa-measurement.json',rbw_applied_hz=rbw,started_at=data['started_at'],ended_at=data['ended_at'],timing_source='host_usb_interval'),
-                    'measurement':{k:v for k,v in result.items() if k!='source'}}
+            return self.measure_scanraw(params)
         if op=='selftest.start':
             if params['confirm'] is not True:raise ValueError('Подтвердите подключение стенда')
             self._safe_off();self._ack('selftest '+str(params['test']))
@@ -344,12 +334,6 @@ class Controller(ReceiveOperations):
 
     def _check_stopped(self):
         if self._stop_requested.is_set():raise ValueError('Запись отменена')
-
-    def _read_rbw(self):
-        text=self._text('rbw')
-        match=re.search(r'\n([0-9]+(?:\.[0-9]+)?)Hz$',text.strip())
-        if not match:raise ValueError('Нет readback фактического RBW; результат не вычислен')
-        return float(match[1])
 
     def _trace_marker(self,op,p,payload):
         if self.mode=='lab':self._require_lease(payload)
@@ -413,28 +397,3 @@ class Controller(ReceiveOperations):
             self._ack(command)
         self.settings.update(output_enabled=True,generator_sweep=p)
         self.revision+=1;self._publish();return self.status()
-
-    def _raw(self,params,*,zero_span=False):
-        if self._device_mode!='input':
-            raise ValueError('Верните прибор в monitoring: приём требует подтверждённого mode input')
-        start=params.get('start_hz',self.adapter.start_hz)
-        stop=start if zero_span else params.get('stop_hz',self.adapter.stop_hz)
-        points=params.get('points',self.adapter.points)
-        if type(start) is not int or type(stop) is not int or not 100000<=start<=stop<=6000000000 or type(points) is not int or not 1<=points<=MAX_RAW_POINTS:
-            raise ValueError('Недопустимые параметры scanraw')
-        if stop>800000000 and not self.settings.get('ultra'):raise ValueError('Сначала включите Ultra')
-        zero_span=start==stop
-        zero=self._text('zero')
-        m=re.fullmatch(r'(?:usage: )?zero \{level\}\n([0-9]{1,4})dBm',zero.strip())
-        if not m:raise ValueError('Нет однозначного readback zero; scanraw не отправлен')
-        command=f'scanraw {start} {stop} {points} 0'
-        started=format_time(self.adapter._clock())
-        raw=self._io(lambda:read_binary(self.adapter.transport,command,size=3*points+2,timeout=90))
-        try:hz,levels=decode_scanraw(raw,start,stop,points,zero_db=int(m[1]))
-        except Exception as exc:raise self.adapter._taint_connection(exc) from exc
-        data=dict(frequencies_hz=hz,levels=levels,level_unit='dBm',wire_base64=base64.b64encode(raw).decode(),
-                  zero_db=int(m[1]),started_at=started,ended_at=format_time(self.adapter._clock()),
-                  sample_offsets_seconds=None,timing_source='interval_only',grid_source='firmware_ea71dfd_scanraw',
-                  requested_stop_hz=stop,stop_is_inclusive=None if zero_span else False)
-        return self._artifact('zero_span' if zero_span else 'raw_scan',json.dumps(data,allow_nan=False).encode(),
-                              'application/json','tinysa-zero-span.json' if zero_span else 'tinysa-raw-scan.json',started_at=started,ended_at=data['ended_at'],timing_source='host_usb_interval')
