@@ -30,8 +30,14 @@ with tempfile.TemporaryDirectory(prefix='ori-frozen-core-') as directory:
         try:
             connection.request('GET','/api/v1/health')
             response = connection.getresponse()
-            assert response.status == 200
-            assert json.loads(response.read())['data']['status'] == 'ok'
+            if response.status != 200:
+                raise RuntimeError(f'Frozen core health returned HTTP {response.status}')
+            try:
+                status = json.loads(response.read())['data']['status']
+            except (ValueError, KeyError, TypeError) as exc:
+                raise RuntimeError('Frozen core returned an invalid health response') from exc
+            if status != 'ok':
+                raise RuntimeError('Frozen core did not report healthy status')
         finally:
             connection.close()
         child.stdin.close()
