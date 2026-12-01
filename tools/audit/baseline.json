@@ -2,20 +2,6 @@
   "findings": [
     {
       "count": 1,
-      "fingerprint": "e6e1dea4eefc34d7fdd7511fb53b8b19c58fcb14683d41b12eab8cadc96c702d",
-      "path": "radioinspector/device_workers.py",
-      "rule": "SWALLOW-EXC",
-      "symbol": "DeviceWorker._finish"
-    },
-    {
-      "count": 1,
-      "fingerprint": "90fc7aa178a946532f475520f6e7a9e880a7bfaffb3d09514f0f51ca7820cd6f",
-      "path": "radioinspector/device_workers.py",
-      "rule": "SWALLOW-EXC",
-      "symbol": "DeviceWorker._run"
-    },
-    {
-      "count": 1,
       "fingerprint": "49e05b2e78ca3d37ff609d8c3a84abf977149d925500fb1841db8ec108c8b20d",
       "path": "radioinspector/device_workers.py",
       "rule": "SWALLOW-EXC",
