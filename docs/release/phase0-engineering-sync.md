@@ -23,7 +23,7 @@
 | `docs/release/provenance.md` | Реестр незакрытых вопросов происхождения и команд проверки дерева/истории |
 | `docs/release/three-source-duty.md`, `0.4.0.md`, `installation.md`, `hardware-acceptance.md` | Актуализация регламента приёмки и отката |
 | Операторские и платформенные заметки | Точечные правки `operator-guide/captures.json`, Pi/Debian/macOS/RF Explorer/AR-DV1/platform-architecture |
-| `contracts/fixtures/api-parity-inventory-v1.json` | Удаление устаревшей ревизии parity inventory |
+| `contracts/fixtures/api-parity-inventory-v1.json` | **Не перенесено:** tip engineering ломает authority inventory на дереве поставки (stale source hashes) |
 
 ## Что намеренно сохранено из поставки (не перезаписано инженерией)
 
