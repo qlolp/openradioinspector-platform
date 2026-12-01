@@ -574,6 +574,18 @@
     {
       "method": "POST",
       "path": "/api/v1/sessions/{id}/rf-explorer-band-power"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/private-backup/status"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/sessions/{id}/duty-evidence"
+    },
+    {
+      "method": "GET",
+      "path": "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}"
     }
   ],
   "legacy_operations": [
@@ -833,6 +845,18 @@
       "source_sha256": {
         "radioinspector/web/server.py": "77e738c947e40fe3f8ebe74c69260cda422a54f19eba1baeab51f160343da3ed",
         "radioinspector/web/openapi.py": "443f4e0d7671de75050f6b86d04b16829600ca0a104fb97fd9155dd54c6d1620",
+        "radioinspector/monitoring/api.py": "ed2798a715ee1677b65b013ae02712a5459d3a716e0d21f03915af6b6656b88d",
+        "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
+        "radioinspector/cli.py": "2fa2464bf720d18c72458474e8932e0a9176f9c3b78fee0dfb605f328598d953",
+        "pyproject.toml": "f90cd0995f5ce84738cefcaa25a6b087ab430c1a8d64cd7d4bfe1e3470d25bcd",
+        "radioinspector/web/event_streams.py": "d5a0e4199b2812ad641cca0fadbd79d33fbc2d4319c01ecb0bb2ed447cf5d07c"
+      }
+    },
+    {
+      "revision": "e7f8ddbcc601c398e41655e7c9cb13ce9843b47c",
+      "source_sha256": {
+        "radioinspector/web/server.py": "cd4f4bbc8e371fd739d36584798e358fd425aee4a2eeec34ebb5e1eaa00d03cb",
+        "radioinspector/web/openapi.py": "19c1c873cfd6f27b458b9f24dd04f35306ba0df00abf865733cc355843e132fb",
         "radioinspector/monitoring/api.py": "ed2798a715ee1677b65b013ae02712a5459d3a716e0d21f03915af6b6656b88d",
         "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
         "radioinspector/cli.py": "2fa2464bf720d18c72458474e8932e0a9176f9c3b78fee0dfb605f328598d953",
