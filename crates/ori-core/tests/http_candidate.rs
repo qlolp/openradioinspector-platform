@@ -1677,7 +1677,7 @@ async fn frequency_history_projects_originals_and_binds_frequency_order() {
         let mut sweep = fixture()["sweep"].clone();
         sweep["id"] = json!(id);
         sweep["frequencies_hz"] = json!([100, 200, 300, 400]);
-        sweep["settings"] = json!({"sequence":id,"é":1e-7,"measurement_qualification":{"status":id,"verified_through_hz":null}});
+        sweep["settings"] = json!({"sequence":id,"é":1e-7,"gain":1000000000000000.25,"measurement_qualification":{"status":id,"verified_through_hz":null}});
         if id == "a" {
             sweep["interval"]["ended_at"] = json!("2026-11-11T12:00:01Z");
         }
@@ -1705,8 +1705,26 @@ async fn frequency_history_projects_originals_and_binds_frequency_order() {
     );
     assert_eq!(
         row["segment_id"],
-        "6be09616e5251ee033b5b405ff0ab0dbe13cb3b0b7c3ecf0f1d8f4487b483701"
+        "00cbba5b37f26b78a8a7d5cedd6395e2314044ddc9deb9cdcc6f40e64f209a21"
     );
+    for (start, normalized) in [
+        ("2026-12-01T09:30Z", "2026-12-01T09:30:00.000000Z"),
+        ("2026-12-01T12:30+0300", "2026-12-01T09:30:00.000000Z"),
+        (
+            "20261201T123000,123456789+030000.12",
+            "2026-12-01T09:30:00.003456Z",
+        ),
+        ("2026-W49-2🕘09Z", "2026-12-01T09:00:00.000000Z"),
+        ("2026W492T0930-0030", "2026-12-01T10:00:00.000000Z"),
+        ("2026-12-01T09:30+00.9", "2026-12-01T09:30:00.000000Z"),
+    ] {
+        let mut iso = query.clone();
+        iso["start"] = json!(start);
+        iso["end"] = json!("2026-12-02T00Z");
+        let (status, result) = server.request("POST", &url, Some(&iso)).await;
+        assert_eq!(status, 200, "{start}: {result}");
+        assert_eq!(result["data"]["start"], normalized);
+    }
     let mut late = fixture()["sweep"].clone();
     late["id"] = json!("aa");
     assert_eq!(
@@ -1728,8 +1746,39 @@ async fn frequency_history_projects_originals_and_binds_frequency_order() {
     query["after"] = json!(
         "eyJ2IjoxLCJmaWx0ZXIiOiJlOTFkMGRmZTk1YTVlNjQ3ZDlmNjczODZjYjNiZWE2ODM2YzA3NDVkYzljMTRlYTUxNmY4ZDU1ZTZiZTUxZjE2IiwiYm91bmRhcnkiOjIsInRpbWUiOiIyMDI2LTExLTExVDEyOjAwOjAwLjEyMzQ1NloiLCJpZCI6ImIifQ"
     );
+    query["start"] = json!("20261111T1400+0300");
     let compatible = server.request("POST", &url, Some(&query)).await;
     assert_eq!(compatible, (200, second));
+    let source_cursor = query["after"].as_str().unwrap().to_owned();
+    for padding in ["=", "=="] {
+        query["after"] = json!(format!("{source_cursor}{padding}"));
+        assert_eq!(server.request("POST", &url, Some(&query)).await.0, 200);
+    }
+    for malformed in [format!("{source_cursor}==="), format!("={source_cursor}")] {
+        query["after"] = json!(malformed);
+        let failure = server
+            .request("POST", &route("absent", "/frequency-history"), Some(&query))
+            .await;
+        assert_eq!(failure.0, 400);
+        assert_eq!(
+            failure.1["error"]["message"],
+            "Invalid summary cursor or changed filters"
+        );
+        assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
+    }
+    // The standard alphabet encodes a Python cursor with the UTF-8 id U+0FFF.
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    };
+    let mut decoded: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(&source_cursor).unwrap()).unwrap();
+    decoded["id"] = json!("࿿");
+    let standard = STANDARD.encode(serde_json::to_vec(&decoded).unwrap());
+    assert!(standard.contains(['+', '/']));
+    query["after"] = json!(standard);
+    assert_eq!(server.request("POST", &url, Some(&query)).await.0, 200);
+    query["after"] = json!(source_cursor);
     query["frequencies_hz"] = json!([401, 150]);
     assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
     query["after"] = Value::Null;
@@ -1746,6 +1795,9 @@ async fn frequency_history_projects_originals_and_binds_frequency_order() {
         ("frequencies_hz", json!([1.2])),
         ("frequencies_hz", json!([9007199254740992u64])),
         ("end", json!("yesterday")),
+        ("end", json!("9999-12-31T23:59:59-01:00")),
+        ("start", json!("0001-01-01T00:00+00:01")),
+        ("end", json!("2026-12-01T12:00+24:00")),
         ("end", json!("2026-11-12T00:00:00")),
         ("unexpected", json!(true)),
     ] {

@@ -367,3 +367,14 @@ fn sweeps_interval() -> ori_contracts::TimeInterval {
         extra: Default::default(),
     }
 }
+
+#[test]
+fn python_float_spelling_matches_halfway_rounding_and_exponent_thresholds() {
+    let values: serde_json::Value = serde_json::from_str(
+        "[1000000000000000.25,-1000000000000000.25,1.0e-4,-0.00001234,1e-5,1e-6,1e15,1e16,5e-324,-0.0]"
+    ).unwrap();
+    assert_eq!(
+        python_canonical_json(&values).unwrap(),
+        "[1000000000000000.2, -1000000000000000.2, 0.0001, -1.234e-05, 1e-05, 1e-06, 1000000000000000.0, 1e+16, 5e-324, -0.0]"
+    );
+}
