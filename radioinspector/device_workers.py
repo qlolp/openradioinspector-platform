@@ -780,6 +780,13 @@ class DeviceWorkerManager:
         return self._start_stream(key, lifecycle, generation)
 
     @staticmethod
+    def _validate_duty_worker(session: MonitoringSession) -> None:
+        if "duty_plan" in session.metadata:
+            if session.metadata.get("replay") is True:
+                raise WorkerError("Duty replay sessions do not open device workers")
+            raise UnsupportedAdapterError("Physical three-source duty requires RF Explorer 3G serial support")
+
+    @staticmethod
     def _serial_identity(stream: DeviceStream) -> Optional[str]:
         if stream.settings.get("adapter") not in ("tinysa-serial", "ardv1-serial"):
             return None
@@ -790,7 +797,9 @@ class DeviceWorkerManager:
 
     @contextmanager
     def _serial_port_guard(self, key: tuple[str, str]) -> Iterator[None]:
-        stream = self._stream(self.sessions.get_session(key[0]), key[1])
+        session = self.sessions.get_session(key[0])
+        self._validate_duty_worker(session)
+        stream = self._stream(session, key[1])
         port = self._serial_identity(stream)
         if port is None:
             yield
@@ -863,6 +872,7 @@ class DeviceWorkerManager:
 
     def start_session(self, session_id: str) -> list[dict[str, Any]]:
         session = self.sessions.get_session(session_id)
+        self._validate_duty_worker(session)
         if session.state.value != "running":
             raise WorkerError("Сначала запустите сеанс мониторинга")
         # Весь пакет получает tickets до первого I/O. Иначе stop_session между

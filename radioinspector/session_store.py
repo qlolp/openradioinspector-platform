@@ -31,16 +31,35 @@ from .contracts import (
     to_primitive,
 )
 from . import sweep_summaries
+from .archive_snapshot import _observation
 from .sweep_references import check_reference_creation
 from .observation_precision import decode_level
 from .sweep_context import ContextIncompatibleError, validate_context_request
+from .three_source_duty import DETECTION_WINDOW, MAX_INPUT_BYTES, WINDOW_LIMIT, baseline_cutoffs
 
 SCHEMA_VERSION = 6
 ARCHIVE_WARNING_THRESHOLD = 0.9
+_DUTY_ORDER = "ORDER BY julianday(ended_at) DESC, context_utc(ended_at) DESC, id DESC LIMIT ?"
+_DUTY_SCOPE = """
+    WHERE session_id=? AND stream_id=? AND julianday(ended_at)<=julianday(?)
+    AND context_utc(ended_at)<=?
+"""
+_DUTY_SWEEP_SIZE = """
+    length(CAST(frequencies_json AS BLOB)) + length(CAST(levels_json AS BLOB))
+    + length(CAST(settings_json AS BLOB))
+"""
+_DUTY_OBSERVATION_SIZE = """
+    length(CAST(metadata_json AS BLOB)) + length(CAST(mode AS BLOB))
+    + COALESCE(length(CAST(audio_uri AS BLOB)), 0)
+"""
 
 
 class ArchiveReadBusy(RuntimeError):
     """The bounded read pool is full; ingestion remains available."""
+
+
+class ArchiveQueryBudgetError(RuntimeError):
+    """The requested snapshot exceeds its source byte budget."""
 
 
 class ArchiveCapacityExceededError(RuntimeError):
@@ -331,6 +350,11 @@ class SQLiteSessionStore:
         for statement in schema.split(";"):
             if statement.strip():
                 self._connection.execute(statement)
+        for kind in ("sweep", "observation"):
+            self._connection.execute(f"""
+                CREATE INDEX IF NOT EXISTS ori_duty_{kind}_time_v1
+                ON {kind}s(session_id, stream_id, julianday(ended_at) DESC)
+            """)
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(investigations)")}
         if "listening_started_at" not in columns:
             self._connection.execute("ALTER TABLE investigations ADD COLUMN listening_started_at TEXT")
@@ -935,6 +959,62 @@ class SQLiteSessionStore:
                 f"SELECT * FROM sweeps WHERE {clause}", parameters
             ).fetchone()
             return None if row is None else self._sweep_from_row(row)
+
+    def read_duty_window(self, session: MonitoringSession, at: datetime) -> dict[str, list[Sweep | ReceiverObservation]]:
+        """Read all independent source heads on one short SQLite snapshot."""
+        result = {}
+        remaining = MAX_INPUT_BYTES
+        with self.read_snapshot() as reader:
+            for stream in session.streams:
+                receiver = stream.role.value == "receiver"
+                limit = 1 if receiver else WINDOW_LIMIT
+                table, size = ("observations", _DUTY_OBSERVATION_SIZE) if receiver else ("sweeps", _DUTY_SWEEP_SIZE)
+                sql = f"SELECT id, started_at, ended_at, ({size}) AS size FROM {table} {_DUTY_SCOPE} {_DUTY_ORDER}"
+                cutoff = _archive_time(at)
+                rows = reader.execute(sql, (session.id, stream.id, cutoff, cutoff, limit)).fetchall()
+                if not receiver and len(rows) == WINDOW_LIMIT:
+                    cutoffs = baseline_cutoffs(parse_time(rows[DETECTION_WINDOW]["ended_at"]),
+                                                parse_time(rows[-1]["started_at"]))
+                    if cutoffs:
+                        rows = rows[:DETECTION_WINDOW]
+                        seen = {row["id"] for row in rows}
+                        for instant in cutoffs:
+                            cutoff = _archive_time(instant)
+                            row = reader.execute(sql, (session.id, stream.id, cutoff, cutoff, 1)).fetchone()
+                            if row is not None and row["id"] not in seen:
+                                rows.append(row)
+                                seen.add(row["id"])
+                remaining -= sum(row["size"] + len(row["id"].encode("utf-8")) + 256 for row in rows)
+                if remaining < 0:
+                    raise ArchiveQueryBudgetError("Duty evidence exceeds its four-MiB input budget")
+                kind = "observation" if receiver else "sweep"
+                result[stream.id] = [
+                    self._read_duty_source(reader, session.id, stream.id, kind, row["id"]) for row in rows
+                ]
+        return result
+
+    def get_duty_source(
+        self, session_id: str, stream_id: str, kind: str, source_id: str,
+    ) -> Optional[Sweep | ReceiverObservation]:
+        with self.read_snapshot() as reader:
+            return self._read_duty_source(reader, session_id, stream_id, kind, source_id)
+
+    def _read_duty_source(
+        self, reader: sqlite3.Connection, session_id: str, stream_id: str, kind: str, source_id: str,
+    ) -> Optional[Sweep | ReceiverObservation]:
+        params = (source_id, session_id, stream_id)
+        if kind == "sweep":
+            row = reader.execute(
+                "SELECT * FROM sweeps WHERE id=? AND session_id=? AND stream_id=?", params
+            ).fetchone()
+            return None if row is None else self._sweep_from_row(row)
+        row = reader.execute("""
+            SELECT source.*, precision.level_bits_le FROM observations AS source
+            LEFT JOIN ori_observation_level_bits AS precision
+                ON precision.observation_id=source.id
+            WHERE source.id=? AND source.session_id=? AND source.stream_id=?
+        """, params).fetchone()
+        return None if row is None else _observation(row)
 
     def get_sweep_context(
         self, session_id: str, sweep_id: str, *, before: int, after: int,

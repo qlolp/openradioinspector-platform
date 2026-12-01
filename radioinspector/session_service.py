@@ -9,6 +9,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from dataclasses import replace
 import copy
+import json
 import queue
 import sqlite3
 import threading
@@ -60,7 +61,7 @@ from .audio_stream import AudioStreamError, AudioStreamHub
 from .measurement_results import (
     METHODOLOGIES, describe_catalog, make_result_record,
 )
-from .session_store import ARCHIVE_WARNING_THRESHOLD, SQLiteSessionStore
+from .session_store import ARCHIVE_WARNING_THRESHOLD, ArchiveQueryBudgetError, SQLiteSessionStore
 from .spectral_mask import calculate_sweep_mask
 from .sweep_research import (
     band_power_request, calculate_band_power, calculate_tolerance_envelope, tolerance_request,
@@ -81,6 +82,7 @@ from .sweep_three_thresholds import calculate_sweep_three_thresholds, validate_t
 from .sweep_references import (
     MAX_SWEEP_REFERENCES, check_reference_creation, normalize_reference_name,
 )
+from . import three_source_duty
 
 
 class SessionNotFoundError(KeyError):
@@ -93,6 +95,10 @@ class SweepNotFoundError(KeyError):
     def __init__(self, sweep_id: str) -> None:
         self.sweep_id = sweep_id
         super().__init__(f"Свип не найден: {sweep_id}")
+
+
+class DutySourceNotFoundError(KeyError):
+    """No original measurement at the requested session, stream, kind and ID."""
 
 
 class CandidateNotFoundError(KeyError):
@@ -161,6 +167,7 @@ class SessionService:
         self._sequence = 0
         self._subscriber_sequence = 0
         self._lock = threading.RLock()
+        self._duty_readers = threading.BoundedSemaphore(2)
         if store is not None:
             store.reset_runtime_stream_states()
             for session_id, investigation in store.load_open_investigations():
@@ -215,6 +222,9 @@ class SessionService:
             "features": {
                 "monitoring_sessions": True,
                 "independent_device_streams": True,
+                "three_source_duty": True,
+                "duty_evidence": True,
+                "rf_explorer_3g_spectrum": False,
                 "session_lifecycle": True,
                 "session_event_history": True,
                 "sse_replay": True,
@@ -321,6 +331,7 @@ class SessionService:
         creation = dict(payload)
         creation["created_at"] = to_primitive(self._clock())
         session = MonitoringSession.from_dict(creation)
+        three_source_duty.validate_session(session, creating=True)
         # Creation-only validation: do not reinterpret historical archives or
         # simulator profiles, and never open/enumerate ports to compare names.
         serial_ports: set[str] = set()
@@ -368,6 +379,53 @@ class SessionService:
     def get_session(self, session_id: str) -> MonitoringSession:
         with self._lock:
             return copy.deepcopy(self._get_locked(session_id))
+
+    def duty_evidence(self, session_id: str, query: dict[str, list[str]]) -> dict[str, Any]:
+        at, frequency = three_source_duty.evidence_query(query, now=self._clock())
+        session = self.get_session(session_id)
+        if len(session.streams) > 3:
+            raise ValueError("Duty evidence supports at most three streams")
+        if not self._duty_readers.acquire(blocking=False):
+            raise three_source_duty.DutyEvidenceBusy("Duty evidence readers are busy")
+        try:
+            if self._store is not None:
+                sources = self._store.read_duty_window(session, at)
+            else:
+                with self._lock:
+                    sources = {
+                        stream.id: three_source_duty.latest_memory_sources(
+                            self._observations if stream.role is DeviceRole.RECEIVER else self._sweeps,
+                            stream, at,
+                        )
+                        for stream in session.streams
+                    }
+                remaining = three_source_duty.MAX_INPUT_BYTES
+                for records in sources.values():
+                    for source in records:
+                        remaining -= len(json.dumps(to_primitive(source), ensure_ascii=False,
+                                                     separators=(",", ":")).encode("utf-8"))
+                        if remaining < 0:
+                            raise ArchiveQueryBudgetError("Duty evidence exceeds its four-MiB input budget")
+            return three_source_duty.build_evidence(session, at, frequency, sources)
+        finally:
+            self._duty_readers.release()
+
+    def get_duty_source(
+        self, session_id: str, stream_id: str, kind: str, source_id: str,
+    ) -> Sweep | ReceiverObservation:
+        if kind not in ("observation", "sweep"):
+            raise DutySourceNotFoundError(source_id)
+        if self._store is not None:
+            source = self._store.get_duty_source(session_id, stream_id, kind, source_id)
+        else:
+            with self._lock:
+                records = self._observations if kind == "observation" else self._sweeps
+                source = next((item for item in records if item.id == source_id
+                               and item.session_id == session_id and item.stream_id == stream_id), None)
+                source = copy.deepcopy(source)
+        if source is None:
+            raise DutySourceNotFoundError(source_id)
+        return source
 
     def start_session(
         self, session_id: str, *, at: Optional[datetime] = None
