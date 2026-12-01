@@ -853,10 +853,10 @@
       }
     },
     {
-      "revision": "e7f8ddbcc601c398e41655e7c9cb13ce9843b47c",
+      "revision": "6de319c98021e236036dd7fa2540a9b40765cc7e",
       "source_sha256": {
         "radioinspector/web/server.py": "cd4f4bbc8e371fd739d36584798e358fd425aee4a2eeec34ebb5e1eaa00d03cb",
-        "radioinspector/web/openapi.py": "19c1c873cfd6f27b458b9f24dd04f35306ba0df00abf865733cc355843e132fb",
+        "radioinspector/web/openapi.py": "6c5762e734ae0138f03b310b848b7acc5eb8dad945a4e7c54863aeda8313f50f",
         "radioinspector/monitoring/api.py": "ed2798a715ee1677b65b013ae02712a5459d3a716e0d21f03915af6b6656b88d",
         "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
         "radioinspector/cli.py": "2fa2464bf720d18c72458474e8932e0a9176f9c3b78fee0dfb605f328598d953",
