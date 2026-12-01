@@ -19,6 +19,15 @@ from . import recovery_backup as recovery
 MAX_MANIFEST_BYTES = 32 * 1024**2
 
 
+def age_executable():
+    path = os.environ.get('ORI_PRIVATE_BACKUP_AGE')
+    if path is None:
+        return 'age'
+    if not Path(path).is_absolute():
+        raise ValueError('Expected absolute age executable')
+    return path
+
+
 def utc():
     return datetime.now(timezone.utc).isoformat(timespec='microseconds').replace('+00:00', 'Z')
 
@@ -105,7 +114,7 @@ def validate_recipient(recipient):
 def encrypt(root, recipient, output):
     validate_recipient(recipient)
     with output.open('xb') as target, subprocess.Popen(
-            ['age', '--encrypt', '--recipient', recipient], stdin=subprocess.PIPE, stdout=target,
+            [age_executable(), '--encrypt', '--recipient', recipient], stdin=subprocess.PIPE, stdout=target,
             stderr=subprocess.DEVNULL) as age:
         with age.stdin as stream, zipfile.ZipFile(stream, 'w', compression=zipfile.ZIP_STORED) as package:
             for path in sorted(root.rglob('*')):
@@ -174,7 +183,7 @@ def decrypt(ciphertext, identity, destination):
         root = Path(tmp)/'verified'
         root.mkdir(mode=0o700)
         with tempfile.TemporaryFile(dir=tmp) as plain, Path(ciphertext).open('rb') as encrypted:
-            result = subprocess.run(['age', '--decrypt', '--identity', str(Path(identity).absolute())],
+            result = subprocess.run([age_executable(), '--decrypt', '--identity', str(Path(identity).absolute())],
                                     stdin=encrypted, stdout=plain, stderr=subprocess.DEVNULL)
             if result.returncode:
                 raise ValueError('Decryption or ciphertext authentication failed')

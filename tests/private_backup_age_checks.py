@@ -149,3 +149,53 @@ class InvalidPayloadTests(unittest.TestCase):
             self.assertEqual(status(root/'state')['last_error'], 'integrity')
             self.assertIsNone(status(root/'state')['last_restored_utc'])
             self.assertFalse((root/'restored').exists())
+
+
+class ScheduledTickTests(unittest.TestCase):
+    def test_agent_without_shell_path_captures_with_explicit_age_and_preserves_offline_job(self):
+        from radioinspector.private_backup import configure, status
+        import os
+        import shutil
+        import sys
+        age = shutil.which('age')
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            key = root/'owner'
+            subprocess.run(['age-keygen','-o',key], capture_output=True, check=True)
+            recipient = subprocess.check_output(['age-keygen','-y',key], text=True).strip()
+            state = root/'private state'
+            with closing(SQLiteSessionStore(str(root/'node'))) as store:
+                record(store)
+                configure(state, root/'node', recipient, [])
+            result = subprocess.run([sys.executable,'-m','radioinspector.private_backup_schedule','tick',
+                                     '--state',state,'--age',age,'--daily-at','00:00'],
+                                    capture_output=True, env={**os.environ,'PATH':''})
+            self.assertEqual(result.returncode, 1)  # uploader has no OAuth credentials
+            self.assertNotIn(str(state).encode(), result.stderr)
+            self.assertEqual(status(state)['pending'], 1)
+            self.assertEqual(status(state)['last_error'], 'authorization')
+            self.assertIsNone(status(state)['last_uploaded_utc'])
+            ciphertext, = (state/'queue').glob('*.age')
+            self.assertTrue(ciphertext.read_bytes().startswith(b'age-encryption.org/v1'))
+
+    def test_explicit_age_executable_runs_without_any_path_search(self):
+        import os
+        import shutil
+        import sys
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            owner = root/'owner'
+            subprocess.run(['age-keygen','-o',owner], capture_output=True, check=True)
+            recipient = subprocess.check_output(['age-keygen','-y',owner], text=True).strip()
+            state = root/'state'
+            with closing(SQLiteSessionStore(str(root/'node'))) as store:
+                record(store)
+            env = {**os.environ,'PATH':'','ORI_PRIVATE_BACKUP_AGE':shutil.which('age')}
+            command = [sys.executable,'-m','radioinspector.private_backup','--state',state]
+            for args in (['configure','--source',root/'node','--recipient',recipient], ['enqueue']):
+                result = subprocess.run(command+args, env=env, capture_output=True)
+                self.assertEqual(result.returncode, 0, result.stdout)
+            ciphertext, = (state/'queue').glob('*.age')
+            result = subprocess.run(command+['restore','--input',ciphertext,'--identity',owner,
+                                             '--output',root/'restore'], env=env, capture_output=True)
+            self.assertEqual(result.returncode, 0, result.stdout)
