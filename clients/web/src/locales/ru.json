@@ -1160,5 +1160,19 @@
   "Applied RBW": "Применённая RBW",
   "Normal detector requested by core": "Ядро запросит детектор Normal",
   "Select Normal on the analyzer before recording": "Перед записью выберите Normal на анализаторе",
-  "Some archived sweeps exceed the waterfall read budget.": "Часть архивных свипов не вошла в пределы загрузки водопада."
+  "Some archived sweeps exceed the waterfall read budget.": "Часть архивных свипов не вошла в пределы загрузки водопада.",
+  "Waiting for instrument response": "Ожидается ответ прибора",
+  "Saving measurement": "Сохранение измерения",
+  "Preparing instrument": "Подготовка прибора",
+  "Worker idle": "Исполнитель свободен",
+  "Worker stopped": "Исполнитель остановлен",
+  "Worker now": "Исполнитель сейчас",
+  "Last commit": "Последняя запись",
+  "fresh": "свежая",
+  "stale": "устарела",
+  "missing": "нет записи",
+  "Baseline analysis deferred": "Сравнение с фоном отложено",
+  "Acquisition is busy. The core will assess candidates when baseline analysis resumes.": "Идёт сбор измерений. Ядро оценит кандидатов, когда возобновится сравнение с фоном.",
+  "The source cards show the latest committed originals available from each instrument.": "В карточках приборов показаны последние доступные записанные оригиналы.",
+  "Candidate assessment pending": "Ожидается оценка кандидатов"
 }

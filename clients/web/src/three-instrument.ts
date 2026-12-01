@@ -144,6 +144,8 @@ export interface DutyEvidence {
   plan: DutyPlan;
   as_of: string;
   frequency_hz: number | null;
+  analysis_state?: string;
+  evidence_source?: string;
   classification: 'insufficient_evidence' | 'observed' | 'candidate' | 'corroborated_candidate';
   sources: DutyReading[];
   alert: false;
