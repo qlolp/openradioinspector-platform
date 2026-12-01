@@ -184,12 +184,12 @@ Historical source snapshots remain recorded, but a producer without the new RMS
 method cannot pass the extended public profile. The original source-only profile
 remains available; unavailable routes never satisfy a required successful case.
 
-The three-source pilot adds an evidence cursor, a stream-scoped original and a read-only backup receipt. The reviewed source map for this extension is `6de319c98021e236036dd7fa2540a9b40765cc7e`. The two duty endpoints also have exact cross-backend replay comparisons in the pilot.
+The three-source pilot adds an evidence cursor, a stream-scoped original and a read-only backup receipt. The reviewed source map for this extension is `3e30b8c795d86d391ca5de9bb48890c40a0dbf30`. The two duty endpoints also have exact cross-backend replay comparisons in the pilot.
 
 The committed inventory records **127 Python v1 paths and 146 operations**, ten
 legacy `/api/*` operations, 17 `radioinspector` subcommands and twelve console entry
 points, with authority-source hashes. A changed authority fails before launch
-until its inventory is explicitly regenerated and reviewed. The 182 public profile cases cover
+until its inventory is explicitly regenerated and reviewed. The 186 public profile cases cover
 source/domain flows, 20,000-point commit/history, receiver/candidate integer Hz
 above JavaScript's safe range, valid JSON/NDJSON exports, bounded SSE, published
 route rejection cases and typed202/poll/idempotency/conflict/terminal-cancel
