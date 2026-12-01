@@ -1159,5 +1159,6 @@
   "Refresh sessions": "Обновить сеансы",
   "Applied RBW": "Применённая RBW",
   "Normal detector requested by core": "Ядро запросит детектор Normal",
-  "Select Normal on the analyzer before recording": "Перед записью выберите Normal на анализаторе"
+  "Select Normal on the analyzer before recording": "Перед записью выберите Normal на анализаторе",
+  "Some archived sweeps exceed the waterfall read budget.": "Часть архивных свипов не вошла в пределы загрузки водопада."
 }

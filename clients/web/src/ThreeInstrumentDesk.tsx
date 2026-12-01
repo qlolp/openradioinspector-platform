@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
 import { hz, Modal, utc } from './components';
 import { t } from './i18n';
+import { useDutyWaterfall } from './duty-waterfall';
 import { prepareSweep } from './pipeline';
 import { useArchiveRead } from './RfExplorerOriginals';
 import {
@@ -135,6 +136,7 @@ function SourcePlot({
   at,
   frequency,
   pinned,
+  pinnedHistory,
   select,
 }: {
   desk: Desk;
@@ -143,16 +145,26 @@ function SourcePlot({
   at: string;
   frequency: number | null;
   pinned: boolean;
+  pinnedHistory: ReturnType<typeof useDutyWaterfall>;
   select: (cursor: Cursor) => void;
 }) {
   const { record, error } = useOriginal(desk, session, row);
   const history = useArchiveRead<Sweep[]>(
     desk.api,
-    base(session.id) + '/sweeps?' + new URLSearchParams({ stream_id: row.stream_id, limit: '24' }),
+    pinned
+      ? undefined
+      : base(session.id) +
+          '/sweeps?' +
+          new URLSearchParams({ stream_id: row.stream_id, limit: '24' }),
     pinned ? 0 : 5000,
   );
   const { sweep, rows } = useMemo(() => {
     const original = record && 'frequencies_hz' in record ? record : undefined;
+    if (pinned)
+      return {
+        sweep: original ? prepareSweep(original).sweep : undefined,
+        rows: pinnedHistory?.value?.rows ?? [],
+      };
     const rows = new Map<string, Sweep>();
     for (const s of history?.value ?? []) {
       if (
@@ -173,7 +185,7 @@ function SourcePlot({
         .slice(-24)
         .flatMap((s) => prepareSweep(s).sweep ?? []),
     };
-  }, [record, history?.value, row.stream_id, session.id, at]);
+  }, [record, history?.value, row.stream_id, session.id, at, pinned, pinnedHistory]);
   const settings = session.streams.find((s) => s.id === row.stream_id)?.settings;
   const band =
     typeof settings?.start_hz === 'number' && typeof settings.stop_hz === 'number'
@@ -197,7 +209,12 @@ function SourcePlot({
         <p className="duty-gap">{t('No verified sweep at this cursor')}</p>
       )}
       <h3>{t('Waterfall')}</h3>
-      {history?.error && <p role="alert">{t(history.error)}</p>}
+      {(pinnedHistory?.error || history?.error) && (
+        <p role="alert">{t(pinnedHistory?.error ?? history!.error!)}</p>
+      )}
+      {pinnedHistory?.value?.partial && (
+        <p role="status">{t('Some archived sweeps exceed the waterfall read budget.')}</p>
+      )}
       {rows.length > 0 ? (
         <>
           <Waterfall rows={rows} cursorHz={frequency} band={band} />
@@ -222,7 +239,9 @@ function SourcePlot({
           </details>
         </>
       ) : (
-        <p className="duty-gap">{t('No archived rows in the recent window')}</p>
+        <p className="duty-gap">
+          {t(pinned && !pinnedHistory ? 'Loading' : 'No archived rows in the recent window')}
+        </p>
       )}
     </div>
   );
@@ -277,9 +296,11 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
     evidence?.value && evidenceMatches(session, evidence.value, cursor)
       ? evidence.value
       : undefined;
-  const row =
-    report?.sources.find((r) => r.stream_id === plot) ??
-    report?.sources.find((r) => r.source_kind === 'sweep');
+  const plotStream =
+    session.streams.find((s) => s.id === plot && s.role === 'spectrum_analyzer') ??
+    session.streams.find((s) => s.role === 'spectrum_analyzer');
+  const row = report?.sources.find((s) => s.stream_id === plotStream?.id);
+  const pinnedHistory = useDutyWaterfall(desk.api, session.id, plotStream?.id, cursor?.at);
   const active = workers?.value?.some((w) => w.alive);
   const lastArchived = report?.sources
     .flatMap((r) => (r.interval ? [normalizeUTC(r.interval.ended_at)] : []))
@@ -500,6 +521,7 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
                   at={report.as_of}
                   frequency={report.frequency_hz}
                   pinned={!!cursor}
+                  pinnedHistory={pinnedHistory}
                   select={setCursor}
                 />
               )}

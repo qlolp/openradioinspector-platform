@@ -40,6 +40,19 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
     level_unit: 'dBm',
     settings: { rbw_hz: 10000 },
   });
+  const archive = (stream: string) => {
+    const center = source(stream);
+    return Array.from({ length: 65 }, (_, i) => {
+      if (i === 24) return center;
+      const end = new Date(Date.parse(at) + (i - 24) * 2000).toISOString();
+      return {
+        ...center,
+        id: 'row-' + stream + '-' + i,
+        interval: { started_at: end, ended_at: end },
+      };
+    });
+  };
+  const pinnedDetails: string[] = [];
   let recording = false;
   let session:
     | {
@@ -138,10 +151,33 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
       else return route.abort();
       return route.fulfill({ json: envelope(path.includes('/workers/') ? workers() : session) });
     }
+    if (path.endsWith('/sweep-summaries')) {
+      const stream = url.searchParams.get('stream_id')!;
+      const upper = url.searchParams.get('end');
+      expect(upper).toBe('2026-11-20T12:00:01.000001Z');
+      const eligible = archive(stream)
+        .filter((s) => Date.parse(s.interval.started_at) <= Date.parse(at))
+        .reverse()
+        .slice(0, 24);
+      return route.fulfill({
+        json: envelope({
+          items: eligible.map((s) => ({ ...s, point_count: s.levels.length })),
+          next_cursor: null,
+        }),
+      });
+    }
     if (path.endsWith('/sweeps'))
-      return route.fulfill({ json: envelope([source(url.searchParams.get('stream_id')!)]) });
-    if (path.includes('/duty-source/sweep/'))
-      return route.fulfill({ json: envelope(source(path.split('/')[6])) });
+      return route.fulfill({
+        json: envelope(archive(url.searchParams.get('stream_id')!).slice(-24)),
+      });
+    if (path.includes('/duty-source/sweep/')) {
+      const stream = path.split('/')[6],
+        id = decodeURIComponent(path.split('/').at(-1)!);
+      const raw = archive(stream).find((s) => s.id === id);
+      if (!raw) return route.abort();
+      if (id.startsWith('row-')) pinnedDetails.push(id);
+      return route.fulfill({ json: envelope(raw) });
+    }
     return route.abort();
   });
   await openDesk(page);
@@ -170,6 +206,20 @@ test('prepares a separate three-instrument session, reopens it, and reads an exa
   await page.getByRole('button', { name: 'Open original · tinySA Ultra' }).click();
   await expect(page.getByRole('dialog').locator('pre')).toContainText('sample-s0');
   await page.keyboard.press('Escape');
+  // Forty newer archived sweeps make the unfiltered latest page entirely irrelevant here.
+  await page.getByLabel('Cursor UTC').fill(at);
+  await page.getByLabel('Cursor frequency (Hz)').fill('100010000');
+  await page.getByRole('button', { name: 'Apply cursor' }).click();
+  await expect(
+    page.getByRole('img', { name: 'Waterfall, 24 committed rows, newest at top' }),
+  ).toBeVisible();
+  await page.getByText('Select a waterfall row', { exact: true }).click();
+  const list = page.locator('.duty-rows li');
+  await expect(list).toHaveCount(24);
+  await expect(list.first()).toContainText('12:00:01.000000 UTC');
+  await expect(list.last()).toContainText('11:59:15.000000 UTC');
+  expect([...new Set(pinnedDetails)]).toHaveLength(23);
+
   await page.getByRole('button', { name: 'Monitoring', exact: true }).click();
   await expect(page.getByTestId('project-select')).toHaveValue(project);
   await page.getByRole('button', { name: 'Three-instrument desk' }).click();
