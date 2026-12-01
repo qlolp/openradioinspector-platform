@@ -8,7 +8,7 @@ use axum::{
 use serde_json::{Value, json};
 use std::sync::Arc;
 
-async fn call(core: &Arc<Core>, path: &str, body: Option<Value>) -> (u16, Value) {
+pub(crate) async fn call(core: &Arc<Core>, path: &str, body: Option<Value>) -> (u16, Value) {
     let data = body.as_ref().map(Value::to_string).unwrap_or_default();
     let request = Request::builder()
         .method(if body.is_some() { "POST" } else { "GET" })

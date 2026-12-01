@@ -1,6 +1,62 @@
 //! All three native profiles against independent deterministic duplex peers.
 use super::*;
 
+async fn verify_two_busy_duty_clients(node: &Arc<Core>) {
+    use crate::duty_evidence_tests::call;
+    let qos = &node.background.as_ref().unwrap().qos;
+    let route = "/api/v1/sessions/three/duty-evidence";
+    let first = format!("{route}?frequency_hz=100000");
+    let second = format!("{route}?frequency_hz=100000000");
+    let held = node.research_pool.try_reserve().unwrap();
+    assert!(!qos.under_acquisition_pressure());
+    // The tinySA peer is holding its next reply; its most recent committed
+    // ID is stable while the two clients choose different frequencies.
+    let latest_tiny = node
+        .archive()
+        .unwrap()
+        .list_sweeps("three", Some("a"), 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let (left, right) = tokio::join!(call(node, &first, None), call(node, &second, None));
+    for ((status, envelope), index) in [(left, 0), (right, 1)] {
+        assert_eq!(status, 200, "{envelope}");
+        let view = &envelope["data"];
+        assert_eq!(view["evidence_source"], "live_committed_heads");
+        assert_eq!(view["analysis_state"], "deferred_analysis_busy");
+        assert_eq!(view["sources"][0]["source_id"], latest_tiny["id"]);
+        assert_eq!(view["alert"], false);
+        assert_eq!(view["classification"], "observed");
+        let row = &view["sources"][index];
+        assert_eq!(row["quality"], "measured");
+        assert_eq!(row["candidate"], false);
+        assert_eq!(row["baseline_source_ids"], json!([]));
+        assert!(row["baseline_p95_dbm"].is_null());
+        let original = call(node, row["source_href"].as_str().unwrap(), None).await;
+        assert_eq!(original.0, 200);
+        assert_eq!(original.1["data"]["id"], row["source_id"]);
+        assert_eq!(original.1["data"]["interval"], row["interval"]);
+    }
+    assert!(node.research_pool.try_reserve().is_err());
+    let historical = format!("{first}&at=2026-01-01T00:00:00Z");
+    let (status, error) = call(node, &historical, None).await;
+    assert_eq!(status, 503);
+    assert_eq!(error["error"]["code"], "duty_evidence_busy");
+    let (status, error) = call(node, "/api/v1/sessions/no-live-layout/duty-evidence", None).await;
+    assert_eq!(status, 503);
+    assert_eq!(error["error"]["code"], "duty_evidence_busy");
+    drop(held);
+    let mut registrations = vec![];
+    while let Ok(guard) = qos.register(ori_runtime::worker::Cancellation::default()) {
+        registrations.push(guard);
+    }
+    assert!(!qos.under_acquisition_pressure());
+    let (status, full) = call(node, route, None).await;
+    assert_eq!(status, 200, "{full}");
+    assert_eq!(full["data"]["analysis_state"], "deferred_analysis_busy");
+    drop(registrations);
+}
+
 struct ThreePorts {
     tiny: Arc<Factory>,
     receiver: Arc<Factory>,
@@ -152,6 +208,7 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
     .await
     .unwrap();
     let qos = &node.background.as_ref().unwrap().qos;
+    verify_two_busy_duty_clients(&node).await;
     // Calibrated observers close derivative admission on the real pending serial read.
     tokio::time::timeout(Duration::from_secs(15), async {
         while !qos.status().acquisition_pressure {
