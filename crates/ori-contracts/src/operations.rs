@@ -487,6 +487,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(65536),
     },
     Operation {
+        operation_id: "get_api_v1_sessions_id_duty_evidence",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/duty-evidence",
+        query: &["at", "frequency_hz"],
+        max_request_bytes: None,
+    },
+    Operation {
         operation_id: "post_api_v1_sessions_id_dvb_evaluation",
         method: "POST",
         path: "/api/v1/sessions/{id}/dvb-evaluation",
@@ -714,6 +721,13 @@ pub const OPERATIONS: &[Operation] = &[
         operation_id: "get_api_v1_sessions_id_streams_stream_id",
         method: "GET",
         path: "/api/v1/sessions/{id}/streams/{stream_id}",
+        query: &[],
+        max_request_bytes: None,
+    },
+    Operation {
+        operation_id: "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",
         query: &[],
         max_request_bytes: None,
     },

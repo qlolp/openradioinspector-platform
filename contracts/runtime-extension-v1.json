@@ -191,6 +191,12 @@
         "candidate_investigations"
       ]
     },
+    "get_api_v1_sessions_id_duty_evidence": {
+      "capabilities": [],
+      "features": [
+        "duty_evidence"
+      ]
+    },
     "get_api_v1_sessions_id_frequency_bookmarks": {
       "capabilities": [],
       "features": [
@@ -243,6 +249,12 @@
       "capabilities": [],
       "features": [
         "sessions"
+      ]
+    },
+    "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id": {
+      "capabilities": [],
+      "features": [
+        "duty_evidence"
       ]
     },
     "get_api_v1_sessions_id_sweep_comparison": {
@@ -8211,11 +8223,13 @@
     "get_api_v1_sessions_id",
     "get_api_v1_sessions_id_archive_locations",
     "get_api_v1_sessions_id_archive_original",
+    "get_api_v1_sessions_id_duty_evidence",
     "get_api_v1_sessions_id_frequency_bookmarks",
     "get_api_v1_sessions_id_observations",
     "get_api_v1_sessions_id_observations_observation_id",
     "get_api_v1_sessions_id_streams",
     "get_api_v1_sessions_id_streams_stream_id",
+    "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
     "get_api_v1_sessions_id_streams_stream_id_receiver_panorama",
     "get_api_v1_sessions_id_streams_stream_id_receiver_panorama_point",
     "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes",

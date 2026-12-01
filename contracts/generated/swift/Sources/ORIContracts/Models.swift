@@ -36,6 +36,39 @@ public enum DeviceRole: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum DutyEvidenceClassification: String, Sendable, Codable, CaseIterable {
+    case insufficient_evidence = "insufficient_evidence"
+    case observed = "observed"
+    case candidate = "candidate"
+    case corroborated_candidate = "corroborated_candidate"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum DutyEvidenceSourceCoverage: String, Sendable, Codable, CaseIterable {
+    case measured = "measured"
+    case unmeasured = "unmeasured"
+    case missing = "missing"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum DutyEvidenceSourceSourceKind: String, Sendable, Codable, CaseIterable {
+    case sweep = "sweep"
+    case observation = "observation"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum FieldStrengthCalibrationDetector: String, Sendable, Codable, CaseIterable {
     case RMS = "RMS"
     public init(json: JSONValue) throws {
@@ -426,6 +459,227 @@ public struct DeviceStream: ContractModel, Equatable, Sendable {
         object["session_id"] = .string(session_id)
         if let value = settings { object["settings"] = .object(value) }
         if let value = state { object["state"] = .string(value) }
+        return .object(object)
+    }
+}
+
+public struct DutyEvidence: ContractModel, Equatable, Sendable {
+    public var alert: Bool
+    public var as_of: UtcTimestamp
+    public var classification: DutyEvidenceClassification
+    public var frequency_hz: UInt64?
+    public var plan: String?
+    public var schema_version: UInt64
+    public var session_id: String
+    public var sources: [DutyEvidenceSource]
+    public var extra: JSONObject
+    public init(alert: Bool, as_of: UtcTimestamp, classification: DutyEvidenceClassification, frequency_hz: UInt64? = nil, plan: String? = nil, schema_version: UInt64, session_id: String, sources: [DutyEvidenceSource], extra: JSONObject = [:]) {
+        self.alert = alert
+        self.as_of = as_of
+        self.classification = classification
+        self.frequency_hz = frequency_hz
+        self.plan = plan
+        self.schema_version = schema_version
+        self.session_id = session_id
+        self.sources = sources
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let alertValue = object.removeValue(forKey: "alert") else { throw ContractError.invalid("Missing alert") }
+        alert = try alertValue.requireBool()
+        guard let as_ofValue = object.removeValue(forKey: "as_of") else { throw ContractError.invalid("Missing as_of") }
+        as_of = try UtcTimestamp(json: as_ofValue)
+        guard let classificationValue = object.removeValue(forKey: "classification") else { throw ContractError.invalid("Missing classification") }
+        classification = try DutyEvidenceClassification(json: classificationValue)
+        guard let frequency_hzValue = object.removeValue(forKey: "frequency_hz") else { throw ContractError.invalid("Missing frequency_hz") }
+        frequency_hz = frequency_hzValue == .null ? nil : try frequency_hzValue.requireUInt64()
+        guard let planValue = object.removeValue(forKey: "plan") else { throw ContractError.invalid("Missing plan") }
+        plan = planValue == .null ? nil : try planValue.requireString()
+        guard let schema_versionValue = object.removeValue(forKey: "schema_version") else { throw ContractError.invalid("Missing schema_version") }
+        schema_version = try schema_versionValue.requireUInt64()
+        guard schema_version == 1 else { throw ContractError.invalid("Unsupported schema_version") }
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let sourcesValue = object.removeValue(forKey: "sources") else { throw ContractError.invalid("Missing sources") }
+        sources = try sourcesValue.requireArray().map { try DutyEvidenceSource(json: $0) }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["alert"] = .bool(alert)
+        object["as_of"] = as_of.json
+        object["classification"] = classification.json
+        if let value = frequency_hz { object["frequency_hz"] = .integer(String(value)) } else { object["frequency_hz"] = .null }
+        if let value = plan { object["plan"] = .string(value) } else { object["plan"] = .null }
+        object["schema_version"] = .integer(String(schema_version))
+        object["session_id"] = .string(session_id)
+        object["sources"] = .array(sources.map { $0.json })
+        return .object(object)
+    }
+}
+
+public struct DutyEvidenceSource: ContractModel, Equatable, Sendable {
+    public var age_seconds: Double?
+    public var baseline_p95_dbm: Double?
+    public var baseline_source_ids: [String]
+    public var bin_index: UInt64?
+    public var candidate: Bool
+    public var coverage: DutyEvidenceSourceCoverage
+    public var detector_version: String?
+    public var device: String
+    public var excess_db: Double?
+    public var frequency_hz: UInt64?
+    public var interval: TimeInterval?
+    public var level: Double?
+    public var level_unit: String
+    public var mad_db: Double?
+    public var quality: String
+    public var rbw_applied_state: String?
+    public var rbw_hz: UInt64?
+    public var region_kind: String?
+    public var role: String
+    public var settings_readback: Bool?
+    public var settings_source: String?
+    public var simulated: Bool?
+    public var smaller_is_stronger: Bool
+    public var source_href: String?
+    public var source_id: String?
+    public var source_kind: DutyEvidenceSourceSourceKind
+    public var step_hz: UInt64?
+    public var stream_id: String
+    public var threshold_db: Double?
+    public var window_source_ids: [String]
+    public var extra: JSONObject
+    public init(age_seconds: Double? = nil, baseline_p95_dbm: Double? = nil, baseline_source_ids: [String], bin_index: UInt64? = nil, candidate: Bool, coverage: DutyEvidenceSourceCoverage, detector_version: String? = nil, device: String, excess_db: Double? = nil, frequency_hz: UInt64? = nil, interval: TimeInterval? = nil, level: Double? = nil, level_unit: String, mad_db: Double? = nil, quality: String, rbw_applied_state: String? = nil, rbw_hz: UInt64? = nil, region_kind: String? = nil, role: String, settings_readback: Bool? = nil, settings_source: String? = nil, simulated: Bool? = nil, smaller_is_stronger: Bool, source_href: String? = nil, source_id: String? = nil, source_kind: DutyEvidenceSourceSourceKind, step_hz: UInt64? = nil, stream_id: String, threshold_db: Double? = nil, window_source_ids: [String], extra: JSONObject = [:]) {
+        self.age_seconds = age_seconds
+        self.baseline_p95_dbm = baseline_p95_dbm
+        self.baseline_source_ids = baseline_source_ids
+        self.bin_index = bin_index
+        self.candidate = candidate
+        self.coverage = coverage
+        self.detector_version = detector_version
+        self.device = device
+        self.excess_db = excess_db
+        self.frequency_hz = frequency_hz
+        self.interval = interval
+        self.level = level
+        self.level_unit = level_unit
+        self.mad_db = mad_db
+        self.quality = quality
+        self.rbw_applied_state = rbw_applied_state
+        self.rbw_hz = rbw_hz
+        self.region_kind = region_kind
+        self.role = role
+        self.settings_readback = settings_readback
+        self.settings_source = settings_source
+        self.simulated = simulated
+        self.smaller_is_stronger = smaller_is_stronger
+        self.source_href = source_href
+        self.source_id = source_id
+        self.source_kind = source_kind
+        self.step_hz = step_hz
+        self.stream_id = stream_id
+        self.threshold_db = threshold_db
+        self.window_source_ids = window_source_ids
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let age_secondsValue = object.removeValue(forKey: "age_seconds") else { throw ContractError.invalid("Missing age_seconds") }
+        age_seconds = age_secondsValue == .null ? nil : try age_secondsValue.requireDouble()
+        guard let baseline_p95_dbmValue = object.removeValue(forKey: "baseline_p95_dbm") else { throw ContractError.invalid("Missing baseline_p95_dbm") }
+        baseline_p95_dbm = baseline_p95_dbmValue == .null ? nil : try baseline_p95_dbmValue.requireDouble()
+        guard let baseline_source_idsValue = object.removeValue(forKey: "baseline_source_ids") else { throw ContractError.invalid("Missing baseline_source_ids") }
+        baseline_source_ids = try baseline_source_idsValue.requireArray().map { try $0.requireString() }
+        guard let bin_indexValue = object.removeValue(forKey: "bin_index") else { throw ContractError.invalid("Missing bin_index") }
+        bin_index = bin_indexValue == .null ? nil : try bin_indexValue.requireUInt64()
+        guard let candidateValue = object.removeValue(forKey: "candidate") else { throw ContractError.invalid("Missing candidate") }
+        candidate = try candidateValue.requireBool()
+        guard let coverageValue = object.removeValue(forKey: "coverage") else { throw ContractError.invalid("Missing coverage") }
+        coverage = try DutyEvidenceSourceCoverage(json: coverageValue)
+        guard let detector_versionValue = object.removeValue(forKey: "detector_version") else { throw ContractError.invalid("Missing detector_version") }
+        detector_version = detector_versionValue == .null ? nil : try detector_versionValue.requireString()
+        guard let deviceValue = object.removeValue(forKey: "device") else { throw ContractError.invalid("Missing device") }
+        device = try deviceValue.requireString()
+        guard let excess_dbValue = object.removeValue(forKey: "excess_db") else { throw ContractError.invalid("Missing excess_db") }
+        excess_db = excess_dbValue == .null ? nil : try excess_dbValue.requireDouble()
+        guard let frequency_hzValue = object.removeValue(forKey: "frequency_hz") else { throw ContractError.invalid("Missing frequency_hz") }
+        frequency_hz = frequency_hzValue == .null ? nil : try frequency_hzValue.requireUInt64()
+        guard let intervalValue = object.removeValue(forKey: "interval") else { throw ContractError.invalid("Missing interval") }
+        interval = intervalValue == .null ? nil : try TimeInterval(json: intervalValue)
+        guard let levelValue = object.removeValue(forKey: "level") else { throw ContractError.invalid("Missing level") }
+        level = levelValue == .null ? nil : try levelValue.requireDouble()
+        guard let level_unitValue = object.removeValue(forKey: "level_unit") else { throw ContractError.invalid("Missing level_unit") }
+        level_unit = try level_unitValue.requireString()
+        guard let mad_dbValue = object.removeValue(forKey: "mad_db") else { throw ContractError.invalid("Missing mad_db") }
+        mad_db = mad_dbValue == .null ? nil : try mad_dbValue.requireDouble()
+        guard let qualityValue = object.removeValue(forKey: "quality") else { throw ContractError.invalid("Missing quality") }
+        quality = try qualityValue.requireString()
+        guard let rbw_applied_stateValue = object.removeValue(forKey: "rbw_applied_state") else { throw ContractError.invalid("Missing rbw_applied_state") }
+        rbw_applied_state = rbw_applied_stateValue == .null ? nil : try rbw_applied_stateValue.requireString()
+        guard let rbw_hzValue = object.removeValue(forKey: "rbw_hz") else { throw ContractError.invalid("Missing rbw_hz") }
+        rbw_hz = rbw_hzValue == .null ? nil : try rbw_hzValue.requireUInt64()
+        guard let region_kindValue = object.removeValue(forKey: "region_kind") else { throw ContractError.invalid("Missing region_kind") }
+        region_kind = region_kindValue == .null ? nil : try region_kindValue.requireString()
+        guard let roleValue = object.removeValue(forKey: "role") else { throw ContractError.invalid("Missing role") }
+        role = try roleValue.requireString()
+        guard let settings_readbackValue = object.removeValue(forKey: "settings_readback") else { throw ContractError.invalid("Missing settings_readback") }
+        settings_readback = settings_readbackValue == .null ? nil : try settings_readbackValue.requireBool()
+        guard let settings_sourceValue = object.removeValue(forKey: "settings_source") else { throw ContractError.invalid("Missing settings_source") }
+        settings_source = settings_sourceValue == .null ? nil : try settings_sourceValue.requireString()
+        guard let simulatedValue = object.removeValue(forKey: "simulated") else { throw ContractError.invalid("Missing simulated") }
+        simulated = simulatedValue == .null ? nil : try simulatedValue.requireBool()
+        guard let smaller_is_strongerValue = object.removeValue(forKey: "smaller_is_stronger") else { throw ContractError.invalid("Missing smaller_is_stronger") }
+        smaller_is_stronger = try smaller_is_strongerValue.requireBool()
+        guard let source_hrefValue = object.removeValue(forKey: "source_href") else { throw ContractError.invalid("Missing source_href") }
+        source_href = source_hrefValue == .null ? nil : try source_hrefValue.requireString()
+        guard let source_idValue = object.removeValue(forKey: "source_id") else { throw ContractError.invalid("Missing source_id") }
+        source_id = source_idValue == .null ? nil : try source_idValue.requireString()
+        guard let source_kindValue = object.removeValue(forKey: "source_kind") else { throw ContractError.invalid("Missing source_kind") }
+        source_kind = try DutyEvidenceSourceSourceKind(json: source_kindValue)
+        guard let step_hzValue = object.removeValue(forKey: "step_hz") else { throw ContractError.invalid("Missing step_hz") }
+        step_hz = step_hzValue == .null ? nil : try step_hzValue.requireUInt64()
+        guard let stream_idValue = object.removeValue(forKey: "stream_id") else { throw ContractError.invalid("Missing stream_id") }
+        stream_id = try stream_idValue.requireString()
+        guard let threshold_dbValue = object.removeValue(forKey: "threshold_db") else { throw ContractError.invalid("Missing threshold_db") }
+        threshold_db = threshold_dbValue == .null ? nil : try threshold_dbValue.requireDouble()
+        guard let window_source_idsValue = object.removeValue(forKey: "window_source_ids") else { throw ContractError.invalid("Missing window_source_ids") }
+        window_source_ids = try window_source_idsValue.requireArray().map { try $0.requireString() }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = age_seconds { object["age_seconds"] = .number(value) } else { object["age_seconds"] = .null }
+        if let value = baseline_p95_dbm { object["baseline_p95_dbm"] = .number(value) } else { object["baseline_p95_dbm"] = .null }
+        object["baseline_source_ids"] = .array(baseline_source_ids.map { .string($0) })
+        if let value = bin_index { object["bin_index"] = .integer(String(value)) } else { object["bin_index"] = .null }
+        object["candidate"] = .bool(candidate)
+        object["coverage"] = coverage.json
+        if let value = detector_version { object["detector_version"] = .string(value) } else { object["detector_version"] = .null }
+        object["device"] = .string(device)
+        if let value = excess_db { object["excess_db"] = .number(value) } else { object["excess_db"] = .null }
+        if let value = frequency_hz { object["frequency_hz"] = .integer(String(value)) } else { object["frequency_hz"] = .null }
+        if let value = interval { object["interval"] = value.json } else { object["interval"] = .null }
+        if let value = level { object["level"] = .number(value) } else { object["level"] = .null }
+        object["level_unit"] = .string(level_unit)
+        if let value = mad_db { object["mad_db"] = .number(value) } else { object["mad_db"] = .null }
+        object["quality"] = .string(quality)
+        if let value = rbw_applied_state { object["rbw_applied_state"] = .string(value) } else { object["rbw_applied_state"] = .null }
+        if let value = rbw_hz { object["rbw_hz"] = .integer(String(value)) } else { object["rbw_hz"] = .null }
+        if let value = region_kind { object["region_kind"] = .string(value) } else { object["region_kind"] = .null }
+        object["role"] = .string(role)
+        if let value = settings_readback { object["settings_readback"] = .bool(value) } else { object["settings_readback"] = .null }
+        if let value = settings_source { object["settings_source"] = .string(value) } else { object["settings_source"] = .null }
+        if let value = simulated { object["simulated"] = .bool(value) } else { object["simulated"] = .null }
+        object["smaller_is_stronger"] = .bool(smaller_is_stronger)
+        if let value = source_href { object["source_href"] = .string(value) } else { object["source_href"] = .null }
+        if let value = source_id { object["source_id"] = .string(value) } else { object["source_id"] = .null }
+        object["source_kind"] = source_kind.json
+        if let value = step_hz { object["step_hz"] = .integer(String(value)) } else { object["step_hz"] = .null }
+        object["stream_id"] = .string(stream_id)
+        if let value = threshold_db { object["threshold_db"] = .number(value) } else { object["threshold_db"] = .null }
+        object["window_source_ids"] = .array(window_source_ids.map { .string($0) })
         return .object(object)
     }
 }

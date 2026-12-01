@@ -284,6 +284,273 @@ export const schemas = {
     ],
     "type": "object"
   },
+  "DutyEvidence": {
+    "additionalProperties": true,
+    "properties": {
+      "alert": {
+        "type": "boolean"
+      },
+      "as_of": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "classification": {
+        "enum": [
+          "insufficient_evidence",
+          "observed",
+          "candidate",
+          "corroborated_candidate"
+        ],
+        "type": "string"
+      },
+      "frequency_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "plan": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schema_version": {
+        "const": 1,
+        "type": "integer"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "sources": {
+        "items": {
+          "$ref": "#/components/schemas/DutyEvidenceSource"
+        },
+        "maxItems": 3,
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "session_id",
+      "plan",
+      "as_of",
+      "frequency_hz",
+      "classification",
+      "alert",
+      "sources"
+    ],
+    "type": "object"
+  },
+  "DutyEvidenceSource": {
+    "additionalProperties": true,
+    "properties": {
+      "age_seconds": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "baseline_p95_dbm": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "baseline_source_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "bin_index": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "candidate": {
+        "type": "boolean"
+      },
+      "coverage": {
+        "enum": [
+          "measured",
+          "unmeasured",
+          "missing"
+        ],
+        "type": "string"
+      },
+      "detector_version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "device": {
+        "type": "string"
+      },
+      "excess_db": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "frequency_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "interval": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TimeInterval"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "level": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "level_unit": {
+        "type": "string"
+      },
+      "mad_db": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "quality": {
+        "type": "string"
+      },
+      "rbw_applied_state": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "rbw_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "region_kind": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "role": {
+        "type": "string"
+      },
+      "settings_readback": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "settings_source": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "simulated": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "smaller_is_stronger": {
+        "type": "boolean"
+      },
+      "source_href": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "source_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "source_kind": {
+        "enum": [
+          "sweep",
+          "observation"
+        ],
+        "type": "string"
+      },
+      "step_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "stream_id": {
+        "type": "string"
+      },
+      "threshold_db": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "window_source_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "stream_id",
+      "device",
+      "role",
+      "level_unit",
+      "source_kind",
+      "source_id",
+      "source_href",
+      "interval",
+      "frequency_hz",
+      "level",
+      "age_seconds",
+      "bin_index",
+      "rbw_hz",
+      "step_hz",
+      "coverage",
+      "quality",
+      "candidate",
+      "smaller_is_stronger",
+      "simulated",
+      "baseline_source_ids",
+      "window_source_ids",
+      "region_kind",
+      "threshold_db",
+      "detector_version",
+      "settings_source",
+      "settings_readback",
+      "rbw_applied_state",
+      "baseline_p95_dbm",
+      "mad_db",
+      "excess_db"
+    ],
+    "type": "object"
+  },
   "Envelope": {
     "additionalProperties": true,
     "properties": {
@@ -2176,6 +2443,15 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/candidates/{candidate_id}",
     "query": []
   },
+  "get_api_v1_sessions_id_duty_evidence": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/sessions/{id}/duty-evidence",
+    "query": [
+      "at",
+      "frequency_hz"
+    ]
+  },
   "get_api_v1_sessions_id_frequency_bookmarks": {
     "max_request_bytes": null,
     "method": "GET",
@@ -2255,6 +2531,12 @@ export const operations = {
     "max_request_bytes": null,
     "method": "GET",
     "path": "/api/v1/sessions/{id}/streams/{stream_id}",
+    "query": []
+  },
+  "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",
     "query": []
   },
   "get_api_v1_sessions_id_streams_stream_id_instrument_artifacts": {

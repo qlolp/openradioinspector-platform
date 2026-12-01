@@ -4,8 +4,8 @@ mod guard;
 mod index;
 #[cfg(test)]
 mod tests;
-pub use index::verified_receiver_scan_context;
 pub(crate) use index::{insert, install};
+pub use index::{verified_receiver_readback, verified_receiver_scan_context};
 
 use crate::{Archive, ArchiveError, Result, error::invalid, rows};
 use rusqlite::{Connection, OptionalExtension, params};

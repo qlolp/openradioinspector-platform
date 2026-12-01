@@ -27,6 +27,7 @@ mod http;
 mod instrument_control;
 mod legacy;
 pub use legacy::LegacyConfig;
+mod duty_evidence;
 mod manual_requests;
 mod media;
 mod private_backup_status;
@@ -950,3 +951,6 @@ mod close_tests {
         core.archive.as_ref().unwrap().close().await.unwrap();
     }
 }
+
+#[cfg(test)]
+mod duty_evidence_tests;

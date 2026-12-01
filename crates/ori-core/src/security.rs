@@ -79,6 +79,8 @@ impl AuthContext {
                     "GET",
                     ["sessions", _, "streams" | "sweeps" | "observations", _]
                 )
+                | ("GET", ["sessions", _, "duty-evidence"])
+                | ("GET", ["sessions", _, "streams", _, "duty-source", _, _])
                 | ("GET", ["sessions", _, "streams", _, "receiver-panorama"])
                 | (
                     "GET",

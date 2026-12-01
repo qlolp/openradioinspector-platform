@@ -5838,6 +5838,28 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "duty_evidence"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_duty_evidence",
+    "path": "/api/v1/sessions/{id}/duty-evidence",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "at",
+      "frequency_hz"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "dvb_t_evaluation"
     ],
     "max_request_bytes": 8192,
@@ -6489,6 +6511,28 @@ export const runtimeOperations = [
     "path_parameters": [
       "id",
       "stream_id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "duty_evidence"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
+    "path": "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",
+    "path_parameters": [
+      "id",
+      "stream_id",
+      "kind",
+      "source_id"
     ],
     "query": [],
     "request_features": []

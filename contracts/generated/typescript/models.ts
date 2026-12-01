@@ -5,6 +5,9 @@ export type {JSONValue, JSONObject, Integer} from './codec.ts';
 export type CandidateState = "new" | "queued" | "investigating" | "resolved" | "dismissed";
 export type CoreCandidateInfoMode = "shadow" | "replay" | "live";
 export type DeviceRole = "spectrum_analyzer" | "receiver" | "simulator";
+export type DutyEvidenceClassification = "insufficient_evidence" | "observed" | "candidate" | "corroborated_candidate";
+export type DutyEvidenceSourceCoverage = "measured" | "unmeasured" | "missing";
+export type DutyEvidenceSourceSourceKind = "sweep" | "observation";
 export type FieldStrengthCalibrationDetector = "RMS";
 export type FieldStrengthCalibrationWaveform = "CW";
 export type FieldStrengthResultMethodology = "field_strength_rms_v2";
@@ -82,6 +85,52 @@ export interface DeviceStream {
   session_id: string;
   settings?: JSONObject;
   state?: string;
+  [key: string]: unknown;
+}
+
+export interface DutyEvidence {
+  alert: boolean;
+  as_of: string;
+  classification: DutyEvidenceClassification;
+  frequency_hz: Integer | null;
+  plan: string | null;
+  schema_version: 1;
+  session_id: string;
+  sources: Array<DutyEvidenceSource>;
+  [key: string]: unknown;
+}
+
+export interface DutyEvidenceSource {
+  age_seconds: number | null;
+  baseline_p95_dbm: number | null;
+  baseline_source_ids: Array<string>;
+  bin_index: Integer | null;
+  candidate: boolean;
+  coverage: DutyEvidenceSourceCoverage;
+  detector_version: string | null;
+  device: string;
+  excess_db: number | null;
+  frequency_hz: Integer | null;
+  interval: TimeInterval | null;
+  level: number | null;
+  level_unit: string;
+  mad_db: number | null;
+  quality: string;
+  rbw_applied_state: string | null;
+  rbw_hz: Integer | null;
+  region_kind: string | null;
+  role: string;
+  settings_readback: boolean | null;
+  settings_source: string | null;
+  simulated: boolean | null;
+  smaller_is_stronger: boolean;
+  source_href: string | null;
+  source_id: string | null;
+  source_kind: DutyEvidenceSourceSourceKind;
+  step_hz: Integer | null;
+  stream_id: string;
+  threshold_db: number | null;
+  window_source_ids: Array<string>;
   [key: string]: unknown;
 }
 
