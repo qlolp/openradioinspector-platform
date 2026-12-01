@@ -1677,7 +1677,13 @@ async fn frequency_history_projects_originals_and_binds_frequency_order() {
         let mut sweep = fixture()["sweep"].clone();
         sweep["id"] = json!(id);
         sweep["frequencies_hz"] = json!([100, 200, 300, 400]);
-        sweep["settings"] = json!({"sequence":id,"é":1e-7,"gain":1000000000000000.25,"measurement_qualification":{"status":id,"verified_through_hz":null}});
+        let midpoint_gain = 1_000_000_000_000_000.0 + 0.25;
+        sweep["settings"] = json!({
+            "sequence": id,
+            "é": 1e-7,
+            "gain": midpoint_gain,
+            "measurement_qualification": {"status": id, "verified_through_hz": null}
+        });
         if id == "a" {
             sweep["interval"]["ended_at"] = json!("2026-11-11T12:00:01Z");
         }
