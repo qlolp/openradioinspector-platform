@@ -205,7 +205,10 @@ async fn duty_three_independent_native_profiles_acquire_while_first_port_is_slow
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(original_rx["level"], later["sources"][2]["level"]);
+    assert_eq!(
+        original_rx["level"].as_f64(),
+        later["sources"][2]["level"].as_f64()
+    );
     assert_eq!(original_rx["interval"], later["sources"][2]["interval"]);
     let rf_query = BTreeMap::from([("frequency_hz".to_owned(), "100000000".to_owned())]);
     let rf = crate::duty_evidence::read(&node, "three", &rf_query)
