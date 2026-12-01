@@ -1011,7 +1011,11 @@ fn capabilities(core: &Core) -> Value {
         .devices
         .as_ref()
         .is_some_and(|devices| devices.rf_explorer_enabled());
-    for feature in ["rf_explorer_3g_spectrum", "rf_explorer_10khz_survey"] {
+    for feature in [
+        "rf_explorer_3g_spectrum",
+        "rf_explorer_10khz_survey",
+        "rf_explorer_normal_selection",
+    ] {
         value["features"][feature] = Value::Bool(rf_explorer);
     }
     for name in [
