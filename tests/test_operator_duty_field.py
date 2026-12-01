@@ -1,9 +1,18 @@
 """Physical-study runner rejects replay and keeps independent exposure ledgers."""
 
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from threading import Thread
 import unittest
 
+from radioinspector.archive_ingest import ArchiveIngestError
+from radioinspector.contracts import CONTRACT_NAME, CONTRACT_VERSION
 from tools.operator_duty_field import (
-    MIN_SHIFT_SECONDS, analyze_archive, duty_session, qualified, require_live, shift_status,
+    FieldClient, MIN_SHIFT_SECONDS, analyze_archive, duty_session, export_with_retry, qualified,
+    recover, require_live, shift_status,
 )
 
 
@@ -179,3 +188,133 @@ class OperatorDutyFieldTests(unittest.TestCase):
         self.assertEqual(tiny["max_gap_seconds"], 14)
         self.assertEqual(tiny["watch_hz"], 100_010_000)
         self.assertEqual(result["study_coverage_seconds"], 5)
+
+
+@contextmanager
+def field_archive_server(session, responses):
+    calls = []
+    responses = iter(responses)
+
+    class ArchiveHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_POST(self):
+            calls.append(("POST", self.path))
+            self.send_error(405)
+
+        def do_GET(self):
+            calls.append(("GET", self.path))
+            if not self.path.endswith("/archive/export.ndjson"):
+                payload = {"contract": CONTRACT_NAME, "contract_version": CONTRACT_VERSION, "data": session}
+                body = json.dumps(payload).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+            else:
+                reply = next(responses, "unexpected")
+                if reply not in ("complete", "truncated"):
+                    code, status = reply if isinstance(reply, tuple) else ("unexpected_attempt", 500)
+                    body = json.dumps({"error": {"code": code, "message": "test archive relay"}}).encode()
+                    self.send_response(status)
+                    self.send_header("Content-Type", "application/json")
+                else:
+                    rows = [{"format": "openradioinspector-archive-ndjson", "format_version": 1,
+                             "session_id": session["id"]}]
+                    rows.extend({"kind": "observation" if role == "ar" else "sweep", "measurement": original(role)}
+                                for role in ("tiny", "rf", "ar"))
+                    body = ("".join(json.dumps(row) + "\n"
+                                    for row in (rows if reply == "complete" else rows[:-1]))).encode()
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/x-ndjson")
+                    self.send_header("X-Archive-Sweeps", "2")
+                    self.send_header("X-Archive-Observations", "1")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    with ThreadingHTTPServer(("127.0.0.1", 0), ArchiveHandler) as server:
+        thread = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True)
+        thread.start()
+        try:
+            yield FieldClient(f"http://127.0.0.1:{server.server_port}"), calls
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+class OperatorDutyRecoveryTests(unittest.TestCase):
+    def setUp(self):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.saved = self.root / "saved"
+        self.saved.mkdir()
+        self.session = duty_session("fixture", "coverage_split", {"tiny": "COM1", "rf": "COM2", "ar": "COM3"})
+        self.started_at = "2026-11-23T12:00:00Z"
+        self.ended_at = "2026-11-23T12:00:02Z"
+        self.stopped = {**self.session, "state": "stopped", "started_at": self.started_at,
+                        "ended_at": self.ended_at}
+        capture = {
+            "id": self.session["id"], "plan": "coverage_split", "physical": True,
+            "requested_seconds": 2, "observed_seconds": 2, "session": self.stopped,
+            "measured_started_at": self.started_at, "measured_ended_at": self.ended_at,
+            "failures": ["export or analysis: old temporary failure"],
+        }
+        (self.saved / "session-request.json").write_text(json.dumps(self.session), encoding="utf-8")
+        (self.saved / "report.json").write_text(json.dumps(capture), encoding="utf-8")
+
+    def test_recovery_retries_a_503_with_backoff_and_never_posts(self):
+        old = (self.saved / "report.json").read_bytes()
+        waits = []
+        with field_archive_server(self.stopped, [("archive_export_busy", 503), "complete"]) as (client, calls):
+            report = recover(client, self.saved, self.root / "recovered", wait=waits.append)
+        self.assertEqual(report["status"], "smoke_measured")
+        self.assertEqual((report["archive"]["sweeps"], report["archive"]["observations"]), (2, 1))
+        coverage = report["coverage"]
+        self.assertEqual(coverage["sources"]["rf"]["coverage_time_basis"], "host_frame_read")
+        self.assertEqual(coverage["sources"]["rf"]["covered_seconds"], 2)
+        self.assertIsNone(coverage["rf_acquisition_dwell_seconds"])
+        self.assertIsNone(coverage["false_per_covered_hour"])
+        self.assertEqual(report["previous_export_errors"], ["export or analysis: old temporary failure"])
+        self.assertTrue(waits and all(wait > 0 for wait in waits))
+        self.assertTrue(all(method == "GET" for method, _ in calls))
+        self.assertEqual(sum(path.endswith(".ndjson") for _, path in calls), 2)
+        self.assertEqual((self.saved / "report.json").read_bytes(), old)
+
+    def test_permanent_or_truncated_export_is_not_retried_or_installed(self):
+        output = self.root / "existing.ndjson"
+        output.write_text("keep\n", encoding="utf-8")
+        for reply, code in ((("archive_export_failed", 503), "archive_export_failed"),
+                            ("truncated", "incomplete_stream")):
+            with self.subTest(reply=reply):
+                waits = []
+                with field_archive_server(self.stopped, [reply, "complete"]) as (client, calls):
+                    with self.assertRaises(ArchiveIngestError) as caught:
+                        export_with_retry(client, self.session["id"], output, wait=waits.append)
+                self.assertEqual(caught.exception.code, code)
+                self.assertFalse(waits)
+                self.assertEqual(calls[0][0], "GET")
+                self.assertEqual(sum(path.endswith(".ndjson") for _, path in calls), 1)
+                self.assertEqual(output.read_text(encoding="utf-8"), "keep\n")
+
+    def test_retry_budget_is_bounded_and_recovery_keeps_capture_pending(self):
+        waits = []
+        busy = ("archive_queue_full", 503)
+        with field_archive_server(self.stopped, [busy] * 5 + ["complete"]) as (client, calls):
+            original_report = (self.saved / "report.json").read_text(encoding="utf-8")
+            output = self.root / "recovered"
+            report = recover(client, self.saved, output, wait=waits.append)
+        self.assertEqual(report["status"], "postprocessing_pending")
+        self.assertEqual(report["export_error"]["code"], "archive_queue_full")
+        self.assertEqual(waits, [1, 2, 4, 8])
+        self.assertEqual(sum(path.endswith(".ndjson") for _, path in calls), 5)
+        self.assertTrue(all(method == "GET" for method, _ in calls))
+        self.assertFalse((output / "originals.ndjson").exists())
+        self.assertEqual((self.saved / "report.json").read_text(encoding="utf-8"), original_report)
+
+    def test_recovery_refuses_running_session_before_export(self):
+        with field_archive_server({**self.stopped, "state": "running"}, ["complete"]) as (client, calls):
+            with self.assertRaisesRegex(ValueError, "already stopped"):
+                recover(client, self.saved, self.root / "recovered")
+        self.assertEqual(calls, [("GET", "/api/v1/sessions/fixture")])
+        self.assertFalse((self.root / "recovered").exists())

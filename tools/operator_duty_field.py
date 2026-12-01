@@ -4,12 +4,14 @@ import argparse
 from collections import defaultdict
 from datetime import datetime, timezone
 import hashlib
+from http.client import IncompleteRead
 import json
+import math
 from pathlib import Path
 from platform import machine, platform
 import signal
 from threading import Event
-from time import monotonic, perf_counter_ns
+from time import monotonic, perf_counter_ns, sleep
 from urllib.parse import quote, urlencode, urlsplit
 from uuid import uuid4
 
@@ -27,6 +29,18 @@ PLANS = ("crosscheck", "coverage_split")
 MIN_SHIFT_SECONDS = 28_800
 RECEIVER_HZ = 100_010_000
 TINY_RECEIVE_PROFILE = "tinysa-ultra-zs405-receive-v1"
+DEFAULT_GAP_SECONDS = 10
+EXPORT_BACKOFF_SECONDS = (1, 2, 4, 8)
+TRANSIENT_READ_ERRORS = {
+    "acquisition_pressure", "archive_export_busy", "archive_query_budget",
+    "archive_queue_full", "request_byte_budget", "request_queue_full",
+}
+HOST_WINDOW_BASIS = {
+    "tiny": "host_sweep_request_reply",
+    "rf": "host_frame_read",
+    "ar": "host_receiver_RX_request_reply",
+}
+COMPLETED_STATES = {"measured_full_duration", "smoke_measured"}
 
 
 class FieldClient(ArchiveIngestClient):
@@ -167,7 +181,8 @@ def analyze_archive(records, session, measured_started_at, measured_ended_at, pe
         raise ValueError("invalid measured interval")
     roles_by_id = {stream["id"]: role for role, stream in zip(ROLES, session["streams"])}
     watch = watch_frequencies(session)
-    stats = {role: {"records": 0, "duplicates": 0, "unqualified": 0, "watch_hz": watch[role]}
+    stats = {role: {"records": 0, "duplicates": 0, "unqualified": 0, "watch_hz": watch[role],
+                    "coverage_time_basis": HOST_WINDOW_BASIS[role], "rf_acquisition_dwell_seconds": None}
              for role in ROLES}
     windows = defaultdict(list)
     ids = {role: set() for role in ROLES}
@@ -207,7 +222,8 @@ def analyze_archive(records, session, measured_started_at, measured_ended_at, pe
     return {"study_coverage_seconds": round(window_ms(covered), 6), "sources": stats,
             "recall": None, "false_per_covered_hour": None,
             "truth_status": "requires_independent_event_annotations",
-            "coverage_method": "union_of_qualified_archive_windows_at_declared_bins_sweep_interval_upper_bound"}
+            "coverage_method": "union_of_qualified_host_observation_windows_at_declared_bins",
+            "rf_acquisition_dwell_seconds": None}
 
 
 def read_records(path):
@@ -247,9 +263,48 @@ def worker_originals(client, session, workers):
     return records
 
 
+def retry_read(operation, wait):
+    for delay in (*EXPORT_BACKOFF_SECONDS, None):
+        try:
+            return operation()
+        except IncompleteRead as error:
+            raise ArchiveIngestError("archive transport ended before the complete response",
+                                     code="incomplete_stream") from error
+        except ArchiveIngestError as error:
+            if (error.status != 503 or error.code not in TRANSIENT_READ_ERRORS
+                    or delay is None or wait(delay)):
+                raise
+
+
+def export_with_retry(client, session_id, destination, wait=sleep):
+    return retry_read(lambda: fetch_archive_ndjson(client, session_id, destination), wait)
+
+
+def export_evidence(client, session, folder, report, permitted_gap, wait):
+    archive = folder / "originals.ndjson"
+    try:
+        report["archive"] = export_with_retry(client, session["id"], archive, wait)
+        report["archive"]["export_bytes"] = archive.stat().st_size
+        before = report.get("archive_capacity_before", {}).get("database_bytes")
+        after = report.get("archive_capacity_after", {}).get("database_bytes")
+        report["archive"]["node_database_growth_bytes"] = (
+            after - before if before is not None and after is not None else None
+        )
+        if "measured_started_at" in report and "measured_ended_at" in report:
+            report["coverage"] = analyze_archive(read_records(archive), session, report["measured_started_at"],
+                                                 report["measured_ended_at"], permitted_gap)
+    except (ArchiveIngestError, OSError, ValueError) as error:
+        report["export_error"] = {"message": str(error), "code": getattr(error, "code", type(error).__name__),
+                                  "http_status": getattr(error, "status", None)}
+
+
 def shift_status(report):
     seconds = report["requested_seconds"]
-    if not report.get("coverage") or report.get("observed_seconds", 0) < seconds or report["failures"]:
+    if report.get("observed_seconds", 0) < seconds or report["failures"]:
+        return "incomplete"
+    if not report.get("coverage"):
+        if report.get("export_error") and report.get("session", {}).get("state") == "stopped":
+            return "postprocessing_pending"
         return "incomplete"
     sources = report["coverage"]["sources"]
     if report.get("sample_errors") or any(
@@ -264,7 +319,8 @@ def observe(client, session, folder, seconds, sample_every, startup_seconds, per
     base = f"/sessions/{identifier}"
     report = {"id": identifier, "plan": session["metadata"]["duty_plan"], "requested_seconds": seconds,
               "minimum_full_shift_seconds": MIN_SHIFT_SECONDS, "physical": False, "status": "incomplete",
-              "host": {"platform": platform(), "machine": machine()}, "started_at": now(), "failures": []}
+              "host": {"platform": platform(), "machine": machine()}, "started_at": now(), "failures": [],
+              "permitted_gap_seconds": permitted_gap}
     save_json(folder / "session-request.json", session)
     timing = defaultdict(list)
     originals = {}
@@ -324,12 +380,12 @@ def observe(client, session, folder, seconds, sample_every, startup_seconds, per
         # The client chooses the session ID before POST, so a lost response can
         # still be resolved and the known running session can be stopped.
         try:
-            session_status = client.get_session(identifier)
+            session_status = retry_read(lambda: client.get_session(identifier), cancel.wait)
             if session_status["state"] == "running":
                 session_status = client.post(f"{base}/stop", {})
             report["session"] = session_status
-            report["workers_after"] = client.get(f"{base}/workers")
-            report["archive_capacity_after"] = client.get("/archive/capacity")
+            report["workers_after"] = retry_read(lambda: client.get(f"{base}/workers"), cancel.wait)
+            report["archive_capacity_after"] = retry_read(lambda: client.get("/archive/capacity"), cancel.wait)
             if (session_status["state"] == "running" or
                     any(worker.get("alive") for worker in report["workers_after"])):
                 raise RuntimeError("node did not confirm worker cleanup")
@@ -339,49 +395,114 @@ def observe(client, session, folder, seconds, sample_every, startup_seconds, per
         except RuntimeError as error:
             report["failures"].append(str(error))
 
-    if report.get("session", {}).get("state") == "stopped":
-        try:
-            archive = folder / "originals.ndjson"
-            report["archive"] = fetch_archive_ndjson(client, identifier, archive)
-            report["archive"]["export_bytes"] = archive.stat().st_size
-            before = report["archive_capacity_before"].get("database_bytes")
-            after = report["archive_capacity_after"].get("database_bytes")
-            report["archive"]["node_database_growth_bytes"] = after - before if before is not None and after is not None else None
-            if "measured_started_at" in report and "measured_ended_at" in report:
-                report["coverage"] = analyze_archive(read_records(archive), session, report["measured_started_at"],
-                                                     report["measured_ended_at"], permitted_gap)
-        except (ArchiveIngestError, OSError, ValueError) as error:
-            report["failures"].append(f"export or analysis: {error}")
-
     report["api_latency_ms"] = {label: {"n": len(values), "p95": percentile95(values)}
                                 for label, values in timing.items()}
+    if report.get("session", {}).get("state") == "stopped":
+        save_json(folder / "capture-report.json", report)
+        export_evidence(client, session, folder, report, permitted_gap, cancel.wait)
+
     report["status"] = shift_status(report)
     report["closed_at"] = now()
     save_json(folder / "report.json", report)
     return report
 
 
+def recover(client, captured, output, gap_seconds=None, wait=sleep):
+    """Recalculate a saved capture with read-only requests to its original stopped session."""
+    finished = captured / "report.json"
+    capture = captured / "capture-report.json"
+    if not capture.is_file():
+        capture = finished
+    report = json.loads(capture.read_text(encoding="utf-8"))
+    session = json.loads((captured / "session-request.json").read_text(encoding="utf-8"))
+    identifier = session["id"]
+    plan = session["metadata"]["duty_plan"]
+    elapsed = report.get("observed_seconds")
+    requested = report.get("requested_seconds")
+    if (type(requested) is not int or requested < 1 or type(elapsed) not in (int, float)
+            or elapsed <= 0 or not math.isfinite(elapsed)):
+        raise ValueError("saved report must identify the measured and planned durations")
+    if (not valid_id(identifier) or plan not in PLANS or report.get("physical") is not True
+            or report.get("id") != identifier or report.get("plan") != plan):
+        raise ValueError("saved report must identify the acquired native session and plan")
+    stored = retry_read(lambda: client.get_session(identifier), wait)
+    if stored.get("state") != "stopped":
+        raise ValueError("recovery requires an already stopped session")
+    if (stored.get("id") != identifier or stored["metadata"].get("duty_plan") != plan
+            or stored["metadata"].get("receive_only") is not True or stored["metadata"].get("replay") is True
+            or {stream["id"] for stream in stored["streams"]} != {stream["id"] for stream in session["streams"]}):
+        raise ValueError("saved session does not match the stopped native archive")
+    if not (timestamp(stored["started_at"]) <= timestamp(report["measured_started_at"])
+            < timestamp(report["measured_ended_at"]) <= timestamp(stored["ended_at"])):
+        raise ValueError("saved capture bounds are outside the stopped session")
+    permitted_gap = report.get("permitted_gap_seconds", gap_seconds or DEFAULT_GAP_SECONDS)
+    if type(permitted_gap) is not int or permitted_gap <= 0 or gap_seconds not in (None, permitted_gap):
+        raise ValueError("recovery must reuse the saved positive gap limit")
+
+    output.mkdir(mode=0o700)
+    failures = report["failures"]
+    report["failures"] = [failure for failure in failures if not failure.startswith("export or analysis:")]
+    previous = [failure for failure in failures if failure.startswith("export or analysis:")]
+    previous_error = report.pop("export_error", None)
+    if capture != finished and finished.is_file():
+        # A crash can leave an incomplete final receipt. The capture remains
+        # authoritative, while a complete final receipt adds diagnostics.
+        try:
+            final_receipt = json.loads(finished.read_text(encoding="utf-8"))
+            if isinstance(final_receipt, dict) and final_receipt.get("id") == identifier:
+                previous_error = final_receipt.get("export_error", previous_error)
+        except (OSError, ValueError):
+            pass
+    if previous_error:
+        previous.append(previous_error)
+    if previous:
+        report["previous_export_errors"] = previous
+    report.pop("coverage", None)
+    report.pop("archive", None)
+    report["session"] = stored
+    report["permitted_gap_seconds"] = permitted_gap
+    report["recovered_at"] = now()
+    export_evidence(client, session, output, report, permitted_gap, wait)
+    report["status"] = shift_status(report)
+    report["closed_at"] = now()
+    save_json(output / "report.json", report)
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--server", required=True, help="native loopback ori-core URL, i.e. file from --ready-file")
-    parser.add_argument("--tinysa-port", required=True)
-    parser.add_argument("--rf-explorer-port", required=True)
-    parser.add_argument("--ardv1-port", required=True)
+    parser.add_argument("--tinysa-port")
+    parser.add_argument("--rf-explorer-port")
+    parser.add_argument("--ardv1-port")
+    parser.add_argument("--recover", type=Path, help="capture directory of an already stopped native session")
     parser.add_argument("--output-dir", required=True, type=Path, help="new local evidence directory")
     parser.add_argument("--plan", choices=(*PLANS, "both"), default="both")
     parser.add_argument("--seconds", type=int, default=MIN_SHIFT_SECONDS, help="measured duration per plan; default 28800")
     parser.add_argument("--sample-every", type=int, default=10, help="HTTP observation cadence in seconds")
     parser.add_argument("--startup-seconds", type=int, default=90, help="time to await first native records")
-    parser.add_argument("--gap-seconds", type=int, default=10, help="per-source continuity limit in seconds")
+    parser.add_argument("--gap-seconds", type=int, help="per-source continuity limit in seconds (default 10)")
     args = parser.parse_args()
     url = urlsplit(args.server)
     if url.scheme != "http" or url.hostname not in {"127.0.0.1", "localhost", "::1"}:
         parser.error("--server must be HTTP on loopback")
-    if min(args.seconds, args.sample_every, args.startup_seconds, args.gap_seconds) < 1:
+    gap = args.gap_seconds if args.gap_seconds is not None else DEFAULT_GAP_SECONDS
+    if min(args.seconds, args.sample_every, args.startup_seconds, gap) < 1:
         parser.error("durations and polling intervals must be positive seconds")
     ports = {"tiny": args.tinysa_port, "rf": args.rf_explorer_port, "ar": args.ardv1_port}
-    plans = PLANS if args.plan == "both" else (args.plan,)
     client = FieldClient(args.server, timeout=30)
+    if args.recover is not None:
+        if any(port is not None for port in ports.values()):
+            parser.error("--recover does not accept serial ports")
+        try:
+            report = recover(client, args.recover, args.output_dir, args.gap_seconds)
+        except (ArchiveIngestError, KeyError, OSError, TypeError, ValueError) as error:
+            parser.error(str(error))
+        print(f"{report['plan']}: {report['status']}", flush=True)
+        return int(report["status"] not in COMPLETED_STATES)
+    if any(port is None for port in ports.values()):
+        parser.error("a live capture requires all three serial ports")
+    plans = PLANS if args.plan == "both" else (args.plan,)
     try:
         sessions = [duty_session(f"field-study-{uuid4().hex}", plan, ports) for plan in plans]
         require_live(client.capabilities())
@@ -404,15 +525,15 @@ def main():
         folder.mkdir(mode=0o700)
         print(f"{plan}: {session['id']} -> {folder}", flush=True)
         report = observe(client, session, folder, args.seconds, args.sample_every,
-                         args.startup_seconds, args.gap_seconds, cancel)
+                         args.startup_seconds, gap, cancel)
         all_reports.append({"plan": plan, "id": session["id"], "status": report["status"],
                             "physical": report["physical"], "failures": report["failures"]})
         print(f"{plan}: {report['status']}", flush=True)
         if cancel.is_set() or report["status"] == "incomplete":
             break
     save_json(args.output_dir / "run.json", all_reports)
-    clean = {"measured_full_duration", "smoke_measured"}
-    return int(len(all_reports) != len(plans) or any(report["status"] not in clean for report in all_reports))
+    return int(len(all_reports) != len(plans)
+               or any(report["status"] not in COMPLETED_STATES for report in all_reports))
 
 
 if __name__ == "__main__":
