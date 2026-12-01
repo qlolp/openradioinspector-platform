@@ -878,3 +878,6 @@ async fn normal_policy_preserves_an_already_normal_device_and_refuses_subsequent
         producer.await.unwrap();
     }
 }
+
+#[path = "rf_explorer/latest.rs"]
+mod latest;
