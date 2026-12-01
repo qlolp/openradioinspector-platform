@@ -3,7 +3,10 @@ use crate::{
     Core,
     error::{ApiError, ApiResult},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine, alphabet,
+    engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD},
+};
 use ori_archive::{MeasurementCursor, SweepQuery};
 use ori_contracts::{normalize_utc, parse_json_value, to_json_vec};
 use serde_json::{Value, json};
@@ -90,6 +93,7 @@ async fn summary_page(
         ("min_hz", json!(filter.min_hz)),
         ("max_hz", json!(filter.max_hz)),
     ]);
+    let is_frequency_history = context.is_some();
     if let Some(context) = context {
         filters.insert("context", context);
     }
@@ -99,16 +103,27 @@ async fn summary_page(
     .iter()
     .map(|byte| format!("{byte:02x}"))
     .collect::<String>();
-    let current = core.archive()?.sweep_ingestion_boundary(session).await?;
-    let mut boundary = current;
+    let mut cursor_boundary = None;
     if let Some(after) = after {
         let invalid = || ApiError::invalid("Invalid summary cursor or changed filters");
         if after.is_empty() || after.len() > 16384 {
             return Err(invalid());
         }
-        let raw = URL_SAFE_NO_PAD
-            .decode(after.trim_end_matches('='))
-            .map_err(|_| invalid())?;
+        let raw = if is_frequency_history {
+            // Python b64decode(altchars=b"-_", validate=True) accepts mixed
+            // alphabets and unused trailing bits. Add exactly the missing padding.
+            let mut padded = after.replace('-', "+").replace('_', "/");
+            let missing = (4 - padded.len() % 4) % 4;
+            padded.extend(std::iter::repeat_n('=', missing));
+            GeneralPurpose::new(
+                &alphabet::STANDARD,
+                GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+            )
+            .decode(padded)
+        } else {
+            URL_SAFE_NO_PAD.decode(after.trim_end_matches('='))
+        }
+        .map_err(|_| invalid())?;
         let cursor = parse_json_value(&raw, 16384).map_err(|_| invalid())?;
         if cursor.as_object().is_none_or(|v| {
             v.len() != 5
@@ -120,7 +135,7 @@ async fn summary_page(
         {
             return Err(invalid());
         }
-        boundary = cursor["boundary"].as_u64().ok_or_else(invalid)?;
+        cursor_boundary = Some(cursor["boundary"].as_u64().ok_or_else(invalid)?);
         let stamp = cursor["time"].as_str().ok_or_else(invalid)?;
         let id = cursor["id"]
             .as_str()
@@ -134,6 +149,24 @@ async fn summary_page(
             id: id.into(),
         });
     }
+    if is_frequency_history {
+        let stream = filter
+            .stream_id
+            .as_deref()
+            .expect("frequency history stream");
+        let record = core.session(session).await?;
+        if !record["streams"]
+            .as_array()
+            .is_some_and(|streams| streams.iter().any(|s| s["id"] == stream))
+        {
+            return Err(ApiError::invalid(format!(
+                "Поток не принадлежит сеансу: {}",
+                stream
+            )));
+        }
+    }
+    let current = core.archive()?.sweep_ingestion_boundary(session).await?;
+    let boundary = cursor_boundary.unwrap_or(current);
     if boundary > current {
         return Err(ApiError::invalid(
             "Summary cursor belongs to a different archive state",
@@ -144,17 +177,8 @@ async fn summary_page(
     Ok(json!({"items":page.items,"next_cursor":next}))
 }
 
-fn history_time(value: &Value) -> ApiResult<String> {
-    let raw = value
-        .as_str()
-        .ok_or_else(|| ApiError::invalid("Требуется интервал UTC"))?;
-    // The general contract decoder accepts legacy timestamps without an offset.
-    // This projection requires an explicitly zoned interval.
-    if !raw.ends_with('Z') && !raw.get(10..).is_some_and(|time| time.contains(['+', '-'])) {
-        return Err(ApiError::invalid("время должно содержать часовой пояс"));
-    }
-    normalize_utc(raw).map_err(|_| ApiError::invalid("Некорректное время"))
-}
+mod time;
+use time::history_time;
 
 pub(crate) async fn frequency_history(
     core: &Core,
@@ -211,16 +235,6 @@ pub(crate) async fn frequency_history(
             ));
         }
     };
-    let record = core.session(session).await?;
-    if !record["streams"]
-        .as_array()
-        .is_some_and(|streams| streams.iter().any(|s| s["id"] == stream))
-    {
-        return Err(ApiError::invalid(format!(
-            "Поток не принадлежит сеансу: {}",
-            stream
-        )));
-    }
     let mut filter = SweepQuery::session(session);
     filter.start = Some(start.clone());
     filter.end = Some(end.clone());
