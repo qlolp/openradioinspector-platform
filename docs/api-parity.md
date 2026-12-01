@@ -242,3 +242,7 @@ including the earlier direct-script import failure. The script regression now
 executes the real isolated entry point rather than relying on module imports.
 Complete API/CLI compatibility, target performance and physical acceptance
 remain separate release gates.
+
+On 1 December 2026 the three-instrument pilot was also run through this local public profile. The runtime sources were at `c64638c`. Both Python nodes agreed in all 186 cases. The Rust candidate passed 176, differed in eight and returned explicit unavailability for two. All three pilot endpoints and the public OpenAPI document passed. The exact-original checks also cover escaped identifiers and a frozen evidence cursor.
+
+Four mismatches involved the timestamp spelling on an original spectrum and its projections. Both forms represent the same UTC instant and the strict comparator retains the difference. The other four concerned capabilities, worker fields, the error text for a frequency bookmark and the typed tinySA capability/protocol comparison. The two unavailable operations were frequency-history creation and the explicit per-stream recover route. Scoped per-stream start used by the physical timeout test is a separate supported operation.
