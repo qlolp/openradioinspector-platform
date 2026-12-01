@@ -1286,3 +1286,6 @@ async fn cyclic_scan_plan_commits_each_band_with_immutable_context_and_keeps_rec
         assert_eq!(sweep["settings"]["simulated"], true);
     }
 }
+
+#[path = "three_source_tests.rs"]
+mod three_source;

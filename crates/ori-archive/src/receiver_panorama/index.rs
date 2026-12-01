@@ -146,6 +146,22 @@ fn wire_level(raw: &Value, frequency: i64) -> Option<u32> {
     Some(count)
 }
 
+/// The reported point must agree with the saved VFO-A RF and LM fields.
+pub fn verified_receiver_readback(raw: &Value) -> bool {
+    let meta = &raw["metadata"];
+    raw["frequency_hz"].as_i64().is_some_and(|hz| {
+        (100_000..=1_300_000_000).contains(&hz)
+            && hz % 10 == 0
+            && raw["level_unit"] == "s_meter_count"
+            && meta["adapter"] == "ardv1-serial"
+            && meta["simulated"] == false
+            && meta["frequency_readback"] == true
+            && meta["frequency_source"] == "receiver_RX"
+            && meta["observed_frequency_hz"] == hz
+            && wire_level(raw, hz).is_some()
+    })
+}
+
 /// Identify a canonical original using the same qualification as panorama and guard reads.
 pub fn verified_receiver_scan_context(raw: &Value) -> Option<String> {
     source(raw).map(|point| point.context)

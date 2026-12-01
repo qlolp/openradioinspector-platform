@@ -26,6 +26,8 @@ pub(crate) fn check(db: &Connection) -> Result<()> {
 pub(crate) fn install(db: &Connection) -> Result<()> {
     db.execute_batch("CREATE TABLE IF NOT EXISTS ori_archive_query_schema(singleton INTEGER PRIMARY KEY CHECK(singleton=1),version INTEGER NOT NULL);
         INSERT OR IGNORE INTO ori_archive_query_schema VALUES(1,1);
+        CREATE INDEX IF NOT EXISTS ori_duty_sweep_time_v1 ON sweeps(session_id,stream_id,julianday(ended_at) DESC);
+        CREATE INDEX IF NOT EXISTS ori_duty_observation_time_v1 ON observations(session_id,stream_id,julianday(ended_at) DESC);
         CREATE INDEX IF NOT EXISTS ori_monitoring_event_cursor ON monitoring_records(kind,project_id,json_extract(payload,'$.event_id'),id);")?;
     Ok(())
 }

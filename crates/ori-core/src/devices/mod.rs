@@ -552,7 +552,14 @@ impl DeviceManager {
                 return Err(DeviceError::QueueFull);
             }
         }
-        if registry.pending.len() >= self.options.max_workers
+        // A pending start reserves its future slot under this same lock.
+        // Registered workers that still hold their start ticket count once.
+        let active_without_ticket = registry
+            .workers
+            .iter()
+            .filter(|(key, worker)| !registry.pending.contains_key(*key) && !worker.finished_ok())
+            .count();
+        if active_without_ticket + registry.pending.len() >= self.options.max_workers
             || registry.pending.contains_key(&target)
         {
             return Err(DeviceError::QueueFull);
@@ -619,6 +626,13 @@ impl DeviceManager {
         gates: Arc<dyn Fn(&Target) -> ExecutionGate + Send + Sync>,
     ) -> DeviceResult<Vec<WorkerStatus>> {
         let session = self.session(session).await?;
+        if session.metadata.as_ref().is_some_and(|meta| {
+            meta.contains_key("duty_plan") && meta.get("replay") == Some(&Value::Bool(true))
+        }) {
+            return Err(DeviceError::Invalid(
+                "Recorded duty sessions do not open device workers".into(),
+            ));
+        }
         if session.state != "running" {
             return Err(DeviceError::Worker(
                 "Сначала запустите сеанс мониторинга".into(),
@@ -634,24 +648,45 @@ impl DeviceManager {
                 Err(error) => return Err(error),
             }
         }
+        // Preserve the legacy startup ordering for existing single/pair sessions.
+        // Duty sources have independent permits and may finish preparing in any order.
+        let independent = session
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.contains_key("duty_plan"))
+            && admissions.len() == 3;
         let owned = self.clone();
         tokio::spawn(async move {
-            let mut results = Vec::new();
-            for (ticket, gate, stream) in admissions {
-                match owned.start_admitted(ticket, gate, false).await {
-                    Ok(worker) => results.push(worker),
-                    Err(DeviceError::Cancelled | DeviceError::Closed) => {
-                        return Err(DeviceError::Cancelled);
-                    }
-                    Err(error) => {
-                        let mut status = WorkerStatus::idle(&stream);
-                        status.state = "error".into();
-                        status.last_error = Some(error.to_string());
-                        results.push(status);
+            use futures_util::{StreamExt, TryStreamExt};
+            let starts = admissions.into_iter().map(|(ticket, gate, stream)| {
+                let owned = owned.clone();
+                async move {
+                    match owned.start_admitted(ticket, gate, false).await {
+                        Ok(worker) => Ok(worker),
+                        Err(DeviceError::Cancelled | DeviceError::Closed) => {
+                            Err(DeviceError::Cancelled)
+                        }
+                        Err(error) => {
+                            let mut status = WorkerStatus::idle(&stream);
+                            status.state = "error".into();
+                            status.last_error = Some(error.to_string());
+                            Ok(status)
+                        }
                     }
                 }
+            });
+            // Always await all concurrently started siblings, including cleanup.
+            if independent {
+                futures_util::future::join_all(starts)
+                    .await
+                    .into_iter()
+                    .collect()
+            } else {
+                futures_util::stream::iter(starts)
+                    .buffered(1)
+                    .try_collect()
+                    .await
             }
-            Ok(results)
         })
         .await
         .map_err(|_| DeviceError::Worker("Session worker start task failed".into()))?
@@ -665,6 +700,13 @@ impl DeviceManager {
         let _lifecycle = ticket.lifecycle.lock.lock().await;
         self.check_ticket(&ticket)?;
         let session = self.session(&ticket.target.session_id).await?;
+        if session.metadata.as_ref().is_some_and(|meta| {
+            meta.contains_key("duty_plan") && meta.get("replay") == Some(&Value::Bool(true))
+        }) {
+            return Err(DeviceError::Invalid(
+                "Recorded duty sessions do not open device workers".into(),
+            ));
+        }
         if session.state != "running" {
             return Err(DeviceError::Worker(
                 "Сначала запустите сеанс мониторинга".into(),
@@ -1186,6 +1228,19 @@ struct ScopeSettings {
     #[serde(default)]
     cyclic: bool,
 }
+/// Check the same physical profile used by the worker before saving a duty
+/// configuration. This validates settings only; no serial port is opened.
+pub(crate) fn validate_duty_profile(raw: &Value) -> DeviceResult<()> {
+    let stream: DeviceStream = serde_json::from_value(raw.clone())
+        .map_err(|_| DeviceError::Invalid("Invalid duty stream".into()))?;
+    let settings = stream.settings.clone().unwrap_or_default();
+    Profile::read(&stream)?;
+    transport::baud(&settings)?;
+    simulator::period(&settings)?;
+    simulator::integer(&settings, "max_consecutive_errors", 3, 1, 100)?;
+    Ok(())
+}
+
 impl Profile {
     fn read(stream: &DeviceStream) -> DeviceResult<Self> {
         let s = stream.settings.clone().unwrap_or_default();

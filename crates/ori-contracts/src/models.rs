@@ -47,6 +47,45 @@ impl crate::RestoreKeys for DeviceRole {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DutyEvidenceClassification {
+    #[serde(rename = "insufficient_evidence")]
+    InsufficientEvidence,
+    #[serde(rename = "observed")]
+    Observed,
+    #[serde(rename = "candidate")]
+    Candidate,
+    #[serde(rename = "corroborated_candidate")]
+    CorroboratedCandidate,
+}
+impl crate::RestoreKeys for DutyEvidenceClassification {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DutyEvidenceSourceCoverage {
+    #[serde(rename = "measured")]
+    Measured,
+    #[serde(rename = "unmeasured")]
+    Unmeasured,
+    #[serde(rename = "missing")]
+    Missing,
+}
+impl crate::RestoreKeys for DutyEvidenceSourceCoverage {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DutyEvidenceSourceSourceKind {
+    #[serde(rename = "sweep")]
+    Sweep,
+    #[serde(rename = "observation")]
+    Observation,
+}
+impl crate::RestoreKeys for DutyEvidenceSourceSourceKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum FieldStrengthCalibrationDetector {
     #[serde(rename = "RMS")]
     Rms,
@@ -276,6 +315,91 @@ impl crate::RestoreKeys for DeviceStream {
     fn restore_keys(&mut self) {
         crate::RestoreKeys::restore_keys(&mut self.extra);
         crate::RestoreKeys::restore_keys(&mut self.settings);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DutyEvidence {
+    pub alert: bool,
+    pub as_of: UtcTimestamp,
+    pub classification: DutyEvidenceClassification,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub frequency_hz: Option<u64>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub plan: Option<String>,
+    pub schema_version: u64,
+    pub session_id: String,
+    pub sources: Vec<DutyEvidenceSource>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for DutyEvidence {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.sources);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct DutyEvidenceSource {
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub age_seconds: Option<f64>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub baseline_p95_dbm: Option<f64>,
+    pub baseline_source_ids: Vec<String>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub bin_index: Option<u64>,
+    pub candidate: bool,
+    pub coverage: DutyEvidenceSourceCoverage,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub detector_version: Option<String>,
+    pub device: String,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub excess_db: Option<f64>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub frequency_hz: Option<u64>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub interval: Option<TimeInterval>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub level: Option<f64>,
+    pub level_unit: String,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub mad_db: Option<f64>,
+    pub quality: String,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub rbw_applied_state: Option<String>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub rbw_hz: Option<u64>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub region_kind: Option<String>,
+    pub role: String,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub settings_readback: Option<bool>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub settings_source: Option<String>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub simulated: Option<bool>,
+    pub smaller_is_stronger: bool,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub source_href: Option<String>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub source_id: Option<String>,
+    pub source_kind: DutyEvidenceSourceSourceKind,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub step_hz: Option<u64>,
+    pub stream_id: String,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub threshold_db: Option<f64>,
+    pub window_source_ids: Vec<String>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for DutyEvidenceSource {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.interval);
     }
 }
 
