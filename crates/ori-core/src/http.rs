@@ -80,6 +80,7 @@ pub(crate) fn request_limit(path: &str) -> usize {
         return 4096;
     }
     match route.as_slice() {
+        ["api", "v1", "sessions", _, "frequency-history"] => 24576,
         [
             "api",
             "v1",
@@ -237,6 +238,9 @@ async fn dispatch(
         .get(4)
         .and_then(|name| crate::analysis::method(name))
         .filter(|_| parts.len() == 5 && parts[..3] == ["api", "v1", "sessions"]);
+    let frequency_history = parts.len() == 5
+        && parts[..3] == ["api", "v1", "sessions"]
+        && parts[4] == "frequency-history";
     let references = parts.len() == 5
         && parts[..3] == ["api", "v1", "sessions"]
         && parts[4] == "sweep-references";
@@ -245,7 +249,10 @@ async fn dispatch(
             "POST эталона не принимает параметры запроса",
         ));
     }
-    if method == Method::POST && scientific.is_some() && uri.query().is_some() {
+    if method == Method::POST
+        && (scientific.is_some() || frequency_history)
+        && uri.query().is_some()
+    {
         return Err(ApiError::invalid("Анализ не принимает параметры запроса"));
     }
     let query = if parts.len() == 2 && parts[0] == "api" {
@@ -339,7 +346,10 @@ async fn dispatch(
         &headers,
         request.into_body(),
         maximum,
-        !measurement && scientific.is_none() && !(parts.len() == 2 && parts[0] == "api"),
+        !measurement
+            && !frequency_history
+            && scientific.is_none()
+            && !(parts.len() == 2 && parts[0] == "api"),
         false,
     )
     .await?;
@@ -961,7 +971,7 @@ fn capabilities(core: &Core) -> Value {
     let archived = core.mode().writes_archive();
     let domains = core.domains.get().is_some();
     let scientific = archived && core.config.analysis_worker.is_some();
-    let mut value = json!({"api_version":"v1","contract_version":1,"hardware_ownership":"core","session_storage":if archived{"sqlite"}else{"shadow"},"storage_mode":if archived{"sqlite"}else{"shadow"},"persistent_archive":archived,"clients":["raspberry-pi-webui","windows-gui","macos-swiftui"],"features":{"sessions":archived,"monitoring_sessions":archived,"session_lifecycle":archived,"session_event_history":archived,"sse_replay":archived,"persistent_archive":archived,"measurement_ingest":archived,"measurement_archive":archived,"measurement_batch_ingest":archived,"measurement_batch_atomic":archived,"measurement_batch_limit":100,"measurement_batch_max_request_bytes":16777216,"sweep_summaries":archived,"audio_segment_ingest":archived,"event_stream":archived,"hardware_control":false,"monitoring_projects":false,"monitoring_guard":false,"session_recovery":archived,"session_analytics":archived,"session_analytics_archive_wide":archived,"session_archive_export":false,"archive_capacity_guard":archived,"archive_automatic_deletion":false,"control_task_scheduler":false,"automatic_investigation_completion":false},"candidate":{"mode":core.mode().as_str(),"compatibility_complete":false,"release_accepted":false,"hardware_validation":"not_run","unsupported_features":["legacy_panorama_workspace","guard_orchestration","instrument_workers","audio_capture_and_live_stream","research_http","tasks","advanced_analysis","archive_export"],"resource_limits":core.resource_capabilities()}});
+    let mut value = json!({"api_version":"v1","contract_version":1,"hardware_ownership":"core","session_storage":if archived{"sqlite"}else{"shadow"},"storage_mode":if archived{"sqlite"}else{"shadow"},"persistent_archive":archived,"clients":["raspberry-pi-webui","windows-gui","macos-swiftui"],"features":{"sessions":archived,"monitoring_sessions":archived,"session_lifecycle":archived,"session_event_history":archived,"sse_replay":archived,"persistent_archive":archived,"measurement_ingest":archived,"measurement_archive":archived,"measurement_batch_ingest":archived,"measurement_batch_atomic":archived,"measurement_batch_limit":100,"measurement_batch_max_request_bytes":16777216,"sweep_summaries":archived,"frequency_history":archived,"audio_segment_ingest":archived,"event_stream":archived,"hardware_control":false,"monitoring_projects":false,"monitoring_guard":false,"session_recovery":archived,"session_analytics":archived,"session_analytics_archive_wide":archived,"session_archive_export":false,"archive_capacity_guard":archived,"archive_automatic_deletion":false,"control_task_scheduler":false,"automatic_investigation_completion":false},"candidate":{"mode":core.mode().as_str(),"compatibility_complete":false,"release_accepted":false,"hardware_validation":"not_run","unsupported_features":["legacy_panorama_workspace","guard_orchestration","instrument_workers","audio_capture_and_live_stream","research_http","tasks","advanced_analysis","archive_export"],"resource_limits":core.resource_capabilities()}});
     for name in [
         "sweep_comparison",
         "adaptive_sweep_threshold",
@@ -1216,6 +1226,10 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
         return crate::analysis::response(core, id, method, payload).await;
     }
     match route.as_slice() {
+        ["api", "v1", "sessions", id, "frequency-history"] => Ok(envelope(
+            StatusCode::OK,
+            crate::history::frequency_history(core, id, payload).await?,
+        )),
         ["api", "v1", "archive", "location"] => Err(ApiError::new(
             StatusCode::METHOD_NOT_ALLOWED,
             "archive_location_read_only",

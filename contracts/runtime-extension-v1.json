@@ -569,6 +569,12 @@
         "frequency_bookmarks"
       ]
     },
+    "post_api_v1_sessions_id_frequency_history": {
+      "capabilities": [],
+      "features": [
+        "frequency_history"
+      ]
+    },
     "post_api_v1_sessions_id_frequency_counter": {
       "capabilities": [],
       "features": [
