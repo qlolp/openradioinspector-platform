@@ -19,7 +19,13 @@ public struct PlatformDutyEvidence: Decodable, Sendable {
     public let analysisState: String?
     public let evidenceSource: String?
 
-    public var analysisDeferredForAcquisition: Bool { analysisState == "deferred_acquisition_pressure" }
+    public enum AnalysisDeferral: String, Sendable {
+        case acquisitionPressure = "deferred_acquisition_pressure"
+        case analysisBusy = "deferred_analysis_busy"
+    }
+
+    public var analysisDeferral: AnalysisDeferral? { analysisState.flatMap(AnalysisDeferral.init(rawValue:)) }
+    public var analysisDeferredForAcquisition: Bool { analysisDeferral == .acquisitionPressure }
 }
 
 public struct PlatformDutyEvidenceSource: Decodable, Identifiable, Sendable {

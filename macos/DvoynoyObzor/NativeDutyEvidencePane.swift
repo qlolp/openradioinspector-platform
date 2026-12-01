@@ -87,9 +87,14 @@ struct NativeDutyEvidencePane: View {
     }
 
     private func summary(_ evidence: PlatformDutyEvidence) -> some View {
-        let deferred = evidence.analysisDeferredForAcquisition
+        let deferred = evidence.analysisDeferral != nil
+        let heading = switch evidence.analysisDeferral {
+        case .acquisitionPressure: "Анализ отложен на время приёма"
+        case .analysisBusy: "Служба анализа занята. Оценка кандидатов отложена."
+        case nil: classification(evidence.classification)
+        }
         return HStack {
-            Label(deferred ? "Анализ отложен на время приёма" : classification(evidence.classification),
+            Label(heading,
                   systemImage: deferred ? "pause.circle" : "scope")
                 .font(.headline).accessibilityIdentifier("duty.classification")
             if deferred && evidence.evidenceSource == "live_committed_heads" {

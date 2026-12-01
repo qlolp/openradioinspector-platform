@@ -1172,6 +1172,7 @@
   "stale": "stale",
   "missing": "missing",
   "Baseline analysis deferred": "Baseline analysis deferred",
+  "The analysis service is busy. Candidate assessment is pending.": "The analysis service is busy. Candidate assessment is pending.",
   "Acquisition is busy. The core will assess candidates when baseline analysis resumes.": "Acquisition is busy. The core will assess candidates when baseline analysis resumes.",
   "The source cards show the latest committed originals available from each instrument.": "The source cards show the latest committed originals available from each instrument.",
   "Candidate assessment pending": "Candidate assessment pending"

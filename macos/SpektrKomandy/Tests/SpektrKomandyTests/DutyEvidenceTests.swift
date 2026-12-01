@@ -51,6 +51,7 @@ struct DutyEvidenceTests {
         }
         let evidence = try await client.dutyEvidence(sessionID: "а/one", at: "2026-01-01T01:01:37+01:00", frequencyHz: 433_010_000)
         #expect(evidence.classification == .observed)
+        #expect(evidence.analysisDeferral == nil)
         #expect(!evidence.analysisDeferredForAcquisition)
         #expect(evidence.sources.first?.quality == .measured)
         let row = try #require(evidence.sources.first)
@@ -76,7 +77,8 @@ struct DutyEvidenceTests {
         }
     }
 
-    @Test func acquisitionPressureKeepsTheCommittedOriginalVisible() async throws {
+    @Test(arguments: ["deferred_acquisition_pressure", "deferred_analysis_busy"])
+    func deferredAnalysisKeepsTheCommittedOriginalVisible(_ state: String) async throws {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [ProtocolStub.self]
         let transport = URLSession(configuration: configuration)
@@ -85,19 +87,34 @@ struct DutyEvidenceTests {
         ProtocolStub.handler = { request in
             #expect(request.url?.query == nil)
             let source = "/api/v1/sessions/s/streams/rf/duty-source/observation/raw%2F%23"
+            if request.url?.path.hasSuffix("/duty-evidence") != true {
+                let requestURL = try #require(request.url)
+                let parts = try #require(URLComponents(url: requestURL, resolvingAgainstBaseURL: false))
+                #expect(request.httpMethod == "GET")
+                #expect(parts.percentEncodedPath == source)
+                return envelope("""
+                    {"id":"raw/#","session_id":"s","stream_id":"rf","level_unit":"s_meter_count","level":7,
+                     "interval":{"started_at":"2026-01-01T00:01:36.000000Z","ended_at":"2026-01-01T00:01:37.000000Z"}}
+                    """)
+            }
             let reply = report(href: source, session: "s").replacingOccurrences(
                 of: #""classification":"observed""#,
-                with: #""classification":"insufficient_evidence","analysis_state":"deferred_acquisition_pressure","evidence_source":"live_committed_heads""#
+                with: #""classification":"insufficient_evidence","analysis_state":"\#(state)","evidence_source":"live_committed_heads""#
             )
             return envelope(reply)
         }
         let evidence = try await client.dutyEvidence(sessionID: "s")
-        #expect(evidence.analysisDeferredForAcquisition)
+        #expect(evidence.analysisDeferral == (state == "deferred_analysis_busy" ? .analysisBusy : .acquisitionPressure))
+        #expect(evidence.analysisDeferredForAcquisition == (state == "deferred_acquisition_pressure"))
         #expect(evidence.evidenceSource == "live_committed_heads")
         #expect(evidence.classification == .insufficientEvidence)
         #expect(evidence.sources.first?.quality == .measured)
         #expect(evidence.sources.first?.sourceId == "raw/#")
-        #expect(evidence.sources.first?.level == 7)
+        let row = try #require(evidence.sources.first)
+        #expect(!row.candidate)
+        let original = try await client.dutyOriginal(sessionID: "s", source: row)
+        #expect(original["level_unit"].text == row.levelUnit)
+        #expect(original["level"].integer == 7)
     }
 }
 
