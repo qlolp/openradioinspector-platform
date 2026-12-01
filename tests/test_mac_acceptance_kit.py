@@ -111,7 +111,7 @@ with (r/'process.log').open('xb') as log:
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);prefix=root/'Python';prefix.mkdir();source=prefix/'bin/python3';source.parent.mkdir();source.touch()
             library=prefix/'lib/Python';library.parent.mkdir();library.touch()
-            self.assertEqual(builder.resolve_dependency(str(library),source,prefix,[]),library)
+            self.assertEqual(builder.resolve_dependency(str(library),source,prefix,[]),library.resolve())
             self.assertIsNone(builder.resolve_dependency('/usr/lib/libSystem.B.dylib',source,prefix,[]))
             external=root/'Homebrew/libcrypto.dylib';external.parent.mkdir();external.touch()
             with self.assertRaises(ValueError):builder.resolve_dependency(str(external),source,prefix,[])
@@ -132,7 +132,7 @@ with (r/'process.log').open('xb') as log:
                 with self.subTest(source=source):
                     self.assertEqual(builder.resolve_dependency(
                         "@rpath/libpython3.12.dylib", source, prefix, paths, executable=python
-                    ), library)
+                    ), library.resolve())
             external = root / "outside.dylib"
             external.touch()
             (prefix / "lib/escape.dylib").symlink_to(external)
