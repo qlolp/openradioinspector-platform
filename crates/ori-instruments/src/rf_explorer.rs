@@ -223,11 +223,17 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
     }
 
     /// A paced fixed-window Normal stream samples the freshest validated sweep at each poll.
-    /// Survey tiles and follow-device capture retain their ordered, one-record semantics.
+    /// A single-tile survey repeats the same fixed window and keeps its pass metadata.
+    /// Multi-window survey tiles and follow-device capture retain their ordered semantics.
     pub async fn poll_latest_checked(&mut self, check: ExecutionCheck) -> Result<SpectrumSample> {
         let _scope = self.connection.execution_scope(check)?;
         let latest = self.detector_policy == RfExplorerDetectorPolicy::Normal
-            && matches!(self.acquisition, Acquisition::Window(_));
+            && match &self.acquisition {
+                Acquisition::Window(_) => true,
+                Acquisition::Survey { position, .. } => {
+                    position.as_ref().is_some_and(Survey::is_single_tile)
+                }
+            };
         self.poll_mode(latest).await
     }
 

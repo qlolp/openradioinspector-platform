@@ -31,25 +31,63 @@ pub(super) struct StreamStats {
     pub resynchronizations: u64,
 }
 
+enum Batch {
+    Sample(Vec<u8>, OperationInterval),
+    Gap(&'static str),
+}
+
 pub(super) async fn read_latest(
     io: &mut (impl AsyncRead + AsyncWrite + Unpin),
     limits: &IoLimits,
     expected: &Configuration,
     stats: &mut StreamStats,
 ) -> Result<(Vec<u8>, OperationInterval)> {
-    let mut candidate = None;
     let mut recovered = false;
+    loop {
+        match read_batch(io, limits, expected, stats).await? {
+            Batch::Sample(counts, interval) => return Ok((counts, interval)),
+            Batch::Gap(reason) if recovered => {
+                return Err(InstrumentError::Protocol(reason.into()));
+            }
+            Batch::Gap(_) => {
+                tokio::time::timeout(limits.text_timeout, async {
+                    drain_before_query(io, limits).await?;
+                    send(io, b"#\x04C0", limits).await?;
+                    let first = io.read_u8().await?;
+                    let actual = read_profile(io, first, limits, true).await?;
+                    if actual != *expected {
+                        return Err(InstrumentError::Rejected(
+                            "RF Explorer C0 differs from pre-gap Normal readback".into(),
+                        ));
+                    }
+                    Ok(())
+                })
+                .await
+                .map_err(|_| InstrumentError::Timeout)??;
+                recovered = true;
+                stats.resynchronizations = stats.resynchronizations.saturating_add(1);
+            }
+        }
+    }
+}
+
+async fn read_batch(
+    io: &mut (impl AsyncRead + Unpin),
+    limits: &IoLimits,
+    expected: &Configuration,
+    stats: &mut StreamStats,
+) -> Result<Batch> {
+    let mut candidate = None;
     for _ in 0..MAX_INTERVENING_FRAMES {
-        let started_at = Utc::now();
         let first = if candidate.is_some() {
             let Some(byte) = ready_byte(io).await? else {
-                break;
+                return candidate.ok_or_else(missing_frame);
             };
             byte
         } else {
             io.read_u8().await?
         };
-        let read = frame_after_first(io, limits, first, started_at);
+        let read = frame_after_first(io, limits, first, Utc::now(), true);
         // A stalled partial binary record cannot borrow the whole acquisition
         // deadline: reserve time for one read-only identity/configuration query.
         let frame = if first == b'$' {
@@ -68,33 +106,15 @@ pub(super) async fn read_latest(
                         "RF Explorer sweep length differs from device configuration".into(),
                     ));
                 }
-                if candidate.replace((counts, interval)).is_some() {
+                if candidate.replace(Batch::Sample(counts, interval)).is_some() {
                     stats.skipped = stats.skipped.saturating_add(1);
                 }
             }
             Frame::LostBoundary(reason) => {
-                if recovered {
-                    return Err(InstrumentError::Protocol(reason.into()));
-                }
-                if candidate.take().is_some() {
+                if candidate.is_some() {
                     stats.skipped = stats.skipped.saturating_add(1);
                 }
-                tokio::time::timeout(limits.text_timeout, async {
-                    drain_before_query(io, limits).await?;
-                    send(io, b"#\x04C0", limits).await?;
-                    let first = io.read_u8().await?;
-                    let actual = read_profile(io, first, limits, true).await?;
-                    if actual != *expected {
-                        return Err(InstrumentError::Rejected(
-                            "RF Explorer C0 differs from pre-gap Normal readback".into(),
-                        ));
-                    }
-                    Ok(())
-                })
-                .await
-                .map_err(|_| InstrumentError::Timeout)??;
-                recovered = true;
-                stats.resynchronizations = stats.resynchronizations.saturating_add(1);
+                return Ok(Batch::Gap(reason));
             }
             Frame::Configuration(updated) if updated != *expected => {
                 return Err(InstrumentError::Rejected(
@@ -107,5 +127,14 @@ pub(super) async fn read_latest(
             Frame::Model | Frame::Configuration(_) | Frame::Detector(_) | Frame::Auxiliary => {}
         }
     }
-    candidate.ok_or_else(missing_frame)
+    let candidate = candidate.ok_or_else(missing_frame)?;
+    // If more data is already waiting, this batch is known to end behind the
+    // transport. Drop it and establish a fresh C0 boundary before publication.
+    if ready_byte(io).await?.is_some() {
+        stats.skipped = stats.skipped.saturating_add(1);
+        return Ok(Batch::Gap(
+            "RF Explorer backlog exceeds fixed Normal batch limit",
+        ));
+    }
+    Ok(candidate)
 }

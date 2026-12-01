@@ -139,17 +139,12 @@ impl Connection {
         &self,
         stream: &DeviceStream,
         instance: &str,
+        period: std::time::Duration,
         check: ExecutionCheck,
     ) -> DeviceResult<Value> {
         let mut slot = self.driver.lock().await;
         let driver = slot.as_mut().ok_or(DeviceError::Closed)?;
-        let unpaced = stream
-            .settings
-            .as_ref()
-            .and_then(|s| s.get("period_s"))
-            .and_then(Value::as_f64)
-            == Some(0.);
-        let result = if unpaced {
+        let result = if period.is_zero() {
             driver.poll_checked(check).await
         } else {
             driver.poll_latest_checked(check).await

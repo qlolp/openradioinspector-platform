@@ -1791,7 +1791,9 @@ impl Worker {
                         Err(ori_instruments::InstrumentError::PolicyDenied)
                     }
                 });
-                connection.poll(&self.stream, &self.instance, check).await
+                connection
+                    .poll(&self.stream, &self.instance, self.period, check)
+                    .await
             }
             Adapter::Native(Native::Analyzer(actor)) => {
                 let worker = self.clone();
