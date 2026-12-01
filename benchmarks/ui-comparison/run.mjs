@@ -7,47 +7,156 @@ import { createHash } from "node:crypto";
 import http from "node:http";
 import net from "node:net";
 import assert from "node:assert/strict";
+import { observeLive } from "./live-observer.mjs";
 import { chromium } from "./playwright-core/index.mjs";
 
-const root = path.dirname(fileURLToPath(import.meta.url));
+const script = fileURLToPath(import.meta.url);
+const root = path.dirname(script);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const sha = (file) =>
+  createHash("sha256").update(fs.readFileSync(file)).digest("hex");
+
+// A separate owner still receives EOF when the command process dies by SIGKILL.
+// The supervisor keeps the pipe open for precisely its own lifetime.
+if (process.argv[2] !== "--owned-worker") {
+  const worker = spawn(
+    process.execPath,
+    [script, "--owned-worker", ...process.argv.slice(2)],
+    {
+      stdio: ["pipe", "inherit", "inherit"],
+    },
+  );
+  let signalCode, forceStop;
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+    ["SIGHUP", 129],
+  ]) {
+    process.on(signal, () => {
+      signalCode = code;
+      worker.stdin.end();
+      forceStop ??= setTimeout(() => worker.kill("SIGKILL"), 24000);
+    });
+  }
+  const status = await new Promise((resolve, reject) => {
+    worker.once("error", reject);
+    worker.once("close", (code) => resolve(code ?? 1));
+  });
+  clearTimeout(forceStop);
+  process.exit(signalCode ?? status);
+}
+
 const fixture = JSON.parse(fs.readFileSync(path.join(root, "fixture.json")));
-const [corePath, output] = process.argv.slice(2);
+const [corePath, output] = process.argv.slice(3);
 if (!path.isAbsolute(corePath || "") || !output)
   throw Error("Supply absolute replay core path and new output directory");
 fs.mkdirSync(output);
 const work = fs.mkdtempSync(path.join(os.tmpdir(), "ori-ui-"));
+// Contain even profiles allocated before a failed Playwright launch.
+process.env.TMPDIR = work;
 const ready = path.join(work, "ready");
-const core = spawn(
-  corePath,
-  [
-    "--mode",
-    "replay",
-    "--host",
-    "127.0.0.1",
-    "--port",
-    "0",
-    "--ready-file",
-    ready,
-    "--data-dir",
-    work,
-  ],
-  {
-    stdio: [
-      "ignore",
-      "ignore",
-      fs.openSync(path.join(output, "core.log"), "wx"),
-    ],
-  },
-);
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-const sha = (file) =>
-  createHash("sha256").update(fs.readFileSync(file)).digest("hex");
 const result = {
   archive_sha256: fixture.archive_sha256,
   platform: os.platform(),
   cpu: os.cpus()[0].model,
-  core_sha256: sha(corePath),
 };
+let core, coreClosed, stopArm, stopping;
+
+async function within(promise, ms, label) {
+  let timer;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise((_, reject) => {
+        timer = setTimeout(
+          () => reject(Error("Timeout stopping " + label)),
+          ms,
+        );
+      }),
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function startCore() {
+  const fd = fs.openSync(path.join(output, "core.log"), "wx");
+  try {
+    core = spawn(
+      corePath,
+      [
+        "--mode",
+        "replay",
+        "--host",
+        "127.0.0.1",
+        "--port",
+        "0",
+        "--ready-file",
+        ready,
+        "--data-dir",
+        work,
+        "--stdin-lifeline",
+      ],
+      { stdio: ["pipe", "ignore", fd] },
+    );
+    coreClosed = new Promise((resolve) => core.once("close", resolve));
+    core.on("error", (error) => {
+      result.core_error = String(error);
+    });
+    core.stdin.on("error", (error) => {
+      if (error.code !== "EPIPE") result.core_pipe_error = String(error);
+    });
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
+async function stopCore() {
+  if (!core) return;
+  core.stdin.end();
+  for (const signal of ["SIGTERM", "SIGKILL"]) {
+    try {
+      await within(coreClosed, 2000, "core");
+      return;
+    } catch {
+      core.kill(signal);
+    }
+  }
+  await within(coreClosed, 2000, "core after SIGKILL");
+}
+
+function shutdown() {
+  return (stopping ??= (async () => {
+    const errors = await Promise.allSettled([stopArm?.(), stopCore()]);
+    if (errors.every((outcome) => outcome.status === "fulfilled"))
+      fs.rmSync(work, { recursive: true, force: true });
+    for (const e of errors) if (e.status === "rejected") throw e.reason;
+  })());
+}
+function receipt(error) {
+  result.failure = String(interrupted || error);
+  fs.writeFileSync(
+    path.join(output, "partial.json"),
+    JSON.stringify(result, null, 2),
+  );
+}
+let interrupted;
+async function interrupt(reason) {
+  if (interrupted) return;
+  interrupted = reason;
+  receipt(reason);
+  try {
+    await shutdown();
+  } catch (error) {
+    result.cleanup_error = String(error);
+    receipt(reason);
+  }
+  process.exit(1);
+}
+process.stdin.on("end", () => void interrupt("Supervisor lifeline closed"));
+process.stdin.resume();
+for (const signal of ["SIGINT", "SIGTERM", "SIGHUP"])
+  process.on(signal, () => void interrupt(signal));
 const session = "eval-crosscheck-a";
 let epoch = Date.parse(fixture.packet.epoch_utc);
 async function request(route, data) {
@@ -252,7 +361,8 @@ async function armTiming(page, expected) {
               ready =
                 !!label &&
                 pos.includes(expected.position) &&
-                pos.includes(expected.hz.toLocaleString("en-US"));
+                pos.split(" Hz")[0].trim() ===
+                  expected.hz.toLocaleString("en-US");
             if (ready && wasReady)
               return resolve({ ms: now - event.timeStamp, label });
             wasReady = ready;
@@ -267,15 +377,49 @@ async function armTiming(page, expected) {
 }
 async function compare(arm, live = false) {
   const endpoint = serve(arm);
-  await new Promise((resolve) => endpoint.listen(0, "127.0.0.1", resolve));
-  const server = await chromium.launchServer({
-    executablePath:
-      process.env.CHROME ||
-      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
-    headless: true,
-    args: ["--disable-background-networking", "--disable-component-update"],
+  const sockets = new Set();
+  endpoint.on("connection", (socket) => {
+    sockets.add(socket);
+    socket.on("close", () => sockets.delete(socket));
   });
+  let launching, closing;
+  const close = () =>
+    (closing ??= (async () => {
+      const closed = new Promise((resolve) => endpoint.close(resolve));
+      for (const socket of sockets) socket.destroy();
+      const server = await within(
+        launching?.catch(() => undefined),
+        12000,
+        "browser startup",
+      );
+      if (server) {
+        try {
+          await within(server.close(), 2500, "browser");
+        } catch {
+          await within(server.kill(), 2500, "browser after kill");
+        }
+      }
+      await within(closed, 2000, "proxy");
+    })());
+  stopArm = close;
   try {
+    await new Promise((resolve, reject) => {
+      endpoint.once("error", reject);
+      endpoint.listen(0, "127.0.0.1", resolve);
+    });
+    if (interrupted) throw Error("Interrupted before browser launch");
+    launching = chromium.launchServer({
+      executablePath:
+        process.env.CHROME ||
+        "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      headless: true,
+      timeout: 8000,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+      args: ["--disable-background-networking", "--disable-component-update"],
+    });
+    const server = await launching;
     const browser = await chromium.connect(server.wsEndpoint());
     const page = await browser.newPage({
       viewport: { width: 1500, height: 1000 },
@@ -295,6 +439,8 @@ async function compare(arm, live = false) {
     const sessions = page.waitForResponse(
       (r) => new URL(r.url()).pathname === "/api/v1/sessions" && r.ok(),
     );
+    // Browser shutdown may reject this wait before navigation completes.
+    sessions.catch(() => {});
     await page.goto("http://127.0.0.1:" + endpoint.address().port + "/modern/");
     await page.getByTestId("legacy-compatibility-consent").check();
     await page.getByTestId("legacy-compatibility-continue").click();
@@ -332,9 +478,8 @@ async function compare(arm, live = false) {
         review(page, data),
       );
   } finally {
-    await server.close();
-    endpoint.closeAllConnections();
-    endpoint.close();
+    await close();
+    stopArm = undefined;
   }
 }
 // Follow latest during a paced, receive-only replay. Both builds subsequently read exactly
@@ -371,49 +516,7 @@ async function streamShift(page, data) {
     fixture.eligible_ids.includes(t.id),
   );
   assert(Date.now() < epoch + burnIn, "Browser startup missed playback start");
-  await page.evaluate(
-    ({ labels, epoch }) => {
-      window.liveHits = {};
-      let previous;
-      function sample() {
-        const assessment =
-          document.querySelector(".duty-queue strong")?.innerText;
-        const card = [...document.querySelectorAll(".duty-source")].find(
-          (c) => c.querySelector("h3")?.innerText === "tinySA Ultra",
-        );
-        const pos = document.querySelector(".duty-position")?.innerText || "";
-        const interval = card?.innerText.match(
-          /(\d{4}-\d\d-\d\d [\d:.]+) UTC – (\d{4}-\d\d-\d\d [\d:.]+) UTC/,
-        );
-        let match;
-        if (assessment === "Corroborated candidate" && interval) {
-          const [a, b] = interval
-            .slice(1)
-            .map((s) => Date.parse(s.replace(" ", "T") + "Z") - epoch);
-          match = labels.find(
-            (t) =>
-              a < t.end_ms &&
-              b > t.start_ms &&
-              pos.includes(t.hz.toLocaleString("en-US") + " Hz"),
-          );
-        }
-        if (match && previous === match.id && !window.liveHits[match.id]) {
-          window.liveHits[match.id] = {
-            ms:
-              performance.timeOrigin +
-              performance.now() -
-              (epoch + match.start_ms),
-            window: interval[0],
-            hz: match.hz,
-          };
-        }
-        previous = match?.id;
-        window.liveFrame = requestAnimationFrame(sample);
-      }
-      sample();
-    },
-    { labels, epoch },
-  );
+  await page.evaluate(observeLive, { labels, epoch });
   const schedule = [...fixture.archive.sweeps, ...fixture.archive.observations]
     .filter((r) => Date.parse(r.interval.ended_at) > epoch + burnIn)
     .sort(
@@ -537,9 +640,14 @@ async function review(page, data) {
   data.open_p95_ms = times[Math.ceil(0.95 * times.length) - 1];
 }
 try {
+  result.core_sha256 = sha(corePath);
+  startCore();
   for (
     let i = 0;
-    i < 300 && !fs.existsSync(ready) && core.exitCode === null;
+    i < 300 &&
+    !fs.existsSync(ready) &&
+    core.exitCode === null &&
+    !result.core_error;
     i++
   )
     await sleep(100);
@@ -559,16 +667,19 @@ try {
   const score = execFileSync(
     process.env.PYTHON || "python3",
     [path.join(root, "score.py"), path.join(root, "fixture.json"), receipt],
-    { encoding: "utf8" },
+    { encoding: "utf8", env: { ...process.env, PYTHONDONTWRITEBYTECODE: "1" } },
   );
   fs.writeFileSync(path.join(output, "score.json"), score);
   console.log(score);
 } catch (error) {
-  fs.writeFileSync(
-    path.join(output, "partial.json"),
-    JSON.stringify(result, null, 2),
-  );
+  receipt(error);
   throw error;
 } finally {
-  core.kill("SIGTERM");
+  try {
+    await shutdown();
+  } catch (error) {
+    receipt(error);
+    throw error;
+  }
+  process.stdin.destroy();
 }

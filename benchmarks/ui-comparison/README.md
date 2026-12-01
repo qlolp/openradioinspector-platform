@@ -23,3 +23,5 @@ Set `CHROME` if the executable is outside the standard macOS Chrome location. `P
 ## Rebuild inputs
 
 Use existing project JS build dependencies for both revisions, execute Vite's production build from each revision's `clients/web`, and place their outputs under `original/` and `pilot/` beside `run.mjs`. Copy the installed `playwright-core` package (including licenses) into the same directory. From the pilot source root, run `PYTHONPATH=. python3 benchmarks/ui-comparison/prepare.py /path/to/bundle/fixture.json`. Include `score.py` and `tools/operator_study.py` beside the runner.
+
+The public command supervises a separate resource-owning process over stdin. Closing the command, including a forced kill, closes that lifeline. The owner closes the browser, proxy and private replay core, waits for the core and removes only its own temporary directory. The output directory survives for diagnosis. The portable bundle includes `live-observer.mjs` beside the runner. Run the targeted source tests with `node --test benchmarks/ui-comparison/live-observer.test.mjs` and `python3 benchmarks/ui-comparison/test_runner.py /path/to/bundle -v`.
