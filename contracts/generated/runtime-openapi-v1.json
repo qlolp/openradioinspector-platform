@@ -20469,14 +20469,17 @@
           }
         },
         "x-ori-backends": [
-          "python-legacy"
+          "python-legacy",
+          "rust-candidate"
         ],
         "x-ori-body-deadline-seconds": 10.0,
         "x-ori-capability-requirements": [],
-        "x-ori-feature-requirements": [],
+        "x-ori-feature-requirements": [
+          "frequency_history"
+        ],
         "x-ori-max-request-bytes": 24576,
         "x-ori-request-feature-requirements": [],
-        "x-ori-runtime-support": "compatibility-target"
+        "x-ori-runtime-support": "feature-gated"
       }
     },
     "/api/v1/sessions/{id}/frequency-rounding": {

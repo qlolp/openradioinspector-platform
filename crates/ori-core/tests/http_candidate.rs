@@ -1154,6 +1154,7 @@ async fn capabilities_retain_public_client_fields_and_only_enable_implemented_fe
     );
     for feature in [
         "sweep_summaries",
+        "frequency_history",
         "audio_segment_ingest",
         "session_analytics",
     ] {
@@ -1664,4 +1665,111 @@ async fn private_backup_status_distinguishes_missing_and_corrupt_receipts() {
         .await;
     assert_eq!(code, 503);
     assert!(!packet.to_string().contains("unreadable private string"));
+}
+
+#[tokio::test]
+async fn frequency_history_projects_originals_and_binds_frequency_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut server = Server::start(CoreConfig::replay(directory.path())).await;
+    create(&server).await;
+    let sid = "fixture-сессия";
+    for id in ["a", "b"] {
+        let mut sweep = fixture()["sweep"].clone();
+        sweep["id"] = json!(id);
+        sweep["frequencies_hz"] = json!([100, 200, 300, 400]);
+        sweep["settings"] = json!({"sequence":id,"é":1e-7,"measurement_qualification":{"status":id,"verified_through_hz":null}});
+        if id == "a" {
+            sweep["interval"]["ended_at"] = json!("2026-11-11T12:00:01Z");
+        }
+        assert_eq!(
+            server
+                .request("POST", &route(sid, "/sweeps"), Some(&sweep))
+                .await
+                .0,
+            201
+        );
+    }
+    let url = route(sid, "/frequency-history");
+    let mut query = json!({"stream_id":"spectrum/one","start":"2026-11-11T14:00:00+03:00","end":"2026-11-11T13:00:00Z","limit":1,"frequencies_hz":[150,401]});
+    let (status, first) = server.request("POST", &url, Some(&query)).await;
+    assert_eq!(status, 200, "{first}");
+    let page = &first["data"];
+    let row = &page["items"][0];
+    assert_eq!(page["start"], "2026-11-11T11:00:00.000000Z");
+    assert_eq!(row["sweep_id"], "b");
+    assert_eq!(row["level_unit"], "dBm");
+    assert_eq!(row["interval"]["started_at"], "2026-11-11T12:00:00.123456Z");
+    assert_eq!(
+        row["samples"],
+        json!([{"requested_hz":150,"frequency_hz":100,"level":-100.125},{"requested_hz":401,"frequency_hz":null,"level":null}])
+    );
+    assert_eq!(
+        row["segment_id"],
+        "6be09616e5251ee033b5b405ff0ab0dbe13cb3b0b7c3ecf0f1d8f4487b483701"
+    );
+    let mut late = fixture()["sweep"].clone();
+    late["id"] = json!("aa");
+    assert_eq!(
+        server
+            .request("POST", &route(sid, "/sweeps"), Some(&late))
+            .await
+            .0,
+        201
+    );
+    query["after"] = page["next_cursor"].clone();
+    let second = server.request("POST", &url, Some(&query)).await.1;
+    assert_eq!(second["data"]["items"][0]["sweep_id"], "a");
+    assert_eq!(second["data"]["items"][0]["segment_id"], row["segment_id"]);
+    assert_eq!(
+        second["data"]["items"][0]["interval"]["ended_at"],
+        "2026-11-11T12:00:01Z"
+    );
+    // Produced by Python sweep_summaries._page for the same snapshot.
+    query["after"] = json!(
+        "eyJ2IjoxLCJmaWx0ZXIiOiJlOTFkMGRmZTk1YTVlNjQ3ZDlmNjczODZjYjNiZWE2ODM2YzA3NDVkYzljMTRlYTUxNmY4ZDU1ZTZiZTUxZjE2IiwiYm91bmRhcnkiOjIsInRpbWUiOiIyMDI2LTExLTExVDEyOjAwOjAwLjEyMzQ1NloiLCJpZCI6ImIifQ"
+    );
+    let compatible = server.request("POST", &url, Some(&query)).await;
+    assert_eq!(compatible, (200, second));
+    query["frequencies_hz"] = json!([401, 150]);
+    assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
+    query["after"] = Value::Null;
+    query["stream_id"] = json!("unknown");
+    assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
+    query["stream_id"] = json!("spectrum/one");
+    for (key, value) in [
+        ("limit", json!(false)),
+        ("limit", json!(101)),
+        ("after", json!(23)),
+        ("frequencies_hz", json!([])),
+        ("frequencies_hz", json!([1, 1])),
+        ("frequencies_hz", json!([true])),
+        ("frequencies_hz", json!([1.2])),
+        ("frequencies_hz", json!([9007199254740992u64])),
+        ("end", json!("yesterday")),
+        ("end", json!("2026-11-12T00:00:00")),
+        ("unexpected", json!(true)),
+    ] {
+        let mut invalid = query.clone();
+        invalid[key] = value;
+        assert_eq!(
+            server.request("POST", &url, Some(&invalid)).await.0,
+            400,
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        server
+            .request("POST", &format!("{url}?limit=1"), Some(&query))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        server
+            .request("POST", &url, Some(&json!({"padding":"x".repeat(24576)})))
+            .await
+            .0,
+        413
+    );
+    server.stop().await;
 }

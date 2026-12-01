@@ -5950,10 +5950,13 @@ export const runtimeOperations = [
   },
   {
     "backends": [
-      "python-legacy"
+      "python-legacy",
+      "rust-candidate"
     ],
     "capabilities": [],
-    "features": [],
+    "features": [
+      "frequency_history"
+    ],
     "max_request_bytes": 24576,
     "method": "POST",
     "operation_id": "post_api_v1_sessions_id_frequency_history",
