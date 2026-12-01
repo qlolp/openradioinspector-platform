@@ -5,14 +5,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 import unittest
+from unittest.mock import patch
 
 from radioinspector.archive_ingest import ArchiveIngestError
 from radioinspector.contracts import CONTRACT_NAME, CONTRACT_VERSION
 from tools.operator_duty_field import (
-    FieldClient, MIN_SHIFT_SECONDS, analyze_archive, duty_session, export_with_retry, qualified,
-    recover, require_live, shift_status,
+    FieldClient, MIN_SHIFT_SECONDS, TimedOutRestarts, analyze_archive, duty_session, export_with_retry,
+    format_time, observe, qualified, recover, require_live, shift_status,
 )
 
 
@@ -318,3 +319,287 @@ class OperatorDutyRecoveryTests(unittest.TestCase):
                 recover(client, self.saved, self.root / "recovered")
         self.assertEqual(calls, [("GET", "/api/v1/sessions/fixture")])
         self.assertFalse((self.root / "recovered").exists())
+
+
+def worker_time(seconds):
+    return format_time(1_795_430_000 + seconds)
+
+
+def worker_status(role="tiny", generation=0, **changes):
+    return {
+        "session_id": "fixture", "stream_id": f"fixture-{role}",
+        "adapter": {"tiny": "tinysa-serial", "rf": "rf-explorer-3g-serial", "ar": "ardv1-serial"}[role],
+        "state": "running", "alive": True, "measurements": 7, "last_error": None,
+        "started_at": worker_time(generation), "ended_at": None, "consecutive_errors": 0,
+        "last_measurement_id": f"{role}-{generation}", "last_measurement_at": worker_time(generation + 5),
+        **changes,
+    }
+
+
+def timed_out(role="tiny", generation=0, **changes):
+    return worker_status(role, generation, **{
+        "state": "error", "alive": False, "ended_at": worker_time(generation + 10), "consecutive_errors": 1,
+        "last_error": "Instrument operation failed: instrument I/O deadline exceeded",
+        **changes,
+    })
+
+
+class RestartFieldClient:
+    def __init__(self):
+        self.clock = 100
+        self.calls = []
+        self.workers = [timed_out(), worker_status("rf"), worker_status("ar")]
+        self.closed = False
+        self.stopped = False
+        self.start_error = None
+        self.originals = {}
+
+    def get_session(self, identifier):
+        self.calls.append(("GET", f"/sessions/{identifier}"))
+        return {"id": identifier, "state": "stopped" if self.stopped else "running"}
+
+    def get(self, path):
+        self.calls.append(("GET", path))
+        if path.endswith("/workers"):
+            return self.workers
+        return self.originals[path.rsplit("/", 1)[-1]]
+
+    def post(self, path, payload):
+        self.calls.append(("POST", path))
+        if self.start_error:
+            raise self.start_error
+        role = path.split("/")[-2].removeprefix("fixture-")
+        return worker_status(role, generation=self.clock, last_measurement_id=None,
+                             last_measurement_at=None, measurements=0)
+
+
+class OperatorDutyRestartTests(unittest.TestCase):
+    def setUp(self):
+        self.session = duty_session("fixture", "coverage_split", {"tiny": "COM1", "rf": "COM2", "ar": "COM3"})
+        self.client = RestartFieldClient()
+        self.cancel = Event()
+        self.events = []
+        self.runner = TimedOutRestarts(
+            self.client, self.session, [worker_status(role) for role in ("tiny", "rf", "ar")], 2_000,
+            self.cancel, self.events.append, clock=lambda: self.client.clock,
+            wall_clock=lambda: worker_time(self.client.clock),
+        )
+
+    @property
+    def posts(self):
+        return [path for method, path in self.client.calls if method == "POST"]
+
+    def poll(self, clock, workers=None):
+        self.client.clock = clock
+        if workers is not None:
+            self.client.workers = workers
+        self.runner.observe(self.client.workers)
+
+    def confirm(self, generation, role="tiny"):
+        identifier = f"{role}-new-{generation}"
+        window = {"started_at": worker_time(generation + 1), "ended_at": worker_time(generation + 5)}
+        self.client.originals[identifier] = original(role, id=identifier, interval=window)
+        self.poll(generation + 10, [worker_status(role, generation, last_measurement_id=identifier)])
+
+    def test_waits_then_restarts_only_scoped_stream_and_confirms_fresh_original(self):
+        self.poll(100)
+        self.poll(129)
+        self.assertEqual(self.posts, [])
+        self.poll(130)
+        self.assertEqual(self.posts, ["/sessions/fixture/streams/fixture-tiny/start"])
+        self.assertEqual(self.runner.attempts[0]["outcome"], "awaiting_original")
+        self.confirm(130)
+        self.assertEqual(self.runner.attempts[0]["new_measurement_id"], "tiny-new-130")
+        self.assertEqual(self.runner.attempts[0]["outcome"], "verified")
+        self.assertEqual([entry["event"] for entry in self.events], ["attempt", "start_outcome", "verification"])
+        self.assertTrue(all(entry["at"] for entry in self.events))
+
+    def test_ignores_protocol_foreign_and_intentionally_stopped_receipts(self):
+        bad = [
+            timed_out(last_error="Instrument operation failed: invalid device protocol frame: timeout marker"),
+            timed_out(last_error="Instrument operation failed: instrument I/O deadline exceeded (archive failure)"),
+            timed_out(state="disconnected"), timed_out(alive=True), timed_out(stopping=True),
+            timed_out(session_id="foreign"), timed_out(stream_id="extra"), timed_out(adapter="tinysa-sim"),
+            timed_out(generation=3), timed_out(last_measurement_id=None), timed_out(consecutive_errors=0),
+        ]
+        for step, row in enumerate(bad):
+            with self.subTest(row=row):
+                self.poll(100 + step * 60, [row])
+                self.poll(130 + step * 60, [row])
+        self.assertEqual(self.posts, [])
+        self.assertEqual(self.events, [])
+
+    def test_revalidation_checks_fresh_status_scope_and_cancellation_before_post(self):
+        self.poll(100)
+        self.client.stopped = True
+        self.poll(130)
+        self.assertEqual(self.posts, [])
+        self.client.stopped = False
+        self.cancel.set()
+        self.poll(150)
+        self.assertEqual(self.posts, [])
+        self.cancel.clear()
+        self.poll(1_971)
+        self.assertEqual(self.posts, [])
+
+    def test_bounds_two_restarts_per_stream_in_rolling_window(self):
+        self.poll(100)
+        self.poll(130)
+        self.confirm(130)
+        self.poll(200, [timed_out(generation=130, last_measurement_id="tiny-new-130")])
+        self.poll(230)
+        self.confirm(230)
+        self.poll(270, [timed_out(generation=230, last_measurement_id="tiny-new-230")])
+        self.poll(300)
+        self.poll(729)
+        self.assertEqual(len(self.posts), 2)
+        self.poll(730)
+        self.assertEqual(len(self.posts), 3)
+
+    def test_cancellation_during_the_audit_prevents_dispatch(self):
+        self.poll(100)
+
+        def cancel_after_audit(entry):
+            self.events.append(entry)
+            if entry["event"] == "attempt":
+                self.cancel.set()
+
+        self.runner.emit = cancel_after_audit
+        self.poll(130)
+        self.assertEqual(self.posts, [])
+        self.assertEqual(self.runner.attempts[0]["outcome"], "not_dispatched_before_boundary")
+
+    def test_replacement_with_an_old_or_unqualified_original_blocks_further_restarts(self):
+        self.poll(100)
+        self.poll(130)
+        self.poll(140, [worker_status(generation=130, last_measurement_id="tiny-0")])
+        self.assertEqual(self.runner.attempts[0]["outcome"], "original_unverified")
+        self.poll(200, [timed_out(generation=130, last_measurement_id="tiny-new")])
+        self.poll(230)
+        self.assertEqual(len(self.posts), 1)
+
+    def test_never_retries_a_failed_start_and_records_native_error(self):
+        self.client.start_error = ArchiveIngestError("could not reopen", status=409, code="device_conflict")
+        self.poll(100)
+        self.poll(130)
+        self.poll(900)
+        self.assertEqual(len(self.posts), 1)
+        self.assertEqual(self.runner.attempts[0]["outcome"], "start_failed")
+        self.assertEqual(self.runner.attempts[0]["error_code"], "device_conflict")
+
+    def test_scoped_recheck_refuses_a_worker_changed_since_the_polled_sample(self):
+        self.poll(100)
+        stale = self.client.workers
+        self.client.workers = [worker_status(generation=125)]
+        self.client.clock = 130
+        self.runner.observe(stale)
+        self.assertEqual(self.posts, [])
+        self.assertEqual(self.events, [])
+
+    def test_defers_until_filtered_restarts_repeat_independently_by_source(self):
+        self.poll(100, [timed_out()])
+        self.poll(130, [timed_out(), timed_out("rf")])
+        self.assertEqual(self.posts, ["/sessions/fixture/streams/fixture-tiny/start"])
+        self.confirm(130)
+        self.poll(140, [timed_out("rf")])
+        self.poll(169)
+        self.assertEqual(len(self.posts), 1)
+        self.poll(170)
+        self.assertEqual(self.posts, [
+            "/sessions/fixture/streams/fixture-tiny/start", "/sessions/fixture/streams/fixture-rf/start"
+        ])
+
+    def test_records_unverified_restart_at_end_and_never_treats_it_as_clean(self):
+        self.poll(100)
+        self.poll(130)
+        self.runner.finish()
+        self.assertEqual(self.runner.attempts[0]["outcome"], "unverified_before_boundary")
+        clean = {role: {"qualified_intervals": 1, "duplicates": 0, "unqualified": 0, "long_gap_count": 0}
+                 for role in ("tiny", "rf", "ar")}
+        status = {"requested_seconds": MIN_SHIFT_SECONDS, "observed_seconds": MIN_SHIFT_SECONDS,
+                  "failures": [], "coverage": {"sources": clean}}
+        self.assertEqual(shift_status(status), "measured_full_duration")
+        self.assertEqual(shift_status({**status, "restart_attempts": self.runner.attempts}), "measured_with_exceptions")
+
+
+class OperatorCaptureRestartPathTests(unittest.TestCase):
+    def test_default_retains_capture_and_opt_in_reopens_only_the_timed_out_worker(self):
+        session = duty_session("fixture", "coverage_split", {"tiny": "COM1", "rf": "COM2", "ar": "COM3"})
+
+        class CaptureClient(RestartFieldClient):
+            def __init__(self):
+                super().__init__()
+                self.clock = 0
+                self.running = False
+                self.reopened = False
+                self.initial = [
+                    worker_status(role, last_measurement_id=f"{role}-original")
+                    for role in ("tiny", "rf", "ar")
+                ]
+                self.originals = {f"{role}-original": original(role) for role in ("tiny", "rf", "ar")}
+
+            def get_session(self, identifier):
+                return {"id": identifier, "state": "running" if self.running else "stopped"}
+
+            def get(self, path):
+                if path == "/archive/capacity" or "/duty-evidence" in path:
+                    return {}
+                if path == "/sessions/fixture/workers":
+                    if not self.running:
+                        return []
+                    if self.clock == 0:
+                        return self.initial
+                    if self.reopened:
+                        if self.clock >= 45:
+                            generation = worker_status(generation=40, last_measurement_id="tiny-new-40")
+                            self.originals["tiny-new-40"] = original(
+                                "tiny", id="tiny-new-40",
+                                interval={"started_at": worker_time(41), "ended_at": worker_time(45)},
+                            )
+                        else:
+                            generation = worker_status(generation=40, last_measurement_id=None,
+                                                       last_measurement_at=None, measurements=0)
+                    else:
+                        generation = timed_out(last_measurement_id="tiny-original")
+                    return [generation, *self.initial[1:]]
+                return super().get(path)
+
+            def post(self, path, payload):
+                if path == "/sessions":
+                    return session
+                if path == "/sessions/fixture/start":
+                    self.running = True
+                    return self.get_session("fixture")
+                if path == "/sessions/fixture/workers/start":
+                    return self.initial
+                if path == "/sessions/fixture/stop":
+                    self.running = False
+                    return self.get_session("fixture")
+                self.reopened = True
+                return super().post(path, payload)
+
+            def wait(self, seconds):
+                self.clock += seconds
+                return False
+
+            def is_set(self):
+                return False
+
+        for enabled in (False, True):
+            with self.subTest(enabled=enabled), TemporaryDirectory() as temporary:
+                folder = Path(temporary)
+                client = CaptureClient()
+                with patch("tools.operator_duty_field.monotonic", lambda: client.clock), patch(
+                    "tools.operator_duty_field.now", lambda: worker_time(client.clock)
+                ), patch("tools.operator_duty_field.export_evidence"):
+                    report = observe(client, session, folder, 90, 10, 90, 10, client,
+                                     restart_timed_out=enabled)
+                self.assertEqual(report["observed_seconds"], 90)
+                self.assertTrue((folder / "samples.ndjson").read_text(encoding="utf-8"))
+                self.assertEqual((folder / "restart-attempts.ndjson").is_file(), enabled)
+                self.assertEqual(client.reopened, enabled)
+                if enabled:
+                    self.assertEqual(report["restart_attempts"][0]["outcome"], "verified")
+                    self.assertEqual(report["restart_attempts"][0]["new_measurement_id"], "tiny-new-40")
+                else:
+                    self.assertNotIn("restart_attempts", report)

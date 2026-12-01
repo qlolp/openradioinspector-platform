@@ -2,6 +2,8 @@
 
 import argparse
 from collections import defaultdict
+from contextlib import ExitStack
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 import hashlib
 from http.client import IncompleteRead
@@ -41,6 +43,11 @@ HOST_WINDOW_BASIS = {
     "ar": "host_receiver_RX_request_reply",
 }
 COMPLETED_STATES = {"measured_full_duration", "smoke_measured"}
+INSTRUMENT_TIMEOUT = "Instrument operation failed: instrument I/O deadline exceeded"
+RESTART_BACKOFF_SECONDS = 30
+RESTART_WINDOW_SECONDS = 600
+RESTART_MAX_ATTEMPTS = 2
+RESTART_DISPATCH_RESERVE_SECONDS = 30
 
 
 class FieldClient(ArchiveIngestClient):
@@ -244,6 +251,18 @@ def locate_source(session_id, stream_id, kind, identifier):
     return f"/sessions/{session_id}/streams/{stream_id}/duty-source/{kind}/{quote(identifier, safe='')}"
 
 
+def native_original(client, session, role, stream, source_id):
+    kind = "observation" if role == "ar" else "sweep"
+    href = locate_source(session["id"], stream, kind, source_id)
+    raw = client.get(href)
+    if (not isinstance(raw, dict) or raw.get("id") != source_id
+            or raw.get("stream_id") != stream or raw.get("session_id") != session["id"]):
+        raise ValueError("original source does not match worker")
+    if qualified(role, kind, raw, watch_frequencies(session)[role]):
+        return {"href": f"/api/v1{href}", "measurement": raw}
+    return None
+
+
 def worker_originals(client, session, workers):
     by_id = {item["stream_id"]: item for item in workers}
     records = {}
@@ -251,16 +270,184 @@ def worker_originals(client, session, workers):
         stream = definition["id"]
         worker = by_id.get(stream, {})
         source_id = worker.get("last_measurement_id")
-        if not worker.get("alive") or not valid_id(source_id):
-            continue
-        kind = "observation" if role == "ar" else "sweep"
-        href = locate_source(session["id"], stream, kind, source_id)
-        raw = client.get(href)
-        if raw.get("id") != source_id or raw.get("stream_id") != stream or raw.get("session_id") != session["id"]:
-            raise ValueError("original source does not match worker")
-        if qualified(role, kind, raw, watch_frequencies(session)[role]):
-            records[role] = {"href": f"/api/v1{href}", "measurement": raw}
+        if worker.get("alive") and valid_id(source_id):
+            item = native_original(client, session, role, stream, source_id)
+            if item is not None:
+                records[role] = item
     return records
+
+
+def worker_timestamp(value):
+    if isinstance(value, str) and value.endswith(("Z", "+00:00")):
+        try:
+            return timestamp(value)
+        except (OverflowError, ValueError):
+            pass
+    return None
+
+
+@dataclass
+class RestartSource:
+    role: str
+    generation: str
+    recent_attempts: list = field(default_factory=list)
+    first_seen: float | None = None
+    pending: dict | None = None
+    blocked: bool = False
+
+
+class TimedOutRestarts:
+    """Authorize at most one native reopen for each confirmed failed generation."""
+
+    def __init__(self, client, session, started_workers, deadline, cancel, emit, *, clock=monotonic, wall_clock=now):
+        self.client, self.session = client, session
+        self.deadline, self.cancel, self.emit = deadline, cancel, emit
+        self.clock, self.wall_clock = clock, wall_clock
+        self.attempts = []
+        self.sources = {}
+        for role, definition in zip(ROLES, session["streams"]):
+            stream = definition["id"]
+            worker = self.scoped_worker(started_workers, stream, role)
+            if (worker and worker.get("alive") is True and worker.get("state") == "running"
+                    and worker_timestamp(worker.get("started_at")) is not None):
+                self.sources[stream] = RestartSource(role, worker["started_at"])
+
+    def scoped_worker(self, workers, stream, role):
+        if not isinstance(workers, list):
+            return None
+        rows = [worker for worker in workers if isinstance(worker, dict) and worker.get("stream_id") == stream]
+        if (len(rows) == 1 and rows[0].get("session_id") == self.session["id"]
+                and rows[0].get("adapter") == ADAPTERS[role]):
+            return rows[0]
+        return None
+
+    @staticmethod
+    def terminal_timeout(worker, source):
+        if (not worker or worker.get("started_at") != source.generation or worker.get("state") != "error"
+                or worker.get("alive") is not False or worker.get("stopping") is True
+                or worker.get("last_error") != INSTRUMENT_TIMEOUT
+                or type(worker.get("consecutive_errors")) is not int or worker["consecutive_errors"] <= 0
+                or type(worker.get("measurements")) is not int or worker["measurements"] <= 0
+                or not valid_id(worker.get("last_measurement_id"))):
+            return False
+        started, last, ended = (worker_timestamp(worker.get(key))
+                                 for key in ("started_at", "last_measurement_at", "ended_at"))
+        return None not in (started, last, ended) and started <= last <= ended
+
+    def can_dispatch(self):
+        return not self.cancel.is_set() and self.deadline - self.clock() >= RESTART_DISPATCH_RESERVE_SECONDS
+
+    def log(self, event, attempt, **fields):
+        self.emit({"event": event, "at": self.wall_clock(), "attempt": attempt["attempt"],
+                   "stream_id": attempt["stream_id"], **fields})
+
+    def outcome(self, event, attempt, outcome, **fields):
+        attempt.update(outcome=outcome, outcome_at=self.wall_clock(), **fields)
+        self.log(event, attempt, outcome=outcome, **fields)
+
+    def observe(self, workers):
+        for stream, source in self.sources.items():
+            if self.cancel.is_set() or self.clock() >= self.deadline:
+                return
+            if source.blocked:
+                continue
+            worker = self.scoped_worker(workers, stream, source.role)
+            if source.pending is not None:
+                if worker is not None:
+                    self.verify(stream, source, worker)
+                continue
+            if not self.terminal_timeout(worker, source):
+                source.first_seen = None
+                continue
+            moment = self.clock()
+            if source.first_seen is None:
+                source.first_seen = moment
+            source.recent_attempts = [previous for previous in source.recent_attempts
+                                      if moment - previous < RESTART_WINDOW_SECONDS]
+            allowed_at = max(source.first_seen, *source.recent_attempts) if source.recent_attempts else source.first_seen
+            if (moment - allowed_at >= RESTART_BACKOFF_SECONDS
+                    and len(source.recent_attempts) < RESTART_MAX_ATTEMPTS and self.can_dispatch()):
+                self.reopen(stream, source, worker)
+
+    def reopen(self, stream, source, previous_worker):
+        identifier = self.session["id"]
+        base = f"/sessions/{quote(identifier, safe='')}"
+        try:
+            session = self.client.get_session(identifier)
+            if session.get("id") != identifier or session.get("state") != "running" or not self.can_dispatch():
+                return
+            worker = self.scoped_worker(self.client.get(f"{base}/workers"), stream, source.role)
+        except ArchiveIngestError:
+            # No write was dispatched. A later sample can recheck fresh state.
+            return
+        if (not self.terminal_timeout(worker, source)
+                or worker["ended_at"] != previous_worker["ended_at"] or not self.can_dispatch()):
+            return
+
+        attempt = {"attempt": len(self.attempts) + 1, "stream_id": stream, "adapter": ADAPTERS[source.role],
+                   "trigger": INSTRUMENT_TIMEOUT, "started_at": self.wall_clock(),
+                   "terminal_at": worker["ended_at"], "previous_measurement_id": worker["last_measurement_id"],
+                   "previous_measurement_at": worker["last_measurement_at"]}
+        self.attempts.append(attempt)
+        self.log("attempt", attempt, trigger=attempt["trigger"], terminal_at=attempt["terminal_at"],
+                 previous_measurement_id=attempt["previous_measurement_id"])
+        if not self.can_dispatch():
+            self.outcome("start_outcome", attempt, "not_dispatched_before_boundary")
+            return
+        source.recent_attempts.append(self.clock())
+        source.first_seen = None
+        try:
+            reply = self.client.post(f"{base}/streams/{quote(stream, safe='')}/start", {})
+        except (ArchiveIngestError, OSError) as error:
+            source.blocked = True
+            self.outcome("start_outcome", attempt, "start_failed", error=str(error),
+                         error_code=getattr(error, "code", type(error).__name__),
+                         http_status=getattr(error, "status", None))
+            return
+
+        opened = self.scoped_worker([reply], stream, source.role)
+        generation = worker_timestamp(opened.get("started_at")) if opened else None
+        if (generation is None or generation <= worker_timestamp(worker["ended_at"])
+                or opened.get("alive") is not True or opened.get("state") != "running"):
+            source.blocked = True
+            self.outcome("start_outcome", attempt, "start_failed",
+                         error=(opened or {}).get("last_error") or "new running worker not confirmed")
+            return
+        source.generation = opened["started_at"]
+        source.pending = attempt
+        self.outcome("start_outcome", attempt, "awaiting_original", new_worker_started_at=source.generation)
+
+    def verify(self, stream, source, worker):
+        attempt = source.pending
+        identifier = worker.get("last_measurement_id")
+        try:
+            if worker.get("started_at") != source.generation or worker.get("alive") is not True:
+                raise ValueError(worker.get("last_error") or "replacement ended or changed before original verification")
+            count = worker.get("measurements")
+            if count == 0 and identifier is None:
+                return
+            measured_at = worker_timestamp(worker.get("last_measurement_at"))
+            if (type(count) is not int or count <= 0 or not valid_id(identifier)
+                    or identifier == attempt["previous_measurement_id"]
+                    or measured_at is None or measured_at <= worker_timestamp(attempt["previous_measurement_at"])):
+                raise ValueError("replacement has no strictly newer original")
+            item = native_original(self.client, self.session, source.role, stream, identifier)
+            if (item is None or timestamp(item["measurement"]["interval"]["started_at"]) < worker_timestamp(source.generation)
+                    or timestamp(item["measurement"]["interval"]["ended_at"]) != measured_at):
+                raise ValueError("replacement original did not verify")
+        except (ArchiveIngestError, ValueError, KeyError) as error:
+            source.blocked = True
+            self.outcome("verification", attempt, "original_unverified", error=str(error))
+        else:
+            self.outcome("verification", attempt, "verified", new_measurement_id=identifier,
+                         new_measurement_at=worker["last_measurement_at"])
+        source.pending = None
+
+    def finish(self):
+        for source in self.sources.values():
+            if source.pending is not None:
+                self.outcome("verification", source.pending, "unverified_before_boundary")
+                source.pending = None
 
 
 def retry_read(operation, wait):
@@ -307,14 +494,15 @@ def shift_status(report):
             return "postprocessing_pending"
         return "incomplete"
     sources = report["coverage"]["sources"]
-    if report.get("sample_errors") or any(
+    if report.get("restart_attempts") or report.get("sample_errors") or any(
             not source["qualified_intervals"] or source["duplicates"] or source["unqualified"] or source["long_gap_count"]
             for source in sources.values()):
         return "measured_with_exceptions"
     return "measured_full_duration" if seconds >= MIN_SHIFT_SECONDS else "smoke_measured"
 
 
-def observe(client, session, folder, seconds, sample_every, startup_seconds, permitted_gap, cancel):
+def observe(client, session, folder, seconds, sample_every, startup_seconds, permitted_gap, cancel,
+            *, restart_timed_out=False):
     identifier = session["id"]
     base = f"/sessions/{identifier}"
     report = {"id": identifier, "plan": session["metadata"]["duty_plan"], "requested_seconds": seconds,
@@ -351,7 +539,20 @@ def observe(client, session, folder, seconds, sample_every, startup_seconds, per
 
         started = monotonic()
         report["measured_started_at"] = now()
-        with (folder / "samples.ndjson").open("x", encoding="utf-8", buffering=1) as samples:
+        with ExitStack() as stack:
+            samples = stack.enter_context((folder / "samples.ndjson").open("x", encoding="utf-8", buffering=1))
+            restarts = None
+            if restart_timed_out:
+                audit = stack.enter_context(
+                    (folder / "restart-attempts.ndjson").open("x", encoding="utf-8", buffering=1)
+                )
+                restarts = TimedOutRestarts(
+                    client, session, start_workers, started + seconds, cancel,
+                    lambda entry: audit.write(json.dumps(entry, ensure_ascii=False, allow_nan=False) + "\n"),
+                    clock=monotonic, wall_clock=now,
+                )
+                report["restart_attempts"] = restarts.attempts
+                stack.callback(restarts.finish)
             while not cancel.is_set():
                 sample = {"sampled_at": now(), "elapsed_seconds": monotonic() - started}
                 routes = {"workers": f"{base}/workers", "capacity": "/archive/capacity"}
@@ -367,6 +568,8 @@ def observe(client, session, folder, seconds, sample_every, startup_seconds, per
                         report["sample_errors"] = report.get("sample_errors", 0) + 1
                     timing[label].append((perf_counter_ns() - stamp) / 1_000_000)
                 samples.write(json.dumps(sample, ensure_ascii=False, allow_nan=False) + "\n")
+                if restarts is not None:
+                    restarts.observe(sample.get("workers"))
                 remaining = seconds - (monotonic() - started)
                 if remaining <= 0 or cancel.wait(min(remaining, sample_every)):
                     break
@@ -480,6 +683,8 @@ def main():
     parser.add_argument("--plan", choices=(*PLANS, "both"), default="both")
     parser.add_argument("--seconds", type=int, default=MIN_SHIFT_SECONDS, help="measured duration per plan; default 28800")
     parser.add_argument("--sample-every", type=int, default=10, help="HTTP observation cadence in seconds")
+    parser.add_argument("--restart-timed-out", action="store_true",
+                        help="reopen only owned native streams after confirmed terminal I/O timeouts")
     parser.add_argument("--startup-seconds", type=int, default=90, help="time to await first native records")
     parser.add_argument("--gap-seconds", type=int, help="per-source continuity limit in seconds (default 10)")
     args = parser.parse_args()
@@ -492,6 +697,8 @@ def main():
     ports = {"tiny": args.tinysa_port, "rf": args.rf_explorer_port, "ar": args.ardv1_port}
     client = FieldClient(args.server, timeout=30)
     if args.recover is not None:
+        if args.restart_timed_out:
+            parser.error("--recover does not accept --restart-timed-out")
         if any(port is not None for port in ports.values()):
             parser.error("--recover does not accept serial ports")
         try:
@@ -525,7 +732,7 @@ def main():
         folder.mkdir(mode=0o700)
         print(f"{plan}: {session['id']} -> {folder}", flush=True)
         report = observe(client, session, folder, args.seconds, args.sample_every,
-                         args.startup_seconds, gap, cancel)
+                         args.startup_seconds, gap, cancel, restart_timed_out=args.restart_timed_out)
         all_reports.append({"plan": plan, "id": session["id"], "status": report["status"],
                             "physical": report["physical"], "failures": report["failures"]})
         print(f"{plan}: {report['status']}", flush=True)
