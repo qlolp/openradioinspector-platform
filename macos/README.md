@@ -58,6 +58,20 @@ RX reading. A single receiver keeps scanning after an event. An explicit
 frequency hold pauses broad coverage until the receiver returns to the plan.
 The separate one-pass instrument action still uses its 1,000-point limit.
 
+## Three-source evidence
+
+Select a receive-only crosscheck or coverage-split session in the workbench.
+Open **Три источника** or press **⌘3** to see the archive evidence at an exact
+UTC timestamp and integer frequency in Hz. A recorded session opens at its
+last archived source time. Enter a UTC timestamp to review an earlier point.
+
+Each instrument shows the core's coverage and quality, original unit and
+source ID. Analyzer rows expose the baseline and detector input IDs. AR-DV1
+retains its S-meter counts. **Открыть исходник** loads the archived sweep or
+receiver observation for that exact session and stream. The result remains
+an operator review cue. The workbench can use a Python replay node or a Rust
+receiving node that advertises duty evidence.
+
 ## RF Explorer 3G Combo
 
 With the bundled Rust development core, first open **Подключение → Локальное

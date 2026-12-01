@@ -1,8 +1,14 @@
 import Foundation
 
 enum NativeConsolePage: String, Codable, CaseIterable {
-    case observation, archive
-    var title: String { self == .observation ? "Наблюдение" : "Архив" }
+    case observation, archive, duty
+    var title: String {
+        switch self {
+        case .observation: "Наблюдение"
+        case .archive: "Архив"
+        case .duty: "Три источника"
+        }
+    }
 }
 
 enum NativeConsoleSettings: String, Codable, CaseIterable, Identifiable {

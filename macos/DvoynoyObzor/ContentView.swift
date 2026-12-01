@@ -67,7 +67,7 @@ struct ContentView: View {
                 Picker("Рабочая область", selection: Binding(get: { navigation.destination.page },
                     set: { navigation.destination.page = $0 })) {
                     ForEach(NativeConsolePage.allCases, id: \.self) { Text($0.title).tag($0) }
-                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 320)
+                }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 430)
                     .accessibilityIdentifier("workbench.navigation")
                 Spacer(minLength: 0)
                 Button("Настройки", systemImage: "gearshape") { navigation.destination.settings = .connection }
@@ -77,12 +77,14 @@ struct ContentView: View {
             Divider()
             NativeOperatorHeader(model: model, setupExpanded: $setupExpanded, workspace: mode,
                                  openWorkspace: { navigation.destination.settings = .guardSettings })
-            if showGuard {
-                NativeObservationActions(model: model, workspace: workspace, prepare: presentPreparation,
-                    settings: { navigation.destination.settings = $0 })
-            } else {
-                Button("Подготовить дежурство…", action: presentPreparation).disabled(!model.connected)
-                    .accessibilityIdentifier("preparation.open")
+            if navigation.destination.page != .duty {
+                if showGuard {
+                    NativeObservationActions(model: model, workspace: workspace, prepare: presentPreparation,
+                        settings: { navigation.destination.settings = $0 })
+                } else {
+                    Button("Подготовить дежурство…", action: presentPreparation).disabled(!model.connected)
+                        .accessibilityIdentifier("preparation.open")
+                }
             }
             Group {
                 switch navigation.destination.page {
@@ -113,6 +115,8 @@ struct ContentView: View {
                             session: model.selectedSessionID)
                             .id([PlatformExactID(model.selectedSessionID), PlatformExactID(receiver.id), PlatformExactID(String(model.connectionGeneration))])
                     } else { NativeArchivePage(model: model, openSpectrum: { navigation.destination.page = .observation }) }
+                case .duty:
+                    NativeDutyEvidencePane(model: model)
                 }
             }.frame(maxWidth: .infinity, maxHeight: .infinity)
             Divider()
@@ -123,6 +127,7 @@ struct ContentView: View {
         .focusedSceneValue(\.nativeConsoleActions, NativeConsoleActions(
             observe: { navigation.destination.page = .observation },
             archive: { navigation.destination.page = .archive },
+            duty: { navigation.destination.page = .duty },
             settings: { navigation.destination.settings = .connection },
             prepare: presentPreparation))
         .background(NativeMonitoringLifecycle(model: model, workspace: workspace))

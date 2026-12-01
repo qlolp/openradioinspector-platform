@@ -474,6 +474,14 @@ public struct PlatformSession: Decodable, Identifiable, Equatable, Sendable {
     public let name: String
     public let state: String
     public let streams: [PlatformStream]
+    public let metadata: [String: MonitoringValue]?
+
+    public var dutyPlan: String? {
+        let plan = metadata?["duty_plan"]?.text
+        return metadata?["receive_only"]?.bool == true && (plan == "crosscheck" || plan == "coverage_split") ? plan : nil
+    }
+
+    public var isDutyReplay: Bool { dutyPlan != nil && metadata?["replay"]?.bool == true }
 }
 
 public enum PlatformStopMode: String, Encodable, Sendable {
@@ -1518,7 +1526,8 @@ public final class PlatformClient: Sendable {
         method: String, path: String, query: [URLQueryItem], body: Body?, expectedStatuses: [Int]?,
         timeoutInterval: TimeInterval = 5, validateResponse: ((Data) throws -> Void)? = nil
     ) async throws -> Value {
-        let sourceResponse = path.hasSuffix("/sweeps") || path.contains("/sweeps/") || path == "/events/history"
+        let sourceResponse = path.hasSuffix("/sweeps") || path.contains("/sweeps/")
+            || path.contains("/duty-source/sweep/") || path == "/events/history"
         let responseLimit = path.hasPrefix("/security/") ? 4096
             : (method == "GET" && sourceResponse ? 16 * 1024 * 1024 : maximumResponseBytes)
         var request = URLRequest(url: try baseURL.endpoint(path: path, query: query))
