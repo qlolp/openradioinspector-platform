@@ -8,6 +8,11 @@ import subprocess
 import tempfile
 import time
 
+
+def reject_nonfinite(value):
+    raise ValueError(f'Invalid JSON number {value}')
+
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('executable', type=Path)
 args = parser.parse_args()
@@ -33,7 +38,7 @@ with tempfile.TemporaryDirectory(prefix='ori-frozen-core-') as directory:
             if response.status != 200:
                 raise RuntimeError(f'Frozen core health returned HTTP {response.status}')
             try:
-                status = json.loads(response.read())['data']['status']
+                status = json.loads(response.read(), parse_constant=reject_nonfinite)['data']['status']
             except (ValueError, KeyError, TypeError) as exc:
                 raise RuntimeError('Frozen core returned an invalid health response') from exc
             if status != 'ok':
