@@ -137,6 +137,12 @@
         "monitoring_projects"
       ]
     },
+    "get_api_v1_private_backup_status": {
+      "capabilities": [],
+      "features": [
+        "private_backup_status"
+      ]
+    },
     "get_api_v1_sessions": {
       "capabilities": [],
       "features": [
@@ -8199,6 +8205,7 @@
     "get_api_v1_events_history",
     "get_api_v1_events_ws",
     "get_api_v1_health",
+    "get_api_v1_private_backup_status",
     "get_api_v1_security_status",
     "get_api_v1_sessions",
     "get_api_v1_sessions_id",

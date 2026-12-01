@@ -293,6 +293,15 @@ export interface NewSession {
   [key: string]: unknown;
 }
 
+export interface PrivateBackupStatus {
+  configured: boolean;
+  last_error: string | null;
+  last_restored_utc: string | null;
+  last_uploaded_utc: string | null;
+  pending: Integer;
+  [key: string]: unknown;
+}
+
 export interface RFExplorerBandPowerRequest {
   start_hz: Integer;
   stop_hz: Integer;

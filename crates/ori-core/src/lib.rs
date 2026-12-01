@@ -29,6 +29,7 @@ mod legacy;
 pub use legacy::LegacyConfig;
 mod manual_requests;
 mod media;
+mod private_backup_status;
 mod private_worker;
 mod raw_export;
 mod receiver_panorama;
@@ -127,6 +128,8 @@ pub struct CoreConfig {
     pub mode: CoreMode,
     pub identity: Option<RuntimeIdentity>,
     pub max_archive_bytes: Option<u64>,
+    /// The node only reads public-status.json from the backup worker's state directory.
+    pub private_backup_state: Option<PathBuf>,
     pub body_timeout: Duration,
     pub lan_security: Option<LanSecurityConfig>,
     /// Trusted executable/argv selected by the operator, never by an HTTP body.
@@ -152,6 +155,13 @@ impl CoreConfig {
             mode: CoreMode::Shadow,
             identity: None,
             max_archive_bytes: None,
+            private_backup_state: std::env::var_os("ORI_PRIVATE_BACKUP_STATE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::home_dir()
+                        .map(|home| home.join(".local/state/openradioinspector/private-backup"))
+                }),
             body_timeout: Duration::from_secs(10),
             lan_security: None,
             analysis_worker: None,

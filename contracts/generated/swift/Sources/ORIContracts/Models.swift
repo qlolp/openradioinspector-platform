@@ -1363,6 +1363,46 @@ public struct NewSession: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct PrivateBackupStatus: ContractModel, Equatable, Sendable {
+    public var configured: Bool
+    public var last_error: String?
+    public var last_restored_utc: UtcTimestamp?
+    public var last_uploaded_utc: UtcTimestamp?
+    public var pending: UInt64
+    public var extra: JSONObject
+    public init(configured: Bool, last_error: String? = nil, last_restored_utc: UtcTimestamp? = nil, last_uploaded_utc: UtcTimestamp? = nil, pending: UInt64, extra: JSONObject = [:]) {
+        self.configured = configured
+        self.last_error = last_error
+        self.last_restored_utc = last_restored_utc
+        self.last_uploaded_utc = last_uploaded_utc
+        self.pending = pending
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let configuredValue = object.removeValue(forKey: "configured") else { throw ContractError.invalid("Missing configured") }
+        configured = try configuredValue.requireBool()
+        guard let last_errorValue = object.removeValue(forKey: "last_error") else { throw ContractError.invalid("Missing last_error") }
+        last_error = last_errorValue == .null ? nil : try last_errorValue.requireString()
+        guard let last_restored_utcValue = object.removeValue(forKey: "last_restored_utc") else { throw ContractError.invalid("Missing last_restored_utc") }
+        last_restored_utc = last_restored_utcValue == .null ? nil : try UtcTimestamp(json: last_restored_utcValue)
+        guard let last_uploaded_utcValue = object.removeValue(forKey: "last_uploaded_utc") else { throw ContractError.invalid("Missing last_uploaded_utc") }
+        last_uploaded_utc = last_uploaded_utcValue == .null ? nil : try UtcTimestamp(json: last_uploaded_utcValue)
+        guard let pendingValue = object.removeValue(forKey: "pending") else { throw ContractError.invalid("Missing pending") }
+        pending = try pendingValue.requireUInt64()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["configured"] = .bool(configured)
+        if let value = last_error { object["last_error"] = .string(value) } else { object["last_error"] = .null }
+        if let value = last_restored_utc { object["last_restored_utc"] = value.json } else { object["last_restored_utc"] = .null }
+        if let value = last_uploaded_utc { object["last_uploaded_utc"] = value.json } else { object["last_uploaded_utc"] = .null }
+        object["pending"] = .integer(String(pending))
+        return .object(object)
+    }
+}
+
 public struct RFExplorerBandPowerRequest: ContractModel, Equatable, Sendable {
     public var start_hz: UInt64
     public var stop_hz: UInt64

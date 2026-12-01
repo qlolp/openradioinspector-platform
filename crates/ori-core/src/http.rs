@@ -585,6 +585,12 @@ async fn get(
     let route = parts.iter().map(String::as_str).collect::<Vec<_>>();
     let data = match route.as_slice() {
         ["api", "v1", "capabilities"] => capabilities(&core),
+        ["api", "v1", "private-backup", "status"] => {
+            if !query.is_empty() {
+                return Err(ApiError::invalid("Backup status accepts no parameters"));
+            }
+            crate::private_backup_status::get(core.config.private_backup_state.clone()).await?
+        }
         ["api", "v1", "health"] => {
             if let Some(archive) = &core.archive {
                 let mut counts = archive.registry_counts().await?;
@@ -1027,6 +1033,7 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["control_task_scheduler_opt_in_required"] = Value::Bool(true);
     value["features"]["control_task_scheduler_policy_persistent"] = Value::Bool(false);
     value["features"]["openapi_v1"] = Value::Bool(true);
+    value["features"]["private_backup_status"] = json!(true);
     value["features"]["monitoring_receiver_profile"] = json!("ardv1-monitor-v1");
     value["features"]["monitoring_backup_reserve"] = Value::Bool(archived);
     value["features"]["guard_original_tune_audio_capture"] = Value::Bool(core.audio.is_some());

@@ -326,6 +326,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: None,
     },
     Operation {
+        operation_id: "get_api_v1_private_backup_status",
+        method: "GET",
+        path: "/api/v1/private-backup/status",
+        query: &[],
+        max_request_bytes: None,
+    },
+    Operation {
         operation_id: "get_api_v1_sessions",
         method: "GET",
         path: "/api/v1/sessions",
