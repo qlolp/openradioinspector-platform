@@ -8,7 +8,7 @@ pub(super) async fn start(
     target: &Target,
     auth: AuthReceipt,
     grant: InstrumentControlGrant,
-    recovery: bool,
+    recovery_session: Option<&Value>,
 ) -> ApiResult<Value> {
     let service = core
         .instrument_control
@@ -19,14 +19,14 @@ pub(super) async fn start(
     let generation = cell.generation.load(Ordering::Acquire);
     // Reserve the stopped worker before waiting for setup exclusion. A competing
     // start cannot replace it, and a later stop invalidates this original ticket.
-    let recovery_ticket = if recovery {
+    let recovery_ticket = if let Some(session) = recovery_session {
         let manager = core
             .devices
             .as_ref()
             .ok_or_else(|| ApiError::unavailable("instrument_owner"))?;
-        Some(manager.admit_start(
+        Some(manager.admit_recovery(
             devices::Target::new(&target.session_id, &target.stream_id),
-            true,
+            session,
         )?)
     } else {
         None
