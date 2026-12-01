@@ -7,5 +7,9 @@ export default defineConfig({
     fs: { allow: [fileURLToPath(new URL('../..', import.meta.url))] },
     proxy: { '/api': { target: 'http://127.0.0.1:18771', changeOrigin: false, ws: true } },
   },
-  build: { target: 'es2022', sourcemap: false },
+  build: {
+    rollupOptions: { input: ['index.html', 'renderer-lab.html'] },
+    target: 'es2022',
+    sourcemap: false,
+  },
 });

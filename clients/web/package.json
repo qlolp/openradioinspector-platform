@@ -15,7 +15,8 @@
     "test:e2e": "playwright test",
     "test:station": "npm run build && playwright test --config playwright.station.config.ts",
     "test:interaction": "playwright test --config playwright.interaction.config.ts",
-    "format:check": "prettier --check src tests/*.ts e2e *.ts *.json index.html"
+    "format:check": "prettier --check src tests/*.ts e2e *.ts *.json index.html",
+    "test:renderer-lab": "npm run build && playwright test --config playwright.renderer-lab.config.ts"
   },
   "dependencies": {
     "@tauri-apps/api": "2.12.4",
