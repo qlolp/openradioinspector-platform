@@ -94,6 +94,9 @@
       "package": "openradioinspector-pi-rc_0.4.0-1_arm64.deb",
       "package_sha256": "bbb51d9ecfe70a112e10a67f11e1de6ee0cf1f85b2ba02623b30871b87868fb8",
       "embedded_index_sha256": "322d6b6df8f6e07bc0e65ba6013651714f1210ddd13f744e479d77954793b53a",
+      "github_run_id": 44649058876,
+      "github_proof_artifact_id": 14590445877,
+      "github_package_artifact_id": 14589064639,
       "source": "Installed serial-enabled Rust core and systemd supervisor; isolated offline test namespace, a disposable training project, 96 synthetic saved sweeps and a fixture receiver observation",
       "capture": "clients/web/tests/capture-pi-installed.mjs; Playwright viewport screenshot after the spectrum displayed the original sweep ID",
       "captures": [
@@ -137,6 +140,8 @@
           "signer_thumbprint": null
         }
       },
+      "github_run_id": 44649053859,
+      "github_artifact_id": 14590977304,
       "proof_archive_sha256": "0f3edfb6f9cda0494b647607efa8d6a0f876b12b28f6c6cef2b165ab08f17bf8",
       "source": {
         "source": "deploy/windows/operator-window-fixture.json",
@@ -242,6 +247,8 @@
           "valid": false
         }
       },
+      "github_run_id": 44653506105,
+      "github_artifact_id": 14592813111,
       "proof_archive_sha256": "a99d1ebc0be2347f0b89cac578b270ea2069efca78d742ae5d9542a42d325448",
       "source": {
         "source": "deploy/windows/operator-window-fixture.json",
@@ -279,6 +286,8 @@
       "source_revision": "4dcd0ea948f435671dd207066bdaaae987166c8a",
       "release_version": "0.1.0, code 1 (engineering)",
       "installed_apk_sha256": "4cf2fb0263ad474d1d36fb6c3c64ba2982965292ab662223074eb08452ba6836",
+      "github_run_id": 45061401605,
+      "github_artifact_id": 14769583593,
       "capture": "adb screencap after verification of native USB setup controls. No physical USB device.",
       "captures": [
         {
@@ -342,6 +351,7 @@
       "source_revision": "9ba6a14b83030a0e0cea8af8301ddd731dae16ed",
       "native_sha256": "e750b8e8c8ba591c338920d10a20aef9a7640d6f7ff7963d7578bca96fa29b3d",
       "capture": "WorkbenchUITests/testFirstDutyOffersThreeIndependentSources, window-only XCUITest attachment, verified against native-ui-diagnostics/report.json",
+      "workflow_job": "https://github.com/qlolp/openradioinspector/actions/runs/45166455887/job/137664549794",
       "captures": [
         {
           "file": "images/macos-first-duty-ardv1.png",
