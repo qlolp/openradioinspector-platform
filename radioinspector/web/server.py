@@ -59,13 +59,15 @@ from ..measurement_map import MAX_MAP_REQUEST_BYTES, MeasurementMapError
 from ..audio_stream import AudioStreamError, MAX_BLOCK_SAMPLES
 from ..session_service import (
     CandidateNotFoundError,
+    DutySourceNotFoundError,
     InvestigationNotFoundError,
     SessionNotFoundError,
     SessionService,
     SweepNotFoundError,
 )
+from ..three_source_duty import DutyAdapterUnavailable, DutyEvidenceBusy, original_document
 from ..session_analytics import analytics_summary
-from ..session_store import ArchiveCapacityExceededError, ArchiveReadBusy, SQLiteSessionStore
+from ..session_store import ArchiveCapacityExceededError, ArchiveQueryBudgetError, ArchiveReadBusy, SQLiteSessionStore
 from ..audio_segments import AudioSegmentConflict
 from ..runtime_bridge import RuntimeBridge, RuntimeBridgeError
 from ..writer_ownership import archive_writer_owner
@@ -987,6 +989,17 @@ class Handler(BaseHTTPRequestHandler):
                 and parts[4] == "streams"
             ):
                 parts[5] = unquote(parts[5])
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "sessions"] and parts[4] == "duty-evidence":
+                parameters = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                self._send_json(api_payload(self.sessions.duty_evidence(parts[3], parameters)))
+                return
+            if (len(parts) == 9 and parts[:3] == ["api", "v1", "sessions"]
+                    and parts[4] == "streams" and parts[6] == "duty-source"):
+                if urlparse(self.path).query:
+                    raise ValueError("An original duty source does not accept query parameters")
+                source = self.sessions.get_duty_source(parts[3], parts[5], parts[7], unquote(parts[8]))
+                self._send_json(api_payload(original_document(source)))
+                return
             if (
                 len(parts) >= 6
                 and parts[:3] == ["api", "v1", "sessions"]
@@ -1280,8 +1293,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_api_error(404, "not_found", "Маршрут API v1 не найден")
         except ArchiveReadBusy as exc:
             self._send_api_error(503, 'archive_read_busy', str(exc))
+        except ArchiveQueryBudgetError as exc:
+            self._send_api_error(503, "archive_query_budget", str(exc))
+        except DutyEvidenceBusy as exc:
+            self._send_api_error(503, "duty_evidence_busy", str(exc))
         except SessionNotFoundError as exc:
             self._send_api_error(404, "session_not_found", str(exc.args[0]))
+        except DutySourceNotFoundError as exc:
+            self._send_api_error(404, "source_not_found", str(exc.args[0]))
         except SweepNotFoundError as exc:
             self._send_api_error(404, "sweep_not_found", str(exc.args[0]))
         except ThresholdIncompatibleError as exc:
@@ -1706,7 +1725,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_api_error(404, "investigation_not_found", str(exc.args[0]))
         except KeyError as exc:
             self._send_api_error(400, "missing_field", f"Отсутствует поле: {exc.args[0]}")
-        except UnsupportedAdapterError as exc:
+        except (UnsupportedAdapterError, DutyAdapterUnavailable) as exc:
             self._send_api_error(400, "unsupported_adapter", str(exc))
         except WorkerError as exc:
             self._send_api_error(400, "worker_error", str(exc))

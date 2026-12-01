@@ -223,8 +223,36 @@ def schemas():
         'squelch_open': {'type': ['boolean', 'null']}, 'decoded_mode': nullable_text,
         'audio_uri': nullable_text, 'metadata': raw},
         ('id', 'session_id', 'stream_id', 'interval', 'frequency_hz', 'mode', 'level_unit'))
+    nullable_hz = {'type': ['integer', 'null'], 'minimum': 0}
+    nullable_number = {'type': ['number', 'null']}
+    duty_row = {
+        'stream_id': identifier, 'device': text, 'role': text, 'level_unit': identifier,
+        'source_kind': {'enum': ['sweep', 'observation']}, 'source_id': nullable_text,
+        'source_href': nullable_text, 'interval': {'anyOf': [ref('TimeInterval'), {'type': 'null'}]},
+        'frequency_hz': nullable_hz, 'level': nullable_number, 'rbw_hz': nullable_hz,
+        'step_hz': nullable_hz, 'bin_index': nullable_hz,
+        'coverage': {'enum': ['measured', 'unmeasured', 'missing']},
+        'quality': {'enum': ['measured', 'candidate', 'stale', 'unmeasured', 'missing',
+                             'unqualified', 'insufficient_baseline', 'unverified_readback']},
+        'baseline_source_ids': array(identifier), 'simulated': {'type': ['boolean', 'null']},
+        'age_seconds': nullable_number, 'baseline_p95_dbm': nullable_number,
+        'mad_db': nullable_number, 'excess_db': nullable_number, 'candidate': {'type': 'boolean'},
+        'smaller_is_stronger': {'type': 'boolean'},
+        'settings_source': nullable_text, 'settings_readback': {'type': ['boolean', 'null']},
+        'rbw_applied_state': nullable_text, 'window_source_ids': array(identifier),
+        'threshold_db': nullable_number, 'region_kind': nullable_text, 'detector_version': nullable_text,
+    }
+    duty_evidence = {
+        'schema_version': {'const': 1}, 'session_id': identifier,
+        'plan': {'enum': ['crosscheck', 'coverage_split', None]}, 'as_of': utc,
+        'frequency_hz': nullable_hz, 'sources': {**array(ref('DutyEvidenceSource')), 'maxItems': 3},
+        'classification': {'enum': ['insufficient_evidence', 'observed', 'candidate', 'corroborated_candidate']},
+        'alert': {'const': False},
+    }
     return {'JSONObject': raw, 'TimeInterval': interval, 'DeviceStream': stream,
         'Session': session, 'Sweep': sweep, 'ReceiverObservation': observation,
+        'DutyEvidenceSource': obj(duty_row, duty_row),
+        'DutyEvidence': obj(duty_evidence, duty_evidence),
         'CoreCandidateInfo': obj({
             'mode': {'type': 'string', 'enum': ['shadow', 'replay', 'live']},
             'native_connector_enabled': {'type': 'boolean'},
@@ -347,6 +375,14 @@ def document():
     add('/events/history', response=array(ref('SessionEvent')), queries=('after', 'limit'))
     add('/events', mime='text/event-stream', queries=('after',))
     base = '/sessions/{id}'
+    add(base+'/duty-evidence', response=ref('DutyEvidence'), queries=('at', 'frequency_hz'))
+    evidence = paths['/api/v1'+base+'/duty-evidence']['get']
+    evidence['description'] = ('Bounded review of original measurements completed by the UTC cursor. '
+                               'Evidence is advisory and does not commit an alert.')
+    evidence['parameters'][-2]['schema'] = {'type': 'string', 'format': 'date-time'}
+    evidence['parameters'][-1]['schema'] = {'type': 'integer', 'minimum': 1, 'maximum': 20_000_000_000}
+    add(base+'/streams/{stream_id}/duty-source/{kind}/{source_id}',
+        response={'oneOf': [ref('Sweep'), ref('ReceiverObservation')]})
     history_input = {**obj({'stream_id':{'type':'string','minLength':1,'maxLength':128},
         'frequencies_hz':{'type':'array','minItems':1,'maxItems':4,'uniqueItems':True,
             'items':{'type':'integer','minimum':0,'maximum':9007199254740991}},
