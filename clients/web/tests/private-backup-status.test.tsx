@@ -37,3 +37,29 @@ it('reads backup status on demand, distinguishes delivery from restoration and s
     await act(async () => root.unmount());
   }
 });
+
+it('shows verified recovery on a clean machine before its first backup is configured', async () => {
+  setLocale('en');
+  const request = vi.fn(async () => ({
+    contract: 'openradioinspector-platform',
+    contract_version: 1,
+    data: {
+      configured: false,
+      pending: 0,
+      last_uploaded_utc: null,
+      last_restored_utc: '2026-12-01T04:05:27.683220Z',
+      last_error: null,
+    },
+  }));
+  const element = document.createElement('div');
+  const root = createRoot(element);
+  try {
+    await act(async () => root.render(<PrivateBackupStatus api={new Api({ request })} />));
+    await act(async () => element.querySelector('button')!.click());
+    expect(element.textContent).toContain('2026-12-01');
+    expect(element.textContent).toContain('No verified upload');
+    expect(element.textContent).toContain('Configure private backup on the archive node');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
