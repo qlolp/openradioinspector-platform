@@ -46,7 +46,7 @@ test('event original/audio are at most two actions away; history filters and com
   await page.getByLabel('Project', { exact: true }).selectOption({ label: 'North laboratory' });
   const eventRow = page.getByTestId('event-row').first();
   await eventRow.getByRole('button', { name: 'Details' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Event details' });
+  const dialog = page.getByRole('region', { name: 'Event details' });
   await expect(dialog).toBeVisible();
   await dialog.getByRole('button', { name: 'Play audio' }).click();
   await expect(dialog.locator('audio')).toHaveAttribute('src', /^blob:/);

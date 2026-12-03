@@ -50,7 +50,7 @@ test('selected event exposes its own AR observation, UTC and original panorama i
   const details = row.getByRole('button', { name: 'Details' });
   await details.focus();
   await page.keyboard.press('Enter');
-  const panel = page.getByRole('dialog', { name: 'Event details' });
+  const panel = page.getByRole('region', { name: 'Event details' });
   const evidence = panel.getByRole('region', { name: 'Event receiver observations' });
   await expect(evidence).toContainText(observation.id);
   await expect(evidence).toContainText(observation.level + ' S-meter counts');
@@ -64,7 +64,7 @@ test('selected event exposes its own AR observation, UTC and original panorama i
   );
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
-  await expect(details).toBeFocused();
+  await expect(panel).toHaveCount(0);
   await expect(row).toHaveAttribute('data-selected', 'true');
   await page.getByTestId('project-select').selectOption({ label: 'Unprepared project' });
   await expect(page.getByTestId('event-row')).toHaveCount(0);
@@ -663,7 +663,7 @@ test.describe('offline operator guide', () => {
       .getByRole('button', { name: 'Подробности' });
     await details.focus();
     await page.keyboard.press('Enter');
-    const dialog = page.getByRole('dialog', { name: 'Подробности события' });
+    const dialog = page.getByRole('region', { name: 'Подробности события' });
     await expect(dialog.locator('.event-receiver code').first()).toBeVisible();
     await page.screenshot({ path: info.outputPath('web-linux-event.png') });
     await dialog.getByRole('button', { name: 'Исходный спектр' }).click();
@@ -787,7 +787,9 @@ test('reads attached paired evidence and submits only archived source IDs from R
   );
   await openDesk(page);
   await page.locator('[data-event-id="' + event.id + '"] button').click();
-  await expect(page.getByRole('dialog')).toContainText('No paired visits have been recorded');
+  await expect(page.getByRole('region', { name: 'Event details' })).toContainText(
+    'No paired visits have been recorded',
+  );
   await page.keyboard.press('Escape');
   await page.keyboard.press('Alt+r');
   const panel = page

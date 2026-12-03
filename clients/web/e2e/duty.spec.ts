@@ -397,7 +397,7 @@ async function openReceiverEvent(page: Page) {
   );
   await openDesk(page);
   await page.getByTestId('event-row').getByRole('button', { name: 'Details' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Event details' });
+  const dialog = page.getByRole('region', { name: 'Event details' });
   return { dialog, writes };
 }
 
@@ -496,7 +496,7 @@ test('receiver event locates offline segments and opens only verified unambiguou
   await dialog.getByRole('button', { name: 'Close event' }).click();
   await page.getByTestId('locale-select').selectOption('ru');
   await page.getByTestId('event-row').getByRole('button', { name: 'Подробности' }).click();
-  const eventRu = page.getByRole('dialog');
+  const eventRu = page.getByRole('region', { name: 'Подробности события', exact: true });
   await eventRu.getByRole('button', { name: 'Исходное наблюдение' }).click();
   const mediaRu = eventRu.getByRole('region', { name: 'Где хранится исходник' });
   await expect(mediaRu).toContainText('Synthetic archive SSD');
@@ -584,7 +584,7 @@ test('five steps require an archived sample and confirmed baseline before schedu
       json: envelope({
         storage_id: 'node-archive',
         archive_generation: archiveGeneration,
-        label: 'Synthetic SSD',
+        label: 'Synthetic SSD · ' + archiveGeneration,
         database: 'sessions.sqlite3',
         available_bytes: 8589934592,
         relocation: 'local-supervisor',
@@ -796,7 +796,9 @@ test('five steps require an archived sample and confirmed baseline before schedu
   archiveGeneration = 'b'.repeat(32);
   await wizard.getByRole('button', { name: 'Back', exact: true }).click();
   await wizard.getByRole('button', { name: 'Next', exact: true }).click();
-  await expect(wizard.locator('option[value="node-archive"]')).toBeAttached();
+  await expect(wizard.locator('option[value="node-archive"]')).toHaveText(
+    'Synthetic SSD · ' + archiveGeneration + ' · sessions.sqlite3',
+  );
   await expect(startReceive).toBeDisabled();
   await expect(startReceive).toHaveAccessibleDescription(
     'Choose the current archive on the recording node.',
@@ -808,12 +810,20 @@ test('five steps require an archived sample and confirmed baseline before schedu
   await expect(startReceive).toBeDisabled();
   expect(writes).toEqual([]);
   expect(attemptedGenerations).toEqual([]);
+  // The rejection refreshes the archive identity asynchronously. Select only
+  // after the new generation is presented, rather than reselecting stale data.
+  await expect(wizard.locator('option[value="node-archive"]')).toHaveText(
+    'Synthetic SSD · ' + archiveGeneration + ' · sessions.sqlite3',
+  );
   await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   switchDuringWrite = true;
   await startReceive.click();
   await expect.poll(() => attemptedGenerations).toEqual(['c'.repeat(32)]);
   await expect(startReceive).toBeDisabled();
   expect(writes).toEqual([]);
+  await expect(wizard.locator('option[value="node-archive"]')).toHaveText(
+    'Synthetic SSD · ' + archiveGeneration + ' · sessions.sqlite3',
+  );
   await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   await startReceive.click();
   await expect.poll(() => collecting).toBe(true);
