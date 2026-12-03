@@ -398,7 +398,7 @@ test('receiver event opens its exact observation and hold/resume uses an explici
   );
   await openDesk(page);
   await page.getByTestId('event-row').getByRole('button', { name: 'Details' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Event details' });
+  const dialog = page.getByRole('region', { name: 'Event details' });
   await expect(dialog).not.toContainText('dBm');
   await expect(dialog.getByRole('region', { name: 'Signal hypotheses' })).toContainText(
     'Synthetic broadcast service',
