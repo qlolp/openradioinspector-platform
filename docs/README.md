@@ -10,7 +10,8 @@
 | Подключить прибор и получить первую запись | [Первое дежурство](operator-guide/index.html#first-duty) |
 | Выбрать короткий или полный диапазон, шаг и RBW | [Сетка и единицы каждого прибора](operator-guide/index.html#ranges) |
 | Найти порт, подтвердить эталон, проверить оповещения и расписание | [Подготовка](operator-guide/index.html#prepare) · [Доставка уведомлений](operator-guide/index.html#alerts) |
-| Разобрать тревогу, открыть исходник и сверить измерения | [Исследование в архиве](operator-guide/index.html#research) |
+| Разобрать тревогу, открыть исходник и сверить измерения | [Исследование в архиве](operator-guide/index.html#research) · [Пульт охраны и объектный контроль](product-spectrum-guard-roadmap.md) |
+| Собрать настройки, разобрать NewUnknown и каталог объекта | [Settings и ID Workbench](product-spectrum-guard-roadmap.md#phase-1--пульт-и-быстродействие-05) · [Режимы мониторинга](monitoring-modes.md#объектный-контроль-рчо) · [Разбор AF и capability](signal-decode-capabilities.md) |
 | Оценить место или возобновить запись после отказа | [Хранилище и восстановление](operator-guide/index.html#service) |
 | Сохранить выезд или открыть его на телефоне | [Android](operator-guide/index.html#field) · [iPhone](operator-guide/index.html#iphone-field) |
 | Прочитать протокол конкретного прибора | [Профиль tinySA](tinysa-receive-profile.md) · [RF Explorer](rf-explorer-3g.md) · [AR-DV1](ardv1-fast-scan.md) |

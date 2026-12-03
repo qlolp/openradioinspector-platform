@@ -2143,3 +2143,131 @@
   padding-top: 0.8rem;
   margin-top: 0.8rem;
 }
+
+/* Spectrum guard console: settings, alerts, event side panel */
+.station-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.station-indicators .indicator {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+}
+.station-indicators .indicator.ok {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--line));
+}
+.station-indicators .indicator.warn {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+.alert-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+}
+.alert-banner-flash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.alert-banner small {
+  display: block;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+}
+.alert-banner strong {
+  display: block;
+  font-size: 18px;
+}
+.settings-hub {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+  gap: 16px;
+  min-width: min(920px, 92vw);
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.settings-nav button {
+  text-align: left;
+}
+.settings-nav button.active {
+  border-color: var(--signal);
+}
+.event-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.event-side-panel.collapsed .queue-list {
+  display: none;
+}
+.queue-row[data-priority='unauthorized'] {
+  border-left: 3px solid var(--danger);
+  padding-left: 8px;
+}
+.queue-row[data-unread='true'] strong::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: middle;
+}
+.signal-id-workbench {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.workbench-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.workbench-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.workbench-tabs button[aria-pressed='true'] {
+  border-color: var(--signal);
+}
+.event-card-preview {
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.badge.warn {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.live-grid.measurement-first > .panel.spectrum-panel {
+  min-height: 420px;
+}
+@media (max-width: 960px) {
+  .settings-hub {
+    grid-template-columns: 1fr;
+  }
+  .station-indicators {
+    font-size: 11px;
+  }
+}
