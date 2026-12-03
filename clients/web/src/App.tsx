@@ -23,33 +23,21 @@ import {
   RfRecordingFacts,
 } from './RfRecording';
 import { RfExplorer, RfExplorerSettings } from './RfExplorer';
-import {
-  readEventSource,
-  readProjectSweep,
-  EventSourceLocation,
-  type SourceLocations,
-} from './EventSource';
+import { readEventSource, readProjectSweep, type SourceLocations } from './EventSource';
 import { RfExplorerResearch } from './RfExplorerResearch';
 import { rfExplorerAvailable, rfExplorerReadback } from './rf-explorer';
 import { Research } from './Research';
-import { PairedRechecks, supportsPairedRechecks } from './PairedRechecks';
-import { AudioEvidence } from './AudioEvidence';
 import { ScanPlan } from './ScanPlan';
 import { coverageBands, scanChoices, scanKey } from './scan-plan';
 import { prepareSweep } from './pipeline';
-import {
-  BandOverview,
-  CoverageRow,
-  EventQueue,
-  EventReceiver,
-  SignalHypotheses,
-  Qualification,
-  Recovery,
-  StationStatus,
-} from './StationPanels';
+import { BandOverview, CoverageRow, Qualification, Recovery, StationStatus } from './StationPanels';
+import { AlertBanner } from './AlertBanner';
+import { EventSidePanel } from './EventSidePanel';
+import { SettingsHub } from './SettingsHub';
+import { isUnauthorizedCandidate } from './signal-id';
 import { remember, save, useDesk, type Desk } from './useDesk';
 import type { Connection } from './transport';
-import type { MonitoringEvent, Observation, Sweep } from './types';
+import type { DisplaySweep, MonitoringEvent, Observation, Sweep } from './types';
 
 function PreparationPanel({ desk }: { desk: Desk }) {
   const [name, setName] = useState(() => t('Ordinary environment')),
@@ -404,6 +392,12 @@ export function App({
         : requestedWorkspace;
   const availableRf = rfExplorerAvailable(desk.capabilities?.features);
   const [theme, setTheme] = useState(() => remember('theme', 'system'));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [displayPaused, setDisplayPaused] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => remember('alert-sound', '1') !== '0');
+  const [eventsCollapsed, setEventsCollapsed] = useState(false);
+  const [unread, setUnread] = useState<Set<string>>(() => new Set());
+  const [historyOverlayId, setHistoryOverlayId] = useState<string>();
   const [scanBand, setScanBand] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<string>();
   const [wizard, setWizard] = useState<'new' | 'resume' | undefined>(),
@@ -423,6 +417,7 @@ export function App({
   const audio = useRef<HTMLAudioElement>(null),
     dialogGeneration = useRef(0),
     dialogAbort = useRef(new AbortController());
+  const pausedRows = useRef<DisplaySweep[]>([]);
   const p = desk.project;
   const receiverOnly = p?.primary_source_kind === 'ardv1',
     rfPrimary = p?.primary_source_kind === 'rf_explorer';
@@ -446,7 +441,7 @@ export function App({
   const selectedBand = scanBands.some((b) => b.key === scanBand)
     ? scanBand
     : (scanBands[0]?.key ?? '');
-  const displayRows = useMemo(() => {
+  const liveRows = useMemo(() => {
     if (rfSavedRows) {
       if (failedRfWorker(analyzerWorker) && !analyzerWorker?.measurements) return [];
       return analyzerWorker?.alive
@@ -457,6 +452,10 @@ export function App({
       ? desk.live.rows.filter((row) => scanKey(row) === selectedBand)
       : desk.live.rows;
   }, [selectedBand, desk.live.rows, rfSavedRows, analyzerWorker]);
+  const displayRows = useMemo(() => {
+    if (!displayPaused) pausedRows.current = liveRows;
+    return displayPaused ? pausedRows.current : liveRows;
+  }, [displayPaused, liveRows]);
   const planBand = p?.scan_plan?.config.bands.find(
     (band) => JSON.stringify([p.scan_plan!.id, band.id]) === selectedBand,
   );
@@ -557,6 +556,18 @@ export function App({
   }, [audioUrl]);
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((open) => !open);
+        return;
+      }
+      if (
+        e.key === 'Escape' &&
+        !document.querySelector('dialog[open]') &&
+        dialogGeneration.current >= 0
+      ) {
+        closeEvent();
+      }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !document.querySelector('dialog[open]')) {
         if (e.code === 'KeyM') {
           e.preventDefault();
@@ -571,20 +582,37 @@ export function App({
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
   }, []);
-  function closeEvent() {
+  useEffect(() => {
+    setUnread((previous) => {
+      const next = new Set(previous);
+      for (const item of desk.events) if (isUnauthorizedCandidate(item)) next.add(item.id);
+      return next;
+    });
+  }, [desk.events]);
+  function closeEvent(restoreFocus = true) {
     setEvent(undefined);
     setSourceLocation(undefined);
     setRestoredFrom(undefined);
     setEventSourceError('');
     setAudioUrl('');
     setAudioError('');
+    setHistoryOverlayId(undefined);
+    if (restoreFocus)
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="event-row"][data-selected="true"] button')
+        ?.focus();
     dialogGeneration.current++;
     dialogAbort.current.abort();
     dialogAbort.current = new AbortController();
   }
   async function openEvent(summary: MonitoringEvent) {
-    closeEvent();
+    closeEvent(false);
     setSelectedEvent(summary.id);
+    setUnread((previous) => {
+      const next = new Set(previous);
+      next.delete(summary.id);
+      return next;
+    });
     setEvent(summary);
     setDisposition(summary.disposition || 'unreviewed');
     setComment(summary.operator_comment || '');
@@ -603,6 +631,24 @@ export function App({
       },
       [],
       signal,
+    );
+  }
+  function reviewEvent() {
+    if (!event) return;
+    const generation = dialogGeneration.current,
+      signal = dialogAbort.current.signal;
+    void desk.run(
+      'Review event',
+      async () => {
+        const value = await desk.api.project<MonitoringEvent>(
+          desk.projectId,
+          'events/' + encodePathSegment(event.id) + '/review',
+          { disposition, comment },
+          signal,
+        );
+        if (generation === dialogGeneration.current && !signal.aborted) setEvent(value);
+      },
+      ['events'],
     );
   }
   async function openOriginal(id: string) {
@@ -881,6 +927,14 @@ export function App({
                 <option value="light">{t('Light')}</option>
               </select>
             </label>
+            <button
+              className="text-button"
+              data-testid="open-settings"
+              aria-keyshortcuts="Control+, Meta+,"
+              onClick={() => setSettingsOpen(true)}
+            >
+              {t('Settings')}
+            </button>
             {onConnectionSettings && (
               <button className="text-button" onClick={onConnectionSettings}>
                 {t('Connection settings')}
@@ -1045,6 +1099,43 @@ export function App({
             </div>
           </div>
         </div>
+        <div className="station-indicators" aria-label={t('Station indicators')}>
+          <span className={'indicator ' + (desk.health ? 'ok' : 'warn')}>
+            {t('Core')}: {desk.health ? t('online') : t('connecting')}
+          </span>
+          <span
+            className={
+              'indicator ' + (analyzerWorker?.alive || receiverWorker?.alive ? 'ok' : 'warn')
+            }
+          >
+            {t('Receive')}:{' '}
+            {analyzerWorker?.alive || receiverWorker?.alive ? t('active') : t('idle')}
+          </span>
+          <span className={'indicator ' + (desk.storage ? 'ok' : 'warn')}>
+            {t('Archive')}: {desk.storage ? t('ready') : t('unknown')}
+          </span>
+          <span className={'indicator ' + (desk.guard?.active ? 'ok' : 'warn')}>
+            {t('Guard')}: {desk.guard?.active ? t('armed') : t('stopped')}
+          </span>
+          <span className={'indicator ' + (displayPaused ? 'warn' : latest ? 'ok' : 'warn')}>
+            {t('Display')}: {displayPaused ? t('paused') : latest ? t('live') : t('waiting')}
+          </span>
+        </div>
+        <AlertBanner
+          events={desk.events}
+          soundEnabled={soundEnabled}
+          onOpen={(item) => {
+            setScreen('monitoring');
+            void openEvent(item);
+          }}
+          onAck={(ids) =>
+            setUnread((previous) => {
+              const next = new Set(previous);
+              for (const id of ids) next.delete(id);
+              return next;
+            })
+          }
+        />
         <div className={'guard-strip ' + (desk.guard?.active ? 'guard-active' : '')}>
           <div className="guard-label">
             <span
@@ -1080,6 +1171,13 @@ export function App({
             </small>
           </div>
           <div className="actions">
+            <button
+              className="text-button"
+              disabled={desk.busy}
+              onClick={() => setDisplayPaused((value) => !value)}
+            >
+              {displayPaused ? t('Resume display') : t('Pause display')}
+            </button>
             <a
               className="preparation-link"
               href="#receive-preparation"
@@ -1333,10 +1431,34 @@ export function App({
           )}
           <div className="side-stack">
             {workspace === 'monitoring' && (
-              <EventQueue
+              <EventSidePanel
                 desk={desk}
                 selected={selectedEvent}
+                event={event}
+                unread={unread}
+                collapsed={eventsCollapsed}
+                setCollapsed={setEventsCollapsed}
                 open={(item) => void openEvent(item)}
+                close={() => closeEvent()}
+                disposition={disposition}
+                setDisposition={setDisposition}
+                comment={comment}
+                setComment={setComment}
+                onReview={reviewEvent}
+                sourceLocation={sourceLocation}
+                eventSourceError={eventSourceError}
+                onOriginal={() => void eventOriginal()}
+                onPlayAudio={() => void playAudio()}
+                audioUrl={audioUrl}
+                audioError={audioError}
+                audioRef={audio}
+                transport={transport}
+                historyOverlayId={historyOverlayId}
+                setHistoryOverlayId={setHistoryOverlayId}
+                decodedVerified={
+                  !!receiverSettings?.frequency_readback &&
+                  receiverSettings.frequency_readback === true
+                }
               />
             )}
             {(!p || !!p.receiver_stream_id) && (
@@ -1470,140 +1592,31 @@ export function App({
           close={() => setWizard(undefined)}
         />
       )}
-      {event && (
-        <Modal label={t('Event details')} close={closeEvent}>
-          <h2>{t('Event details')}</h2>
-          <div className="event-frequency mono">{hz(event.center_frequency_hz)}</div>
-          <p>
-            {titleCase(event.kind)} · {event.peak_level}
-            {' ' + t(event.level_unit ?? 'dBm') + ' · '}
-            {event.source_count}
-            {' ' +
-              t(event.level_unit === 's_meter_count' ? 'source observations' : 'source sweeps')}
-          </p>
-          <dl className="status-list">
-            <div>
-              <dt>{t('First seen')}</dt>
-              <dd className="mono">{utc(event.first_seen)}</dd>
-            </div>
-            <div>
-              <dt>{t('Last seen')}</dt>
-              <dd className="mono">{utc(event.last_seen)}</dd>
-            </div>
-            <div>
-              <dt>{t('Analysis')}</dt>
-              <dd>{titleCase(event.analysis?.state || t('pending'))}</dd>
-            </div>
-            <div>
-              <dt>{t('Original event ID')}</dt>
-              <dd className="mono break">{event.id}</dd>
-            </div>
-          </dl>
-          <div className="actions">
-            <button
-              className="primary"
-              disabled={
-                desk.busy ||
-                (event.level_unit === 's_meter_count' &&
-                  !event.peak_source?.observation_id &&
-                  !event.source_refs?.some((s) => s.observation_id))
-              }
-              onClick={() => void eventOriginal()}
-            >
-              {t(
-                sourceLocation
-                  ? 'Check source availability'
-                  : event.level_unit === 's_meter_count'
-                    ? 'Original observation'
-                    : 'Original sweep',
-              )}
-            </button>
-            <button disabled={desk.busy || !event.analysis?.audio} onClick={() => void playAudio()}>
-              {t('Play audio')}
-            </button>
-          </div>
-          {eventSourceError && (
-            <p className="error-text" role="alert">
-              {t(eventSourceError)}
-            </p>
-          )}
-          {sourceLocation && <EventSourceLocation report={sourceLocation} />}
-          <EventReceiver event={event} api={desk.api} />
-          {desk.capabilities?.features.monitoring_signal_catalog === true && (
-            <SignalHypotheses api={desk.api} projectId={desk.projectId} event={event} />
-          )}
-          {supportsPairedRechecks(desk, event.run_session_id) && (
-            <PairedRechecks
-              key={JSON.stringify([desk.connectionVersion, desk.projectId, event.id])}
-              desk={desk}
-              eventId={event.id}
-            />
-          )}
-          <audio
-            ref={audio}
-            controls
-            src={audioUrl || undefined}
-            preload="none"
-            aria-label={t('Event audio evidence')}
-          />
-          {audioError && <p className="error-text">{t(audioError)}</p>}
-          {event.analysis?.audio && (
-            <AudioEvidence
-              key={desk.connectionVersion + '\0' + desk.projectId + '\0' + event.id}
-              api={desk.api}
-              projectId={desk.projectId}
-              eventId={event.id}
-              available={desk.capabilities?.features.audio_evidence_export === true}
-              audio={transport.audio}
-            />
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const generation = dialogGeneration.current,
-                signal = dialogAbort.current.signal;
-              void desk.run(
-                'Review event',
-                async () => {
-                  const value = await desk.api.project<MonitoringEvent>(
-                    desk.projectId,
-                    'events/' + encodePathSegment(event.id) + '/review',
-                    { disposition, comment },
-                    signal,
-                  );
-                  if (generation === dialogGeneration.current && !signal.aborted) setEvent(value);
-                },
-                ['events'],
-              );
-            }}
-          >
-            <label>
-              {t('Disposition')}
-              <select value={disposition} onChange={(e) => setDisposition(e.target.value)}>
-                {['unreviewed', 'authorized', 'false_positive', 'investigate'].map((value) => (
-                  <option key={value} value={value}>
-                    {titleCase(value)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {t('Operator comment')}
-              <textarea
-                maxLength={1000}
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-              />
-            </label>
-            <div className="actions">
-              <button disabled={desk.busy}>{t('Save review')}</button>
-              <button type="button" onClick={closeEvent}>
-                {t('Close event')}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
+      <SettingsHub
+        desk={desk}
+        open={settingsOpen}
+        close={() => setSettingsOpen(false)}
+        theme={theme}
+        setTheme={setTheme}
+        displayPaused={displayPaused}
+        setDisplayPaused={setDisplayPaused}
+        soundEnabled={soundEnabled}
+        setSoundEnabled={setSoundEnabled}
+        onConnectionSettings={onConnectionSettings}
+        onDutySetup={() => setWizard(p ? 'resume' : 'new')}
+        onFocusPreparation={() => {
+          setScreen('monitoring');
+          document.getElementById('receive-preparation')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+        onFocusAllowed={() => {
+          setScreen('monitoring');
+          document.getElementById('receive-preparation')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+        onFocusScanPlan={() => {
+          setScreen('monitoring');
+          document.getElementById('receive-preparation')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+      />
       {sourceObservation && (
         <OriginalObservation source={sourceObservation} close={closeOriginal}>
           {restoreNote}

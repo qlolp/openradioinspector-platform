@@ -503,6 +503,7 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
         storageReading = false;
       }
     }, 30000);
+    // 2s poll keeps unauthorized alerts timely; live invalidation still coalesces sooner.
     const eventsTimer = setInterval(async () => {
       if (eventsReading || running.current) return;
       eventsReading = true;
@@ -511,7 +512,7 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
       } finally {
         eventsReading = false;
       }
-    }, 5000);
+    }, 2000);
     let previousLag: { epoch: symbol; cursor: bigint } | undefined;
     const healthTimer = setInterval(async () => {
       if (healthReading) return;

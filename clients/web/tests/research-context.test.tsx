@@ -285,6 +285,11 @@ function button(text: string, within: ParentNode = container) {
   if (!result) throw Error('Missing button: ' + text);
   return result;
 }
+function eventCard(): ParentNode {
+  const result = container.querySelector('[data-testid="event-details"]');
+  if (!result) throw Error('Missing persistent event card');
+  return result;
+}
 function row(id: string) {
   const result = [...container.querySelectorAll<HTMLElement>('[data-testid="history-row"]')].find(
     (e) => e.querySelector('small')?.textContent?.endsWith(id),
@@ -478,8 +483,9 @@ it('clears event/original dialogs and rejects a late old original after same-pro
   fixture.heldOriginal = deferred();
   await mount(fixture);
   await click(button('Details'));
-  await click(button('Original sweep', container.querySelector('dialog')!));
+  await click(button('Original sweep', eventCard()));
   await rollback(fixture);
+  expect(container.querySelector('[data-testid="event-details"]')).toBeNull();
   expect(container.querySelectorAll('dialog')).toHaveLength(0);
   await act(async () => fixture.heldOriginal!.resolve(sweep('old-original')));
   await settle();
@@ -491,7 +497,7 @@ it('does not start a new original lookup from a late pre-rollback event-source r
   fixture.heldSources = deferred();
   await mount(fixture);
   await click(button('Details'));
-  await click(button('Original sweep', container.querySelector('dialog')!));
+  await click(button('Original sweep', eventCard()));
   await rollback(fixture);
   await act(async () =>
     fixture.heldSources!.resolve({ items: [{ sweep_id: 'A' }], next_cursor: null }),
@@ -507,11 +513,11 @@ it('does not reopen an old event dialog when its pre-rollback metadata review ac
   await mount(fixture);
   await click(button('Details'));
   const oldEvent = fixture.event();
-  await click(button('Save review', container.querySelector('dialog')!));
+  await click(button('Save review', eventCard()));
   await rollback(fixture);
   await act(async () => fixture.heldReview!.resolve(oldEvent));
   await settle();
-  expect(container.querySelectorAll('dialog')).toHaveLength(0);
+  expect(container.querySelector('[data-testid="event-details"]')).toBeNull();
   expect(fixture.reviewSignal?.aborted).toBe(true);
 });
 
@@ -614,8 +620,8 @@ it('does not surface a closed original-evidence read rejection', async () => {
   fixture.heldOriginal = deferred();
   await mount(fixture);
   await click(button('Details'));
-  await click(button('Original sweep', container.querySelector('dialog')!));
-  await click(button('Close event', container.querySelector('dialog')!));
+  await click(button('Original sweep', eventCard()));
+  await click(button('Close event', eventCard()));
   await act(async () => fixture.heldOriginal!.reject(Error('Closed original evidence failed')));
   await settle();
   expect(container.querySelectorAll('dialog')).toHaveLength(0);
@@ -629,7 +635,7 @@ it('keeps a metadata mutation busy through its original late Core acknowledgemen
   await mount(fixture);
   await click(button('Details'));
   const original = fixture.event();
-  await click(button('Save review', container.querySelector('dialog')!));
+  await click(button('Save review', eventCard()));
   await rollback(fixture);
   expect(busy()).toBe(true);
   await act(async () => fixture.heldReview!.resolve(original));
@@ -637,7 +643,7 @@ it('keeps a metadata mutation busy through its original late Core acknowledgemen
   expect(action()).toContain('Confirmed');
   expect(action()).toContain('Review event');
   expect(busy()).toBe(false);
-  expect(container.querySelectorAll('dialog')).toHaveLength(0);
+  expect(container.querySelector('[data-testid="event-details"]')).toBeNull();
 });
 it('preserves an explicit metadata command requested before an unmount animation frame', async () => {
   const fixture = new CoreFixture();
@@ -647,7 +653,7 @@ it('preserves an explicit metadata command requested before an unmount animation
   const original = fixture.event();
   const frames: FrameRequestCallback[] = [];
   vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => frames.push(callback));
-  await click(button('Save review', container.querySelector('dialog')!));
+  await click(button('Save review', eventCard()));
   await act(async () => root!.unmount());
   root = undefined;
   await act(async () => frames.splice(0).forEach((callback) => callback(0)));
@@ -663,9 +669,9 @@ it('does not surface a closed audio-evidence read rejection', async () => {
   fixture.heldAudio = deferred<Blob>();
   await mount(fixture);
   await click(button('Details'));
-  await click(button('Play audio', container.querySelector('dialog')!));
+  await click(button('Play audio', eventCard()));
   expect(busy()).toBe(true);
-  await click(button('Close event', container.querySelector('dialog')!));
+  await click(button('Close event', eventCard()));
   expect(fixture.audioSignal?.aborted).toBe(true);
   await act(async () => fixture.heldAudio!.reject(Error('Closed audio evidence failed')));
   await settle();
