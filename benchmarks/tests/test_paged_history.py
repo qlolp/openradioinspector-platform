@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import sys
 import tempfile
+import time
 import unittest
 
 from benchmarks.ori_bench.concurrent import BackgroundCandidate
@@ -85,20 +86,27 @@ class PagedHistoryTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == 'win32', 'native Windows Job accounting')
 class WindowsJobFixtureTests(unittest.TestCase):
     def test_guard_join_and_lingering_descendant_are_distinguished(self):
-        with tempfile.TemporaryDirectory() as temp, (Path(temp) / 'child.log').open('wb') as log:
-            def launch(code):
-                return WindowsOwnedCommand.start([sys.executable, '-c', code], environment=dict(os.environ),
-                                                 root=ROOT, log=log, shutdown_timeout=5)
-            command = launch('pass')
-            self.assertEqual(command.wait(10), 0)
-            command.release(5)
-            self.assertIsNone(command.job.handle)
-            command = launch("import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])")
-            try:
+        from tests.run_release_checks import WindowsJob
+
+        with tempfile.TemporaryDirectory() as temp:
+            log_path = Path(temp) / 'child.log'
+            with log_path.open('wb') as log:
+                def launch(code):
+                    return WindowsOwnedCommand.start([sys.executable, '-c', code], environment=dict(os.environ),
+                                                     root=ROOT, log=log, shutdown_timeout=5)
+                command = launch('pass')
                 self.assertEqual(command.wait(10), 0)
-                with self.assertRaises(BenchmarkError):
-                    command.release(.15)
-                self.assertGreater(command.job.active(), 0)
-            finally:
-                command.stop(5)
-            self.assertIsNone(command.job.handle)
+                command.release(5)
+                self.assertIsNone(command.job.handle)
+                command = launch("import subprocess,sys; subprocess.Popen([sys.executable,'-c','import time; time.sleep(60)'])")
+                try:
+                    self.assertEqual(command.wait(10), 0)
+                    with self.assertRaises(BenchmarkError):
+                        command.release(.15)
+                    self.assertGreater(command.job.active(), 0)
+                finally:
+                    command.stop(5)
+                self.assertIsNone(command.job.handle)
+            # Inherited stdout writers can outlive process.wait; prove they closed
+            # before TemporaryDirectory deletes the log on Windows.
+            WindowsJob.wait_for_log_writers(log_path, time.monotonic() + 5)

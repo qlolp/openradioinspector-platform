@@ -139,6 +139,21 @@ jobs:
           print('create_vm=ok')
           KVM
 
+          # Emulator AVD creation needs several free GiB after Gradle/Cargo/NDK.
+          df -h
+          rm -rf target \
+                 clients/android/app/build/intermediates \
+                 clients/android/app/build/tmp \
+                 clients/android/app/build/kotlin \
+                 clients/android/.gradle
+          rm -rf "$HOME/.gradle/caches/transforms-3" \
+                 "$HOME/.gradle/caches/journal-1" \
+                 "$HOME/.gradle/caches/build-cache-1" || true
+          # Drop unused preinstalled runner bulk; keep the pinned Field NDK/SDK.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk-bundle \
+                      /usr/local/share/powershell /opt/hostedtoolcache/CodeQL || true
+          df -h
+
           cat > "$RUNNER_TEMP/field-boot-watch.py" <<'WATCH'
           import os, subprocess, time
           from pathlib import Path
@@ -211,6 +226,7 @@ jobs:
           # @actions/exec parses a shell command here. Escaped inner quotes keep the log path one argument.
           emulator-options: >-
             -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+            -partition-size 2048
             -logcat 'BootAnimation:I Zygote:I SystemServer:I *:S' -logcat-output \"$RUNNER_TEMP/field-guest-boot.raw\"
           script: |
             touch "$RUNNER_TEMP/field-boot-stop"

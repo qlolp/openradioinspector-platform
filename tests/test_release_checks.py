@@ -230,12 +230,16 @@ class ReleaseGateTests(unittest.TestCase):
         allowed = [(name + ".test_synthetic", reason)
                    for name, reason in release.WINDOWS_SKIPPED_CLASSES.items()]
         allowed.extend(release.WINDOWS_SKIPPED_TESTS.items())
+        non_linux = list(release.NON_LINUX_SKIPPED_TESTS.items())
         unexpected = [("tests.test_live.LiveTests.test_http", "POSIX pseudo terminals required"),
                       (allowed[0][0], "Optional synthetic core HTTP fixture"),
                       ("tests.test_windows_release_flows.WindowsReleaseFlowTests.test_form", "Opt-in hidden Tk desktop test")]
-        self.assertEqual(release.unexpected_skips(allowed, platform="nt"), [])
-        self.assertEqual(release.unexpected_skips(allowed + unexpected, platform="nt"), unexpected)
-        self.assertEqual(release.unexpected_skips(allowed, platform="posix"), allowed)
+        self.assertEqual(release.unexpected_skips(allowed + non_linux, platform="nt"), [])
+        self.assertEqual(release.unexpected_skips(allowed + non_linux + unexpected, platform="nt"), unexpected)
+        self.assertEqual(release.unexpected_skips(allowed, platform="posix", host="linux"), allowed)
+        self.assertEqual(release.unexpected_skips(non_linux, platform="posix", host="darwin"), [])
+        self.assertEqual(release.unexpected_skips(non_linux + unexpected, platform="posix", host="darwin"), unexpected)
+        self.assertEqual(release.unexpected_skips(non_linux, platform="posix", host="linux"), non_linux)
 
     def test_python_suite_records_and_rejects_unexpected_skips(self):
         class Skipped(unittest.TestCase):

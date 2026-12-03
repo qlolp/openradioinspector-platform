@@ -62,6 +62,11 @@ WINDOWS_SKIPPED_TESTS = {
     "tests.test_release_v040.PosixPortOwnershipTests.test_second_open_is_rejected_before_changing_terminal_settings": "POSIX serial ownership",
     "tests.test_task_scheduler.TaskSchedulerTests.test_atomic_save_does_not_follow_predictable_tmp_symlink": "POSIX permission bits",
     "tests.test_task_scheduler.TaskSchedulerTests.test_atomic_save_preserves_permissions_and_defaults_to_owner_only": "POSIX permission bits",
+    "tests.test_android_boot_workflow.BootWorkflowTests.test_failed_boot_selects_only_preboot_evidence": "GitHub runs this shell step on Ubuntu",
+}
+# Linux-only hosted emulator checks skip on Windows and macOS; keep the reason exact.
+NON_LINUX_SKIPPED_TESTS = {
+    "tests.test_android_boot_workflow.BootWorkflowTests.test_kvm_creates_and_closes_a_vm_as_the_job_user": "The hosted emulator uses Linux KVM",
 }
 
 
@@ -114,14 +119,19 @@ def check_dependencies() -> None:
     print("Required dependencies available: NumPy, pySerial, Node, Tk", flush=True)
 
 
-def unexpected_skips(skipped: list[tuple[str, str]], *, platform: str = os.name) -> list[tuple[str, str]]:
+def unexpected_skips(skipped: list[tuple[str, str]], *, platform: str = os.name,
+                     host: str = sys.platform) -> list[tuple[str, str]]:
     def allowed(test: str, reason: str) -> bool:
-        if platform != "nt":
-            return False
-        expected = WINDOWS_SKIPPED_TESTS.get(test)
-        if expected is None:
-            expected = WINDOWS_SKIPPED_CLASSES.get(test.rsplit(".", 1)[0])
-        return expected == reason
+        if platform == "nt":
+            expected = WINDOWS_SKIPPED_TESTS.get(test)
+            if expected is None:
+                expected = WINDOWS_SKIPPED_CLASSES.get(test.rsplit(".", 1)[0])
+            if expected == reason:
+                return True
+            return NON_LINUX_SKIPPED_TESTS.get(test) == reason
+        if not host.startswith("linux"):
+            return NON_LINUX_SKIPPED_TESTS.get(test) == reason
+        return False
     return [(test, reason) for test, reason in skipped if not allowed(test, reason)]
 
 
