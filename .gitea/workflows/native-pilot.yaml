@@ -23,13 +23,20 @@ jobs:
         env:
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
-          CONTROL: ${{ github.workflow_sha || github.event.pull_request.head.sha || github.event.inputs.source_sha || github.sha }}
+          CONTROL: ${{ github.workflow_sha }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha }}
           LANE: ${{ matrix.lane }}
           JOB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
+          if ! [[ "${CONTROL:-}" =~ ^[0-9a-f]{40}$ ]]; then
+            if [[ "${SOURCE:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              CONTROL="$SOURCE"
+            elif [[ "${GITHUB_SHA:-}" =~ ^[0-9a-f]{40}$ ]]; then
+              CONTROL="$GITHUB_SHA"
+            fi
+          fi
           [[ "$SERVER" == https://* && "$CONTROL" =~ ^[0-9a-f]{40}$ && "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
           test -n "$JOB_TOKEN"
           : "${ORI_CI_REPORTS:?Configure a private persistent report directory on this runner}"
