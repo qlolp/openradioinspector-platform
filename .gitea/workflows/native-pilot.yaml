@@ -23,7 +23,7 @@ jobs:
         env:
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
-          CONTROL: ${{ github.workflow_sha }}
+          CONTROL: ${{ github.workflow_sha || github.event.pull_request.head.sha || github.event.inputs.source_sha || github.sha }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha }}
           LANE: ${{ matrix.lane }}
           JOB_TOKEN: ${{ github.token }}
