@@ -26,7 +26,7 @@ jobs:
           CONTROL: ${{ github.workflow_sha }}
           SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha }}
           LANE: ${{ matrix.lane }}
-          JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          JOB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077

@@ -35,7 +35,7 @@ jobs:
           ADVERTISED_SITE: ${{ github.server_url }}
           REPOSITORY: ${{ github.repository }}
           RUN_ID: ${{ github.run_id }}
-          JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          JOB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
@@ -136,7 +136,7 @@ jobs:
         env:
           REPOSITORY: ${{ github.repository }}
           SOURCE_SHA: ${{ github.event.inputs.source_sha }}
-          JOB_TOKEN: ${{ secrets.GITEA_TOKEN }}
+          JOB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           umask 077
