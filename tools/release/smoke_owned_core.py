@@ -29,7 +29,9 @@ def start_owned(command):
         sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
         from tests.run_release_checks import WindowsJob
         job = WindowsJob()
-        command = [sys.executable, "-I", str(Path(__file__).resolve()), "--_start-owned", *command]
+        # Assign the actual interpreter. A Windows venv redirector may spawn it before assignment.
+        interpreter = getattr(sys, "_base_executable", None) or sys.executable
+        command = [interpreter, "-I", str(Path(__file__).resolve()), "--_start-owned", *command]
     child = None
     try:
         child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
