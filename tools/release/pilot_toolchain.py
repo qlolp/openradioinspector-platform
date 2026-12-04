@@ -1,9 +1,10 @@
-"""Prepare Rust for a single private native build without changing runner settings."""
+"""Prepare project-pinned tools for a single private native build."""
 import hashlib
 import os
 from pathlib import Path
 import shutil
 import subprocess
+import tarfile
 import tomllib
 import urllib.request
 
@@ -18,16 +19,43 @@ DISTRIBUTIONS = {
 }
 
 
-def fetch_rustup(executable, host, checksum):
-    suffix = executable.suffix
-    url = f"https://static.rust-lang.org/rustup/archive/{RUSTUP_VERSION}/{host}/rustup-init{suffix}"
-    with urllib.request.urlopen(url, timeout=90) as response, executable.open("xb") as out:
+NODE_VERSION = "26.13.0"
+# Published in the v26.13.0 SHASUMS256.txt on nodejs.org.
+LINUX_NODE = {
+    "pi": ("arm64", "406fe3fbde1c054adff8b297c16fdb5af6659db327c1ac8acd46b56ef1af9a92"),
+    "linux-amd64": ("x64", "d28a96af6c38596f6d9d97c0ee531c13d238d757742387d1928de822d959e997"),
+}
+
+
+def fetch_verified(url, path, checksum):
+    with urllib.request.urlopen(url, timeout=90) as response, path.open("xb") as out:
         shutil.copyfileobj(response, out)
-    with executable.open("rb") as stream:
+    with path.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha256").hexdigest()
     if actual != checksum:
-        raise ValueError("Rust toolchain manager SHA-256 mismatch")
+        raise ValueError(f"{path.name} SHA-256 mismatch")
+
+
+def fetch_rustup(executable, host, checksum):
+    url = f"https://static.rust-lang.org/rustup/archive/{RUSTUP_VERSION}/{host}/rustup-init{executable.suffix}"
+    fetch_verified(url, executable, checksum)
     executable.chmod(0o700)
+
+
+def prepare_linux_node(target, scratch, env):
+    search = env.get("PATH", "")
+    node = shutil.which("node", path=search)
+    if node and shutil.which("npm", path=search):
+        result = subprocess.run([node, "--version"], cwd=scratch, env=env, capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout.strip() == f"v{NODE_VERSION}":
+            return
+    arch, checksum = LINUX_NODE[target]
+    name = f"node-v{NODE_VERSION}-linux-{arch}"
+    archive = scratch / (name + ".tar.xz")
+    fetch_verified(f"https://nodejs.org/dist/v{NODE_VERSION}/{archive.name}", archive, checksum)
+    with tarfile.open(archive, "r:xz") as bundle:
+        bundle.extractall(scratch, filter="data")
+    env["PATH"] = os.pathsep.join((str(scratch / name / "bin"), search))
 
 
 def prepare(target, scratch, env):
