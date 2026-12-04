@@ -25,6 +25,7 @@ jobs:
           BUILD_SHA: ${{ github.event.inputs.source_sha }}
           CONTROL_SHA: ${{ github.sha }}
           TARGET: ${{ github.event.inputs.platform }}
+          ORI_PILOT_TEMPORARY_RUST: "1"
           CHECKOUT_TOKEN: ${{ github.token }}
         run: |
           import base64, os, re, subprocess, sys, tempfile
