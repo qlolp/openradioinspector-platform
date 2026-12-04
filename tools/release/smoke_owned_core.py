@@ -15,99 +15,39 @@ def reject_nonfinite(value):
     raise ValueError(f'Invalid JSON number {value}')
 
 
-def _windows_descendants(root_pid):
-    """PIDs in the CreateProcess tree of root_pid, children first, excluding the root."""
-    import ctypes
-    from ctypes import wintypes
+# The Windows gate inherits the smoke harness's stdin. The parent assigns it
+# to a private kernel Job before allowing it to launch the executable.
+if sys.argv[1:2] == ["--_start-owned"]:
+    if sys.stdin.buffer.readline() != b"go\n":
+        raise SystemExit(2)
+    raise SystemExit(subprocess.call(sys.argv[2:], stdin=sys.stdin))
 
-    class Entry(ctypes.Structure):
-        _fields_ = [("size", wintypes.DWORD), ("usage", wintypes.DWORD),
-                    ("pid", wintypes.DWORD), ("heap", ctypes.POINTER(ctypes.c_ulong)),
-                    ("module", wintypes.DWORD), ("threads", wintypes.DWORD),
-                    ("parent", wintypes.DWORD), ("pri", wintypes.LONG),
-                    ("flags", wintypes.DWORD), ("file", ctypes.c_wchar * 260)]
 
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    kernel.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
-    kernel.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel.Process32FirstW.restype = wintypes.BOOL
-    kernel.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
-    kernel.Process32NextW.restype = wintypes.BOOL
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.restype = wintypes.BOOL
-    snapshot = kernel.CreateToolhelp32Snapshot(2, 0)  # TH32CS_SNAPPROCESS
-    if snapshot in (0, wintypes.HANDLE(-1).value):
-        raise ctypes.WinError(ctypes.get_last_error())
+def start_owned(command):
+    job = None
+    if sys.platform == "win32":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from tests.run_release_checks import WindowsJob
+        job = WindowsJob()
+        command = [sys.executable, "-I", str(Path(__file__).resolve()), "--_start-owned", *command]
+    child = None
     try:
-        entry = Entry(); entry.size = ctypes.sizeof(Entry)
-        if not kernel.Process32FirstW(snapshot, ctypes.byref(entry)):
-            raise ctypes.WinError(ctypes.get_last_error())
-        parents = {}
-        while True:
-            parents[entry.pid] = entry.parent
-            if not kernel.Process32NextW(snapshot, ctypes.byref(entry)):
-                break
-    finally:
-        kernel.CloseHandle(snapshot)
-    children = []
-    def walk(pid):
-        for child, parent in list(parents.items()):
-            if parent == pid and child not in children and child != root_pid:
-                walk(child)
-                children.append(child)
-    walk(root_pid)
-    return children
+        child = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if job is not None:
+            job.assign(child)
+            child.stdin.write(b"go\n")
+            child.stdin.flush()
+        return child, job
+    except BaseException:
+        if job is not None:
+            job.close()
+        if child is not None:
+            child.kill()
+            child.communicate()
+        raise
 
 
-def _windows_pid_running(pid):
-    import ctypes
-    from ctypes import wintypes
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
-    kernel.WaitForSingleObject.restype = wintypes.DWORD
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.restype = wintypes.BOOL
-    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
-    if not handle:
-        return False
-    try:
-        return kernel.WaitForSingleObject(handle, 0) == 0x00000102  # WAIT_TIMEOUT
-    finally:
-        kernel.CloseHandle(handle)
-
-
-def _terminate_windows_pids(pids):
-    import ctypes
-    from ctypes import wintypes
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel.OpenProcess.restype = wintypes.HANDLE
-    kernel.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
-    kernel.TerminateProcess.restype = wintypes.BOOL
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel.CloseHandle.restype = wintypes.BOOL
-    for target in pids:
-        if not _windows_pid_running(target):
-            continue
-        handle = kernel.OpenProcess(0x0001, False, target)  # PROCESS_TERMINATE
-        if not handle:
-            continue
-        try:
-            kernel.TerminateProcess(handle, 1)
-        finally:
-            kernel.CloseHandle(handle)
-
-
-def _stop_owned(child, timeout):
-    """EOF the lifeline first; if a Windows .cmd wrapper remains, reap its tree.
-
-    Snapshot the tree while the wrapper is still the parent. Killing only the
-    .cmd process leaves the Python child inside the outer release Job.
-    """
-    tree = _windows_descendants(child.pid) if sys.platform == "win32" else []
+def _stop_owned(child, job, timeout):
     if child.stdin is not None:
         try:
             child.stdin.close()
@@ -115,20 +55,13 @@ def _stop_owned(child, timeout):
             pass
         child.stdin = None
     try:
-        output = child.communicate(timeout=timeout)
+        return child.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        output = None
-    if sys.platform == "win32":
-        still = [pid for pid in tree if _windows_pid_running(pid)]
-        if output is None or child.poll() is None or still:
-            _terminate_windows_pids([*still, child.pid])
-            output = child.communicate(timeout=timeout)
-        return output
-    if output is None:
-        if child.poll() is None:
+        if job is None:
             child.kill()
-        output = child.communicate(timeout=timeout)
-    return output
+        else:
+            job.terminate()
+        return child.communicate(timeout=timeout)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
@@ -137,9 +70,8 @@ args = parser.parse_args()
 with tempfile.TemporaryDirectory(prefix='ori-frozen-core-') as directory:
     root = Path(directory)
     ready = root/'ready'
-    child = subprocess.Popen([str(args.executable.resolve()), '--data-dir', directory,
-        '--port', '0', '--ready-file', str(ready), '--stdin-lifeline'],
-        stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    child, job = start_owned([str(args.executable.resolve()), '--data-dir', directory,
+        '--port', '0', '--ready-file', str(ready), '--stdin-lifeline'])
     try:
         deadline = time.monotonic()+30
         while not ready.exists() and child.poll() is None and time.monotonic()<deadline:
@@ -164,14 +96,16 @@ with tempfile.TemporaryDirectory(prefix='ori-frozen-core-') as directory:
                 raise RuntimeError('Frozen core did not report healthy status')
         finally:
             connection.close()
-        output, error = _stop_owned(child, 30)
+        output, error = _stop_owned(child, job, 30)
         if child.returncode != 0:
             raise RuntimeError(error.decode('utf-8',errors='replace'))
         if ready.exists() or not (root/'sessions.sqlite3').exists():
             raise RuntimeError('Frozen core did not clean readiness/preserve archive')
         print('Frozen owned core readiness, EOF shutdown and archive retention passed')
     finally:
-        if child.poll() is None:
-            _stop_owned(child, 10)
-        elif sys.platform == "win32":
-            _terminate_windows_pids(_windows_descendants(child.pid))
+        try:
+            if child.poll() is None:
+                _stop_owned(child, job, 10)
+        finally:
+            if job is not None:
+                job.close()
