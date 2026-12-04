@@ -1,4 +1,6 @@
 import io
+import os
+import tarfile
 import tempfile
 from pathlib import Path
 import unittest
@@ -51,6 +53,24 @@ class PilotPackageTests(unittest.TestCase):
             self.assertEqual(Path(env["CARGO_HOME"]).parent, scratch)
             self.assertEqual(Path(env["RUSTUP_HOME"]).parent, scratch)
             self.assertFalse((scratch / "existing").exists())
+
+    def test_linux_packages_use_the_matching_private_node_distribution(self):
+        for target, (arch, checksum) in toolchain.LINUX_NODE.items():
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                scratch = Path(tmp)
+                env = {"PATH": ""}
+
+                def download(url, path, expected):
+                    self.assertEqual(expected, checksum)
+                    self.assertTrue(url.endswith(f"linux-{arch}.tar.xz"))
+                    member = tarfile.TarInfo(f"node-v{toolchain.NODE_VERSION}-linux-{arch}/bin/node")
+                    member.mode = 0o755
+                    with tarfile.open(path, "w:xz") as archive:
+                        archive.addfile(member)
+
+                with patch.object(toolchain, "fetch_verified", side_effect=download):
+                    toolchain.prepare_linux_node(target, scratch, env)
+                self.assertTrue((Path(env["PATH"].split(os.pathsep)[0]) / "node").is_file())
 
     def test_ios_uses_xcode_without_fetching_rust(self):
         with patch.object(toolchain, "fetch_rustup") as fetch:
