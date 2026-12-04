@@ -561,16 +561,21 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertTrue(fixture.log.closed)
 
     def test_windows_job_accounting_can_settle_after_clean_process_exit(self):
-        fixture=self.fixture(self.good_body());fixture.ready(5)
-        if fixture.job is not None:self.addCleanup(fixture.job.close)
-        fixture.job=Mock()
-        # Windows signals the parent handle before job accounting necessarily
-        # removes its last process. No live descendant exists in this fixture.
-        fixture.job.active.side_effect=[1,0]
-        with patch.object(release,'_stop_command') as stop,redirect_stdout(io.StringIO()) as output:
-            fixture.close(.1)
+        fixture = self.fixture(self.good_body())
+        fixture.ready(5)
+        if fixture.job is not None:
+            self.addCleanup(fixture.job.close)
+        # This test starts after the real process exits. Its scheduler latency
+        # is independent of the simulated transition in Job accounting.
+        fixture.process.stdin.close()
+        self.assertEqual(fixture.process.wait(timeout=5), 0)
+        fixture.job = Mock()
+        fixture.job.active.side_effect = [1, 0]
+        with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()) as output:
+            fixture.close(1)
         stop.assert_not_called()
-        self.assertIn('archive unchanged',output.getvalue())
+        self.assertEqual(fixture.job.active.call_count, 2)
+        self.assertIn("archive unchanged", output.getvalue())
 
     def test_windows_job_that_remains_active_still_fails_closed(self):
         fixture=self.fixture(self.good_body());fixture.ready(5)
