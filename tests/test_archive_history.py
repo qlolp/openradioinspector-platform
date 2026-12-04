@@ -413,6 +413,9 @@ class HistoryTests(unittest.TestCase):
         self.assertEqual(path.read_bytes(), replacement)
 
     def test_acquired_snapshot_finishes_after_its_local_copy_is_released(self):
+        # First close_day packs a fresh day.sqlite through sealed_source. On
+        # Windows that stream must use the base interpreter and idle-kill a
+        # stuck worker so this test cannot wedge the whole release suite.
         bundle, _ = fixture(self.folder)
         digest = self.close(bundle)["segment"]
         path = Path(history.register_restored(self.catalog, digest, self.volume)["path"])
