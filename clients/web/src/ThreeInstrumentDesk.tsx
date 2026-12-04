@@ -466,6 +466,17 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
               )}
             </section>
           )}
+          {report.acquisition_timing && (
+            <p>
+              {t('Gap between acquisition intervals')}{' '}
+              {(report.acquisition_timing.gap_us / 1000).toFixed(3)} {t('ms')}
+              {' · '}
+              {t('Spread of interval midpoints')}{' '}
+              {(report.acquisition_timing.midpoint_spread_us / 1000).toFixed(3)} {t('ms')}
+              <br />
+              {t('An analyzer interval covers a whole sweep.')}
+            </p>
+          )}
           <div className="duty-source-grid">
             {report.sources.map((r) => {
               const w = workers?.value?.find(
@@ -478,6 +489,19 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
               return (
                 <section className="panel duty-source" key={r.stream_id}>
                   <h3>{r.device}</h3>
+                  {r.physical_profile?.firmware && (
+                    <small>
+                      {t('Firmware')} {r.physical_profile.firmware}
+                      {r.physical_profile.input && <> · SMA {t(r.physical_profile.input)}</>}
+                      {r.physical_profile.detector && (
+                        <>
+                          {' '}
+                          · {t('Detector')} {r.physical_profile.detector}
+                        </>
+                      )}
+                      {r.physical_profile.mode && <> · {r.physical_profile.mode}</>}
+                    </small>
+                  )}
                   <p>
                     {replay || readOnly
                       ? t('Archived source')

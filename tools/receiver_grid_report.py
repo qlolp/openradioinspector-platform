@@ -1,0 +1,261 @@
+"""Build an offline, linked frequency-by-frequency report from archived ORI measurements."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from dataclasses import dataclass
+import hashlib
+from html import escape
+import json
+from pathlib import Path
+import statistics
+from datetime import datetime
+
+from radioinspector.contracts import Sweep
+from radioinspector.three_source_duty import verified_tinysa_receive, verified_rf_explorer_receive
+from tools.receiver_grid import BINS, PATHS, STEP, windows, save
+from tools.release.hardware_runs import receiver_identity, utc
+
+ROLES = ('tiny', 'rf', 'ar')
+UNITS = {'tiny': 'dBm', 'rf': 'dBm', 'ar': 's_meter_count'}
+
+
+@dataclass
+class Reading:
+    raw: dict
+    start: datetime
+    end: datetime
+
+    @property
+    def middle(self):
+        return self.start + (self.end - self.start) / 2
+
+
+def check(ok, detail):
+    if not ok:
+        raise ValueError(detail)
+
+
+def validate(row, role, grid, rbw_hz):
+    info = row['metadata'] if role == 'ar' else row['settings']
+    check(info['simulated'] is False and row['level_unit'] == UNITS[role], 'physical source and units')
+    if role == 'ar':
+        check(receiver_identity(row, True) == '2504A' and row['mode'] == 'FM'
+              and info['scope_source'] == 'sequential_receiver_readback'
+              and info['requested_frequency_hz'] == row['frequency_hz'] in grid, 'AR-DV1 RX profile')
+    else:
+        check(row['frequencies_hz'] == grid, 'original bin grid')
+        sweep = Sweep.from_dict(row)
+        if role == 'rf':
+            check(verified_rf_explorer_receive(sweep) and info['active_input'] == 'right'
+                  and info['step_hz'] == STEP, 'RF Explorer configuration')
+        else:
+            check(info['adapter'] == 'tinysa-serial' and info['rbw_requested_hz'] == rbw_hz
+                  and verified_tinysa_receive(sweep),
+                  'tinySA ZS405 receive profile')
+    start, end = (utc(row['interval'][key]) for key in ('started_at', 'ended_at'))
+    check(start <= end, 'reversed UTC interval')
+    return Reading(row, start, end)
+
+
+def read_window(folder, grid, expected_path, rbw_hz):
+    draft = json.loads((folder / 'session.json').read_bytes())
+    sid = draft['id']
+    check(draft['metadata']['receiver_grid'] == {'step_hz': STEP, 'receive_path': expected_path},
+          'receive path differs from run')
+    ids = {sid + '-' + role: role for role in ROLES}
+    check({s['id'] for s in draft['streams']} == set(ids), 'unexpected stream IDs')
+    raw = (folder / 'originals.ndjson').read_bytes()
+    receipt = json.loads((folder / 'capture.json').read_bytes())
+    check(receipt['sha256'] == hashlib.sha256(raw).hexdigest() and receipt['session_id'] == sid,
+          'capture checksum or session differs')
+    lines = iter(raw.splitlines())
+    header = json.loads(next(lines, b'{}'))
+    check((header.get('format'), header.get('format_version'), header.get('session_id')) ==
+          ('openradioinspector-archive-ndjson', 1, sid), 'archive header')
+    readings = {r: [] for r in ROLES}
+    rejected = Counter()
+    seen = set()
+    for line in lines:
+        entry = json.loads(line)
+        row = entry['measurement']
+        role = ids[row['stream_id']]
+        key = (row['stream_id'], row['id'])
+        check(row['session_id'] == sid and key not in seen, 'foreign or duplicated original')
+        seen.add(key)
+        try:
+            check(entry['kind'] == ('observation' if role == 'ar' else 'sweep'), 'measurement kind')
+            readings[role].append(validate(row, role, grid, rbw_hz))
+        except (ValueError, KeyError, IndexError, TypeError) as exc:
+            rejected[role + ': ' + str(exc)] += 1
+    return readings, rejected
+
+
+def gap(*rows):
+    return max(0., (max(r.start for r in rows) - min(r.end for r in rows)).total_seconds())
+
+
+def pick(sweeps, receiver):
+    # Try every analyzer acquisition intersecting RX. A sweep interval bounds all its bins.
+    # When there is no intersection, pick the closest original and disclose the gap.
+    def nearest(rows):
+        return min(rows, key=lambda r: (gap(r, receiver), abs(r.middle - receiver.middle), r.raw['id']))
+    groups = []
+    for source in sweeps:
+        touching = [r for r in source if gap(r, receiver) == 0]
+        groups.append(touching or ([nearest(source)] if source else []))
+    if all(groups):
+        first, second = min(((a, b) for a in groups[0] for b in groups[1]),
+                            key=lambda pair: (gap(*pair, receiver),
+                            max(abs(r.middle - receiver.middle) for r in pair),
+                            pair[0].raw['id'], pair[1].raw['id']))
+        return first, second, receiver
+    return tuple(nearest(g) if g else None for g in groups) + (receiver,)
+
+
+def window_rows(readings, grid):
+    observations = {}
+    for r in readings['ar']:
+        observations.setdefault(r.raw['frequency_hz'], []).append(r)
+    for i, hz in enumerate(grid):
+        candidates = observations.get(hz, [])
+        if candidates:
+            choices = (pick((readings['tiny'], readings['rf']), r) for r in candidates)
+            picked = min(choices, key=lambda rows: gap(*[r for r in rows if r]))
+        else:
+            picked = tuple(readings[r][0] if readings[r] else None for r in ROLES[:2]) + (None,)
+        refs = {}
+        for role, r in zip(ROLES, picked):
+            if r:
+                src = r.raw
+                settings = src.get('settings', {})
+                refs[role] = dict(id=src['id'], stream_id=src['stream_id'], interval=src['interval'],
+                                  bin_index=None if role == 'ar' else i, unit=src['level_unit'],
+                                  level=src['level'] if role == 'ar' else src['levels'][i],
+                                  rbw_hz=settings.get('rbw_hz'), rbw_state=settings.get('rbw_applied_state',
+                                      'readback' if settings.get('settings_readback') else None))
+        complete = all(picked)
+        yield dict(frequency_hz=hz, sources=refs, gap_ms=round(gap(*picked)*1000, 6) if complete else None,
+                   midpoint_spread_ms=round((max(r.middle for r in picked) - min(r.middle for r in picked)
+                                            ).total_seconds()*1000, 6) if complete else None)
+
+
+def write_page(path, rows, originals):
+    def anchor(r):
+        return 'm-' + hashlib.sha256(json.dumps([r['stream_id'], r['id']]).encode()).hexdigest()
+    with path.open('w', encoding='utf-8') as page:
+        page.write('<!doctype html><meta charset=utf-8><title>Исходные измерения</title><style>'
+                   'body{font:16px system-ui;margin:2em}td,th{padding:.3em .7em;text-align:right}'
+                   'pre{white-space:pre-wrap;overflow-wrap:anywhere}a{color:#175694}</style>'
+                   '<a href="index.html">Все окна</a><h1>Исходные измерения</h1>'
+                   '<p>Интервал свипа охватывает все его частоты. Зазор 0 означает пересечение интервалов. '
+                   'Для каждой точки приведены исходные единицы и фактическое расхождение середин интервалов.</p>'
+                   '<table><tr><th>Гц</th><th>tinySA, дБм</th><th>RF Explorer, дБм</th>'
+                   '<th>AR-DV1, S-метр</th><th>Зазор, мс</th><th>Расхождение, мс</th></tr>')
+        used = {}
+        for row in rows:
+            page.write(f'<tr id="f{row["frequency_hz"]}"><td>{row["frequency_hz"]}</td>')
+            for role in ROLES:
+                ref = row['sources'].get(role)
+                if ref:
+                    key = anchor(ref)
+                    used[key] = originals[(ref['stream_id'], ref['id'])]
+                    page.write(f'<td><a href="#{key}">{ref["level"]}</a></td>')
+                else:
+                    page.write('<td>Нет измерения</td>')
+            page.write(''.join(f'<td>{row[k] if row[k] is not None else "—"}</td>'
+                               for k in ('gap_ms', 'midpoint_spread_ms')) + '</tr>')
+        page.write('</table><h2>Оригиналы</h2>')
+        for key, src in used.items():
+            page.write(f'<section id="{escape(key)}"><h3>{escape(src["id"])}</h3><pre>')
+            page.write(escape(json.dumps(src, ensure_ascii=False, indent=1)) + '</pre></section>')
+
+
+def report(run, output):
+    manifest = json.loads((run / 'run.json').read_bytes())
+    low, high = manifest['start_hz'], manifest['stop_hz']
+    plan = windows(low, high)
+    check(manifest['schema'] == 1 and manifest['step_hz'] == STEP and manifest['windows'] == len(plan),
+          'invalid grid manifest')
+    rbw = manifest.get('rbw_hz', 10_000)
+    committed = manifest['captured_windows']
+    check(manifest['receive_path'] in PATHS and rbw in (10_000, 30_000)
+          and type(committed) is int and 0 <= committed <= len(plan), 'invalid receiver configuration')
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
+    coverage = {role: set() for role in ROLES}
+    triples, overlapping = set(), set()
+    totals, exclusions, gaps = Counter(), Counter(), []
+    links = []
+    local_peaks = []
+    with (output / 'points.ndjson').open('w', encoding='utf-8') as dest:
+        for number, (a, b) in enumerate(plan[:committed], 1):
+            folder = run / f'{number:04d}'
+            grid = list(range(a, b + STEP, STEP))
+            readings, errors = read_window(folder, grid, manifest['receive_path'], rbw)
+            exclusions.update(errors)
+            totals.update({r: len(values) for r, values in readings.items()})
+            originals = {(r.raw['stream_id'], r.raw['id']): r.raw for vs in readings.values() for r in vs}
+            rows = list(window_rows(readings, grid))
+            name = f'{number:04d}.html'
+            write_page(output / name, rows, originals)
+            links.append(f'<li><a href="{name}">{a:,}–{b:,} Гц</a></li>')
+            # Rank by prominence on each analyzer's own trace. Different antennas
+            # and uncalibrated S-meter counts cannot support absolute level comparisons.
+            for role in ROLES[:2]:
+                if not readings[role]:
+                    continue
+                trace = [statistics.median(r.raw['levels'][j] for r in readings[role]) for j in range(BINS)]
+                for j in range(1, BINS - 1):
+                    if trace[j] > trace[j-1] and trace[j] >= trace[j+1]:
+                        floor = statistics.median(trace[max(0, j-8):j] + trace[j+1:j+9])
+                        if trace[j] > floor:
+                            local_peaks.append((trace[j]-floor, role, grid[j], name, trace[j]))
+
+            for row in rows:
+                hz = row['frequency_hz']
+                for role in row['sources']:
+                    coverage[role].add(hz)
+                if row['gap_ms'] is not None:
+                    triples.add(hz)
+                    gaps.append(row['midpoint_spread_ms'])
+                    if row['gap_ms'] == 0:
+                        overlapping.add(hz)
+                dest.write(json.dumps(dict(window=number, **row), allow_nan=False) + '\n')
+    expected = (high-low)//STEP + 1
+    result = dict(expected_frequencies=expected, receive_path=manifest['receive_path'], archived_windows=len(links),
+                  expected_windows=len(plan), tiny_rbw_requested_hz=rbw, original_counts=dict(totals), excluded=dict(exclusions),
+                  frequencies={r: len(hz) for r, hz in coverage.items()}, three_sources=len(triples),
+                  intersecting_intervals=len(overlapping), complete=len(triples) == expected,
+                  max_midpoint_spread_ms=max(gaps, default=None),
+                  median_midpoint_spread_ms=statistics.median(gaps) if gaps else None)
+    save(output / 'summary.json', result)
+    ranked = []
+    seen = set()
+    for excess, role, freq, name, level in sorted(local_peaks, reverse=True):
+        if (role, freq) in seen:
+            continue
+        seen.add((role, freq))
+        ranked.append(dict(source=role, frequency_hz=freq, local_excess_db=excess, median_dbm=level,
+                           href=f'{name}#f{freq}'))
+        if len(ranked) == 30:
+            break
+    save(output / 'peaks.json', ranked)
+    peak_links = ''.join(f'<li><a href="{r["href"]}">{r["frequency_hz"]:,} Гц</a> · '
+                         f'{r["source"]} · +{r["local_excess_db"]:.2f} дБ</li>' for r in ranked)
+    (output / 'index.html').write_text('<!doctype html><meta charset=utf-8><title>Общий диапазон</title>'
+        '<h1>Совместный проход трёх приборов</h1>'
+        + f'<p>Тракт: {escape(manifest["receive_path"])}. Три источника: {len(triples)} из {expected} частот. '
+        + f'Частоты с пересечением интервалов: {len(overlapping)}.</p>'
+        + '<p><a href="summary.json">Сводка</a> · <a href="points.ndjson">Все точки и ссылки на исходники</a></p>'
+        + '<h2>Частоты для повтора</h2><p>Медиана по свипам одного прибора, превышение над соседними '
+        + 'частотами до восьми точек в каждую сторону. Цифра служит для выбора частоты повторного измерения.</p>'
+        + '<ol>' + peak_links + '</ol><h2>Окна</h2><ol>' + ''.join(links) + '</ol>', encoding='utf-8')
+    return result
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('run', type=Path)
+    parser.add_argument('output', type=Path)
+    args = parser.parse_args()
+    print(json.dumps(report(args.run, args.output), indent=2))
