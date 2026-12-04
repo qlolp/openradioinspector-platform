@@ -93,24 +93,38 @@ struct NativeDutyEvidencePane: View {
         case .analysisBusy: "Служба анализа занята. Оценка кандидатов отложена."
         case nil: classification(evidence.classification)
         }
-        return HStack {
-            Label(heading,
-                  systemImage: deferred ? "pause.circle" : "scope")
-                .font(.headline).accessibilityIdentifier("duty.classification")
-            if deferred && evidence.evidenceSource == "live_committed_heads" {
-                Text("Последние записанные измерения").foregroundStyle(.secondary)
-            } else if !deferred {
-                Text("Проверка оператором").foregroundStyle(.secondary)
+        return VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Label(heading,
+                      systemImage: deferred ? "pause.circle" : "scope")
+                    .font(.headline).accessibilityIdentifier("duty.classification")
+                if deferred && evidence.evidenceSource == "live_committed_heads" {
+                    Text("Последние записанные измерения").foregroundStyle(.secondary)
+                } else if !deferred {
+                    Text("Проверка оператором").foregroundStyle(.secondary)
+                }
+                Spacer()
+                if let hz = evidence.frequencyHz { Text("\(hz) Гц").monospacedDigit() }
+                Text(evidence.asOf).foregroundStyle(.secondary).monospacedDigit().textSelection(.enabled)
             }
-            Spacer()
-            if let hz = evidence.frequencyHz { Text("\(hz) Гц").monospacedDigit() }
-            Text(evidence.asOf).foregroundStyle(.secondary).monospacedDigit().textSelection(.enabled)
+            if let timing = evidence.acquisitionTiming {
+                let gap = Double(timing.gapUs) / 1000
+                let spread = Double(timing.midpointSpreadUs) / 1000
+                Text("Зазор интервалов \(gap, specifier: "%.3f") мс · разброс середин \(spread, specifier: "%.3f") мс")
+                    .font(.caption).foregroundStyle(.secondary).monospacedDigit()
+                    .help("Интервал анализатора охватывает весь свип.")
+            }
         }
     }
 
     private func sourceCard(_ row: PlatformDutyEvidenceSource, sessionID: String) -> some View {
         GroupBox {
             VStack(alignment: .leading, spacing: 6) {
+                if let profile = row.physicalProfile, let firmware = profile.firmware {
+                    let fields = ["Прошивка " + firmware, profile.input, profile.detector, profile.mode].compactMap { $0 }
+                    Text(fields.joined(separator: " · "))
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                }
                 HStack {
                     Text(quality(row.quality)).font(.headline)
                     Text(coverage(row.coverage)).foregroundStyle(.secondary)

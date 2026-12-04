@@ -55,11 +55,25 @@ struct DutyEvidenceTests {
         #expect(!evidence.analysisDeferredForAcquisition)
         #expect(evidence.sources.first?.quality == .measured)
         let row = try #require(evidence.sources.first)
+        #expect(row.physicalProfile?.firmware == "2504A")
+        #expect(evidence.acquisitionTiming == nil)
         #expect(row.smallerIsStronger)
         let source = try await client.dutyOriginal(sessionID: evidence.sessionId, source: row)
         #expect(source["frequency_hz"].integer == 433_010_000)
         #expect(source["level_unit"].text == "s_meter_count")
         #expect(source["metadata"]["raw_receiver_status"].text.hasSuffix("LM70"))
+    }
+
+    @Test func hostTimingUsesTheMicrosecondsFromTheCore() throws {
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let fixture = report(href: "", session: "s").replacingOccurrences(
+            of: #""alert":false"#,
+            with: #""alert":false,"acquisition_timing":{"gap_us":123,"midpoint_spread_us":24567}"#
+        )
+        let evidence = try decoder.decode(PlatformDutyEvidence.self, from: Data(fixture.utf8))
+        #expect(evidence.acquisitionTiming?.gapUs == 123)
+        #expect(evidence.acquisitionTiming?.midpointSpreadUs == 24567)
     }
 
     @Test func mismatchedAndOffOriginTargetsNeverOpen() async throws {
@@ -130,6 +144,7 @@ private func report(href: String, session: String) -> String {
                  "source_kind":"observation","source_id":"raw/#","source_href":"\(href)",
                  "interval":{"started_at":"2026-01-01T00:01:36.000000Z","ended_at":"2026-01-01T00:01:37.000000Z"},
                  "frequency_hz":433010000,"level":7,"coverage":"measured","quality":"measured","candidate":false,
-                 "age_seconds":0,"smaller_is_stronger":true,"simulated":false}]}
+                 "age_seconds":0,"smaller_is_stronger":true,"simulated":false,
+                 "physical_profile":{"profile":"ardv1-monitor-v1","firmware":"2504A","mode":"FM"}}]}
     """
 }

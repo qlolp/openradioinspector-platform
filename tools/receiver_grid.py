@@ -65,11 +65,15 @@ class Node:
                 parsed.username or parsed.password or parsed.query or parsed.fragment or parsed.path not in ('', '/')):
             raise ValueError('Use the installed core loopback URL')
         self.base = url.rstrip('/') + '/api/v1'
+        self.instrument_client = uuid4().hex
         self.open = build_opener(ProxyHandler({}), LocalOnly()).open
 
     def request(self, path, data=None):
         body = None if data is None else json.dumps(data).encode()
-        req = Request(self.base + path, data=body, headers={'Content-Type': 'application/json'})
+        headers = {'Content-Type': 'application/json'}
+        if '/instrument/' in path:
+            headers['X-Instrument-Client'] = self.instrument_client
+        req = Request(self.base + path, data=body, headers=headers)
         try:
             with self.open(req, timeout=45) as response:
                 return json.load(response)['data']
@@ -78,8 +82,9 @@ class Node:
         except HTTPError as exc:
             raise RuntimeError(f'{path} returned {exc.code}: {exc.read(2048).decode(errors="replace")}') from exc
 
-    def export(self, path, sid, dest):
+    def export(self, path, sid, dest, grid=None):
         counts = {'sweep': 0, 'observation': 0}
+        seen = {sid + '-' + k: set() for k in ('tiny', 'rf', 'ar')}
         partial = dest.with_name(dest.name + '.' + uuid4().hex + '.partial')
         with self.open(self.base + path + '/archive/export.ndjson', timeout=90) as response, partial.open('xb') as out:
             header = response.readline()
@@ -90,14 +95,28 @@ class Node:
             out.write(header)
             for line in response:
                 row = json.loads(line)
-                if row['measurement']['session_id'] != sid:
+                value = row['measurement']
+                if value['session_id'] != sid:
                     raise ValueError('Export includes a foreign session')
                 counts[row['kind']] += 1
+                if grid is not None:
+                    frequencies = seen[value['stream_id']]
+                    if (value['stream_id'] in (sid + '-tiny', sid + '-rf') and row['kind'] == 'sweep'
+                            and value['level_unit'] == 'dBm'
+                            and value['settings'].get('simulated') is False
+                            and value['frequencies_hz'] == grid and len(value['levels']) == len(grid)):
+                        frequencies.update(grid)
+                    elif (value['stream_id'] == sid + '-ar' and row['kind'] == 'observation'
+                          and value['level_unit'] == 's_meter_count'
+                          and value['metadata'].get('simulated') is False
+                          and value['metadata'].get('observed_frequency_hz') == value['frequency_hz']):
+                        frequencies.add(value['frequency_hz'])
                 out.write(line)
             for kind, n in counts.items():
                 if n != int(response.headers['X-Archive-' + kind.title() + 's']):
                     raise ValueError('Incomplete archive export')
         partial.rename(dest)
+        return seen
 
 
 def save(path, value):
@@ -146,7 +165,12 @@ def capture(node, folder, draft, timeout):
             node.request(path + '/stop', {})
             if any(r['alive'] for r in node.request(path + '/workers')):
                 raise RuntimeError('Session stop left an active receiver')
-            node.export(path, sid, folder / 'originals.ndjson')
+            settings = draft['streams'][0]['settings']
+            grid = list(range(settings['start_hz'], settings['stop_hz'] + 1, STEP))
+            seen = node.export(path, sid, folder / 'originals.ndjson', grid)
+    expected = set(grid)
+    if any(frequencies != expected for frequencies in seen.values()):
+        raise RuntimeError('Archived sources do not cover the requested frequency window')
 
 
 @contextmanager
@@ -231,7 +255,8 @@ def acquire(args, node, plan, ports):
                 break
             except (TimeoutError, RuntimeError) as exc:
                 save(folder / 'failure.json', {'error': str(exc)})
-                transient = ('unread bytes before command', 'Window timed out', 'Core request timed out', 'После запроса конфигурации C0')
+                transient = ('unread bytes before command', 'Window timed out', 'Core request timed out',
+                             'instrument I/O deadline exceeded', 'После запроса конфигурации C0')
                 if attempt == 2 or not any(msg in str(exc) for msg in transient):
                     raise
                 time.sleep(2)
