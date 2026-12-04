@@ -15,7 +15,7 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 from uuid import uuid4
 
 LOW, HIGH, STEP, BINS = 15_000_000, 800_000_000, 10_000, 112
-PATHS = ('separate-antennas', 'shared-splitter', '50-ohm-loads')
+PATHS = ('separate-antennas', 'shared-splitter', '50-ohm-loads', 'conducted-reference')
 
 
 def windows(low=LOW, high=HIGH):

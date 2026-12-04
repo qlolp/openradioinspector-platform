@@ -208,3 +208,60 @@ class ReceiverGridTests(unittest.TestCase):
             self.assertIn((path+'/streams/'+sid+'-tiny/stop', {'mode':'graceful'}), calls)
             self.assertNotIn((path+'/streams/'+sid+'-rf/stop', {}), calls)
             node.export.assert_called_once_with(path,sid,output/'originals.ndjson')
+
+    def test_bin_pattern_requires_recurrence_across_tunings_and_keeps_edges(self):
+        from collections import defaultdict
+        from tools.receiver_grid_report import local_residuals, recurring_bins
+        positions = defaultdict(list)
+        for window in range(30):
+            trace = [-95.] * BINS
+            trace[0] -= 10
+            trace[window+1] += 30
+            for j, db in enumerate(local_residuals(trace)):
+                positions['rf',j].append((db, (window*BINS+j)*STEP, f'{window}#{j}'))
+        flags = recurring_bins(positions)
+        self.assertEqual(len(flags), 1)
+        self.assertEqual((flags[0]['bin_index'],flags[0]['direction'],flags[0]['matching_windows']),
+                         (0,'low',30))
+        self.assertEqual(len(flags[0]['examples']),3)
+        self.assertEqual(recurring_bins({('rf',0):positions['rf',0][:19]}),[])
+
+    def test_passive_reference_uses_only_stable_wired_interval_and_native_scales(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tools.receiver_grid_reference import reference_result
+        from tools.receiver_grid_report import ROLES
+
+        with TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run/'0001').mkdir()
+            manifest = dict(schema=1, start_hz=LOW, stop_hz=LOW+111*STEP, step_hz=STEP, windows=1,
+                            captured_windows=1, receive_path='separate-antennas')
+            (run/'run.json').write_text(json.dumps(manifest))
+            rfref = run/'source.json'
+            with self.assertRaisesRegex(ValueError, 'conducted'):
+                reference_result(run,rfref)
+            manifest['receive_path'] = 'conducted-reference'
+            (run/'run.json').write_text(json.dumps(manifest))
+            (run/'0001'/'capture.json').write_text(json.dumps(dict(session_id='s',sha256='digest')))
+            times = dict(started_at='2026-12-04T00:00:00Z',ended_at='2026-12-04T00:00:02Z')
+            ports = {r: dict(loss_db=4,reference_uncertainty_db=.6) for r in ROLES}
+            rfref.write_text(json.dumps(dict(source='test source',frequency_hz=LOW,source_output_dbm=-70,
+                                             ports=ports,interval=times)))
+            start, end = (datetime.fromisoformat(value) for value in times.values())
+            def record(role, name, late):
+                offset = timedelta(seconds=10 if late else 0)
+                row = dict(id=name,session_id='s',stream_id=role,interval=times)
+                if role=='ar': row.update(frequency_hz=LOW, level=12, level_unit='s_meter_count')
+                else: row.update(levels=[30 if late else -75]*BINS, level_unit='dBm')
+                return Reading(row,start+offset,end+offset)
+            samples = {r:[record(r,'wanted',False),record(r,'late',True)] for r in ROLES}
+            with patch('tools.receiver_grid_reference.read_window',return_value=(samples,{})):
+                result=reference_result(run,rfref)
+            self.assertEqual(result['instruments']['tiny']['level_error_db'],-1)
+            self.assertEqual(result['instruments']['rf']['expected_input_dbm'],-74)
+            self.assertEqual(result['instruments']['ar']['median_s_meter_count'],12)
+            self.assertNotIn('level_error_db',result['instruments']['ar'])
+            self.assertEqual([row['id'] for row in result['originals']['tiny']],['wanted'])
