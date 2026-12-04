@@ -20,6 +20,12 @@ HOSTS = {
     "macos-arm64": ("Darwin", {"arm64", "aarch64"}),
 }
 
+# The workflow job cap is 45 minutes. 40 minutes leaves headroom for
+# checkout, baseline, and shutdown; the product default of 600s is too
+# tight for the full native suite on macOS (with Swift) and Windows.
+RELEASE_COMMAND_TIMEOUT = 2400
+REQUIRED_WORKLOAD = {"synthetic": True, "sweeps": 128, "bins": 290}
+
 
 def require_host(lane):
     system, architectures = HOSTS[lane]
@@ -58,7 +64,8 @@ def macos_environment(source, reports, environment):
 
 def commands(lane, reports):
     py = sys.executable
-    release = [py, "-m", "tests.run_release_checks"]
+    release = [py, "-m", "tests.run_release_checks",
+               "--command-timeout", str(RELEASE_COMMAND_TIMEOUT)]
     prefix = []
     if lane.startswith("linux-"):
         release = ["xvfb-run", "-a", *release]
@@ -72,6 +79,22 @@ def commands(lane, reports):
     return [*prefix, [*release, "--report-dir", str(reports / "release")],
             [py, "-m", "tests.modernization_baseline", "--report-dir", str(reports / "baseline"),
              "--sweeps", "128", "--bins", "290"]]
+
+
+
+def verify_baseline(data):
+    """Require the offered synthetic workload and 128 preserved sources.
+
+    Extra workload keys such as archive_schema are ignored: modernization_baseline
+    records the live PRAGMA user_version and is not required to match an exact dict.
+    """
+    counts = {key: data["sources"][key] for key in ("offered", "persisted", "verified")}
+    workload = data["workload"]
+    if (data["raw_preserved"] is not True
+            or any(workload.get(key) != value for key, value in REQUIRED_WORKLOAD.items())
+            or set(counts.values()) != {128}):
+        raise ValueError("archived synthetic sources differ from the offered baseline")
+    return counts
 
 
 def run(lane, source, revision, reports):
@@ -97,10 +120,7 @@ def run(lane, source, revision, reports):
                 subprocess.run(command, cwd=source, stdout=out, stderr=subprocess.STDOUT, env=env, check=True)
             receipt["completed_steps"] = index
         data = json.loads((reports / "baseline/baseline.json").read_text(encoding="utf-8"))
-        counts = {key: data["sources"][key] for key in ("offered", "persisted", "verified")}
-        if (data["raw_preserved"] is not True or data["workload"] != {"synthetic": True, "sweeps": 128, "bins": 290}
-                or set(counts.values()) != {128}):
-            raise ValueError("archived synthetic sources differ from the offered baseline")
+        counts = verify_baseline(data)
         receipt.update(passed=True, sources=counts)
     finally:
         receipt["elapsed_seconds"] = round(time.monotonic() - start, 3)

@@ -58,3 +58,32 @@ class GiteaNativeTests(unittest.TestCase):
                 (root/"out").mkdir()
                 with self.assertRaises(FileExistsError):
                     gitea_native.run("linux-x64", root, "a"*40, root/"out")
+
+    def test_release_checks_use_the_pilot_command_timeout(self):
+        dest = Path("reports")
+        for lane in gitea_native.HOSTS:
+            with self.subTest(lane=lane):
+                for command in gitea_native.commands(lane, dest):
+                    if "tests.run_release_checks" in command:
+                        self.assertEqual(command[command.index("--command-timeout") + 1], "2400")
+                        break
+                else:
+                    self.fail("run_release_checks is missing --command-timeout")
+
+    def test_baseline_accepts_archive_schema_and_rejects_wrong_counts(self):
+        base = {
+            "raw_preserved": True,
+            "workload": {"synthetic": True, "sweeps": 128, "bins": 290, "archive_schema": 6},
+            "sources": {"offered": 128, "persisted": 128, "verified": 128},
+        }
+        self.assertEqual(gitea_native.verify_baseline(base), base["sources"])
+        bad = {**base, "workload": {**base["workload"], "sweeps": 64}}
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            gitea_native.verify_baseline(bad)
+        missing = {**base, "workload": {"synthetic": True, "sweeps": 128, "bins": 290}}
+        missing["sources"] = {"offered": 128, "persisted": 127, "verified": 128}
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            gitea_native.verify_baseline(missing)
+        unpreserved = {**base, "raw_preserved": False}
+        with self.assertRaisesRegex(ValueError, "baseline"):
+            gitea_native.verify_baseline(unpreserved)
