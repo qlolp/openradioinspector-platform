@@ -197,6 +197,14 @@ def recurring_bins(positions):
     return flags
 
 
+def sweep_shape(levels, trace):
+    """Describe spatial variation of the native sweeps separately from their median trace."""
+    flat = Counter(row[0] for row in levels if min(row) == max(row))
+    return dict(sweeps=len(levels), flat_sweeps=sum(flat.values()),
+                flat_levels=[dict(dbm=dbm, sweeps=count) for dbm, count in sorted(flat.items())],
+                median_trace_span_db=max(trace) - min(trace))
+
+
 def report(run, output):
     manifest = json.loads((run / 'run.json').read_bytes())
     low, high = manifest['start_hz'], manifest['stop_hz']
@@ -214,6 +222,7 @@ def report(run, output):
     links = []
     local_peaks = defaultdict(list)
     positions = defaultdict(list)
+    shapes = {role: [] for role in ROLES[:2]}
     with (output / 'points.ndjson').open('w', encoding='utf-8') as dest:
         for number, (a, b) in enumerate(plan[:committed], 1):
             folder = run / f'{number:04d}'
@@ -236,7 +245,10 @@ def report(run, output):
                         by_hz[item.raw['frequency_hz']].append(item.raw['level'])
                     trace = [statistics.median(by_hz[hz]) if hz in by_hz else None for hz in grid]
                 else:
-                    trace = [statistics.median(r.raw['levels'][j] for r in readings[role]) for j in range(BINS)]
+                    levels = [r.raw['levels'] for r in readings[role]]
+                    trace = [statistics.median(column) for column in zip(*levels)]
+                    shapes[role].append(dict(window=number, start_hz=a, stop_hz=b, href=name,
+                                             **sweep_shape(levels, trace)))
                 for j, delta in enumerate(local_residuals(trace)):
                     if delta is None:
                         continue
@@ -267,6 +279,11 @@ def report(run, output):
                   max_midpoint_spread_ms=max(gaps, default=None),
                   median_midpoint_spread_ms=round(statistics.median(gaps), 6) if gaps else None)
     save(output / 'summary.json', result)
+    shape_totals = {role: dict(windows=len(entries), sweeps=sum(e['sweeps'] for e in entries),
+                               flat_sweeps=sum(e['flat_sweeps'] for e in entries),
+                               flat_median_traces=sum(e['median_trace_span_db'] == 0 for e in entries))
+                    for role, entries in shapes.items()}
+    save(output / 'frame-quality.json', dict(totals=shape_totals, windows=shapes))
     patterns = recurring_bins(positions)
     save(output / 'bin-patterns.json', dict(minimum_windows=20, residual_threshold_db=6,
                                            minimum_fraction=0.5, candidates=patterns))
@@ -303,6 +320,13 @@ def report(run, output):
         + f'<h2>Положение точки в свипе</h2><p>Повторяющихся отклонений: {len(patterns)}. '
         + 'Порог — 6 дБ одного знака как минимум в половине окон при наличии 20 окон. '
         + '<a href="bin-patterns.json">Индексы бинов и ссылки на примеры</a>.</p>'
+        + '<h2>Свипы с одинаковым уровнем на всех частотах</h2><ul>'
+        + ''.join(f'<li>{label}: {shape_totals[role]["flat_sweeps"]} из {shape_totals[role]["sweeps"]} '
+                  f'исходных свипов. Медианный спектр ровный в {shape_totals[role]["flat_median_traces"]} '
+                  f'из {shape_totals[role]["windows"]} окон.</li>' for role, label in
+                  (('tiny', 'tinySA'), ('rf', 'RF Explorer'))) + '</ul>'
+        + '<p>Для таких свипов прибор сообщил один уровень во всех 112 точках. '
+        + '<a href="frame-quality.json">Уровни, число свипов и разброс медианного спектра по окнам</a>.</p>'
         + '<h2>Окна</h2><ol>' + ''.join(links) + '</ol>', encoding='utf-8')
     return result
 
