@@ -25,6 +25,31 @@ class BundleTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
 
+    def test_signals_snapshot_uses_platform_file_identity(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from radioinspector import _sealed_archive_source as sealed, private_bundle
+
+        source = self.root / "signals.json"
+        source.write_bytes(b'{"signals":[]}')
+        stat = source.stat()
+        fields = {key: getattr(stat, key) for key in
+                  ("st_mode", "st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")}
+        for platform, changed, accepted in (("nt", "st_ctime_ns", True),
+                                            ("posix", "st_ctime_ns", False),
+                                            ("nt", "st_ino", False), ("nt", "st_mtime_ns", False)):
+            with self.subTest(platform=platform, changed=changed):
+                after = SimpleNamespace(**{**fields, changed: fields[changed] + 1})
+                target = self.root / f"{platform}-{changed}"
+                with patch.object(Path, "lstat", return_value=after), \
+                        patch.object(sealed, "os", SimpleNamespace(name=platform)):
+                    if accepted:
+                        private_bundle._copy_signals(source, target)
+                        self.assertEqual(target.read_bytes(), source.read_bytes())
+                    else:
+                        with self.assertRaisesRegex(ValueError, "Signals changed"):
+                            private_bundle._copy_signals(source, target)
+
     def test_sealed_wal_rows_and_only_registered_legacy_files_are_indexed(self):
         from radioinspector.private_bundle import build
         for version in (6, 7):
