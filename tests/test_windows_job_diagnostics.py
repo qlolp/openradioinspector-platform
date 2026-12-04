@@ -243,6 +243,18 @@ class WindowsJobGateReportTests(unittest.TestCase):
                                                 cleanup_errors=[], swift=False, modern=True)
             self.assertEqual(len(list(reports.glob("run-*/modern-owned.windows-job.json"))), 1)
 
+    def test_legacy_owned_snapshot_is_retained_in_private_gitea_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            name = "python-node-tk.windows-job.json"
+            (root / name).write_text('{"members": []}', encoding="utf-8")
+            for value in ("true", "false"):
+                reports = root / value
+                with patch.dict(release.os.environ, GITEA_ACTIONS=value):
+                    release._persist_release_report(root, reports, failure=release.ReleaseCheckError("gate"),
+                                                    cleanup_errors=[], swift=False)
+                self.assertEqual(bool(list(reports.glob("run-*/" + name))), value == "true")
+
     def test_collection_failure_is_redacted_and_does_not_replace_gate_or_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             evidence = self.run_failed_gate(Path(temporary), collection_error=RuntimeError("secret child data"))

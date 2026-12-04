@@ -4,7 +4,7 @@ import argparse
 from datetime import datetime, timezone
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 import platform
 import re
 import subprocess
@@ -137,6 +137,18 @@ def release_diagnostics(directory):
         if re.search(pattern, error, re.I):
             result["reason"] = label
             break
+    job = summary.with_name("python-node-tk.windows-job.json")
+    if job.is_file():
+        processes = json.loads(job.read_text(encoding="utf-8")).get("members", [])
+        known = {"python.exe", "pythonw.exe", "node.exe", "git.exe", "git-filter-repo.exe", "git-lfs.exe",
+                 "git-credential-manager.exe", "cmd.exe", "bash.exe", "sh.exe", "conhost.exe",
+                 "powershell.exe", "pwsh.exe", "ssh.exe", "werfault.exe"}
+        images = set()
+        for row in processes:
+            if row.get("membership") == "confirmed" and row.get("wait") == "not_signaled":
+                name = PureWindowsPath(row.get("image", "")).name.lower()
+                images.add(name if name in known else "other")
+        result["active_job_images"] = sorted(images)
     suite = summary.with_name("python-results.json")
     if suite.is_file():
         data = json.loads(suite.read_text(encoding="utf-8"))

@@ -1123,6 +1123,10 @@ def _persist_release_report(directory: Path, report_dir: Path, *,
         retain_artifacts(directory, destination)
     if modern:
         _retain_client_interop_diagnostics(directory, destination)
+    # The runner keeps the complete owned Job snapshot in its private report.
+    job_snapshot = directory / "python-node-tk.windows-job.json"
+    if os.environ.get("GITEA_ACTIONS") == "true" and job_snapshot.is_file():
+        shutil.copy2(job_snapshot, destination / job_snapshot.name)
     summary = {
         "successful": failure is None and not cleanup_errors,
         "finished_at": datetime.now(timezone.utc).isoformat(),
