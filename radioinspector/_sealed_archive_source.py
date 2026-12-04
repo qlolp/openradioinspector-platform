@@ -9,12 +9,81 @@ from pathlib import Path
 import stat
 import subprocess
 import sys
+import threading
 
 
 _CHANGED = "Source changed while packing or verifying. Create a stable recovery snapshot."
 _CHUNK = 1024 * 1024
 # SQLite puts the PENDING, RESERVED and SHARED locks in this 512-byte range.
 _PENDING_BYTE = 0x40000000
+
+
+def _worker_python():
+    """Interpreter that can own redirected stdin/stdout pipes alone.
+
+    On Windows a venv ``Scripts\\python.exe`` is only a launcher: it spawns the
+    real interpreter and keeps the pipe write end open. The parent then blocks
+    forever in ``stdout.read()`` waiting for sealed SQLite bytes that never
+    arrive (or for EOF that never comes). Prefer ``sys._base_executable``.
+    """
+    base = getattr(sys, "_base_executable", None)
+    if base and os.path.isfile(base):
+        return base
+    return sys.executable
+
+
+class _IdleTimedReader:
+    """Read wrapper that kills a sealed worker after a no-progress idle period."""
+
+    def __init__(self, stream, proc, idle_seconds):
+        self._stream = stream
+        self._proc = proc
+        self._idle = float(idle_seconds)
+
+    def fileno(self):
+        return self._stream.fileno()
+
+    def readable(self):
+        return True
+
+    def _read_once(self, size):
+        box = {}
+        done = threading.Event()
+
+        def worker():
+            try:
+                box["data"] = self._stream.read(size)
+            except Exception as error:  # noqa: BLE001 - surface to caller
+                box["error"] = error
+            finally:
+                done.set()
+
+        thread = threading.Thread(target=worker, daemon=True)
+        thread.start()
+        if not done.wait(self._idle):
+            try:
+                self._proc.kill()
+            except OSError:
+                pass
+            raise TimeoutError(
+                f"Sealed archive stream made no progress for {self._idle:.0f}s; "
+                "killed the packing worker"
+            )
+        if "error" in box:
+            raise box["error"]
+        return box.get("data", b"")
+
+    def read(self, size=-1):
+        if size is None or size < 0:
+            chunks = []
+            while True:
+                block = self._read_once(_CHUNK)
+                if not block:
+                    break
+                chunks.append(block)
+            return b"".join(chunks)
+        return self._read_once(size)
+
 
 
 def regular_file(path):
@@ -146,7 +215,7 @@ def _serve_inode(directory, name, sqlite_file):
 
 @contextmanager
 def retirement_inode(directory, name, sqlite_file):
-    args = [sys.executable, "-I", "-S", __file__, name, "inode", str(directory), str(int(sqlite_file))]
+    args = [_worker_python(), "-I", "-S", __file__, name, "inode", str(directory), str(int(sqlite_file))]
     with subprocess.Popen(args, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           pass_fds=(directory,)) as reader:
         def identity():
@@ -164,17 +233,26 @@ def retirement_inode(directory, name, sqlite_file):
             yield identity(), verify
         except BaseException:
             reader.kill()
+            try:
+                reader.wait(timeout=5)
+            except Exception:
+                pass
             raise
 
 
 @contextmanager
-def sealed_source(path, *, stream=True):
-    """Optionally stream bytes and check a supplied digest while the guard is held."""
+def sealed_source(path, *, stream=True, idle_timeout=120.0):
+    """Optionally stream bytes and check a supplied digest while the guard is held.
+
+    ``idle_timeout`` (seconds) aborts a packing worker that stops delivering
+    stream bytes — the Windows venv-launcher deadlock mode. Pass ``None`` to
+    disable. Confirmation still uses the raw control pipes.
+    """
     # POSIX releases *every* process-owned record lock on an inode when any
     # descriptor for it closes. Only the isolated stdlib reader opens the raw file.
     identity = _snapshot_identity(path)
     mode = "stream" if stream else "verify"
-    with subprocess.Popen([sys.executable, "-I", "-S", __file__, str(path), mode], stdin=subprocess.PIPE,
+    with subprocess.Popen([_worker_python(), "-I", "-S", __file__, str(path), mode], stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE, stderr=subprocess.PIPE) as reader:
         def confirm(digest, *, make_readonly=False):
             if _snapshot_identity(path) != identity:
@@ -188,9 +266,16 @@ def sealed_source(path, *, stream=True):
 
         try:
             _expect(reader, b"ready")
-            yield reader.stdout, confirm
+            stream_out = reader.stdout
+            if stream and idle_timeout is not None:
+                stream_out = _IdleTimedReader(reader.stdout, reader, idle_timeout)
+            yield stream_out, confirm
         except BaseException:
             reader.kill()
+            try:
+                reader.wait(timeout=5)
+            except Exception:
+                pass
             raise
 
 

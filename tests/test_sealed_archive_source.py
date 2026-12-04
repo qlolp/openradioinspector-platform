@@ -30,3 +30,45 @@ class SealedSourceTests(unittest.TestCase):
                 data = original.read()
                 self.assertEqual(data, payload)
                 confirm(hashlib.sha256(data).digest())
+
+    def test_worker_python_prefers_base_executable_on_venv(self):
+        # Windows CI runs under a venv launcher. Spawning that launcher with
+        # piped stdio deadlocks the sealed stream; the base interpreter must
+        # be selected instead.
+        import os
+        import sys
+        from radioinspector._sealed_archive_source import _worker_python
+        worker = _worker_python()
+        base = getattr(sys, "_base_executable", None)
+        if base and os.path.isfile(base) and os.path.normcase(base) != os.path.normcase(sys.executable):
+            self.assertEqual(os.path.normcase(worker), os.path.normcase(base))
+        else:
+            self.assertEqual(worker, sys.executable)
+
+    def test_idle_timeout_kills_a_stuck_stream_worker(self):
+        import hashlib
+        import io
+        import time
+        from unittest import mock
+        from radioinspector import _sealed_archive_source as sealed
+
+        class FakeProc:
+            def __init__(self):
+                self.killed = False
+            def kill(self):
+                self.killed = True
+
+        class HangStream(io.RawIOBase):
+            def readable(self):
+                return True
+            def read(self, size=-1):
+                time.sleep(5)
+                return b""
+
+        proc = FakeProc()
+        reader = sealed._IdleTimedReader(HangStream(), proc, idle_seconds=0.2)
+        started = time.time()
+        with self.assertRaises(TimeoutError):
+            reader.read(16)
+        self.assertTrue(proc.killed)
+        self.assertLess(time.time() - started, 3.0)
