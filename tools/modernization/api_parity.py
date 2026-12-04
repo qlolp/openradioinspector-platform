@@ -706,8 +706,13 @@ class OwnedNode:
             public += ["-m","radioinspector"]
             readiness += ["-m","radioinspector.launcher"]
         readiness += ["--data-dir",str(self.directory/"data"),"--host","127.0.0.1","--port",str(urlsplit(self.url).port),"--check-ready"]
-        results={name:probe_cli(argv,environment=self.environment,cwd=self.spec.source_root) for name,argv in
-                 [("help",public+["--help"]),("version",public+["--version"]),("readiness",readiness)]}
+        # A cold Windows Python starts a new interpreter for each metadata query.
+        metadata_timeout = 30.0 if self.spec.kind == "python" and sys.platform == "win32" else 5.0
+        commands = [("help", public + ["--help"], metadata_timeout),
+                    ("version", public + ["--version"], metadata_timeout),
+                    ("readiness", readiness, 5.0)]
+        results = {name: probe_cli(argv, timeout=timeout, environment=self.environment, cwd=self.spec.source_root)
+                   for name, argv, timeout in commands}
         successful=all(item["successful"] for item in results.values())
         if compare_value(before,_snapshot(self)):
             successful=False
