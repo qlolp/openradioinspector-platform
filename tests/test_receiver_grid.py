@@ -226,6 +226,17 @@ class ReceiverGridTests(unittest.TestCase):
         self.assertEqual(len(flags[0]['examples']),3)
         self.assertEqual(recurring_bins({('rf',0):positions['rf',0][:19]}),[])
 
+    def test_flat_sweeps_and_flat_median_trace_are_distinct(self):
+        from statistics import median
+        from tools.receiver_grid_report import sweep_shape
+
+        levels = [[-95., -94.5], [-94.5, -95.], [-95., -95.]]
+        trace = [median(column) for column in zip(*levels)]
+        result = sweep_shape(levels, trace)
+        self.assertEqual(result, dict(sweeps=3, flat_sweeps=1,
+                                      flat_levels=[dict(dbm=-95., sweeps=1)], median_trace_span_db=0.))
+        self.assertEqual(sweep_shape(levels[:1], levels[0])['median_trace_span_db'], .5)
+
     def test_passive_reference_uses_only_stable_wired_interval_and_native_scales(self):
         import json
         from pathlib import Path
