@@ -36,6 +36,7 @@ mod raw_export;
 mod receiver_panorama;
 mod recovery;
 mod rf_explorer_history;
+mod room_visits;
 mod security;
 pub mod task_execution;
 mod tasks;

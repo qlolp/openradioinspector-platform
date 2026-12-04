@@ -5,6 +5,9 @@ import { encodePathSegment, normalizeUTC } from './wire';
 
 export type DutyPlan = 'crosscheck' | 'coverage_split';
 export interface DutyForm {
+  site?: string;
+  room?: string;
+  receivePath?: string;
   name: string;
   plan: DutyPlan;
   tinyPort: string;
@@ -78,9 +81,21 @@ export function buildDutySession(form: DutyForm, { normalDetectorSelection = fal
       'Choose an AR-DV1 frequency in a planned range within 0.1–1300 MHz on a 10 Hz step.',
     );
   const [analyzer, receiver] = tiny.streams;
+  const profile = {
+    site: form.site?.trim() || '',
+    room: form.room?.trim() || '',
+    receive_path: form.receivePath?.trim() || '',
+  };
+  const isVisit = Object.values(profile).some(Boolean);
+  if (isVisit && Object.values(profile).some((v) => !v || new TextEncoder().encode(v).length > 200))
+    throw Error('Enter site, room and antenna path (up to 200 UTF-8 bytes each).');
   return {
     name: rf.name,
-    metadata: { ...tiny.metadata, duty_plan: form.plan },
+    metadata: {
+      ...tiny.metadata,
+      duty_plan: form.plan,
+      ...(isVisit ? { room_visit: profile } : {}),
+    },
     streams: [
       analyzer,
       normalDetectorSelection
