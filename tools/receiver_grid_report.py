@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 import hashlib
 from html import escape
@@ -171,6 +171,32 @@ def write_page(path, rows, originals):
             page.write(escape(json.dumps(src, ensure_ascii=False, indent=1)) + '</pre></section>')
 
 
+def local_residuals(trace):
+    """Difference from up to eight real neighbors on each side, including edge bins."""
+    for i, level in enumerate(trace):
+        neighbors = [v for v in trace[max(0, i-8):i] + trace[i+1:i+9] if v is not None]
+        yield None if level is None or len(neighbors) < 4 else level - statistics.median(neighbors)
+
+
+def recurring_bins(positions):
+    """Screen index-dependent deviations across separate tunings, in each analyzer's native dB."""
+    flags = []
+    for (role, index), samples in sorted(positions.items()):
+        if len(samples) < 20:
+            continue
+        center = statistics.median(v for v, _, _ in samples)
+        if abs(center) < 6:
+            continue
+        hits = [(v, hz, href) for v, hz, href in samples if (v >= 6 if center > 0 else v <= -6)]
+        if len(hits) * 2 < len(samples):
+            continue
+        refs = [hits[i] for i in sorted({0, len(hits)//2, len(hits)-1})]
+        flags.append(dict(source=role, bin_index=index, direction='high' if center > 0 else 'low',
+                          median_residual_db=center, windows=len(samples), matching_windows=len(hits),
+                          examples=[dict(frequency_hz=hz, href=href) for _, hz, href in refs]))
+    return flags
+
+
 def report(run, output):
     manifest = json.loads((run / 'run.json').read_bytes())
     low, high = manifest['start_hz'], manifest['stop_hz']
@@ -186,7 +212,8 @@ def report(run, output):
     triples, overlapping = set(), set()
     totals, exclusions, gaps = Counter(), Counter(), []
     links = []
-    local_peaks = []
+    local_peaks = defaultdict(list)
+    positions = defaultdict(list)
     with (output / 'points.ndjson').open('w', encoding='utf-8') as dest:
         for number, (a, b) in enumerate(plan[:committed], 1):
             folder = run / f'{number:04d}'
@@ -199,17 +226,28 @@ def report(run, output):
             name = f'{number:04d}.html'
             write_page(output / name, rows, originals)
             links.append(f'<li><a href="{name}">{a:,}–{b:,} Гц</a></li>')
-            # Rank by prominence on each analyzer's own trace. Different antennas
-            # and uncalibrated S-meter counts cannot support absolute level comparisons.
-            for role in ROLES[:2]:
+            # Process each native scale separately. Smaller AR-DV1 S-meter counts mean stronger reception.
+            for role in ROLES:
                 if not readings[role]:
                     continue
-                trace = [statistics.median(r.raw['levels'][j] for r in readings[role]) for j in range(BINS)]
-                for j in range(1, BINS - 1):
-                    if trace[j] > trace[j-1] and trace[j] >= trace[j+1]:
-                        floor = statistics.median(trace[max(0, j-8):j] + trace[j+1:j+9])
-                        if trace[j] > floor:
-                            local_peaks.append((trace[j]-floor, role, grid[j], name, trace[j]))
+                if role == 'ar':
+                    by_hz = defaultdict(list)
+                    for item in readings[role]:
+                        by_hz[item.raw['frequency_hz']].append(item.raw['level'])
+                    trace = [statistics.median(by_hz[hz]) if hz in by_hz else None for hz in grid]
+                else:
+                    trace = [statistics.median(r.raw['levels'][j] for r in readings[role]) for j in range(BINS)]
+                for j, delta in enumerate(local_residuals(trace)):
+                    if delta is None:
+                        continue
+                    href = f'{name}#f{grid[j]}'
+                    if role != 'ar':
+                        positions[role, j].append((delta, grid[j], href))
+                    sign = -1 if role == 'ar' else 1
+                    if (0 < j < BINS-1 and trace[j-1] is not None and trace[j+1] is not None
+                            and sign * delta > 0 and sign * trace[j] > sign * trace[j-1]
+                            and sign * trace[j] >= sign * trace[j+1]):
+                        local_peaks[role].append((sign * delta, grid[j], href, trace[j]))
 
             for row in rows:
                 hz = row['frequency_hz']
@@ -227,21 +265,33 @@ def report(run, output):
                   frequencies={r: len(hz) for r, hz in coverage.items()}, three_sources=len(triples),
                   intersecting_intervals=len(overlapping), complete=len(triples) == expected,
                   max_midpoint_spread_ms=max(gaps, default=None),
-                  median_midpoint_spread_ms=statistics.median(gaps) if gaps else None)
+                  median_midpoint_spread_ms=round(statistics.median(gaps), 6) if gaps else None)
     save(output / 'summary.json', result)
+    patterns = recurring_bins(positions)
+    save(output / 'bin-patterns.json', dict(minimum_windows=20, residual_threshold_db=6,
+                                           minimum_fraction=0.5, candidates=patterns))
     ranked = []
-    seen = set()
-    for excess, role, freq, name, level in sorted(local_peaks, reverse=True):
-        if (role, freq) in seen:
-            continue
-        seen.add((role, freq))
-        ranked.append(dict(source=role, frequency_hz=freq, local_excess_db=excess, median_dbm=level,
-                           href=f'{name}#f{freq}'))
-        if len(ranked) == 30:
-            break
+    for role in ROLES:
+        seen = set()
+        for excess, freq, href, level in sorted(local_peaks[role], reverse=True):
+            if freq in seen:
+                continue
+            seen.add(freq)
+            item = dict(source=role, frequency_hz=freq, href=href)
+            if role == 'ar':
+                item.update(local_excess_s_meter_counts=excess, median_s_meter_count=level)
+            else:
+                item.update(local_excess_db=excess, median_dbm=level)
+            ranked.append(item)
+            if len(seen) == 15:
+                break
     save(output / 'peaks.json', ranked)
-    peak_links = ''.join(f'<li><a href="{r["href"]}">{r["frequency_hz"]:,} Гц</a> · '
-                         f'{r["source"]} · +{r["local_excess_db"]:.2f} дБ</li>' for r in ranked)
+    peak_links = []
+    for peak in ranked:
+        excess = (f"+{peak['local_excess_db']:.2f} дБ" if 'local_excess_db' in peak
+                  else f"{peak['local_excess_s_meter_counts']:g} отсч. ниже соседних")
+        peak_links.append(f'<li><a href="{peak["href"]}">{peak["frequency_hz"]:,} Гц</a> · '
+                          f'{peak["source"]} · {excess}</li>')
     (output / 'index.html').write_text('<!doctype html><meta charset=utf-8><title>Общий диапазон</title>'
         '<h1>Совместный проход трёх приборов</h1>'
         + f'<p>Тракт: {escape(manifest["receive_path"])}. Три источника: {len(triples)} из {expected} частот. '
@@ -249,7 +299,11 @@ def report(run, output):
         + '<p><a href="summary.json">Сводка</a> · <a href="points.ndjson">Все точки и ссылки на исходники</a></p>'
         + '<h2>Частоты для повтора</h2><p>Медиана по свипам одного прибора, превышение над соседними '
         + 'частотами до восьми точек в каждую сторону. Цифра служит для выбора частоты повторного измерения.</p>'
-        + '<ol>' + peak_links + '</ol><h2>Окна</h2><ol>' + ''.join(links) + '</ol>', encoding='utf-8')
+        + '<ol>' + ''.join(peak_links) + '</ol>'
+        + f'<h2>Положение точки в свипе</h2><p>Повторяющихся отклонений: {len(patterns)}. '
+        + 'Порог — 6 дБ одного знака как минимум в половине окон при наличии 20 окон. '
+        + '<a href="bin-patterns.json">Индексы бинов и ссылки на примеры</a>.</p>'
+        + '<h2>Окна</h2><ol>' + ''.join(links) + '</ol>', encoding='utf-8')
     return result
 
 
