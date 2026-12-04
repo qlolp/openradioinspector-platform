@@ -1,6 +1,6 @@
 import os
 from pathlib import Path
-import shutil
+import socket
 import subprocess
 import sys
 import tempfile
@@ -9,7 +9,7 @@ import unittest
 
 SMOKE = Path(__file__).resolve().parents[1] / "tools/release/smoke_owned_core.py"
 CORE = """\
-import os, sys
+import os, socket, sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from socketserver import TCPServer
@@ -28,6 +28,8 @@ class Health(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(os.environ["TEST_HEALTH_BODY"].encode())
 
+if "TEST_EXIT_PROBE" in os.environ:
+    probe = socket.create_connection(("127.0.0.1", int(os.environ["TEST_EXIT_PROBE"])))
 ready = Path(sys.argv[sys.argv.index("--ready-file") + 1])
 with LoopbackHTTPServer(("127.0.0.1", 0), Health) as server:
     ready.write_text(os.environ.get("TEST_READY_PREFIX", "http://127.0.0.1:") + str(server.server_port))
@@ -36,32 +38,6 @@ sys.stdin.buffer.read()
 ready.unlink()
 (ready.parent / "sessions.sqlite3").touch()
 """
-
-
-def processes_referencing(fragment):
-    """Command lines that still name this private launcher or fixture."""
-    if os.name == "nt":
-        # PowerShell is the host-supported process inventory on the Windows runner.
-        powershell = shutil.which("powershell") or shutil.which("powershell.exe") or (
-            Path(os.environ.get("SystemRoot", r"C:\Windows"))
-            / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
-        completed = subprocess.run(
-            [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
-             "Get-CimInstance Win32_Process | ForEach-Object {"
-             " if ($_.CommandLine) { '{0}|{1}' -f $_.ProcessId, $_.CommandLine } }"],
-            capture_output=True, text=True, timeout=30)
-        lines = completed.stdout.splitlines()
-    else:
-        lines = []
-        for entry in Path("/proc").iterdir():
-            if not entry.name.isdecimal():
-                continue
-            try:
-                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
-            except (FileNotFoundError, PermissionError):
-                continue
-            lines.append(f"{entry.name}|{command}")
-    return [line for line in lines if fragment in line]
 
 
 class FrozenHealthTests(unittest.TestCase):
@@ -124,16 +100,19 @@ socket.getfqdn = reject_reverse_dns
                     self.assertNotEqual(result.returncode, 0)
 
     def test_unhealthy_health_does_not_leave_the_wrapped_python_running(self):
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, socket.socket() as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen(1)
+            listener.settimeout(5)
             launcher = self.launcher(directory)
-            marker = str(Path(directory) / "fixture.py")
             result = subprocess.run(
                 [sys.executable, str(SMOKE), str(launcher)],
-                env={**os.environ, "TEST_HEALTH_HTTP": "503",
+                env={**os.environ, "TEST_HEALTH_HTTP": "503", "TEST_EXIT_PROBE": str(listener.getsockname()[1]),
                      "TEST_HEALTH_BODY": '{"data":{"status":"ok"}}'},
                 capture_output=True, text=True, timeout=45,
             )
             self.assertNotEqual(result.returncode, 0)
-            leaked = processes_referencing(marker)
-            self.assertEqual(leaked, [], result.stderr)
-
+            # Only this fixture owns the connection. Its exit closes the socket on every OS.
+            with listener.accept()[0] as probe:
+                probe.settimeout(5)
+                self.assertEqual(probe.recv(1), b"", result.stderr)
