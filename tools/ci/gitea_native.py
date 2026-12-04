@@ -113,6 +113,43 @@ def failing_test_ids(logs):
     return sorted(names)
 
 
+def release_diagnostics(directory):
+    """Select public test identifiers and fixed error categories from this run."""
+    snapshots = list(directory.glob("run-*/summary.json"))
+    if len(snapshots) != 1:
+        return {"summary_available": False}
+    summary = snapshots[0]
+    error = json.loads(summary.read_text(encoding="utf-8")).get("error") or ""
+    error_class = error.partition(":")[0]
+    result = {"summary_available": True}
+    for name in ("ReleaseCheckError", "FileNotFoundError", "PermissionError", "TimeoutExpired",
+                 "CalledProcessError", "UnicodeEncodeError", "OSError", "ValueError", "RuntimeError"):
+        if error_class == name:
+            result["exception"] = name
+    for phase in ("python-node-tk", "monitoring-seven-day", "dependencies", "xcode-unsigned", "node"):
+        if re.search(r"(?<![a-z0-9_-])" + phase + r"(?=[: ])", error):
+            result["phase"] = phase
+            break
+    for pattern, label in ((r"active owned descendant", "active_owned_descendant"),
+                           (r"exited with status -?[0-9]+", "nonzero_exit"),
+                           (r"timed out|timeout", "timeout"), (r"release gate", "suite_gate"),
+                           (r"synthetic monitoring acceptance", "monitoring_acceptance")):
+        if re.search(pattern, error, re.I):
+            result["reason"] = label
+            break
+    suite = summary.with_name("python-results.json")
+    if suite.is_file():
+        data = json.loads(suite.read_text(encoding="utf-8"))
+        count = data.get("tests_run")
+        if type(count) is int and count >= 0:
+            result["tests_run"] = count
+        result["suite_successful"] = data.get("successful") is True
+        result["unexpected_skips"] = sorted({row[0] for row in data.get("unexpected_skips", [])
+            if isinstance(row, list) and len(row) == 2 and isinstance(row[0], str)
+            and re.fullmatch(r"tests(?:\.\w+)+", row[0])})[:30]
+    return result
+
+
 def run(lane, source, revision, reports):
     require_host(lane)
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or checkout_revision(source) != revision:
@@ -141,7 +178,8 @@ def run(lane, source, revision, reports):
                 try:
                     receipt["failed_tests"] = failing_test_ids(
                         [step_log, *sorted((reports / "release").glob("run-*/python-node-tk.log"))])
-                except OSError:
+                    receipt["release_diagnostics"] = release_diagnostics(reports / "release")
+                except (OSError, ValueError, TypeError, AttributeError):
                     receipt["diagnostics_unavailable"] = True
                 result.check_returncode()
             receipt["completed_steps"] = index
