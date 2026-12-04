@@ -1117,7 +1117,8 @@ def _persist_release_report(directory: Path, report_dir: Path, *,
     """Keep diagnostics, never fixture databases, home directories or build trees.
 
     Windows Job membership snapshots (*.windows-job.json) stay next to summary.json
-    for both the legacy python-node-tk command and modern-owned probes.
+    for both the legacy python-node-tk command and modern-owned probes, including
+    local diagnostic runs outside Gitea Actions.
     """
     report_dir.mkdir(parents=True, exist_ok=True)
     destination = Path(tempfile.mkdtemp(prefix="run-", dir=report_dir))

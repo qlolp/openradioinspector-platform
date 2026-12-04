@@ -2574,6 +2574,199 @@ public struct RecognizedGuardEvent: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct RoomComparedStream: ContractModel, Equatable, Sendable {
+    public var coverage: RoomVisitCoverage
+    public var current_count: UInt64
+    public var current_stream: String
+    public var device: String
+    public var excluded_current: UInt64?
+    public var excluded_reference: UInt64?
+    public var grids: [JSONObject]
+    public var level_unit: String
+    public var quality: String
+    public var reference_count: UInt64
+    public var reference_coverage: RoomVisitCoverage
+    public var reference_stream: String
+    public var extra: JSONObject
+    public init(coverage: RoomVisitCoverage, current_count: UInt64, current_stream: String, device: String, excluded_current: UInt64? = nil, excluded_reference: UInt64? = nil, grids: [JSONObject], level_unit: String, quality: String, reference_count: UInt64, reference_coverage: RoomVisitCoverage, reference_stream: String, extra: JSONObject = [:]) {
+        self.coverage = coverage
+        self.current_count = current_count
+        self.current_stream = current_stream
+        self.device = device
+        self.excluded_current = excluded_current
+        self.excluded_reference = excluded_reference
+        self.grids = grids
+        self.level_unit = level_unit
+        self.quality = quality
+        self.reference_count = reference_count
+        self.reference_coverage = reference_coverage
+        self.reference_stream = reference_stream
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let coverageValue = object.removeValue(forKey: "coverage") else { throw ContractError.invalid("Missing coverage") }
+        coverage = try RoomVisitCoverage(json: coverageValue)
+        guard let current_countValue = object.removeValue(forKey: "current_count") else { throw ContractError.invalid("Missing current_count") }
+        current_count = try current_countValue.requireUInt64()
+        guard let current_streamValue = object.removeValue(forKey: "current_stream") else { throw ContractError.invalid("Missing current_stream") }
+        current_stream = try current_streamValue.requireString()
+        guard let deviceValue = object.removeValue(forKey: "device") else { throw ContractError.invalid("Missing device") }
+        device = try deviceValue.requireString()
+        if let value = object.removeValue(forKey: "excluded_current"), value != .null { excluded_current = try value.requireUInt64() } else { excluded_current = nil }
+        if let value = object.removeValue(forKey: "excluded_reference"), value != .null { excluded_reference = try value.requireUInt64() } else { excluded_reference = nil }
+        guard let gridsValue = object.removeValue(forKey: "grids") else { throw ContractError.invalid("Missing grids") }
+        grids = try gridsValue.requireArray().map { try $0.requireObject() }
+        guard let level_unitValue = object.removeValue(forKey: "level_unit") else { throw ContractError.invalid("Missing level_unit") }
+        level_unit = try level_unitValue.requireString()
+        guard let qualityValue = object.removeValue(forKey: "quality") else { throw ContractError.invalid("Missing quality") }
+        quality = try qualityValue.requireString()
+        guard let reference_countValue = object.removeValue(forKey: "reference_count") else { throw ContractError.invalid("Missing reference_count") }
+        reference_count = try reference_countValue.requireUInt64()
+        guard let reference_coverageValue = object.removeValue(forKey: "reference_coverage") else { throw ContractError.invalid("Missing reference_coverage") }
+        reference_coverage = try RoomVisitCoverage(json: reference_coverageValue)
+        guard let reference_streamValue = object.removeValue(forKey: "reference_stream") else { throw ContractError.invalid("Missing reference_stream") }
+        reference_stream = try reference_streamValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["coverage"] = coverage.json
+        object["current_count"] = .integer(String(current_count))
+        object["current_stream"] = .string(current_stream)
+        object["device"] = .string(device)
+        if let value = excluded_current { object["excluded_current"] = .integer(String(value)) }
+        if let value = excluded_reference { object["excluded_reference"] = .integer(String(value)) }
+        object["grids"] = .array(grids.map { .object($0) })
+        object["level_unit"] = .string(level_unit)
+        object["quality"] = .string(quality)
+        object["reference_count"] = .integer(String(reference_count))
+        object["reference_coverage"] = reference_coverage.json
+        object["reference_stream"] = .string(reference_stream)
+        return .object(object)
+    }
+}
+
+public struct RoomComparison: ContractModel, Equatable, Sendable {
+    public var current: RoomVisitSnapshot
+    public var method_version: String
+    public var reference: RoomVisitSnapshot
+    public var replay: Bool
+    public var rf_exposure_seconds: Double?
+    public var schema_version: UInt64
+    public var streams: [RoomComparedStream]
+    public var extra: JSONObject
+    public init(current: RoomVisitSnapshot, method_version: String, reference: RoomVisitSnapshot, replay: Bool, rf_exposure_seconds: Double? = nil, schema_version: UInt64, streams: [RoomComparedStream], extra: JSONObject = [:]) {
+        self.current = current
+        self.method_version = method_version
+        self.reference = reference
+        self.replay = replay
+        self.rf_exposure_seconds = rf_exposure_seconds
+        self.schema_version = schema_version
+        self.streams = streams
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let currentValue = object.removeValue(forKey: "current") else { throw ContractError.invalid("Missing current") }
+        current = try RoomVisitSnapshot(json: currentValue)
+        guard let method_versionValue = object.removeValue(forKey: "method_version") else { throw ContractError.invalid("Missing method_version") }
+        method_version = try method_versionValue.requireString()
+        guard let referenceValue = object.removeValue(forKey: "reference") else { throw ContractError.invalid("Missing reference") }
+        reference = try RoomVisitSnapshot(json: referenceValue)
+        guard let replayValue = object.removeValue(forKey: "replay") else { throw ContractError.invalid("Missing replay") }
+        replay = try replayValue.requireBool()
+        guard let rf_exposure_secondsValue = object.removeValue(forKey: "rf_exposure_seconds") else { throw ContractError.invalid("Missing rf_exposure_seconds") }
+        rf_exposure_seconds = rf_exposure_secondsValue == .null ? nil : try rf_exposure_secondsValue.requireDouble()
+        guard let schema_versionValue = object.removeValue(forKey: "schema_version") else { throw ContractError.invalid("Missing schema_version") }
+        schema_version = try schema_versionValue.requireUInt64()
+        guard let streamsValue = object.removeValue(forKey: "streams") else { throw ContractError.invalid("Missing streams") }
+        streams = try streamsValue.requireArray().map { try RoomComparedStream(json: $0) }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["current"] = current.json
+        object["method_version"] = .string(method_version)
+        object["reference"] = reference.json
+        object["replay"] = .bool(replay)
+        if let value = rf_exposure_seconds { object["rf_exposure_seconds"] = .number(value) } else { object["rf_exposure_seconds"] = .null }
+        object["schema_version"] = .integer(String(schema_version))
+        object["streams"] = .array(streams.map { $0.json })
+        return .object(object)
+    }
+}
+
+public struct RoomVisitCoverage: ContractModel, Equatable, Sendable {
+    public var first: String?
+    public var gaps_over_30s: [JSONObject]
+    public var last: String?
+    public var extra: JSONObject
+    public init(first: String? = nil, gaps_over_30s: [JSONObject], last: String? = nil, extra: JSONObject = [:]) {
+        self.first = first
+        self.gaps_over_30s = gaps_over_30s
+        self.last = last
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let firstValue = object.removeValue(forKey: "first") else { throw ContractError.invalid("Missing first") }
+        first = firstValue == .null ? nil : try firstValue.requireString()
+        guard let gaps_over_30sValue = object.removeValue(forKey: "gaps_over_30s") else { throw ContractError.invalid("Missing gaps_over_30s") }
+        gaps_over_30s = try gaps_over_30sValue.requireArray().map { try $0.requireObject() }
+        guard let lastValue = object.removeValue(forKey: "last") else { throw ContractError.invalid("Missing last") }
+        last = lastValue == .null ? nil : try lastValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = first { object["first"] = .string(value) } else { object["first"] = .null }
+        object["gaps_over_30s"] = .array(gaps_over_30s.map { .object($0) })
+        if let value = last { object["last"] = .string(value) } else { object["last"] = .null }
+        return .object(object)
+    }
+}
+
+public struct RoomVisitSnapshot: ContractModel, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var originals: [[JSONObject]]
+    public var profile: JSONObject
+    public var streams: [JSONObject]
+    public var extra: JSONObject
+    public init(id: String, name: String, originals: [[JSONObject]], profile: JSONObject, streams: [JSONObject], extra: JSONObject = [:]) {
+        self.id = id
+        self.name = name
+        self.originals = originals
+        self.profile = profile
+        self.streams = streams
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        guard let nameValue = object.removeValue(forKey: "name") else { throw ContractError.invalid("Missing name") }
+        name = try nameValue.requireString()
+        guard let originalsValue = object.removeValue(forKey: "originals") else { throw ContractError.invalid("Missing originals") }
+        originals = try originalsValue.requireArray().map { try $0.requireArray().map { try $0.requireObject() } }
+        guard let profileValue = object.removeValue(forKey: "profile") else { throw ContractError.invalid("Missing profile") }
+        profile = try profileValue.requireObject()
+        guard let streamsValue = object.removeValue(forKey: "streams") else { throw ContractError.invalid("Missing streams") }
+        streams = try streamsValue.requireArray().map { try $0.requireObject() }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["id"] = .string(id)
+        object["name"] = .string(name)
+        object["originals"] = .array(originals.map { .array($0.map { .object($0) }) })
+        object["profile"] = .object(profile)
+        object["streams"] = .array(streams.map { .object($0) })
+        return .object(object)
+    }
+}
+
 public struct ScanBand: ContractModel, Equatable, Sendable {
     public var id: String
     public var max_revisit_seconds: Double
@@ -2971,6 +3164,7 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_phonogram_status
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_phonogram_stop",method: "POST",path: "/api/v1/sessions/{id}/phonogram/stop",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_phonogram_wav",method: "GET",path: "/api/v1/sessions/{id}/phonogram/wav",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_rf_explorer_band_power",method: "POST",path: "/api/v1/sessions/{id}/rf-explorer-band-power",backends: ["python-legacy", "rust-candidate"],features: ["rf_explorer_band_power"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 8192),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_room_comparison",method: "GET",path: "/api/v1/sessions/{id}/room-comparison",backends: ["rust-candidate"],features: ["room_visit_comparison"],capabilities: [], requestFeatures: [], query: ["reference"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_signal_list_export",method: "GET",path: "/api/v1/sessions/{id}/signal-list/export",backends: ["python-legacy", "rust-candidate"],features: ["signal_list_exchange"],capabilities: [], requestFeatures: [], query: ["name", "stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_signal_list_import",method: "POST",path: "/api/v1/sessions/{id}/signal-list/import",backends: ["python-legacy", "rust-candidate"],features: ["signal_list_exchange"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 524288),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_start",method: "POST",path: "/api/v1/sessions/{id}/start",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),

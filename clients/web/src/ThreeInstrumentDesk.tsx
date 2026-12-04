@@ -1,3 +1,4 @@
+import { RoomComparisonPanel } from './RoomComparison';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { Float64 } from '../../../contracts/generated/typescript/index';
 import { Spectrum, Waterfall } from './charts';
@@ -711,6 +712,16 @@ export function ThreeInstrumentDesk({
         </button>
       </div>
       {desk.action.state === 'Error' && <p role="alert">{t(desk.action.text)}</p>}
+      {session &&
+        session.metadata?.room_visit != null &&
+        desk.capabilities?.features.room_visit_comparison === true && (
+          <RoomComparisonPanel
+            key={'survey:' + session.id}
+            desk={desk}
+            current={session}
+            sessions={sessions}
+          />
+        )}
       {session ? (
         <Study key={session.id} desk={desk} session={session} readOnly={readOnly} />
       ) : (

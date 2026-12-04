@@ -51,6 +51,18 @@ jobs:
           unset JOB_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT
           git -C "$work/repository" worktree add --quiet --detach "$work/source" "$SOURCE"
           git -C "$work/repository" show "$CONTROL:tools/ci/gitea_native.py" > "$work/driver.py"
+          if [[ "$LANE" == windows-x64 ]]; then
+            # A runner service may start its Python interpreter without venv activation.
+            scripts="$(python -c 'import sysconfig; print(sysconfig.get_path("scripts"))')"
+            export PATH="$PATH:$(cygpath -u "$scripts")"
+            if ! command -v git-filter-repo >/dev/null; then
+              git -C "$work/repository" show "$CONTROL:requirements/gitea-native-tools.lock" > "$work/tools.lock"
+              python -m venv "$work/filter-tools"
+              "$work/filter-tools/Scripts/python.exe" -I -m pip --disable-pip-version-check install \
+                --no-input --no-deps --only-binary=:all: --require-hashes -r "$work/tools.lock"
+              export PATH="$PATH:$work/filter-tools/Scripts"
+            fi
+          fi
           reports="$(mktemp -d "$ORI_CI_REPORTS/${GITHUB_RUN_ID}-$LANE-XXXXXXXX")"
           export ORI_PILOT_WORKFLOW_SHA="$CONTROL"
           python -B "$work/driver.py" --lane "$LANE" --source "$work/source" \

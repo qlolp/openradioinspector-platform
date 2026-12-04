@@ -511,6 +511,63 @@ fn observations(
     Ok(values)
 }
 impl Archive {
+    /// Two short room visits from one immutable reader transaction. Refuse a
+    /// partial comparison when either record count or the shared byte budget is exhausted.
+    pub async fn room_visits(
+        &self,
+        reference: String,
+        current: String,
+    ) -> Result<[DutySnapshot; 2]> {
+        let mut remaining = self.inner.config.max_response_bytes.min(4 * 1024 * 1024);
+        self.inner
+            .read(move |db| {
+                let mut load = |id: &str| -> Result<DutySnapshot> {
+                    let session = rows::session(db, id)?.ok_or(ArchiveError::NotFound)?;
+                    let streams = session["streams"]
+                        .as_array()
+                        .ok_or_else(|| error::invalid("stream list"))?;
+                    if streams.len() > 3 || session["metadata"]["room_visit"].is_null() {
+                        return Err(error::invalid("Session has no room visit profile"));
+                    }
+                    let before = remaining;
+                    charge(&session, &mut remaining)?;
+                    let mut records = Vec::new();
+                    for stream in streams {
+                        let stream_id = stream["id"]
+                            .as_str()
+                            .ok_or_else(|| error::invalid("stream ID"))?;
+                        let bucket = if stream["role"] == "receiver" {
+                            observations(db, id, Some(stream_id), 1001, remaining)?
+                        } else {
+                            let mut query = SweepQuery::session(id);
+                            query.stream_id = Some(stream_id.into());
+                            query.limit = 1000;
+                            let mut page = query_sweeps(db, &query, remaining)?;
+                            if page.next_cursor.is_some() {
+                                return Err(ArchiveError::QueryBudget);
+                            }
+                            page.items.reverse();
+                            page.items
+                        };
+                        if bucket.len() > 1000 {
+                            return Err(ArchiveError::QueryBudget);
+                        }
+                        for row in &bucket {
+                            charge(row, &mut remaining)?;
+                        }
+                        records.push(bucket);
+                    }
+                    Ok(DutySnapshot {
+                        session,
+                        records,
+                        input_bytes: before - remaining,
+                    })
+                };
+                Ok([load(&reference)?, load(&current)?])
+            })
+            .await
+    }
+
     /// Session and found same-session sources from one immutable read snapshot.
     /// Omit missing/foreign IDs so the scientific worker retains validation priority.
     pub async fn analysis_inputs(

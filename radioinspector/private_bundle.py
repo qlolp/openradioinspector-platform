@@ -15,6 +15,7 @@ import tempfile
 import zipfile
 
 from . import recovery_backup as recovery
+from ._sealed_archive_source import file_identity
 
 MAX_MANIFEST_BYTES = 32 * 1024**2
 
@@ -60,8 +61,7 @@ def _copy_signals(source, output):
             raise ValueError('Invalid signals file')
         shutil.copyfileobj(handle, dest, recovery.CHUNK_BYTES)
         after = source.lstat()
-        if (before.st_dev, before.st_ino, before.st_size, before.st_mtime_ns, before.st_ctime_ns) != (
-                after.st_dev, after.st_ino, after.st_size, after.st_mtime_ns, after.st_ctime_ns):
+        if not stat.S_ISREG(after.st_mode) or file_identity(before) != file_identity(after):
             raise ValueError('Signals changed during snapshot')
     with output.open(encoding='utf-8') as handle:
         if not isinstance(json.load(handle), dict):

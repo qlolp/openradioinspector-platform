@@ -633,6 +633,9 @@ async fn get(
                 json!([])
             }
         }
+        ["api", "v1", "sessions", id, "room-comparison"] => {
+            crate::room_visits::read(&core, id, &query).await?
+        }
         ["api", "v1", "sessions", id, "duty-evidence"] => {
             crate::duty_evidence::read(&core, id, &query).await?
         }
@@ -1000,6 +1003,7 @@ fn capabilities(core: &Core) -> Value {
     ] {
         value["features"][name] = Value::Bool(archived);
     }
+    value["features"]["room_visit_comparison"] = Value::Bool(archived);
     value["features"]["duty_evidence"] = Value::Bool(archived);
     value["features"]["three_source_duty"] = Value::Bool(archived);
     let serial = archived && core.config.devices.transport.is_some();
@@ -1476,6 +1480,7 @@ fn new_session(payload: Value) -> ApiResult<Value> {
         stream["session_id"] = json!(id);
         normalized.push(stream);
     }
+    crate::room_visits::validate_profile(&payload["metadata"])?;
     crate::duty_evidence::validate_plan(&payload["metadata"], &normalized)?;
     Ok(
         json!({"id":id,"name":required(&payload,"name")?,"state":"draft","created_at":utc_now(),"started_at":null,"ended_at":null,"contract_version":payload.get("contract_version").cloned().unwrap_or(json!(1)),"metadata":payload.get("metadata").filter(|v|!v.is_null()).cloned().unwrap_or(json!({})),"streams":normalized}),

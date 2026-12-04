@@ -1,0 +1,67 @@
+name: Private pilot packages
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: macos, windows, pi, linux-amd64, android or ios
+        required: true
+      source_sha:
+        description: Current protected main commit (40 lowercase hex characters)
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON('{"macos":"ori-macos-arm64","windows":"ori-windows-x64","pi":"ori-linux-arm64","linux-amd64":"ori-linux-x64","android":"ori-linux-x64","ios":"ori-macos-arm64"}')[github.event.inputs.platform] }}
+    timeout-minutes: 120
+    steps:
+      - name: Build from the verified Gitea main and retain the private package
+        shell: python
+        env:
+          SERVER: ${{ github.server_url }}
+          REPOSITORY: ${{ github.repository }}
+          BUILD_SHA: ${{ github.event.inputs.source_sha }}
+          CONTROL_SHA: ${{ github.sha }}
+          TARGET: ${{ github.event.inputs.platform }}
+          CHECKOUT_TOKEN: ${{ github.token }}
+        run: |
+          import base64, os, re, subprocess, sys, tempfile
+          from pathlib import Path
+          rev = os.environ["BUILD_SHA"]
+          target = os.environ["TARGET"]
+          if (not re.fullmatch(r"[0-9a-f]{40}", rev) or rev != os.environ["CONTROL_SHA"]
+                  or target not in ("macos", "windows", "pi", "linux-amd64", "android", "ios")):
+              raise SystemExit("Select a supported platform and the current main SHA")
+          server = os.environ["SERVER"].rstrip("/")
+          repo = os.environ["REPOSITORY"]
+          if server != "https://pi5-ai-2.tailc3b1bc.ts.net/git" or repo != "evgeny/openradioinspector-migration-pilot":
+              raise SystemExit("Unexpected source repository")
+          url = f"{server}/{repo}.git"
+          private = Path(os.environ["ORI_CI_REPORTS"])
+          if os.name == "nt" and not private.is_absolute() and os.environ["ORI_CI_REPORTS"].startswith("/"):
+              private = Path(subprocess.check_output(["cygpath", "-aw", str(os.environ["ORI_CI_REPORTS"])], text=True).strip())
+          if not private.is_absolute() or not private.is_dir():
+              raise SystemExit("Provision the native runner private output directory")
+          os.umask(0o077)
+          destination = private / "pilot-packages" / rev / target
+          token = os.environ.pop("CHECKOUT_TOKEN")
+          auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
+          with tempfile.TemporaryDirectory() as scratch:
+              checkout = Path(scratch) / "source"
+              subprocess.run(["git", "init", "--quiet", str(checkout)], check=True)
+              env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="2",
+                         GIT_CONFIG_KEY_0="http." + url + ".extraHeader",
+                         GIT_CONFIG_VALUE_0="Authorization: Basic " + auth,
+                         GIT_CONFIG_KEY_1="http.followRedirects", GIT_CONFIG_VALUE_1="false")
+              subprocess.run(["git", "fetch", "--quiet", "--depth=1", "--no-tags", url,
+                              "refs/heads/main"], cwd=checkout, env=env, check=True)
+              actual = subprocess.check_output(["git", "rev-parse", "FETCH_HEAD"], cwd=checkout, text=True).strip()
+              if actual != rev:
+                  raise SystemExit("main advanced; dispatch the new revision")
+              subprocess.run(["git", "checkout", "--quiet", "--detach", rev], cwd=checkout, check=True)
+              build_env = {key: value for key, value in os.environ.items()
+                           if key not in {"GITHUB_TOKEN", "GITEA_TOKEN", "ACTIONS_RUNTIME_TOKEN"}}
+              subprocess.run([sys.executable, "-B", "-m", "tools.release.pilot_packages",
+                              "build", target, rev, str(destination)], cwd=checkout, env=build_env, check=True)
