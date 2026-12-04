@@ -9,6 +9,15 @@ from tools.ci import gitea_native
 
 
 class GiteaNativeTests(unittest.TestCase):
+    def test_diagnostic_receipt_keeps_only_test_names(self):
+        with TemporaryDirectory() as tmp:
+            log = Path(tmp) / "suite.log"
+            log.write_text("FAIL: test_a (tests.test_case.Case) (private parameter)\n"
+                           "ERROR: test_b (tests.test_case.Case.test_b)\n"
+                           "ValueError: private details\n", encoding="utf-8")
+            self.assertEqual(gitea_native.failing_test_ids([log]),
+                             ["tests.test_case.Case.test_a", "tests.test_case.Case.test_b"])
+
     def test_native_platform_must_match_the_queue_label(self):
         with patch.object(platform, "system", return_value="Linux"), patch.object(platform, "machine", return_value="aarch64"):
             gitea_native.require_host("linux-arm64")
