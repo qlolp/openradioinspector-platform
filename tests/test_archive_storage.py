@@ -132,8 +132,11 @@ class ArchiveStorageTests(unittest.TestCase):
         pointer = node / "sessions.sqlite3"
         target = volume / "sessions.sqlite3"
         self.db.rename(target)
-        for path, contents in ((pointer, "ORI relocated archive v1\n" + selection),
-                               (node / ".ori-runtime/archive-location.json", selection),
+        # The pointer is a binary prefix plus JSON. write_text() would turn the
+        # LF into CRLF on Windows and the reader would treat it as a stale
+        # marker instead of a relocated archive.
+        pointer.write_bytes(b"ORI relocated archive v1\n" + selection.encode("ascii"))
+        for path, contents in ((node / ".ori-runtime/archive-location.json", selection),
                                (volume / ".ori-runtime/archive-owner.json", json.dumps(identity))):
             path.touch(mode=0o600)
             path.write_text(contents)
