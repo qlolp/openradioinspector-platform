@@ -107,19 +107,19 @@ def build(target, revision, destination):
         if os.environ.get("ORI_PILOT_TEMPORARY_RUST") == "1":
             from tools.release import pilot_toolchain
             pilot_toolchain.prepare(target, out, env)
+        if target in ("pi", "linux-amd64", "windows") and env.get("ORI_PILOT_TEMPORARY_NODE") == "1":
+            from tools.release import pilot_toolchain
+            pilot_toolchain.prepare_package_node(target, out, env)
         if target == "macos":
             run(sys.executable, "packaging/macos/build_personal_rc.py", "--output-dir", out / "mac")
             files = [one(out / "mac/packages", "*.dmg")]
         elif target in ("pi", "linux-amd64"):
-            if env.get("ORI_PILOT_TEMPORARY_NODE") == "1":
-                from tools.release import pilot_toolchain
-                pilot_toolchain.prepare_linux_node(target, out, env)
             run("npm", "ci", "--prefix", "clients/web", "--no-audit", "--no-fund")
             profile = "pi-arm64" if target == "pi" else "linux-amd64"
             run(sys.executable, "packaging/pi/build_rc.py", "--platform", profile, "--output-dir", out / "deb")
             files = [one(out / "deb", "*.deb")]
         elif target == "windows":
-            npm = shutil.which("npm.cmd")
+            npm = shutil.which("npm.cmd", path=env.get("PATH"))
             if not npm:
                 raise ValueError("Node and npm.cmd are required on Windows")
             env.pop("ORI_WINDOWS_DISTRIBUTION", None)

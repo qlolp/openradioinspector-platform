@@ -7,6 +7,7 @@ import subprocess
 import tarfile
 import tomllib
 import urllib.request
+import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 RUSTUP_VERSION = "1.29.3"
@@ -42,13 +43,30 @@ def fetch_rustup(executable, host, checksum):
     executable.chmod(0o700)
 
 
-def prepare_linux_node(target, scratch, env):
+def private_windows_node(scratch):
+    name = f"node-v{NODE_VERSION}-win-x64"
+    archive = scratch / (name + ".zip")
+    checksum = "dcc60d59a0746999f99064a01c020445d54d84228c691cdbf25b49ac3b59150a"
+    fetch_verified(f"https://nodejs.org/dist/v{NODE_VERSION}/{archive.name}", archive, checksum)
+    with zipfile.ZipFile(archive) as bundle:
+        bundle.extractall(scratch)
+    directory = scratch / name
+    if not all((directory / tool).is_file() for tool in ("node.exe", "npm.cmd")):
+        raise ValueError("Windows Node distribution is missing its executables")
+    return directory
+
+
+def prepare_package_node(target, scratch, env):
     search = env.get("PATH", "")
     node = shutil.which("node", path=search)
-    if node and shutil.which("npm", path=search):
+    if node and shutil.which("npm.cmd" if target == "windows" else "npm", path=search):
         result = subprocess.run([node, "--version"], cwd=scratch, env=env, capture_output=True, text=True)
         if result.returncode == 0 and result.stdout.strip() == f"v{NODE_VERSION}":
             return
+    if target == "windows":
+        directory = private_windows_node(scratch)
+        env["PATH"] = os.pathsep.join((str(directory), search))
+        return
     arch, checksum = LINUX_NODE[target]
     name = f"node-v{NODE_VERSION}-linux-{arch}"
     archive = scratch / (name + ".tar.xz")
@@ -88,3 +106,11 @@ def prepare(target, scratch, env):
     subprocess.run(command, env=env, cwd=scratch, check=True)
     installed = Path(env["RUSTUP_HOME"]) / "toolchains" / name / "bin"
     env["PATH"] = os.pathsep.join((str(installed), env.get("PATH", "")))
+
+if __name__ == "__main__":
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Print the verified private Windows Node directory.")
+    parser.add_argument("scratch", type=Path)
+    args = parser.parse_args()
+    print(private_windows_node(args.scratch.resolve()))
