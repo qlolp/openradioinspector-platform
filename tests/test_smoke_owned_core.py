@@ -1,5 +1,6 @@
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -35,6 +36,32 @@ sys.stdin.buffer.read()
 ready.unlink()
 (ready.parent / "sessions.sqlite3").touch()
 """
+
+
+def processes_referencing(fragment):
+    """Command lines that still name this private launcher or fixture."""
+    if os.name == "nt":
+        # PowerShell is the host-supported process inventory on the Windows runner.
+        powershell = shutil.which("powershell") or shutil.which("powershell.exe") or (
+            Path(os.environ.get("SystemRoot", r"C:\Windows"))
+            / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+        completed = subprocess.run(
+            [str(powershell), "-NoProfile", "-NonInteractive", "-Command",
+             "Get-CimInstance Win32_Process | ForEach-Object {"
+             " if ($_.CommandLine) { '{0}|{1}' -f $_.ProcessId, $_.CommandLine } }"],
+            capture_output=True, text=True, timeout=30)
+        lines = completed.stdout.splitlines()
+    else:
+        lines = []
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdecimal():
+                continue
+            try:
+                command = (entry / "cmdline").read_bytes().replace(b"\0", b" ").decode("utf-8", "replace")
+            except (FileNotFoundError, PermissionError):
+                continue
+            lines.append(f"{entry.name}|{command}")
+    return [line for line in lines if fragment in line]
 
 
 class FrozenHealthTests(unittest.TestCase):
@@ -95,3 +122,18 @@ socket.getfqdn = reject_reverse_dns
                         capture_output=True, text=True, timeout=45,
                     )
                     self.assertNotEqual(result.returncode, 0)
+
+    def test_unhealthy_health_does_not_leave_the_wrapped_python_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            launcher = self.launcher(directory)
+            marker = str(Path(directory) / "fixture.py")
+            result = subprocess.run(
+                [sys.executable, str(SMOKE), str(launcher)],
+                env={**os.environ, "TEST_HEALTH_HTTP": "503",
+                     "TEST_HEALTH_BODY": '{"data":{"status":"ok"}}'},
+                capture_output=True, text=True, timeout=45,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            leaked = processes_referencing(marker)
+            self.assertEqual(leaked, [], result.stderr)
+
