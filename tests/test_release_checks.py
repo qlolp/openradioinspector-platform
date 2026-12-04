@@ -628,9 +628,12 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertIsNotNone(fixture.process.poll())
 
     def test_test_command_failure_and_timeout_are_not_success(self):
+        # On Windows this starts a supervisor, a job-owned interpreter and the child.
+        # These assertions check exit codes. The separate sleeping child tests the deadline.
+        exit_status_timeout = 30 if sys.platform == "win32" else 5
         with redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, "status 9"):
             release.run_command([sys.executable, "-c", "print('проверка'); raise SystemExit(9)"],
-                                name="failed", environment=self.environment, directory=self.directory, timeout=5)
+                                name="failed", environment=self.environment, directory=self.directory, timeout=exit_status_timeout)
         self.assertIn("проверка", output.getvalue())
         if sys.platform == "win32":
             # Exit only our owned synthetic child, without generating a crash dump.
@@ -643,7 +646,7 @@ class OwnedProcessTests(unittest.TestCase):
                 with self.subTest(status=status), redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, f"status {status}$"):
                     release.run_command([sys.executable, "-c", body], name="dword-exit",
                                         environment=self.environment, directory=self.directory,
-                                        timeout=5, shutdown_timeout=2)
+                                        timeout=exit_status_timeout, shutdown_timeout=2)
                 self.assertIn(f"decimal={status} hex=0x{status:08X}", output.getvalue())
         with redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
             release.run_command([sys.executable, "-c", "import time; time.sleep(30)"],
