@@ -560,16 +560,25 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertIn("archive unchanged", output.getvalue())
         self.assertTrue(fixture.log.closed)
 
-    def test_windows_job_accounting_can_settle_after_clean_process_exit(self):
+    def exited_fixture_with_mock_job(self):
         fixture = self.fixture(self.good_body())
-        fixture.ready(5)
-        if fixture.job is not None:
-            self.addCleanup(fixture.job.close)
-        # This test starts after the real process exits. Its scheduler latency
-        # is independent of the simulated transition in Job accounting.
+        real_job = fixture.job
+        if real_job is not None:
+            self.addCleanup(real_job.close)
+        timeout = 30 if sys.platform == "win32" else 5
+        fixture.ready(timeout)
         fixture.process.stdin.close()
-        self.assertEqual(fixture.process.wait(timeout=5), 0)
+        self.assertEqual(fixture.process.wait(timeout=timeout), 0)
+        if real_job is not None:
+            self.assertFalse(release._job_still_active(real_job, timeout))
+            real_job.close()
+        # Only Job accounting is simulated. The real child and its log handles
+        # must be gone before the test stubs the forced-cleanup operation.
         fixture.job = Mock()
+        return fixture
+
+    def test_windows_job_accounting_can_settle_after_clean_process_exit(self):
+        fixture = self.exited_fixture_with_mock_job()
         fixture.job.active.side_effect = [1, 0]
         with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()) as output:
             fixture.close(1)
@@ -578,14 +587,12 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertIn("archive unchanged", output.getvalue())
 
     def test_windows_job_that_remains_active_still_fails_closed(self):
-        fixture=self.fixture(self.good_body());fixture.ready(5)
-        if fixture.job is not None:self.addCleanup(fixture.job.close)
-        fixture.job=Mock();fixture.job.active.return_value=1
-        with patch.object(release,'_stop_command') as stop,redirect_stdout(io.StringIO()),self.assertRaisesRegex(release.ReleaseCheckError,'forced cleanup'):
-            fixture.close(.02)
-        # wait(timeout) may already force one stop before the still-active job
-        # gate fires another; fail-closed only requires at least one stop.
-        self.assertGreaterEqual(stop.call_count, 1)
+        fixture = self.exited_fixture_with_mock_job()
+        fixture.job.active.return_value = 1
+        with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                release.ReleaseCheckError, "forced cleanup"):
+            fixture.close(0.02)
+        stop.assert_called_once_with(fixture.process, 0.02, fixture.job)
 
     def test_startup_exit_timeout_bad_json_and_nonlocal_url_fail(self):
         bodies = ["raise SystemExit(7)", "import time; time.sleep(30)",
