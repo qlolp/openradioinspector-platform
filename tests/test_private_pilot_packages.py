@@ -1,8 +1,11 @@
+import io
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 from tools.release import pilot_packages as pilot
+from tools.release import pilot_toolchain as toolchain
 
 
 class PilotPackageTests(unittest.TestCase):
@@ -24,6 +27,35 @@ class PilotPackageTests(unittest.TestCase):
             (dest / source.name).write_bytes(b"bad")
             with self.assertRaisesRegex(ValueError, "bytes differ"):
                 pilot.verify(dest, sha, "macos")
+
+    def test_bootstrap_checksum_rejected_before_execution(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+                toolchain.urllib.request, "urlopen", return_value=io.BytesIO(b"invalid manager")):
+            path = Path(tmp) / "rustup"
+            with self.assertRaisesRegex(ValueError, "SHA-256"):
+                toolchain.fetch_rustup(path, "aarch64-apple-darwin", "0" * 64)
+
+    def test_android_bootstrap_uses_only_private_toolchain_directories(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+            env = {"PATH": "", "RUSTUP_HOME": str(scratch / "existing")}
+            with patch.object(toolchain.shutil, "which", return_value=None), \
+                    patch.object(toolchain, "fetch_rustup") as download, \
+                    patch.object(toolchain.subprocess, "run") as install:
+                toolchain.prepare("android", scratch, env)
+            download.assert_called_once()
+            command = install.call_args.args[0]
+            self.assertEqual(command[-2:], ["--target", "aarch64-linux-android"])
+            self.assertIn("1.99.1-x86_64-unknown-linux-gnu", command)
+            self.assertEqual(install.call_args.kwargs["cwd"], scratch)
+            self.assertEqual(Path(env["CARGO_HOME"]).parent, scratch)
+            self.assertEqual(Path(env["RUSTUP_HOME"]).parent, scratch)
+            self.assertFalse((scratch / "existing").exists())
+
+    def test_ios_uses_xcode_without_fetching_rust(self):
+        with patch.object(toolchain, "fetch_rustup") as fetch:
+            toolchain.prepare("ios", Path("."), {})
+        fetch.assert_not_called()
 
     def test_android_requires_both_packages_and_rejects_extra_files(self):
         with tempfile.TemporaryDirectory() as tmp:
