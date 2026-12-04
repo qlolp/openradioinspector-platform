@@ -1,0 +1,62 @@
+"""Prepare Rust for a single private native build without changing runner settings."""
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import tomllib
+import urllib.request
+
+ROOT = Path(__file__).resolve().parents[2]
+RUSTUP_VERSION = "1.29.3"
+# SHA-256 values from the corresponding official rustup archive.
+DISTRIBUTIONS = {
+    "macos": ("aarch64-apple-darwin", "63752a1919a3a4793173ec70f8f212621a7ce38ba6a246095984482f4de20f9f"),
+    "windows": ("x86_64-pc-windows-msvc", "38027d51d69a5d05493627a0634dbea52d6cd793c8f072d2373d3f4163eec7db"),
+    "pi": ("aarch64-unknown-linux-gnu", "9f608c142e0e38a78957d0661ba1dfaf0b6fb37184cfaa4b9a0aa57af6184282"),
+    "linux-amd64": ("x86_64-unknown-linux-gnu", "b1c8cb14e30889e7e2999e6b69e62d9e9b9ffc0f4df8180564d306d9680e6c55"),
+}
+
+
+def fetch_rustup(executable, host, checksum):
+    suffix = executable.suffix
+    url = f"https://static.rust-lang.org/rustup/archive/{RUSTUP_VERSION}/{host}/rustup-init{suffix}"
+    with urllib.request.urlopen(url, timeout=90) as response, executable.open("xb") as out:
+        shutil.copyfileobj(response, out)
+    with executable.open("rb") as stream:
+        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    if actual != checksum:
+        raise ValueError("Rust toolchain manager SHA-256 mismatch")
+    executable.chmod(0o700)
+
+
+def prepare(target, scratch, env):
+    if target == "ios":
+        return
+    host, checksum = DISTRIBUTIONS["linux-amd64" if target == "android" else target]
+    version = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
+    installed_root = Path(env.get("RUSTUP_HOME") or Path.home() / ".rustup")
+    installed_bin = installed_root / "toolchains" / f"{version}-{host}" / "bin"
+    search = os.pathsep.join((str(installed_bin), env.get("PATH", "")))
+    compiler = shutil.which("rustc", path=search)
+    if compiler and shutil.which("cargo", path=search):
+        result = subprocess.run([compiler, "--version"], cwd=scratch, env=env, capture_output=True, text=True)
+        if result.returncode == 0 and result.stdout.startswith(f"rustc {version} "):
+            libraries = subprocess.check_output([compiler, "--print", "sysroot"], cwd=scratch, env=env, text=True)
+            if target != "android" or (Path(libraries.strip()) / "lib/rustlib/aarch64-linux-android/lib").is_dir():
+                env["PATH"] = search
+                return
+
+    # Run the verified manager under the rustup name. Its toolchain subcommand
+    # installs only into these private directories and does not install shell shims.
+    executable = scratch / ("rustup.exe" if target == "windows" else "rustup")
+    fetch_rustup(executable, host, checksum)
+    env.update(RUSTUP_HOME=str(scratch / "rustup-home"), CARGO_HOME=str(scratch / "cargo-home"),
+               RUSTUP_DIST_SERVER="https://static.rust-lang.org")
+    name = f"{version}-{host}"
+    command = [str(executable), "toolchain", "install", name, "--profile", "minimal", "--no-self-update"]
+    if target == "android":
+        command.extend(["--target", "aarch64-linux-android"])
+    subprocess.run(command, env=env, cwd=scratch, check=True)
+    installed = Path(env["RUSTUP_HOME"]) / "toolchains" / name / "bin"
+    env["PATH"] = os.pathsep.join((str(installed), env.get("PATH", "")))
