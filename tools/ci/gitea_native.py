@@ -97,6 +97,22 @@ def verify_baseline(data):
     return counts
 
 
+def failing_test_ids(logs):
+    # Keep private exception messages, subtest parameters and paths on the runner.
+    heading = re.compile(r"^(?:FAIL|ERROR): (\w+) \((tests(?:\.\w+)+)\)")
+    names = set()
+    for path in logs:
+        with path.open(encoding="utf-8", errors="replace") as stream:
+            for line in stream:
+                match = heading.match(line)
+                if match:
+                    method, owner = match.groups()
+                    names.add(owner if owner.endswith("." + method) else owner + "." + method)
+                    if len(names) == 30:
+                        return sorted(names)
+    return sorted(names)
+
+
 def run(lane, source, revision, reports):
     require_host(lane)
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or checkout_revision(source) != revision:
@@ -116,8 +132,18 @@ def run(lane, source, revision, reports):
             raise ValueError("provision Python 3.12 and Node 26 for this pilot")
         env = macos_environment(source, reports, os.environ) if lane == "macos-arm64" else os.environ
         for index, command in enumerate(commands(lane, reports), 1):
-            with (reports / f"step-{index}.log").open("xb") as out:
-                subprocess.run(command, cwd=source, stdout=out, stderr=subprocess.STDOUT, env=env, check=True)
+            step_log = reports / f"step-{index}.log"
+            with step_log.open("xb") as out:
+                result = subprocess.run(command, cwd=source, stdout=out, stderr=subprocess.STDOUT, env=env)
+            if result.returncode:
+                receipt["failed_step"] = index
+                receipt["exit_code"] = result.returncode
+                try:
+                    receipt["failed_tests"] = failing_test_ids(
+                        [step_log, *sorted((reports / "release").glob("run-*/python-node-tk.log"))])
+                except OSError:
+                    receipt["diagnostics_unavailable"] = True
+                result.check_returncode()
             receipt["completed_steps"] = index
         data = json.loads((reports / "baseline/baseline.json").read_text(encoding="utf-8"))
         counts = verify_baseline(data)
