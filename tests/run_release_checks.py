@@ -795,8 +795,12 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
             process.stdin.close()
             process.wait(timeout=timeout)
             log_deadline = time.monotonic() + shutdown_timeout
-            if job is not None and _job_still_active(job,shutdown_timeout):
+            # Snapshot after the settle wait so a leftover member is still visible,
+            # and so a clean exit still leaves Job evidence next to the command log.
+            still_active = job is not None and _job_still_active(job, shutdown_timeout)
+            if job is not None:
                 _save_windows_job_diagnostics(job, directory / (name + ".windows-job.json"))
+            if still_active:
                 raise ReleaseCheckError(f"{name}: command left an active owned descendant")
             if job is None and _signal_group(process, 0):
                 raise ReleaseCheckError(f"{name}: command left an active owned descendant")
@@ -1110,14 +1114,23 @@ def _retain_client_interop_diagnostics(directory: Path, destination: Path) -> No
 def _persist_release_report(directory: Path, report_dir: Path, *,
                             failure: BaseException | None, cleanup_errors: list[str],
                             swift: bool, modern: bool = False) -> None:
-    """Keep diagnostics, never fixture databases, home directories or build trees."""
+    """Keep diagnostics, never fixture databases, home directories or build trees.
+
+    Windows Job membership snapshots (*.windows-job.json) stay next to summary.json
+    for both the legacy python-node-tk command and modern-owned probes.
+    """
     report_dir.mkdir(parents=True, exist_ok=True)
     destination = Path(tempfile.mkdtemp(prefix="run-", dir=report_dir))
-    for source in [*directory.glob("*.log"), directory / "python-results.json", directory / 'monitoring-endurance.json', *directory.glob("modern-*.json")]:
-        if source.is_file():
-            if source.name.startswith('modern-windows-llvm-') and source.suffix == '.log':
-                continue  # The opt-in helper retains only its fixed, bounded probe logs.
-            shutil.copy2(source, destination / source.name)
+    copied = set()
+    for source in [*directory.glob("*.log"), directory / "python-results.json",
+                   directory / "monitoring-endurance.json", *directory.glob("modern-*.json"),
+                   *directory.glob("*.windows-job.json")]:
+        if source in copied or not source.is_file():
+            continue
+        if source.name.startswith("modern-windows-llvm-") and source.suffix == ".log":
+            continue  # The opt-in helper retains only its fixed, bounded probe logs.
+        shutil.copy2(source, destination / source.name)
+        copied.add(source)
     if (directory / 'modern-windows-llvm').is_dir():
         from tools.modernization.windows_llvm import retain_artifacts
         retain_artifacts(directory, destination)
