@@ -130,7 +130,7 @@ pub(crate) async fn original(
         .ok_or_else(|| ApiError::missing("source_not_found"))
 }
 
-struct CancelOnDrop(Cancellation);
+pub(super) struct CancelOnDrop(pub(super) Cancellation);
 impl Drop for CancelOnDrop {
     fn drop(&mut self) {
         self.0.cancel();
@@ -249,7 +249,7 @@ fn micros(value: &Value) -> Option<i64> {
             .timestamp_micros(),
     )
 }
-fn prepared(stream: &Value, raw: &Value, replay: bool) -> Option<Sweep> {
+pub(super) fn prepared(stream: &Value, raw: &Value, replay: bool) -> Option<Sweep> {
     let settings = &raw["settings"];
     let adapter = stream["settings"]["adapter"].as_str()?;
     if settings["adapter"] != adapter

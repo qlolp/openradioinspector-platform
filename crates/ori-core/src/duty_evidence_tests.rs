@@ -301,3 +301,123 @@ fn duty_verified_receiver_checks_identity_and_mode_against_rx_frame() {
     wrong["mode"] = json!("AM");
     assert!(!ori_archive::verified_receiver_readback(&wrong));
 }
+
+#[tokio::test]
+async fn room_visits_compare_real_routes_and_keep_originals() {
+    let dir = tempfile::tempdir().unwrap();
+    let core = Core::open(CoreConfig::replay(dir.path())).await.unwrap();
+    let at = |n: usize| format!("2026-01-01T00:{:02}:{:02}Z", n / 60, n % 60);
+    for (id, offset, path) in [("ref", 0, "A"), ("now", 100, "A"), ("changed", 200, "B")] {
+        let mut visit = session();
+        visit["id"] = json!(id);
+        visit["metadata"]["room_visit"] = json!({"site":"Lab","room":"Room 1","receive_path":path});
+        for stream in visit["streams"].as_array_mut().unwrap() {
+            stream["id"] = json!(format!("{id}-{}", stream["id"].as_str().unwrap()));
+        }
+        let (status, data) = call(&core, "/api/v1/sessions", Some(visit)).await;
+        assert_eq!(status, 201, "{data}");
+        let mut frames = vec![];
+        for n in 0..24 {
+            let weak = if id == "now" && (3..7).contains(&n) {
+                4
+            } else {
+                0
+            };
+            let recurring = if id == "now" && (n == 9 || n == 13) {
+                5
+            } else {
+                0
+            };
+            frames.push(json!({"id":format!("{id}-{n}"),"session_id":id,"stream_id":format!("{id}-a"),
+                "interval":{"started_at":at(offset+n*3),"ended_at":at(offset+n*3+1)},
+                "frequencies_hz":[100000000,100010000,100020000],"levels":[-80+recurring,-80+weak,-80],"level_unit":"dBm",
+                "settings":{"adapter":"tinysa-serial","simulated":true,"settings_source":"synthetic_fixture","detector":"normal","artifact_kind":"raw_spectrum"}}));
+        }
+        let mut second = frames.clone();
+        for raw in &mut second {
+            raw["id"] = json!(format!("second-{}", raw["id"].as_str().unwrap()));
+            raw["stream_id"] = json!(format!("{id}-b"));
+            raw["settings"]["adapter"] = json!("rf-explorer-3g-serial");
+        }
+        frames.extend(second);
+        core.archive().unwrap().append_sweeps(frames).await.unwrap();
+    }
+    let path = "/api/v1/sessions/now/room-comparison?reference=ref";
+    let (status, response) = call(&core, path, None).await;
+    assert_eq!(status, 200, "{response}");
+    let report = &response["data"];
+    assert_eq!(
+        report["reference"]["originals"][0]
+            .as_array()
+            .unwrap()
+            .len(),
+        24
+    );
+    let episodes = report["streams"][0]["grids"][0]["episodes"]
+        .as_array()
+        .unwrap();
+    assert!(episodes.iter().any(|e| {
+        e["frequency_hz"] == 100010000
+            && e["methods"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("persistent-shadow"))
+    }));
+    assert!(episodes.iter().any(|e| {
+        e["frequency_hz"] == 100000000
+            && e["methods"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("repeated-shadow"))
+    }));
+    assert_eq!(report["streams"][2]["quality"], "missing_observations");
+    let matched = &episodes[0]["second_analyzer"];
+    assert_eq!(matched["stream_id"], "now-b");
+    assert_eq!(matched["offset_us"], 0);
+    assert!(
+        report["current"]["originals"][1]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|r| r["id"] == matched["id"])
+    );
+    assert_eq!(
+        report["streams"][0]["grids"][0]["reference_source_ids"]
+            .as_array()
+            .unwrap()
+            .len(),
+        24
+    );
+    assert_eq!(call(&core, path, None).await.1, response);
+    assert_eq!(
+        call(
+            &core,
+            "/api/v1/sessions/changed/room-comparison?reference=ref",
+            None
+        )
+        .await
+        .1["data"]["streams"][0]["quality"],
+        "receive_path_changed"
+    );
+    assert_eq!(
+        call(
+            &core,
+            "/api/v1/sessions/ref/room-comparison?reference=now",
+            None
+        )
+        .await
+        .1["data"]["streams"][0]["grids"][0]["quality"],
+        "reference_not_earlier"
+    );
+    assert_eq!(
+        call(
+            &core,
+            "/api/v1/sessions/ref/room-comparison?reference=ref",
+            None
+        )
+        .await
+        .0,
+        400
+    );
+    core.close().await.unwrap();
+}
