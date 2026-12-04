@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 45
     steps:
       - name: Obtain the exact source and workflow from this Gitea repository
-        shell: bash
+        shell: python
         env:
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
@@ -28,6 +28,28 @@ jobs:
           LANE: ${{ matrix.lane }}
           JOB_TOKEN: ${{ github.token }}
         run: |
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+
+          shell = "bash"
+          if os.name == "nt":
+              # act passes native paths to step interpreters. Open the step with native
+              # Python and pass Bash its program directly, so it never reopens that path.
+              git = shutil.which("git.exe")
+              if not git:
+                  raise SystemExit("Git for Windows is required on the Windows runner")
+              git = Path(git).resolve()
+              install = next((parent for parent in git.parents
+                              if (parent / "bin/bash.exe").is_file()
+                              and (parent / "usr/bin/cygpath.exe").is_file()), None)
+              if install is None:
+                  raise SystemExit("Git for Windows with Bash is required on the Windows runner")
+              shell = str(install / "bin/bash.exe")
+              os.environ["PATH"] += os.pathsep + str(install / "usr/bin")
+
+          script = r'''
           set -euo pipefail
           umask 077
           if ! [[ "${CONTROL:-}" =~ ^[0-9a-f]{40}$ ]]; then
@@ -67,3 +89,5 @@ jobs:
           export ORI_PILOT_WORKFLOW_SHA="$CONTROL"
           python -B "$work/driver.py" --lane "$LANE" --source "$work/source" \
             --revision "$SOURCE" --report-dir "$reports/results"
+          '''
+          subprocess.run([shell, "--noprofile", "--norc", "-c", script], check=True)
