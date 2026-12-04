@@ -104,6 +104,9 @@ def build(target, revision, destination):
 
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch)
+        if os.environ.get("ORI_PILOT_TEMPORARY_RUST") == "1":
+            from tools.release import pilot_toolchain
+            pilot_toolchain.prepare(target, out, env)
         if target == "macos":
             run(sys.executable, "packaging/macos/build_personal_rc.py", "--output-dir", out / "mac")
             files = [one(out / "mac/packages", "*.dmg")]
