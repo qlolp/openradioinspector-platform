@@ -243,6 +243,20 @@ class WindowsJobGateReportTests(unittest.TestCase):
                                                 cleanup_errors=[], swift=False, modern=True)
             self.assertEqual(len(list(reports.glob("run-*/modern-owned.windows-job.json"))), 1)
 
+    def test_legacy_owned_snapshot_is_retained_in_private_gitea_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            name = "python-node-tk.windows-job.json"
+            (root / name).write_text('{"members": []}', encoding="utf-8")
+            for value in ("true", "false"):
+                reports = root / value
+                with patch.dict(release.os.environ, GITEA_ACTIONS=value), redirect_stdout(io.StringIO()):
+                    release._persist_release_report(root, reports, failure=release.ReleaseCheckError("gate"),
+                                                    cleanup_errors=[], swift=False)
+                matches = list(reports.glob("run-*/" + name))
+                self.assertEqual(len(matches), 1, f"snapshot must stay beside summary when GITEA_ACTIONS={value!r}")
+                self.assertTrue((matches[0].parent / "summary.json").is_file())
+
     def test_legacy_python_node_tk_job_snapshot_is_persisted_beside_summary(self):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)

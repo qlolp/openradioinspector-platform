@@ -12,7 +12,8 @@ const MAX_INPUT_BYTES: usize = 4 * 1024 * 1024;
 #[derive(Serialize)]
 pub struct DutySnapshot {
     pub session: Value,
-    /// One bucket per stream in persisted order, starting with its latest original.
+    /// One bucket per stream in persisted stream order. Duty snapshots put the latest
+    /// original first; room visits put the earliest original first.
     pub records: Vec<Vec<Value>>,
     pub input_bytes: usize,
 }

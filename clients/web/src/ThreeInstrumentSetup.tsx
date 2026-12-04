@@ -9,6 +9,9 @@ import { message, type Desk } from './useDesk';
 
 const initial: DutyForm = {
   name: '',
+  room: '',
+  site: '',
+  receivePath: '',
   plan: 'crosscheck',
   tinyPort: '',
   rfPort: '',
@@ -47,7 +50,7 @@ export function ThreeInstrumentSetup({
       {t(label)}
       <input
         value={form[key]}
-        required
+        required={!['site', 'room', 'receivePath'].includes(key)}
         list={kind === 'port' ? 'three-ports' : undefined}
         inputMode={kind === 'hz' ? 'numeric' : undefined}
         pattern={kind === 'hz' ? '[0-9]+' : undefined}
@@ -141,6 +144,16 @@ export function ThreeInstrumentSetup({
                 </select>
               </label>
             </div>
+            {desk.capabilities?.features.room_visit_comparison === true && (
+              <fieldset>
+                <legend>{t('Room visit (optional)')}</legend>
+                <div className="form-grid">
+                  {input('site', 'Site', 'name')}
+                  {input('room', 'Room', 'name')}
+                  {input('receivePath', 'Antenna and receive path', 'name')}
+                </div>
+              </fieldset>
+            )}
             <datalist id="three-ports">
               {ports?.value?.ports.map((port) => (
                 <option key={port} value={port} />

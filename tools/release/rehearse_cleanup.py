@@ -8,9 +8,18 @@ import argparse
 from pathlib import Path
 import shutil
 import subprocess
-import sys
+import sysconfig
+import os
 
-from check_public_tree import FORBIDDEN, violations
+if __package__:
+    from .check_public_tree import FORBIDDEN, violations
+else:
+    from check_public_tree import FORBIDDEN, violations
+
+
+def filter_repo_executable():
+    search = os.pathsep.join((sysconfig.get_path("scripts"), os.environ.get("PATH", "")))
+    return shutil.which("git-filter-repo", path=search)
 
 
 def run(repository, *args):
@@ -50,9 +59,7 @@ def main():
     blocked = {line for registry in registries for line in registry.read_text().splitlines() if line}
     if 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' in blocked:
         parser.error('The common empty blob must never be globally stripped')
-    executable = str(Path(sys.executable).with_name('git-filter-repo'))
-    if not Path(executable).is_file():
-        executable = shutil.which('git-filter-repo')
+    executable = filter_repo_executable()
     if not executable:
         parser.error('Install the reviewed git-filter-repo version before rehearsal')
     old_refs = refs(repository)

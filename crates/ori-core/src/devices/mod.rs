@@ -559,13 +559,22 @@ impl DeviceManager {
         // unreferenced old targets; never evict a live/pending owner.
         if registry.lifecycles.len() >= 128 && !registry.lifecycles.contains_key(&target) {
             let removable = registry.lifecycles.iter().find_map(|(key, lifecycle)| {
-                (!registry.pending.contains_key(key)
-                    && registry
-                        .workers
-                        .get(key)
-                        .is_none_or(|worker| worker.finished_ok())
-                    && Arc::strong_count(lifecycle) == 1)
-                    .then_some(key.clone())
+                if registry.pending.contains_key(key)
+                    || registry.stopping.contains_key(&key.session_id)
+                {
+                    return None;
+                }
+                // A cached worker itself owns one lifecycle reference. Any extra
+                // worker or lifecycle owner may still be using this generation.
+                let unused = match registry.workers.get(key) {
+                    Some(worker) => {
+                        worker.finished_ok()
+                            && Arc::strong_count(worker) == 1
+                            && Arc::strong_count(lifecycle) == 2
+                    }
+                    None => Arc::strong_count(lifecycle) == 1,
+                };
+                unused.then_some(key.clone())
             });
             if let Some(key) = removable {
                 registry.lifecycles.remove(&key);
@@ -1179,16 +1188,14 @@ impl DeviceManager {
             let registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
             registry.lifecycles.keys().cloned().collect::<Vec<_>>()
         };
-        let results = futures_util::future::join_all(
-            targets
-                .iter()
-                .map(|target| self.stop_stream(&target.session_id, &target.stream_id)),
-        )
-        .await;
-        for result in results {
-            result?;
+        // Shutdown has signalled every worker. Drain their receipts without
+        // flooding the bounded archive reader pool with one lookup per target.
+        let mut result = Ok(());
+        for target in targets {
+            let stopped = self.stop_stream(&target.session_id, &target.stream_id).await;
+            result = result.and(stopped.map(|_| ()));
         }
-        Ok(())
+        result
     }
 }
 struct PendingStart {

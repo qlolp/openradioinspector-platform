@@ -267,6 +267,52 @@ async fn unplugged_rf_explorer_can_reopen_after_handshake_and_shutdown_both_fail
     core.close().await.unwrap();
 }
 
+#[tokio::test]
+async fn sequential_sessions_reclaim_only_unreferenced_workers() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path(), Factory::new(false)).await;
+    let manager = core.devices.as_ref().unwrap();
+    let mut retained = None;
+    for index in 0..132 {
+        let session_id = format!("window-{index:03}");
+        let stream_id = format!("analyzer-{index:03}");
+        let mut fixture = session(&session_id);
+        let mut analyzer = fixture["streams"][1].take();
+        analyzer["id"] = json!(stream_id);
+        fixture["streams"] = json!([analyzer]);
+        core.archive()
+            .unwrap()
+            .create_session(fixture)
+            .await
+            .unwrap();
+        let target = Target::new(&session_id, &stream_id);
+        let started = manager
+            .start_stream(&session_id, &stream_id, manager.public_gate(target.clone()))
+            .await
+            .unwrap();
+        if index == 0 {
+            retained = Some(
+                manager
+                    .retain_started_worker(
+                        &target,
+                        started.worker_instance.as_deref().unwrap(),
+                        manager.public_gate(target.clone()),
+                    )
+                    .unwrap(),
+            );
+        }
+        manager.stop_stream(&session_id, &stream_id).await.unwrap();
+    }
+    let held = retained.unwrap();
+    {
+        let registry = manager.registry.lock().unwrap();
+        assert!(registry.workers.contains_key(held.target()));
+        assert!(registry.lifecycles.len() <= 128);
+    }
+    drop(held);
+    core.close().await.unwrap();
+}
+
 #[test]
 fn rf_explorer_line_rate_is_scoped_to_its_own_native_profile() {
     for (adapter, default) in [

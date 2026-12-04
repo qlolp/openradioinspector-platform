@@ -1876,6 +1876,95 @@ impl crate::RestoreKeys for RecognizedGuardEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomComparedStream {
+    pub coverage: RoomVisitCoverage,
+    pub current_count: u64,
+    pub current_stream: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_current: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_reference: Option<u64>,
+    pub grids: Vec<JSONObject>,
+    pub level_unit: String,
+    pub quality: String,
+    pub reference_count: u64,
+    pub reference_coverage: RoomVisitCoverage,
+    pub reference_stream: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomComparedStream {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.coverage);
+        crate::RestoreKeys::restore_keys(&mut self.grids);
+        crate::RestoreKeys::restore_keys(&mut self.reference_coverage);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomComparison {
+    pub current: RoomVisitSnapshot,
+    pub method_version: String,
+    pub reference: RoomVisitSnapshot,
+    pub replay: bool,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub rf_exposure_seconds: Option<f64>,
+    pub schema_version: u64,
+    pub streams: Vec<RoomComparedStream>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomComparison {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.current);
+        crate::RestoreKeys::restore_keys(&mut self.reference);
+        crate::RestoreKeys::restore_keys(&mut self.streams);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomVisitCoverage {
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub first: Option<String>,
+    pub gaps_over_30s: Vec<JSONObject>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub last: Option<String>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomVisitCoverage {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.gaps_over_30s);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomVisitSnapshot {
+    pub id: String,
+    pub name: String,
+    pub originals: Vec<Vec<JSONObject>>,
+    pub profile: JSONObject,
+    pub streams: Vec<JSONObject>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomVisitSnapshot {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.profile);
+        crate::RestoreKeys::restore_keys(&mut self.streams);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanBand {
     pub id: String,
     pub max_revisit_seconds: f64,
@@ -3617,6 +3706,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         query: &[],
         path_parameters: &["id"],
         max_request_bytes: Some(8192),
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_room_comparison",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/room-comparison",
+        backends: &["rust-candidate"],
+        features: &["room_visit_comparison"],
+        capabilities: &[],
+        query: &["reference"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
         request_features: &[],
     },
     RuntimeOperation {

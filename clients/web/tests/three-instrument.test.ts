@@ -195,3 +195,11 @@ it.each(['crosscheck', 'coverage_split'] as const)(
     ).not.toHaveProperty('detector');
   },
 );
+
+it('requires a complete room profile only for visits that opt in', () => {
+  expect(buildDutySession(form).metadata).not.toHaveProperty('room_visit');
+  expect(() => buildDutySession({ ...form, site: 'Office' })).toThrow();
+  expect(
+    buildDutySession({ ...form, site: 'Office', room: '3', receivePath: ' A ' }).metadata,
+  ).toMatchObject({ room_visit: { site: 'Office', room: '3', receive_path: 'A' } });
+});
