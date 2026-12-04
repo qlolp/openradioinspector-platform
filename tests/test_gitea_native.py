@@ -1,3 +1,4 @@
+import json
 import os
 import platform
 from pathlib import Path
@@ -9,6 +10,20 @@ from tools.ci import gitea_native
 
 
 class GiteaNativeTests(unittest.TestCase):
+    def test_release_summary_explains_empty_failure_list_without_exporting_private_details(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertEqual(gitea_native.release_diagnostics(root), {"summary_available": False})
+            run = root / "run-one"
+            run.mkdir()
+            (run / "summary.json").write_text(json.dumps({"error":
+                "ReleaseCheckError: python-node-tk: command left an active owned descendant; private details"}))
+            (run / "python-results.json").write_text(json.dumps({"tests_run": 50, "successful": True,
+                "unexpected_skips": [["tests.test_x.C.test_y", "private reason"], ["private/path", "why"]]}))
+            self.assertEqual(gitea_native.release_diagnostics(root), {"summary_available": True,
+                "exception": "ReleaseCheckError", "phase": "python-node-tk", "reason": "active_owned_descendant",
+                "tests_run": 50, "suite_successful": True, "unexpected_skips": ["tests.test_x.C.test_y"]})
+
     def test_diagnostic_receipt_keeps_only_test_names(self):
         with TemporaryDirectory() as tmp:
             log = Path(tmp) / "suite.log"
