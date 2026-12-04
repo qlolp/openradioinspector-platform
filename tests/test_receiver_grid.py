@@ -95,3 +95,116 @@ class ReceiverGridTests(unittest.TestCase):
         after['receive_path'] = '50-ohm-loads'
         with self.assertRaisesRegex(ValueError, 'one declared variable'):
             run()
+
+    def test_shift_compares_one_actual_frequency_at_different_bin_indices(self):
+        from unittest.mock import patch
+        from tools.receiver_grid_compare import compare
+
+        first = (LOW, LOW + 111 * STEP)
+        second = (LOW + STEP, LOW + 112 * STEP)
+        settings = {'same': True}
+        def sample(name):
+            return dict(sha256=name, session_id=name, tiny_rbw_requested_hz=10_000,
+                        receive_path='separate-antennas', analyzers={role: {'median_dbm': -80} for role in ('tiny','rf')})
+        def run(allow):
+            with patch('tools.receiver_grid_compare.frequency_sample', side_effect=[
+                    {first: (settings, sample('a'))}, {second: (settings, sample('b'))}]):
+                return compare('a', 'b', LOW + STEP, allow)
+        with self.assertRaisesRegex(ValueError, 'completed window'):
+            run(False)
+        result = run(True)
+        self.assertEqual(result['changed'], ['window_position'])
+        self.assertEqual((result['first_window_hz'], result['repeat_window_hz']), (first, second))
+
+    def test_focus_respects_exclusive_stop_at_upper_edge(self):
+        from tools.receiver_grid_focus import detail_operation
+        for hz in (LOW, HIGH-STEP, 114_600_000):
+            kind, p = detail_operation(hz)
+            self.assertEqual(kind, 'acquire.raw')
+            self.assertTrue(LOW <= p['start_hz'] <= hz < p['stop_hz'] <= HIGH)
+        self.assertEqual(detail_operation(HIGH), ('acquire.zero', {'start_hz': HIGH, 'points': 100}))
+        with self.assertRaises(ValueError):
+            detail_operation(LOW+1)
+
+    def test_archive_acceptance_distinguishes_duplicate_rx_from_full_grid(self):
+        import io
+        import json
+        import tempfile
+        from pathlib import Path
+
+        header = dict(format='openradioinspector-archive-ndjson', format_version=1, session_id='s')
+        grid = [LOW, LOW + STEP]
+        sweep = dict(session_id='s', level_unit='dBm', levels=[-70, -80], frequencies_hz=grid,
+                     settings={'simulated': False})
+        point = dict(session_id='s', stream_id='s-ar', frequency_hz=LOW, level_unit='s_meter_count',
+                     metadata={'simulated': False, 'observed_frequency_hz': LOW})
+        entries = [dict(kind='sweep', measurement=dict(sweep, stream_id='s-'+role)) for role in ('tiny','rf')]
+        entries += [dict(kind='observation', measurement=point)] * 2
+        class Response(io.BytesIO):
+            headers = {'X-Archive-Sweeps':'2', 'X-Archive-Observations':'2'}
+        raw = b''.join(json.dumps(v).encode() + b'\n' for v in [header, *entries])
+        node = Node('http://127.0.0.1')
+        node.open = lambda *args, **kwargs: Response(raw)
+        with tempfile.TemporaryDirectory() as directory:
+            seen = node.export('/sessions/s', 's', Path(directory) / 'raw.ndjson', grid)
+        self.assertEqual(seen, {'s-tiny':set(grid), 's-rf':set(grid), 's-ar':{LOW}})
+
+    def test_recover_refuses_a_different_session_before_making_changes(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        from tools.receiver_grid_focus import recover
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            meta = {'receiver_focus': {'frequency_hz':LOW, 'original_session_id':'original'}}
+            (folder / 'session.json').write_text(json.dumps({'id':'focus-example','metadata':meta}))
+            (folder / 'focus.json').write_text(json.dumps({'frequency_hz':LOW,'original':{'session_id':'original'}}))
+            node = Mock()
+            node.request.return_value = {'id':'focus-example','metadata':{}}
+            with self.assertRaisesRegex(ValueError, 'archive differs'):
+                recover(node, folder)
+            node.request.assert_called_once_with('/sessions/focus-example')
+            node.export.assert_not_called()
+
+    def test_focus_failure_restores_both_instruments_and_closes_only_owned_session(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock, patch
+        from tools.receiver_grid_focus import focus
+
+        with TemporaryDirectory() as tmp:
+            run = Path(tmp) / 'run'
+            (run / '0001').mkdir(parents=True)
+            output = Path(tmp) / 'result'
+            bounds = (LOW, LOW + 111*STEP)
+            draft = session('old', *bounds, ['t','r','a'], 'separate-antennas')
+            (run / '0001' / 'session.json').write_text(json.dumps(draft))
+            (run / 'run.json').write_text(json.dumps(dict(start_hz=bounds[0], stop_hz=bounds[1])))
+            target = dict(window=1, session_id='old', receive_path='separate-antennas', tiny_rbw_requested_hz=10_000)
+            node = Mock()
+            node.request.side_effect = lambda path, data=None: [] if path.endswith('/workers') else {}
+            n = 0
+            def original(*args):
+                nonlocal n
+                n += 1
+                t = f'2026-12-04T18:00:{n:02d}Z'
+                return dict(id=str(n), frequencies_hz=list(bounds), interval=dict(started_at=t,ended_at=t))
+            with patch('tools.receiver_grid_focus.frequency_sample',return_value={bounds:({},target)}), \
+                 patch('tools.receiver_grid_focus.latest',side_effect=original), \
+                 patch('tools.receiver_grid_focus.narrow',side_effect=TimeoutError('detail failed')):
+                with self.assertRaisesRegex(TimeoutError, 'detail failed'):
+                    focus(node, run, output, LOW+STEP)
+            receipt = json.loads((output/'focus.json').read_bytes())
+            self.assertTrue(receipt['restored'])
+            self.assertFalse(receipt['restore_required'])
+            saved = json.loads((output/'session.json').read_bytes())
+            sid = saved['id']
+            path = '/sessions/' + sid
+            calls = [c.args for c in node.request.call_args_list]
+            tunes = [data['frequency_hz'] for route,data in (c for c in calls if len(c)==2) if route.endswith('/tune')]
+            self.assertEqual(tunes, [LOW+STEP, LOW])
+            self.assertIn((path+'/streams/'+sid+'-tiny/stop', {'mode':'graceful'}), calls)
+            self.assertNotIn((path+'/streams/'+sid+'-rf/stop', {}), calls)
+            node.export.assert_called_once_with(path,sid,output/'originals.ndjson')

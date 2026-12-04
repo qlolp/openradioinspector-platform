@@ -86,3 +86,4 @@ https://github.com/soundbase-lab/RFExplorer-Plugin,RF Explorer,NOASSERTION,candi
 https://github.com/ti3wti/Spectrum-Analyzer,tinySA / RF Explorer,MIT,candidate,"Windows desktop program for viewing and controlling two low-cost handheld spectrum analyzers from a PC, the **RF Explorer** and the **tinySA**, in one window"
 https://github.com/tolgabalci/tinysa-screen,tinySA,MIT,candidate,"The screen of your tinySA spectrum analyzer, live in a window on your Mac: share it in a call, click to control it."
 https://github.com/zleytus/rfe,RF Explorer,Apache-2.0,reviewed,Control RF Explorer spectrum analyzers and signal generators over USB
+https://gitlab.com/najtvis/tinysa-ultra-batch-measurements,tinySA,AGPL-3.0,reviewed,Batch acquisition using a tinySA Ultra and a LISN for EMC pre-compliance measurements

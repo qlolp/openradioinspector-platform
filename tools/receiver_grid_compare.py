@@ -40,6 +40,15 @@ def frequency_sample(run, hz):
         for role in ROLES:
             original = streams[draft['id'] + '-' + role]
             settings = dict(original['settings'])
+            # Compare the fixed setup separately from the position of the common window.
+            if role == 'ar':
+                scan = dict(settings['fast_scan'])
+                check((scan.pop('start_hz'), scan.pop('stop_hz'), settings.pop('frequency_hz'))
+                      == (low, high, low), 'receiver scan differs from declared window')
+                settings['fast_scan'] = scan
+            else:
+                check((settings.pop('start_hz'), settings.pop('stop_hz')) == (low, high),
+                      'analyzer span differs from declared window')
             if role == 'tiny':
                 check(settings.pop('rbw_hz') == rbw, 'declared RBW differs from stream')
             parameters[role] = dict(port=original['port'], settings=settings)
@@ -49,22 +58,24 @@ def frequency_sample(run, hz):
     return result
 
 
-def compare(first, repeat, hz):
+def compare(first, repeat, hz, allow_window_shift=False):
     a = frequency_sample(first, hz)
     b = frequency_sample(repeat, hz)
-    matches = sorted(a.keys() & b.keys())
-    check(bool(matches), 'captures must share the same completed 112-bin window')
-    bounds = matches[0]
-    p, before = a[bounds]
-    q, after = b[bounds]
+    pairs = [(x, y) for x in a for y in b if x == y or allow_window_shift]
+    check(bool(pairs), 'captures must share a completed window or an explicitly requested shift')
+    first_bounds, repeat_bounds = min(pairs, key=lambda pair: (abs(pair[0][0] - pair[1][0]), pair))
+    p, before = a[first_bounds]
+    q, after = b[repeat_bounds]
     check(p == q, 'other port or receive settings changed')
     check(before['session_id'] != after['session_id'] and before['sha256'] != after['sha256'],
           'select two independent captures')
     changes = [k for k in ('receive_path', 'tiny_rbw_requested_hz') if before[k] != after[k]]
+    if first_bounds != repeat_bounds:
+        changes.append('window_position')
     check(len(changes) <= 1, 'change one declared variable at a time')
     difference = {role: after['analyzers'][role]['median_dbm'] - before['analyzers'][role]['median_dbm']
                   for role in ROLES[:2]}
-    return dict(frequency_hz=hz, window_hz=bounds, changed=changes, before=before, after=after,
+    return dict(frequency_hz=hz, first_window_hz=first_bounds, repeat_window_hz=repeat_bounds, changed=changes, before=before, after=after,
                 within_analyzer_delta_db=difference, origin='undetermined')
 
 
@@ -73,5 +84,7 @@ if __name__ == '__main__':
     parser.add_argument('first', type=Path)
     parser.add_argument('repeat', type=Path)
     parser.add_argument('frequency_hz', type=int)
+    parser.add_argument('--allow-window-shift', action='store_true',
+                        help='Compare a translated 112-point window at exactly the same frequency')
     args = parser.parse_args()
-    print(json.dumps(compare(args.first, args.repeat, args.frequency_hz), indent=2, allow_nan=False))
+    print(json.dumps(compare(args.first, args.repeat, args.frequency_hz, args.allow_window_shift), indent=2, allow_nan=False))
