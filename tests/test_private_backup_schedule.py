@@ -48,7 +48,8 @@ class ScheduleTests(unittest.TestCase):
         service, = (content.decode() for name, content in units.items() if name.endswith('.service'))
         timer, = (content.decode() for name, content in units.items() if name.endswith('.timer'))
         self.assertIn('$$%% &"', service)
-        self.assertIn('"' + str(self.binary) + '"', service)
+        from radioinspector.private_backup_schedule import _unit_argument
+        self.assertIn(_unit_argument(str(self.binary)), service)
         self.assertIn('Persistent=true', timer)
         self.assertIn('UTC', timer)
 

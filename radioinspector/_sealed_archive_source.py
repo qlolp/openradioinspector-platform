@@ -25,7 +25,15 @@ def regular_file(path):
 
 
 def file_identity(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    # On Windows, st_ctime is creation/birth time. lstat() and fstat() routinely
+    # disagree on it after an in-place rewrite (create an empty file, then let
+    # SQLite fill it), which is how day segments are built. That is not a file
+    # replacement: st_dev, st_ino, st_size and st_mtime_ns still match. POSIX
+    # st_ctime is metadata-change time and stays part of the identity.
+    identity = (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns)
+    if os.name != "nt":
+        return identity + (info.st_ctime_ns,)
+    return identity
 
 
 def _snapshot_identity(path):
