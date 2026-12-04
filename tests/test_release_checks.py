@@ -528,6 +528,9 @@ class OwnedProcessTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory(prefix="ori-runner-unit-")
         self.addCleanup(self.temporary.cleanup)
         self.directory = Path(self.temporary.name)
+        # Real Windows interpreters can take more than five seconds to become
+        # ready on a busy runner. Timeout assertions use their own short limits.
+        self.process_start_timeout = 30 if sys.platform == "win32" else 5
         self.environment = release.child_environment()
         self.environment.update({key: str(self.directory) for key in ("TMPDIR", "TEMP", "TMP")})
 
@@ -553,23 +556,32 @@ class OwnedProcessTests(unittest.TestCase):
 
     def test_start_and_eof_shutdown_verify_exact_digest_and_utf8(self):
         fixture = self.fixture(self.good_body())
-        self.assertEqual(fixture.ready(5), "http://127.0.0.1:49152")
+        self.assertEqual(fixture.ready(self.process_start_timeout), "http://127.0.0.1:49152")
         with redirect_stdout(io.StringIO()) as output:
             fixture.close(5)
         self.assertEqual(fixture.process.returncode, 0)
         self.assertIn("archive unchanged", output.getvalue())
         self.assertTrue(fixture.log.closed)
 
-    def test_windows_job_accounting_can_settle_after_clean_process_exit(self):
+    def exited_fixture_with_mock_job(self):
         fixture = self.fixture(self.good_body())
-        fixture.ready(5)
-        if fixture.job is not None:
-            self.addCleanup(fixture.job.close)
-        # This test starts after the real process exits. Its scheduler latency
-        # is independent of the simulated transition in Job accounting.
+        real_job = fixture.job
+        if real_job is not None:
+            self.addCleanup(real_job.close)
+        timeout = self.process_start_timeout
+        fixture.ready(timeout)
         fixture.process.stdin.close()
-        self.assertEqual(fixture.process.wait(timeout=5), 0)
+        self.assertEqual(fixture.process.wait(timeout=timeout), 0)
+        if real_job is not None:
+            self.assertFalse(release._job_still_active(real_job, timeout))
+            real_job.close()
+        # Only Job accounting is simulated. The real child and its log handles
+        # must be gone before the test stubs the forced-cleanup operation.
         fixture.job = Mock()
+        return fixture
+
+    def test_windows_job_accounting_can_settle_after_clean_process_exit(self):
+        fixture = self.exited_fixture_with_mock_job()
         fixture.job.active.side_effect = [1, 0]
         with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()) as output:
             fixture.close(1)
@@ -578,14 +590,12 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertIn("archive unchanged", output.getvalue())
 
     def test_windows_job_that_remains_active_still_fails_closed(self):
-        fixture=self.fixture(self.good_body());fixture.ready(5)
-        if fixture.job is not None:self.addCleanup(fixture.job.close)
-        fixture.job=Mock();fixture.job.active.return_value=1
-        with patch.object(release,'_stop_command') as stop,redirect_stdout(io.StringIO()),self.assertRaisesRegex(release.ReleaseCheckError,'forced cleanup'):
-            fixture.close(.02)
-        # wait(timeout) may already force one stop before the still-active job
-        # gate fires another; fail-closed only requires at least one stop.
-        self.assertGreaterEqual(stop.call_count, 1)
+        fixture = self.exited_fixture_with_mock_job()
+        fixture.job.active.return_value = 1
+        with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                release.ReleaseCheckError, "forced cleanup"):
+            fixture.close(0.02)
+        stop.assert_called_once_with(fixture.process, 0.02, fixture.job)
 
     def test_startup_exit_timeout_bad_json_and_nonlocal_url_fail(self):
         bodies = ["raise SystemExit(7)", "import time; time.sleep(30)",
@@ -596,7 +606,7 @@ class OwnedProcessTests(unittest.TestCase):
             with self.subTest(number=number):
                 fixture = self.fixture(body, f"bad-{number}")
                 with self.assertRaises(release.ReleaseCheckError):
-                    fixture.ready(0.15 if number == 1 else 5)
+                    fixture.ready(0.15 if number == 1 else self.process_start_timeout)
                 with self.assertRaises(release.ReleaseCheckError):
                     fixture.close(0.15)
                 self.assertIsNotNone(fixture.process.poll())
@@ -606,11 +616,11 @@ class OwnedProcessTests(unittest.TestCase):
                                         {**AFTER, "unchanged": False}, {}, [])):
             with self.subTest(final=final):
                 fixture = self.fixture(self.good_body(final), f"mismatch-{number}")
-                fixture.ready(5)
+                fixture.ready(self.process_start_timeout)
                 with self.assertRaisesRegex(release.ReleaseCheckError, "verification failed"):
                     fixture.close(5)
         fixture = self.fixture(self.good_body() + "; sys.exit(2)", "nonzero")
-        fixture.ready(5)
+        fixture.ready(self.process_start_timeout)
         with self.assertRaises(release.ReleaseCheckError):
             fixture.close(5)
 
@@ -620,7 +630,7 @@ class OwnedProcessTests(unittest.TestCase):
         self.addCleanup(lambda: unrelated.wait(timeout=5))
         self.addCleanup(unrelated.stdin.close)
         fixture = self.fixture(self.good_body() + "; import time; time.sleep(30)")
-        fixture.ready(5)
+        fixture.ready(self.process_start_timeout)
         with redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, "forced cleanup; archive integrity unverified"):
             fixture.close(0.15)
         self.assertEqual(output.getvalue(), "")
@@ -628,12 +638,9 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertIsNotNone(fixture.process.poll())
 
     def test_test_command_failure_and_timeout_are_not_success(self):
-        # On Windows this starts a supervisor, a job-owned interpreter and the child.
-        # These assertions check exit codes. The separate sleeping child tests the deadline.
-        exit_status_timeout = 30 if sys.platform == "win32" else 5
         with redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, "status 9"):
             release.run_command([sys.executable, "-c", "print('проверка'); raise SystemExit(9)"],
-                                name="failed", environment=self.environment, directory=self.directory, timeout=exit_status_timeout)
+                                name="failed", environment=self.environment, directory=self.directory, timeout=self.process_start_timeout)
         self.assertIn("проверка", output.getvalue())
         if sys.platform == "win32":
             # Exit only our owned synthetic child, without generating a crash dump.
@@ -646,7 +653,7 @@ class OwnedProcessTests(unittest.TestCase):
                 with self.subTest(status=status), redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, f"status {status}$"):
                     release.run_command([sys.executable, "-c", body], name="dword-exit",
                                         environment=self.environment, directory=self.directory,
-                                        timeout=exit_status_timeout, shutdown_timeout=2)
+                                        timeout=self.process_start_timeout, shutdown_timeout=2)
                 self.assertIn(f"decimal={status} hex=0x{status:08X}", output.getvalue())
         with redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
             release.run_command([sys.executable, "-c", "import time; time.sleep(30)"],
@@ -682,7 +689,7 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         # other processes. Capture errors even when the child exits abnormally.
         completed = subprocess.run([sys.executable, "-c", body, str(self.directory/'owned-watchdog.log')],
                                    cwd=release.ROOT, env=self.environment,
-                                   capture_output=True, text=True, timeout=5)
+                                   capture_output=True, text=True, timeout=self.process_start_timeout)
         self.assertEqual(completed.returncode, 0, completed.stdout + completed.stderr)
         output = completed.stdout + completed.stderr
         before, after = output.split("WATCHDOG_CANCELLED", 1)
@@ -735,7 +742,7 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         ancestor = Path(tempfile.mkdtemp(prefix="ancestor-groups-", dir=self.environment.get("ORI_RELEASE_PROCESS_REGISTRY", self.directory)))
         self.environment["ORI_RELEASE_PROCESS_REGISTRY"] = str(ancestor)
         sibling = self.fixture(self.good_body(), "registered-sibling")
-        sibling.ready(5)
+        sibling.ready(self.process_start_timeout)
         ready = self.directory / "nested-started"
         leaked = self.directory / "nested-leaked"
         child = (f"from pathlib import Path; import time; Path({str(ready)!r}).write_text('ready'); "
@@ -775,7 +782,7 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(release.ReleaseCheckError, "^leaked-success: command left an active owned descendant$"):
             release.run_command([sys.executable, "-c", parent], name="leaked-success",
                                 environment=self.environment, directory=self.directory,
-                                timeout=5, shutdown_timeout=2)
+                                timeout=self.process_start_timeout, shutdown_timeout=2)
         self.assertTrue(ready.is_file())
         (self.directory / "leaked-success.log").unlink()
 
