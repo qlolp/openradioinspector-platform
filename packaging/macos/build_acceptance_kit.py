@@ -27,15 +27,24 @@ def loader_reference(dependency,target):
     return '@loader_path/'+posixpath.relpath(dependency.as_posix(),target.parent.as_posix())
 
 
-def resolve_dependency(name,source,prefix,rpaths):
+def resolve_dependency(name,source,prefix,rpaths,*,executable=None):
     if name.startswith(('/usr/lib/','/System/Library/')):return None
-    if name.startswith('@loader_path/'):
-        candidates=[source.parent/name[len('@loader_path/'):]]
-    elif name.startswith('@rpath/'):
-        candidates=[Path(path.replace('@loader_path',str(source.parent)))/name[len('@rpath/'):] for path in rpaths]
-    elif Path(name).is_absolute():
-        candidates=[Path(name)]
-    else:raise ValueError('Unsupported runtime library reference: '+name)
+    def location(path):
+        token, _, rest = path.partition('/')
+        if token == '@loader_path':
+            return source.parent / rest
+        if token == '@executable_path' and executable is not None:
+            return executable.parent / rest
+        return Path(path) if Path(path).is_absolute() else None
+
+    if name.startswith('@rpath/'):
+        candidates = [base / name[len('@rpath/'):] for path in rpaths
+                      if (base := location(path)) is not None]
+    else:
+        reference = location(name)
+        if reference is None:
+            raise ValueError('Unsupported runtime library reference: '+name)
+        candidates = [reference]
     target=next((path.resolve() for path in candidates if path.is_file()),None)
     if target is None or not target.is_relative_to(prefix.resolve()):
         raise ValueError('Unbundled development dependency: '+name)
@@ -73,7 +82,9 @@ def runtime(kit):
     shutil.copy2(Path(sys.executable).resolve(),executable)
     ignore=shutil.ignore_patterns('__pycache__','*.pyc','site-packages','test','tests','ensurepip','idlelib','tkinter','turtledemo','_tkinter*','config-*')
     shutil.copytree(original/('lib/python'+version),prefix/('lib/python'+version),ignore=ignore)
-    originals={executable:Path(sys.executable).resolve()}
+    launcher=Path(sys.executable).resolve()
+    interpreter=launcher
+    originals={executable:launcher}
     if (original/'Python').is_file():shutil.copy2(original/'Python',prefix/'Python')
     application=None
     if framework:
@@ -81,6 +92,7 @@ def runtime(kit):
         # interpreter via the relocated framework, so the app is part of the
         # executable closure and must be rewritten/signed with the other leaves.
         source_application=original/'Resources/Python.app'
+        interpreter=source_application/'Contents/MacOS/Python'
         if not (source_application/'Contents/MacOS/Python').is_file():
             raise ValueError('Framework Python application interpreter is missing')
         application=prefix/'Resources/Python.app'
@@ -110,7 +122,8 @@ def runtime(kit):
         for line in linked:
             name=line.strip().split(' (',1)[0]
             if name==install_id:continue
-            dep=resolve_dependency(name,source,original,rpaths)
+            dep=resolve_dependency(name,source,original,rpaths,
+                                   executable=launcher if target==executable else interpreter)
             if dep is None:continue
             copied=prefix/dep.relative_to(original)
             if not copied.is_file():raise ValueError('Excluded module is still a runtime dependency: '+str(dep))

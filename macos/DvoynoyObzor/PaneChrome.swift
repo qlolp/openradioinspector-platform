@@ -569,12 +569,16 @@ func workflowFrequency(_ hertz: Int64) -> String {
 
 struct RemoteSerialSessionPane: View {
     @Bindable var model: RemoteDualModel
+    @ObservedObject var workspace: MonitoringWorkspaceModel
     var onRFExplorerConnected: () -> Void = {}
     @State private var rfExplorer = false
     @State private var features: Set<String>?
     @State private var supportError: String?
     @State private var draft = NativeRFExplorerDraft()
     @State private var ports: [String] = []
+    @State private var location: MonitoringValue = .null
+    @State private var locationError = ""
+    @State private var previousPasses: [PlatformRFExplorerPassSummary] = []
 
     private var configuration: Result<PlatformRFExplorerConfiguration, any Error> {
         Result { try draft.configuration() }
@@ -592,7 +596,14 @@ struct RemoteSerialSessionPane: View {
                 Text(PlatformRFExplorerConfiguration.device).tag(true)
             }.pickerStyle(.segmented).disabled(model.busy)
             if rfExplorer {
-                explorerFields
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 10) {
+                        explorerFields
+                        NativeNodeArchiveLocation(location: location, error: locationError, localOwner: model.localArchiveOwner).font(.caption)
+                        NativeArchiveBudget(report: model.coreReachable && workspace.projectStatusIsCurrent() && draft.matchesSingleSourceProject(workspace.project)
+                            ? workspace.storage : .null, sessionID: workspace.project["active_session_id"].text)
+                    }.frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 240, idealHeight: 400, maxHeight: 440)
             } else {
                 tinySAFields
             }
@@ -616,7 +627,9 @@ struct RemoteSerialSessionPane: View {
                 }
             }
             if model.busy { ProgressView().controlSize(.small) }
-            ErrorLine(text: model.errorText)
+            if rfExplorer, let failure = model.rfExplorerStartError, model.errorText == failure {
+                NativeRFExplorerArchiveStatus(receptionAt: model.rfExplorerReception, showTitle: true)
+            } else { ErrorLine(text: model.errorText) }
         }
         .padding(20)
         .frame(width: 540)
@@ -625,6 +638,8 @@ struct RemoteSerialSessionPane: View {
         .task(id: model.connectionGeneration) {
             features = nil
             supportError = nil
+            location = .null
+            locationError = ""
             draft.port = ""
             ports = []
             guard let client = model.client else {
@@ -636,9 +651,31 @@ struct RemoteSerialSessionPane: View {
                 let advertised = try await client.workbenchFeatures()
                 guard !Task.isCancelled, model.client === client else { return }
                 features = advertised
+                if advertised.contains("archive_location") {
+                    do {
+                        let active = try await client.nodeArchiveLocation()
+                        try Task.checkCancellation()
+                        if model.client === client { location = active }
+                    } catch {
+                        if !Task.isCancelled, model.client === client { locationError = describeSession(error) }
+                    }
+                } else { locationError = "Ядро не сообщает папку архива." }
             } catch {
                 guard !Task.isCancelled, model.client === client else { return }
                 supportError = describeSession(error)
+            }
+        }
+        .task(id: [model.serverURL, model.selectedSessionID, model.analyzer?.id ?? "",
+                   String(features?.contains(PlatformRFExplorerConfiguration.panoramaFeature) == true),
+                   String(rfExplorer && draft.mode == .survey)].map { PlatformExactID($0) }) {
+            previousPasses = []
+            guard rfExplorer, draft.mode == .survey, features?.contains(PlatformRFExplorerConfiguration.panoramaFeature) == true,
+                  let client = model.client, let analyzer = model.analyzer, analyzer.isRFExplorer3G else { return }
+            let session = model.selectedSessionID
+            if let page = try? await client.rfExplorerPasses(sessionID: session, streamID: analyzer.id),
+               !Task.isCancelled, client === model.client,
+               PlatformExactID.same(model.selectedSessionID, session), PlatformExactID.same(model.analyzer?.id, analyzer.id) {
+                previousPasses = page.items
             }
         }
     }
@@ -659,7 +696,8 @@ struct RemoteSerialSessionPane: View {
         } else if draft.mode == .instrument {
             Text("Частотное окно будет считано с прибора.").font(.caption).foregroundStyle(.secondary)
         }
-        NativeRFExplorerRangeFields(draft: $draft).disabled(model.busy)
+        NativeRFExplorerRangeFields(draft: $draft, measuredPasses: model.analyzer?.port == draft.port ? previousPasses : [])
+            .disabled(model.busy)
         if !draft.needsPort, model.analyzer?.isRFExplorer3G == true, model.analyzer?.port == draft.port,
            let source = model.displayInspectorSweeps.last, let readback = NativeRFExplorerReadback(source.settings) {
             Text("Последний свип этого порта · \(readback.label)").font(.caption)

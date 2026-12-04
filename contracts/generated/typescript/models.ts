@@ -5,10 +5,16 @@ export type {JSONValue, JSONObject, Integer} from './codec.ts';
 export type CandidateState = "new" | "queued" | "investigating" | "resolved" | "dismissed";
 export type CoreCandidateInfoMode = "shadow" | "replay" | "live";
 export type DeviceRole = "spectrum_analyzer" | "receiver" | "simulator";
+export type DutyEvidenceClassification = "insufficient_evidence" | "observed" | "candidate" | "corroborated_candidate";
+export type DutyEvidenceSourceCoverage = "measured" | "unmeasured" | "missing";
+export type DutyEvidenceSourceSourceKind = "sweep" | "observation";
 export type FieldStrengthCalibrationDetector = "RMS";
 export type FieldStrengthCalibrationWaveform = "CW";
 export type FieldStrengthResultMethodology = "field_strength_rms_v2";
 export type FieldStrengthResultUnit = "V/m";
+export type MonitoringStorageBudgetStatus = "sufficient" | "shortfall" | "unknown";
+export type MonitoringStorageBudgetWalReserveBasis = "allocated_bytes" | "file_length" | "unknown";
+export type MonitoringStorageSourceKind = "analyzer" | "ardv1";
 export type SweepToleranceBinClassification = "above" | "below" | "within" | "uncovered";
 export interface ArtifactSummary {
   created_at: string;
@@ -79,6 +85,54 @@ export interface DeviceStream {
   session_id: string;
   settings?: JSONObject;
   state?: string;
+  [key: string]: unknown;
+}
+
+export interface DutyEvidence {
+  alert: boolean;
+  analysis_state?: string;
+  as_of: string;
+  classification: DutyEvidenceClassification;
+  evidence_source?: string;
+  frequency_hz: Integer | null;
+  plan: string | null;
+  schema_version: 1;
+  session_id: string;
+  sources: Array<DutyEvidenceSource>;
+  [key: string]: unknown;
+}
+
+export interface DutyEvidenceSource {
+  age_seconds: number | null;
+  baseline_p95_dbm: number | null;
+  baseline_source_ids: Array<string>;
+  bin_index: Integer | null;
+  candidate: boolean;
+  coverage: DutyEvidenceSourceCoverage;
+  detector_version: string | null;
+  device: string;
+  excess_db: number | null;
+  frequency_hz: Integer | null;
+  interval: TimeInterval | null;
+  level: number | null;
+  level_unit: string;
+  mad_db: number | null;
+  quality: string;
+  rbw_applied_state: string | null;
+  rbw_hz: Integer | null;
+  region_kind: string | null;
+  role: string;
+  settings_readback: boolean | null;
+  settings_source: string | null;
+  simulated: boolean | null;
+  smaller_is_stronger: boolean;
+  source_href: string | null;
+  source_id: string | null;
+  source_kind: DutyEvidenceSourceSourceKind;
+  step_hz: Integer | null;
+  stream_id: string;
+  threshold_db: number | null;
+  window_source_ids: Array<string>;
   [key: string]: unknown;
 }
 
@@ -239,11 +293,63 @@ export interface MonitoringProject {
   [key: string]: unknown;
 }
 
+export interface MonitoringStorageBudget {
+  available_days: Integer | null;
+  backup_reserve_bytes: Integer | null;
+  bytes_per_day: Integer | null;
+  filesystem_shortfall_bytes: Integer | null;
+  minimum_free_bytes: Integer;
+  observed_archive_bytes_per_day: Integer | null;
+  quota_shortfall_bytes: Integer | null;
+  required_free_bytes: Integer | null;
+  restore_reserve_bytes: Integer | null;
+  session_id: string;
+  shortfall_bytes: Integer | null;
+  sources: Array<MonitoringStorageSource>;
+  status: MonitoringStorageBudgetStatus;
+  target_days: 30;
+  wal_peak_allocated_bytes: Integer | null;
+  wal_peak_bytes: Integer | null;
+  wal_reserve_basis: MonitoringStorageBudgetWalReserveBasis;
+  wal_reserve_bytes: Integer | null;
+  [key: string]: unknown;
+}
+
+export interface MonitoringStorageReport {
+  budget_30d?: MonitoringStorageBudget;
+  capacity: JSONObject;
+  filesystem_free_bytes: Integer | null;
+  minimum_free_bytes: Integer;
+  wal_bytes?: Integer | null;
+  [key: string]: unknown;
+}
+
+export interface MonitoringStorageSource {
+  bytes_per_day: Integer | null;
+  ended_at: string | null;
+  kind: MonitoringStorageSourceKind;
+  level_unit: string;
+  sample_count: Integer;
+  sampled_bytes: Integer;
+  started_at: string | null;
+  stream_id: string;
+  [key: string]: unknown;
+}
+
 export interface NewSession {
   id?: string;
   metadata?: JSONObject;
   name?: string;
   streams?: Array<JSONObject>;
+  [key: string]: unknown;
+}
+
+export interface PrivateBackupStatus {
+  configured: boolean;
+  last_error: string | null;
+  last_restored_utc: string | null;
+  last_uploaded_utc: string | null;
+  pending: Integer;
   [key: string]: unknown;
 }
 

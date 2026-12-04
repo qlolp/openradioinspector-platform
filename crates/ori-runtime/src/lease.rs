@@ -101,6 +101,24 @@ pub(crate) fn check_private(path: &Path, directory: bool) -> Result<()> {
     Ok(())
 }
 
+/// Validate an existing, fixed input under the node's trusted data directory.
+/// No directories, leases or files are created by a cold-history read.
+pub fn check_private_input(path: &Path, directory: bool) -> Result<()> {
+    #[cfg(windows)]
+    if !matches!(path.components().next(), Some(Component::Prefix(p)) if
+        matches!(p.kind(), std::path::Prefix::Disk(_) | std::path::Prefix::VerbatimDisk(_)))
+    {
+        return Err(Error::Unsafe(
+            "cold archive readers require a local drive path".into(),
+        ));
+    }
+    validate_path(path)?;
+    check_private(path, directory)?;
+    #[cfg(windows)]
+    crate::windows_node::check_history_input(path, directory)?;
+    Ok(())
+}
+
 pub(crate) fn open_private(path: &Path) -> Result<File> {
     validate_path(path)?;
     if path.exists() {

@@ -32,6 +32,15 @@ class OperatorFormTest {
         }
     }
 
+    @Test fun previewUsesTheInclusive112PointSurveyWindows() {
+        assertEquals(1L, rfSurveyWindows("100", "101,110"))
+        assertEquals(2L, rfSurveyWindows("100", "101,12"))
+        assertEquals(268L, rfSurveyWindows("100", "400"))
+        assertNull(rfSurveyWindows("100", "400,001"))
+        assertNull(rfSurveyWindows("100", "99"))
+        assertNull(rfSurveyWindows("1", "400"))
+    }
+
     @Test fun listSupportsRussianDecimalsAndKeepsOrder() {
         val config = form.copy(kind = "ardv1_list", start = "", end = "", list = "107,9; 99.1\n105").config()
         assertEquals(listOf(107_900_000L, 99_100_000L, 105_000_000L), config.frequenciesHz)

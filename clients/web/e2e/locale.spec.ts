@@ -55,7 +55,7 @@ test('Russian is default across operator flows and English switching preserves p
     .first()
     .getByRole('button', { name: 'Подробности', exact: true })
     .click();
-  await expect(page.getByRole('dialog', { name: 'Подробности события' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'Подробности события' })).toBeVisible();
   await expect(
     page.getByRole('button', { name: 'Воспроизвести аудио', exact: true }),
   ).toBeVisible();

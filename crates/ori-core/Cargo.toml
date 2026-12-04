@@ -18,6 +18,7 @@ ori-contracts = { path = "../ori-contracts" }
 ori-instruments = { path = "../ori-instruments" }
 ori-runtime = { path = "../ori-runtime" }
 ori-session = { path = "../ori-session" }
+ori-monitoring = { path = "../ori-monitoring" }
 ori-guard = { path = "../ori-guard" }
 ori-stream = { path = "../ori-stream" }
 ori-tasks = { path = "../ori-tasks" }

@@ -9,6 +9,7 @@ from __future__ import annotations
 from bisect import bisect_right
 from dataclasses import replace
 import copy
+import json
 import queue
 import sqlite3
 import threading
@@ -60,7 +61,7 @@ from .audio_stream import AudioStreamError, AudioStreamHub
 from .measurement_results import (
     METHODOLOGIES, describe_catalog, make_result_record,
 )
-from .session_store import ARCHIVE_WARNING_THRESHOLD, SQLiteSessionStore
+from .session_store import ARCHIVE_WARNING_THRESHOLD, ArchiveQueryBudgetError, SQLiteSessionStore
 from .spectral_mask import calculate_sweep_mask
 from .sweep_research import (
     band_power_request, calculate_band_power, calculate_tolerance_envelope, tolerance_request,
@@ -81,6 +82,7 @@ from .sweep_three_thresholds import calculate_sweep_three_thresholds, validate_t
 from .sweep_references import (
     MAX_SWEEP_REFERENCES, check_reference_creation, normalize_reference_name,
 )
+from . import three_source_duty
 
 
 class SessionNotFoundError(KeyError):
@@ -93,6 +95,10 @@ class SweepNotFoundError(KeyError):
     def __init__(self, sweep_id: str) -> None:
         self.sweep_id = sweep_id
         super().__init__(f"Свип не найден: {sweep_id}")
+
+
+class DutySourceNotFoundError(KeyError):
+    """No original measurement at the requested session, stream, kind and ID."""
 
 
 class CandidateNotFoundError(KeyError):
@@ -161,6 +167,7 @@ class SessionService:
         self._sequence = 0
         self._subscriber_sequence = 0
         self._lock = threading.RLock()
+        self._duty_readers = threading.BoundedSemaphore(2)
         if store is not None:
             store.reset_runtime_stream_states()
             for session_id, investigation in store.load_open_investigations():
@@ -215,6 +222,9 @@ class SessionService:
             "features": {
                 "monitoring_sessions": True,
                 "independent_device_streams": True,
+                "three_source_duty": True,
+                "duty_evidence": True,
+                "rf_explorer_3g_spectrum": False,
                 "session_lifecycle": True,
                 "session_event_history": True,
                 "sse_replay": True,
@@ -321,6 +331,7 @@ class SessionService:
         creation = dict(payload)
         creation["created_at"] = to_primitive(self._clock())
         session = MonitoringSession.from_dict(creation)
+        three_source_duty.validate_session(session, creating=True)
         # Creation-only validation: do not reinterpret historical archives or
         # simulator profiles, and never open/enumerate ports to compare names.
         serial_ports: set[str] = set()
@@ -368,6 +379,53 @@ class SessionService:
     def get_session(self, session_id: str) -> MonitoringSession:
         with self._lock:
             return copy.deepcopy(self._get_locked(session_id))
+
+    def duty_evidence(self, session_id: str, query: dict[str, list[str]]) -> dict[str, Any]:
+        at, frequency = three_source_duty.evidence_query(query, now=self._clock())
+        session = self.get_session(session_id)
+        if len(session.streams) > 3:
+            raise ValueError("Duty evidence supports at most three streams")
+        if not self._duty_readers.acquire(blocking=False):
+            raise three_source_duty.DutyEvidenceBusy("Duty evidence readers are busy")
+        try:
+            if self._store is not None:
+                sources = self._store.read_duty_window(session, at)
+            else:
+                with self._lock:
+                    sources = {
+                        stream.id: three_source_duty.latest_memory_sources(
+                            self._observations if stream.role is DeviceRole.RECEIVER else self._sweeps,
+                            stream, at,
+                        )
+                        for stream in session.streams
+                    }
+                remaining = three_source_duty.MAX_INPUT_BYTES
+                for records in sources.values():
+                    for source in records:
+                        remaining -= len(json.dumps(to_primitive(source), ensure_ascii=False,
+                                                     separators=(",", ":")).encode("utf-8"))
+                        if remaining < 0:
+                            raise ArchiveQueryBudgetError("Duty evidence exceeds its four-MiB input budget")
+            return three_source_duty.build_evidence(session, at, frequency, sources)
+        finally:
+            self._duty_readers.release()
+
+    def get_duty_source(
+        self, session_id: str, stream_id: str, kind: str, source_id: str,
+    ) -> Sweep | ReceiverObservation:
+        if kind not in ("observation", "sweep"):
+            raise DutySourceNotFoundError(source_id)
+        if self._store is not None:
+            source = self._store.get_duty_source(session_id, stream_id, kind, source_id)
+        else:
+            with self._lock:
+                records = self._observations if kind == "observation" else self._sweeps
+                source = next((item for item in records if item.id == source_id
+                               and item.session_id == session_id and item.stream_id == stream_id), None)
+                source = copy.deepcopy(source)
+        if source is None:
+            raise DutySourceNotFoundError(source_id)
+        return source
 
     def start_session(
         self, session_id: str, *, at: Optional[datetime] = None
@@ -454,19 +512,39 @@ class SessionService:
             self._publish_event_locked(event)
             return copy.deepcopy(session)
 
+    @staticmethod
+    def _copy_sweep(sweep: Sweep) -> Sweep:
+        # Sharing normalized immutable numeric tuples avoids a deepcopy walk of every bin.
+        # Mutable/reassigned vectors and numeric subclasses retain normal deepcopy semantics.
+        immutable = {}
+        for vector, scalar in ((sweep.frequencies_hz, int), (sweep.levels, float)):
+            if type(vector) is tuple and all(type(value) is scalar for value in vector):
+                immutable[id(vector)] = vector
+        return copy.deepcopy(sweep, immutable)
+
+    @classmethod
+    def _input_sweep(cls, value: dict[str, Any] | Sweep) -> Sweep:
+        if isinstance(value, Sweep):
+            return cls._copy_sweep(value)
+        sweep = Sweep.from_dict(value)
+        sweep.settings = copy.deepcopy(sweep.settings)
+        return sweep
+
+    def _sweep_event_locked(self, sweep: Sweep, sequence: int) -> SessionEvent:
+        body = to_primitive(sweep)
+        body["settings"] = copy.deepcopy(body["settings"])
+        return self._make_event_locked("sweep.received", session_id=sweep.session_id,
+                                       payload={"sweep": body}, sequence=sequence, owned=True)
+
     def ingest_sweep(self, payload: dict[str, Any] | Sweep) -> Sweep:
-        sweep = payload if isinstance(payload, Sweep) else Sweep.from_dict(payload)
+        sweep = self._input_sweep(payload)
         with self._lock:
             self._validate_measurement_locked(
                 sweep.session_id, sweep.stream_id, sweep.level_unit
             )
             if self._store is None and any(item.id == sweep.id for item in self._sweeps):
                 raise ValueError(f"Свип уже существует: {sweep.id}")
-            event = self._make_event_locked(
-                "sweep.received",
-                session_id=sweep.session_id,
-                payload={"sweep": to_primitive(sweep)},
-            )
+            event = self._sweep_event_locked(sweep, self._sequence + 1)
             try:
                 if self._store is not None:
                     self._store.record_sweep(sweep, event=event)
@@ -475,7 +553,7 @@ class SessionService:
             except sqlite3.IntegrityError as exc:
                 raise ValueError(f"Свип уже существует или нарушает связи: {sweep.id}") from exc
             self._publish_event_locked(event)
-            return copy.deepcopy(sweep)
+            return sweep
 
     def ingest_observation(
         self, payload: dict[str, Any] | ReceiverObservation
@@ -523,7 +601,7 @@ class SessionService:
     def ingest_sweeps(self, payloads: list[dict[str, Any] | Sweep]) -> list[Sweep]:
         """Атомарно принимает пакет свипов и публикует события после commit."""
         items = self._batch_payloads(payloads)
-        sweeps = [item if isinstance(item, Sweep) else Sweep.from_dict(item) for item in items]
+        sweeps = [self._input_sweep(item) for item in items]
         with self._lock:
             batch_ids: set[str] = set()
             for sweep in sweeps:
@@ -535,16 +613,8 @@ class SessionService:
                 batch_ids.add(sweep.id)
                 if self._store is None and any(item.id == sweep.id for item in self._sweeps):
                     raise ValueError(f"Свип уже существует: {sweep.id}")
-            events = [
-                SessionEvent(
-                    sequence=self._sequence + offset,
-                    event_type="sweep.received",
-                    occurred_at=self._clock(),
-                    session_id=sweep.session_id,
-                    payload={"sweep": to_primitive(sweep)},
-                )
-                for offset, sweep in enumerate(sweeps, start=1)
-            ]
+            events = [self._sweep_event_locked(sweep, self._sequence + offset)
+                      for offset, sweep in enumerate(sweeps, start=1)]
             try:
                 if self._store is not None:
                     self._store.record_sweeps(sweeps, events=events)
@@ -554,7 +624,7 @@ class SessionService:
                 raise ValueError("Пакет свипов содержит дубликат или нарушает связи") from exc
             for event in events:
                 self._publish_event_locked(event)
-            return copy.deepcopy(sweeps)
+            return sweeps
 
     def ingest_observations(
         self, payloads: list[dict[str, Any] | ReceiverObservation]
@@ -1062,7 +1132,9 @@ class SessionService:
             return copy.deepcopy(reference), True
 
     def _append_memory_sweeps(self, sweeps: list[Sweep]) -> None:
-        copies = copy.deepcopy(sweeps)
+        for sweep in sweeps:
+            sweep.validated_peak_bin()
+        copies = [self._copy_sweep(sweep) for sweep in sweeps]
         for sweep in copies:
             self._sweep_sequence += 1
             entry = (self._sweep_sequence, sweep)
@@ -1930,7 +2002,8 @@ class SessionService:
         )
         if self._store is not None:
             self._store.append_event(event)
-        return self._publish_event_locked(event)
+        self._publish_event_locked(event)
+        return copy.deepcopy(event)
 
     def _make_event_locked(
         self,
@@ -1938,16 +2011,18 @@ class SessionService:
         *,
         session_id: Optional[str],
         payload: dict[str, Any],
+        sequence: Optional[int] = None,
+        owned: bool = False,
     ) -> SessionEvent:
         return SessionEvent(
-            sequence=self._sequence + 1,
+            sequence=self._sequence + 1 if sequence is None else sequence,
             event_type=event_type,
             occurred_at=self._clock(),
             session_id=session_id,
-            payload=copy.deepcopy(payload),
+            payload=payload if owned else copy.deepcopy(payload),
         )
 
-    def _publish_event_locked(self, event: SessionEvent) -> SessionEvent:
+    def _publish_event_locked(self, event: SessionEvent) -> None:
         """Обновляет replay и подписчиков только после успешного commit архива."""
         self._sequence = event.sequence
         self._events.append(event)
@@ -1957,7 +2032,6 @@ class SessionService:
             self._trim_registry_cache_locked()
         for subscriber in self._subscribers.values():
             self._offer(subscriber, event)
-        return copy.deepcopy(event)
 
     @staticmethod
     def _offer(

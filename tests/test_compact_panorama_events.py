@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from radioinspector import panorama_events
-from radioinspector.contracts import MonitoringSession, SessionEvent, Sweep, parse_time, to_primitive
+from radioinspector.contracts import MonitoringSession, ReceiverObservation, SessionEvent, Sweep, parse_time, to_primitive
 from radioinspector.monitoring.archive_backup import backup_archive
 from radioinspector.recovery_backup import create_backup, restore_backup, verify_backup
 from radioinspector.session_store import SQLiteSessionStore
@@ -63,6 +63,82 @@ class CompactPanoramaTests(unittest.TestCase):
             SQLiteSessionStore(str(self.path), compact_sweep_events=True)
         self.assertEqual(self.path.read_bytes(), before)
         self.assert_events(self.path, expected, 6)
+
+    def test_working_server_selects_compact_only_for_an_empty_archive(self):
+        from radioinspector.web.server import create_server
+
+        old = self.root / "previous.sqlite"
+        with closing(SQLiteSessionStore(str(old))) as store:
+            expected = record(store)
+        for path, version in ((self.path, 7), (old, 6), (self.path, 7)):
+            server = create_server(port=0, session_database=str(path))
+            try:
+                with closing(sqlite3.connect(path)) as db:
+                    self.assertEqual(db.execute("PRAGMA user_version").fetchone()[0], version)
+            finally:
+                server.server_close()
+        self.assert_events(old, expected, 6)
+
+    def test_compact_copy_then_rollback_includes_post_switch_commits(self):
+        converted, rollback = self.root / "converted", self.root / "rollback"
+        with closing(SQLiteSessionStore(str(self.path))) as original:
+            expected = record(original)
+            with original._connection:
+                original._connection.execute("UPDATE sweeps SET rowid=4097")
+            custom = json.loads(json.dumps(expected[0]))
+            custom["sequence"] = 8
+            # An independently emitted event can share an ID with the canonical
+            # sweep but carry a different sign bit. It must stay inline.
+            custom["payload"]["sweep"]["levels"][1] = 0.0
+            original.append_event(SessionEvent(**{**custom, "occurred_at": parse_time(custom["occurred_at"])}))
+            expected.append(custom)
+            panorama_events.compact(self.path, converted)
+            self.assertEqual(original._connection.execute("PRAGMA user_version").fetchone()[0], 6)
+            with self.assertRaises(FileExistsError):
+                panorama_events.compact(self.path, converted)
+        with closing(SQLiteSessionStore(str(converted))) as store:
+            self.assertEqual(store._connection.execute("SELECT rowid FROM sweeps").fetchone()[0], 4097)
+            self.assertEqual(list(map(tuple, store._connection.execute(
+                "SELECT sequence,ori_sweep_ref_v1 FROM events ORDER BY sequence"))),
+                [(1, FIXTURE["sweep"]["id"]), (2, None), (8, None)])
+            item = Sweep.from_dict(dict(FIXTURE["sweep"], id="после-перехода"))
+            event = SessionEvent(10, "sweep.received", item.interval.ended_at, item.session_id,
+                                 {"sweep": to_primitive(item)})
+            store.record_sweep(item, event=event)
+            expected.append(to_primitive(event))
+            receiver = ReceiverObservation.from_dict(dict(FIXTURE["observation"], id="post-switch-rx", level=-0.0))
+            received = SessionEvent(11, "observation.received", receiver.interval.ended_at, receiver.session_id,
+                                    {"observation": to_primitive(receiver), "receiver_note": "приём"})
+            store.record_observation(receiver, event=received)
+            expected.append(to_primitive(received))
+            self.assertEqual([to_primitive(e) for e in store.events(after=2)], expected[2:])
+            panorama_events.materialize(converted, rollback)
+        with closing(SQLiteSessionStore(str(rollback))) as store:
+            self.assertIsNotNone(store.get_sweep("после-перехода"))
+            receiver = store.list_observations(FIXTURE["session"]["id"])[0]
+            self.assertEqual((receiver.id, receiver.level.hex()), ("post-switch-rx", "-0x0.0p+0"))
+            events = [to_primitive(e) for e in store.events()]
+            self.assertEqual(events, expected)
+            for index, bits in ((0, "-0x0.0p+0"), (2, "0x0.0p+0"), (3, "-0x0.0p+0")):
+                self.assertEqual(events[index]["payload"]["sweep"]["levels"][1].hex(), bits)
+            self.assertEqual(store._connection.execute("PRAGMA user_version").fetchone()[0], 6)
+
+    def test_stopped_compact_copy_refuses_a_reader_and_seals_both_files(self):
+        converted = self.root / "converted"
+        with closing(SQLiteSessionStore(str(self.path))) as store:
+            expected = record(store)
+        with closing(sqlite3.connect(self.path)) as reader:
+            reader.execute("BEGIN")
+            reader.execute("SELECT count(*) FROM events").fetchone()
+            with self.assertRaises(sqlite3.OperationalError):
+                panorama_events.compact(self.path, converted, stopped=True)
+            self.assertFalse(converted.exists())
+        panorama_events.compact(self.path, converted, stopped=True)
+        for path in (self.path, converted):
+            for suffix in ("-wal", "-shm", "-journal"):
+                self.assertFalse(Path(str(path) + suffix).exists())
+        self.assert_events(self.path, expected, 6)
+        self.assert_events(converted, expected, 7)
 
     def test_wal_recovery_portable_and_materialized_copies(self):
         panorama_events.initialize(self.path)

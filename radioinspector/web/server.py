@@ -21,6 +21,7 @@ from __future__ import annotations
 import json
 import math
 import mimetypes
+import os
 import queue
 import re
 import socket
@@ -58,13 +59,15 @@ from ..measurement_map import MAX_MAP_REQUEST_BYTES, MeasurementMapError
 from ..audio_stream import AudioStreamError, MAX_BLOCK_SAMPLES
 from ..session_service import (
     CandidateNotFoundError,
+    DutySourceNotFoundError,
     InvestigationNotFoundError,
     SessionNotFoundError,
     SessionService,
     SweepNotFoundError,
 )
+from ..three_source_duty import DutyAdapterUnavailable, DutyEvidenceBusy, original_document
 from ..session_analytics import analytics_summary
-from ..session_store import ArchiveCapacityExceededError, ArchiveReadBusy, SQLiteSessionStore
+from ..session_store import ArchiveCapacityExceededError, ArchiveQueryBudgetError, ArchiveReadBusy, SQLiteSessionStore
 from ..audio_segments import AudioSegmentConflict
 from ..runtime_bridge import RuntimeBridge, RuntimeBridgeError
 from ..writer_ownership import archive_writer_owner
@@ -92,10 +95,30 @@ from ..panorama import PanoramaLibrary, PanoramaStore
 from ..signals import SignalList
 from ..threshold import ThresholdLine
 from .event_streams import EventStreams, peer_disconnected
+from . import frequency_routes
 
 STATIC_DIR = Path(__file__).parent / "static"
 MODERN_DIR = Path(__file__).parent / 'modern'
 _REJECTED_BODY_LINGER_SECONDS = 0.25
+
+_SESSION_ANALYSIS_BODY_LIMITS = {
+    "sweep-average-comparison": MAX_AVERAGE_REQUEST_BYTES,
+    "sweep-average-change-detection": MAX_AVERAGE_REQUEST_BYTES,
+    "sweep-mask-analysis": MAX_MASK_REQUEST_BYTES,
+    "sweep-tolerance-envelope": MAX_RESEARCH_REQUEST_BYTES,
+    "rf-explorer-band-power": MAX_RESEARCH_REQUEST_BYTES,
+    "sweep-three-thresholds": MAX_THREE_THRESHOLDS_REQUEST_BYTES,
+    "sweep-context": MAX_CONTEXT_REQUEST_BYTES,
+    "sweep-occupancy": MAX_CONTEXT_REQUEST_BYTES,
+    "candidate-frequency-rounding": MAX_ROUNDING_REQUEST_BYTES,
+    "frequency-rounding": MAX_RASTER_REQUEST_BYTES,
+    "frequency-counter": MAX_COUNTER_REQUEST_BYTES,
+    "field-strength-rms-v2": MAX_FIELD_REQUEST_BYTES,
+    "sweep-quality": MAX_QUALITY_REQUEST_BYTES,
+    "dvb-evaluation": MAX_DVB_REQUEST_BYTES,
+    "measurement-map": MAX_MAP_REQUEST_BYTES,
+    **frequency_routes.POST_BODY_LIMITS,
+}
 
 
 def state_locked(method):
@@ -783,33 +806,8 @@ class Handler(BaseHTTPRequestHandler):
                 and parts[4] == "streams" and parts[6] == "instrument"):
             allow_empty = False
         elif (len(parts) == 5 and parts[:3] == ["api", "v1", "sessions"]
-                and parts[4] in (
-                    "sweep-tolerance-envelope", "rf-explorer-band-power",
-                    "sweep-mask-analysis", "sweep-average-comparison", "sweep-three-thresholds",
-                    "sweep-average-change-detection", "sweep-context", "sweep-occupancy",
-                    "candidate-frequency-rounding", "frequency-rounding", "frequency-counter",
-                    "dvb-evaluation", "measurement-map", "sweep-quality", "field-strength-rms-v2",
-                    "frequency-history", "frequency-bookmarks",
-                )):
-            maximum = {
-                "sweep-average-comparison": MAX_AVERAGE_REQUEST_BYTES,
-                "sweep-average-change-detection": MAX_AVERAGE_REQUEST_BYTES,
-                "sweep-mask-analysis": MAX_MASK_REQUEST_BYTES,
-                "sweep-tolerance-envelope": MAX_RESEARCH_REQUEST_BYTES,
-                "rf-explorer-band-power": MAX_RESEARCH_REQUEST_BYTES,
-                "sweep-three-thresholds": MAX_THREE_THRESHOLDS_REQUEST_BYTES,
-                "sweep-context": MAX_CONTEXT_REQUEST_BYTES,
-                "sweep-occupancy": MAX_CONTEXT_REQUEST_BYTES,
-                "candidate-frequency-rounding": MAX_ROUNDING_REQUEST_BYTES,
-                "frequency-rounding": MAX_RASTER_REQUEST_BYTES,
-                "frequency-counter": MAX_COUNTER_REQUEST_BYTES,
-                "field-strength-rms-v2": MAX_FIELD_REQUEST_BYTES,
-                "sweep-quality": MAX_QUALITY_REQUEST_BYTES,
-                "dvb-evaluation": MAX_DVB_REQUEST_BYTES,
-                "measurement-map": MAX_MAP_REQUEST_BYTES,
-                "frequency-history": 24576,
-                "frequency-bookmarks": 8192,
-            }[parts[4]]
+                and parts[4] in _SESSION_ANALYSIS_BODY_LIMITS):
+            maximum = _SESSION_ANALYSIS_BODY_LIMITS[parts[4]]
             allow_empty = False
             if "?" in self.path:
                 # Headers and body can arrive in separate TCP frames. Consume
@@ -901,12 +899,27 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/v1/archive/capacity":
                 self._send_json(api_payload(self.sessions.archive_capacity()))
                 return
+            if route == "/api/v1/private-backup/status":
+                from ..private_backup_status import read_status
+                if urlparse(self.path).query:
+                    self._send_api_error(400, "invalid_request", "Backup status accepts no parameters")
+                    return
+                directory = os.environ.get("ORI_PRIVATE_BACKUP_STATE") or (
+                    Path.home() / ".local" / "state" / "openradioinspector" / "private-backup")
+                try:
+                    status = read_status(Path(directory).expanduser())
+                except (ValueError, OSError):
+                    self._send_api_error(503, "private_backup_status_unavailable", "Backup status is unavailable")
+                    return
+                self._send_json(api_payload(status))
+                return
             if route == "/api/v1/health":
                 self._send_json(api_payload(self.sessions.health()))
                 return
             if route == "/api/v1/capabilities":
                 capabilities = self.sessions.capabilities()
                 capabilities["features"]["openapi_v1"] = True
+                capabilities["features"]["private_backup_status"] = True
                 capabilities["features"].update(self.workers.capabilities())
                 capabilities["features"]["monitoring_projects"] = True
                 capabilities["features"]["monitoring_guard"] = True
@@ -961,9 +974,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) >= 4 and parts[:3] == ["api", "v1", "sessions"]:
                 # Декодируем только ID после разделения: encoded slash остаётся внутри ID.
                 parts[3] = unquote(parts[3])
-            if len(parts)==5 and parts[:3]==["api","v1","sessions"] and parts[4]=="frequency-bookmarks":
-                if query: raise ValueError('Наборы частот не принимают параметры запроса')
-                self._send_json(api_payload(self.sessions.list_frequency_bookmarks(parts[3])))
+            if frequency_routes.get(self, parts, query):
                 return
             if (
                 len(parts) >= 6
@@ -971,6 +982,22 @@ class Handler(BaseHTTPRequestHandler):
                 and parts[4] == "streams"
             ):
                 parts[5] = unquote(parts[5])
+            if len(parts) == 5 and parts[:3] == ["api", "v1", "sessions"] and parts[4] == "duty-evidence":
+                parameters = parse_qs(urlparse(self.path).query, keep_blank_values=True)
+                try:
+                    evidence = self.sessions.duty_evidence(parts[3], parameters)
+                except SessionNotFoundError:
+                    self._send_api_error(404, "not_found", "Запись не найдена")
+                else:
+                    self._send_json(api_payload(evidence))
+                return
+            if (len(parts) == 9 and parts[:3] == ["api", "v1", "sessions"]
+                    and parts[4] == "streams" and parts[6] == "duty-source"):
+                if urlparse(self.path).query:
+                    raise ValueError("An original duty source does not accept query parameters")
+                source = self.sessions.get_duty_source(parts[3], parts[5], parts[7], unquote(parts[8]))
+                self._send_json(api_payload(original_document(source)))
+                return
             if (
                 len(parts) >= 6
                 and parts[:3] == ["api", "v1", "sessions"]
@@ -1264,8 +1291,14 @@ class Handler(BaseHTTPRequestHandler):
             self._send_api_error(404, "not_found", "Маршрут API v1 не найден")
         except ArchiveReadBusy as exc:
             self._send_api_error(503, 'archive_read_busy', str(exc))
+        except ArchiveQueryBudgetError as exc:
+            self._send_api_error(503, "archive_query_budget", str(exc))
+        except DutyEvidenceBusy as exc:
+            self._send_api_error(503, "duty_evidence_busy", str(exc))
         except SessionNotFoundError as exc:
             self._send_api_error(404, "session_not_found", str(exc.args[0]))
+        except DutySourceNotFoundError:
+            self._send_api_error(404, "source_not_found", "Запись не найдена")
         except SweepNotFoundError as exc:
             self._send_api_error(404, "sweep_not_found", str(exc.args[0]))
         except ThresholdIncompatibleError as exc:
@@ -1314,11 +1347,7 @@ class Handler(BaseHTTPRequestHandler):
             if len(parts) >= 4 and parts[:3] == ["api", "v1", "sessions"]:
                 # Декодируем только ID после разделения: encoded slash остаётся внутри ID.
                 parts[3] = unquote(parts[3])
-            if len(parts)==5 and parts[:3]==["api","v1","sessions"] and parts[4] in ("frequency-history","frequency-bookmarks"):
-                if parts[4]=="frequency-history":
-                    self._send_json(api_payload(self.sessions.frequency_history(parts[3],payload)))
-                else:
-                    self._send_json(api_payload(self.sessions.save_frequency_bookmarks(parts[3],payload)),201)
+            if frequency_routes.post(self, parts, payload):
                 return
             if (
                 len(parts) >= 6
@@ -1690,7 +1719,7 @@ class Handler(BaseHTTPRequestHandler):
             self._send_api_error(404, "investigation_not_found", str(exc.args[0]))
         except KeyError as exc:
             self._send_api_error(400, "missing_field", f"Отсутствует поле: {exc.args[0]}")
-        except UnsupportedAdapterError as exc:
+        except (UnsupportedAdapterError, DutyAdapterUnavailable) as exc:
             self._send_api_error(400, "unsupported_adapter", str(exc))
         except WorkerError as exc:
             self._send_api_error(400, "worker_error", str(exc))
@@ -1864,7 +1893,7 @@ def create_server(
         if sessions is not None:
             session_service = sessions
         elif session_database:
-            options = {'max_database_bytes': archive_max_bytes}
+            options = {'max_database_bytes': archive_max_bytes, 'compact_sweep_events': None}
             if owner is not None and owner.require_existing_archive:
                 options['require_existing'] = True
             store = SQLiteSessionStore(session_database, **options)

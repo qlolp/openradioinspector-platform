@@ -10,10 +10,12 @@ import time
 import unittest
 from pathlib import Path
 from typing import Any, Callable
+from unittest.mock import patch
 
 from radioinspector.contracts import DeviceState
 from radioinspector.device_workers import (
     ARDV1Simulator,
+    DeviceWorker,
     DeviceWorkerManager,
     TinySASimulator,
     UnsupportedAdapterError,
@@ -145,6 +147,10 @@ class WorkerManagerTests(unittest.TestCase):
 
         stopped = self.manager.stop_stream(session.id, tinysa_id)
         self.assertEqual(stopped["state"], "disconnected")
+        from radioinspector.contracts import format_time
+        ends = [s.interval.ended_at for s in self.service.list_sweeps(session.id)]
+        self.assertEqual(stopped["first_measurement_at"], format_time(min(ends)))
+        self.assertEqual(stopped["last_measurement_at"], format_time(max(ends)))
         sweep_count = len(self.service.list_sweeps(session.id))
         observation_count = len(self.service.list_observations(session.id))
         # Independent devices have different cadences. Prove an actual new
@@ -199,6 +205,94 @@ class WorkerManagerTests(unittest.TestCase):
         self.assertEqual(statuses[tinysa_id]["consecutive_errors"], 2)
         self.assertTrue(statuses[ardv1_id]["alive"])
         self.manager.stop_session(session.id)
+
+    def test_read_error_survives_publish_and_close_failures_with_sibling_and_retry(self) -> None:
+        session, stream_id, sibling_id = self.start_session()
+        adapter = create_simulated_adapter(session.streams[0])
+        self.manager.start_stream(session.id, sibling_id)
+        with (
+            patch("radioinspector.serial_instruments.create_device_adapter", return_value=adapter),
+            patch.object(adapter, "poll", side_effect=OSError("read failed")),
+            patch.object(adapter, "close", side_effect=ValueError("private close detail")) as close,
+            patch.object(self.service, "publish", side_effect=RuntimeError("private bus detail")) as publish,
+            self.assertLogs("radioinspector.device_workers", level="WARNING") as diagnostics,
+        ):
+            self.manager.start_stream(session.id, stream_id)
+            wait_until(lambda: self.manager.active_count == 1, "Only the sibling should remain active")
+            failed = self.manager.stop_stream(session.id, stream_id)
+
+        self.assertEqual(failed["state"], "error")
+        self.assertEqual(failed["last_error"], "read failed")
+        close.assert_called_once_with()
+        self.assertEqual(publish.call_count, 1)
+        self.assertEqual(publish.call_args.args, ("device.error",))
+        self.assertEqual(publish.call_args.kwargs["payload"]["error"], "read failed")
+        self.assertEqual(
+            [(record.operation, record.diagnostic_type, record.exception_type) for record in diagnostics.records],
+            [("publish_device_error", "secondary_failure", "RuntimeError"),
+             ("close_adapter", "secondary_failure", "ValueError")],
+        )
+        self.assertNotIn("private", "\n".join(diagnostics.output))
+        self.assertTrue(all(record.exc_info is None for record in diagnostics.records))
+
+        observation_count = len(self.service.list_observations(session.id))
+        self.manager.start_stream(session.id, stream_id)
+        wait_until(
+            lambda: len(self.service.list_sweeps(session.id)) > 0
+            and len(self.service.list_observations(session.id)) > observation_count,
+            "The retried stream and the original sibling should both commit measurements",
+        )
+        statuses = {status["stream_id"]: status for status in self.manager.list_workers(session.id)}
+        self.assertIsNone(statuses[stream_id]["last_error"])
+        self.assertTrue(statuses[sibling_id]["alive"])
+
+    def test_service_teardown_keeps_ingest_error_and_logs_failed_state_updates(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            service = SessionService(store=SQLiteSessionStore(str(Path(directory) / "teardown.sqlite")))
+            session = service.create_session(simulated_session_payload())
+            service.start_session(session.id)
+            adapter = create_simulated_adapter(session.streams[0])
+            worker = DeviceWorker(service, adapter)
+
+            def ingest_after_teardown(_measurement):
+                service.close()
+                raise OSError("ingest failed")
+
+            with (
+                patch.object(service, "ingest_sweep", side_effect=ingest_after_teardown),
+                patch.object(service, "publish", wraps=service.publish) as publish,
+                patch.object(adapter, "close", wraps=adapter.close) as close,
+                self.assertLogs("radioinspector.device_workers", level="WARNING") as diagnostics,
+            ):
+                worker.start()
+                wait_until(lambda: not worker.alive, "Worker should finish after service teardown")
+
+            self.assertEqual(worker.status()["state"], "error")
+            self.assertEqual(worker.status()["last_error"], "ingest failed")
+            self.assertIsNotNone(worker.status()["ended_at"])
+            publish.assert_not_called()
+            close.assert_called_once_with()
+            self.assertEqual(
+                [record.operation for record in diagnostics.records],
+                ["set_degraded_state", "set_terminal_state"],
+            )
+
+    def test_close_failure_replaces_earlier_transient_error_after_recovery(self) -> None:
+        session, stream_id, _ = self.start_session(
+            simulated_session_payload(tinysa_settings={"failures_remaining": 1})
+        )
+        worker = DeviceWorker(self.service, create_simulated_adapter(session.streams[0]))
+        with patch.object(worker.adapter, "close", side_effect=OSError("close failed")) as close:
+            worker.start()
+            wait_until(lambda: worker.status()["measurements"] > 0, "Worker should recover after a transient")
+            self.assertIn("Смоделированный сбой", worker.status()["last_error"])
+            worker.stop()
+
+        self.assertEqual(worker.status()["state"], "error")
+        self.assertEqual(worker.status()["last_error"], "close failed")
+        self.assertEqual(self.service.get_session(session.id).streams[0].id, stream_id)
+        self.assertEqual(self.service.get_session(session.id).streams[0].state, DeviceState.ERROR)
+        close.assert_called_once_with()
 
     def test_tune_is_processed_by_receiver_queue(self) -> None:
         session, _tinysa_id, ardv1_id = self.start_session()

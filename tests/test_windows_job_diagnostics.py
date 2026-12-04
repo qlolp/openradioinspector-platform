@@ -243,6 +243,58 @@ class WindowsJobGateReportTests(unittest.TestCase):
                                                 cleanup_errors=[], swift=False, modern=True)
             self.assertEqual(len(list(reports.glob("run-*/modern-owned.windows-job.json"))), 1)
 
+    def test_legacy_owned_snapshot_is_retained_in_private_gitea_report(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            name = "python-node-tk.windows-job.json"
+            (root / name).write_text('{"members": []}', encoding="utf-8")
+            for value in ("true", "false"):
+                reports = root / value
+                with patch.dict(release.os.environ, GITEA_ACTIONS=value), redirect_stdout(io.StringIO()):
+                    release._persist_release_report(root, reports, failure=release.ReleaseCheckError("gate"),
+                                                    cleanup_errors=[], swift=False)
+                matches = list(reports.glob("run-*/" + name))
+                self.assertEqual(len(matches), 1, f"snapshot must stay beside summary when GITEA_ACTIONS={value!r}")
+                self.assertTrue((matches[0].parent / "summary.json").is_file())
+
+    def test_legacy_python_node_tk_job_snapshot_is_persisted_beside_summary(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            snapshot = directory / "python-node-tk.windows-job.json"
+            snapshot.write_text(json.dumps({"version": 1, "status": "complete", "members": [
+                {"pid": 4242, "membership": "confirmed", "image": "python.exe"}]}), encoding="utf-8")
+            reports = directory / "reports"
+            with redirect_stdout(io.StringIO()):
+                release._persist_release_report(directory, reports, failure=release.ReleaseCheckError(
+                    "python-node-tk: command left an active owned descendant"),
+                    cleanup_errors=[], swift=False, modern=False)
+            matches = list(reports.glob("run-*/python-node-tk.windows-job.json"))
+            self.assertEqual(len(matches), 1)
+            self.assertTrue((matches[0].parent / "summary.json").is_file())
+            self.assertEqual(json.loads(matches[0].read_text())["members"][0]["pid"], 4242)
+
+    def test_settled_windows_job_still_writes_membership_snapshot(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            job = Mock()
+            job.active.return_value = 0
+            job.snapshot_diagnostics.return_value = {"version": 1, "status": "complete", "members": []}
+            process = Mock(returncode=0, stdin=io.BytesIO())
+            with ExitStack() as stack:
+                stack.enter_context(patch.object(release.sys, "platform", "win32"))
+                stack.enter_context(patch.object(release, "WindowsJob", return_value=job))
+                stack.enter_context(patch.object(release, "_job_still_active", return_value=False))
+                stack.enter_context(patch.object(release, "_process_options", return_value={}))
+                stack.enter_context(patch.object(release.subprocess, "Popen", return_value=process))
+                stack.enter_context(redirect_stdout(io.StringIO()))
+                release.run_command(["private-command"], name="python-node-tk", environment={},
+                                    directory=directory, timeout=1, shutdown_timeout=.01)
+            evidence = directory / "python-node-tk.windows-job.json"
+            self.assertTrue(evidence.is_file())
+            self.assertEqual(json.loads(evidence.read_text())["members"], [])
+            job.terminate.assert_not_called()
+            job.close.assert_called_once_with()
+
     def test_collection_failure_is_redacted_and_does_not_replace_gate_or_cleanup(self):
         with tempfile.TemporaryDirectory() as temporary:
             evidence = self.run_failed_gate(Path(temporary), collection_error=RuntimeError("secret child data"))

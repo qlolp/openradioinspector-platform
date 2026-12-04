@@ -19,6 +19,7 @@ from tools.release.macos_rc_package import digest, read_json, write_json
 from tools.release.publish_release import (Repository, collect_dispatch_file, compare_remote, empty_upload, existing_assets, github,
                                           recover_empty_uploads, require_environment_approval,
                                           verify_github_attestation, verify_remote_assets)
+from tools.release.publication_receipt import record_publication
 from tools.release.release_artifacts import require, sha, verify_sums, write_sums
 
 BUILDER = "android-field-bundle.yml"
@@ -262,6 +263,7 @@ def publish(repo, out, expected_sums, play, proof=None):
     require(release.get("immutable") is True and not release["draft"], "public Field release identity unconfirmed")
     repo.require_tag(tag, revision)
     verify_remote_assets(repo.api(endpoint), paths)
+    record_publication(release, tag, revision, digest(out / "SHA256SUMS"))
     print(release["html_url"])
 
 

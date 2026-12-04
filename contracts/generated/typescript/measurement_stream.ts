@@ -27,6 +27,7 @@ function budgets(input: Partial<StreamLimits>): StreamLimits {
 class Reader {
   position=0;
   readonly bytes: Uint8Array;
+  private doubles?: DataView;
   constructor(bytes: Uint8Array) {this.bytes=bytes;}
   get done(): boolean {return this.position===this.bytes.length;}
   varint(): bigint {
@@ -62,7 +63,13 @@ class Reader {
       default:invalid('unsupported protobuf wire type');
     }
   }
-  double(): number {const bytes=this.take(8);return new DataView(bytes.buffer,bytes.byteOffset,8).getFloat64(0,true);}
+  double(): number {
+    if (this.bytes.length - this.position < 8) invalid('truncated field');
+    this.doubles ??= new DataView(this.bytes.buffer, this.bytes.byteOffset, this.bytes.byteLength);
+    const level = this.doubles.getFloat64(this.position, true);
+    this.position += 8;
+    return level;
+  }
 }
 
 function walkSpectrum(bytes: Uint8Array, frequency: (value:bigint)=>void, level: (value:number)=>void): void {

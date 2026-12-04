@@ -54,7 +54,8 @@ export function save(key: string, value: string) {
   }
 }
 export const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-const readyAction = {
+type Action = { state: string; text: string; operation?: string; rfSession?: string };
+const readyAction: Action = {
   state: 'Ready',
   text: 'Receive-only workspace · core owns devices and archive',
 };
@@ -112,6 +113,8 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
   const rfActive = rfSessionId !== undefined && rfExplorerAvailable(capabilities?.features);
   const rfMode = useRef(rfActive);
   rfMode.current = rfActive;
+  const actionRfSession = useRef<string | undefined>(undefined);
+  actionRfSession.current = rfActive ? rfSession?.id : undefined;
   const requestedRf = useRef(rfSessionId);
   requestedRf.current = rfSessionId;
   const sessionsRead = useRef(0);
@@ -500,6 +503,7 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
         storageReading = false;
       }
     }, 30000);
+    // 2s poll keeps unauthorized alerts timely; live invalidation still coalesces sooner.
     const eventsTimer = setInterval(async () => {
       if (eventsReading || running.current) return;
       eventsReading = true;
@@ -508,7 +512,7 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
       } finally {
         eventsReading = false;
       }
-    }, 5000);
+    }, 2000);
     let previousLag: { epoch: symbol; cursor: bigint } | undefined;
     const healthTimer = setInterval(async () => {
       if (healthReading) return;
@@ -603,11 +607,12 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
       const owner = Symbol(label);
       running.current = owner;
       const current = () => mounted.current && running.current === owner && !readSignal?.aborted;
-      let published = { state: 'Requested', text: label };
+      const rfSession = actionRfSession.current;
+      let published: Action = { state: 'Requested', text: label };
       let cancelFrame: (() => void) | undefined;
       const publish = (value: typeof published) => {
-        published = value;
-        setAction(value);
+        published = { ...value, operation: label, rfSession };
+        setAction(published);
       };
       // Only explicitly scoped reads may release UI ownership on abort. Core
       // mutations keep the default acknowledgement lifecycle, even after a
@@ -728,7 +733,10 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
     events,
     allowed,
     search,
-    action,
+    action:
+      action.rfSession !== undefined && action.rfSession !== actionRfSession.current
+        ? readyAction
+        : action,
     busy,
     connected,
     connectionVersion,

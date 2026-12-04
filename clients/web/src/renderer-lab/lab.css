@@ -1,0 +1,56 @@
+:root {
+  font-family: system-ui, sans-serif;
+  color-scheme: dark;
+  background: #121a21;
+  color: #ebf3f5;
+}
+body {
+  margin: 0;
+}
+main {
+  max-width: 70rem;
+  padding: clamp(1rem, 4vw, 3rem);
+  margin: auto;
+}
+form {
+  display: flex;
+  align-items: end;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+label {
+  display: grid;
+  gap: 0.3rem;
+}
+select,
+button {
+  font: inherit;
+  padding: 0.45rem;
+}
+figure {
+  margin: 1rem 0;
+}
+#chart {
+  background: #091016;
+  min-height: 8rem;
+  overflow: auto;
+}
+canvas {
+  image-rendering: pixelated;
+}
+figcaption,
+th,
+td {
+  padding: 0.5rem;
+  text-align: left;
+}
+table {
+  border-collapse: collapse;
+}
+td {
+  border-top: 1px solid #54646a;
+}
+pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

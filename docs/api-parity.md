@@ -170,23 +170,30 @@ still precedes JSON parsing, and Origin/Content-Type checks remain before reads.
 The RMS extension adds one operation to the original 135; the ten legacy
 operations and CLI inventory are unchanged. A complete reviewed snapshot
 pins the integrated RMS authority at `fb0c0e3471c976e57d3687d5520c1027ecbd7fb4`.
-All seven hashes must match one snapshot together; mixing individually approved
+All hashes must match one snapshot together; mixing individually approved
 files, an unknown edit or a missing file fails before any node starts. The report
 records the matched revision and these actual source hashes. This pins the route
 inventory and reviewed transport code, rather than every file in the repository.
-The bounded history retains twelve additional complete seven-file maps. The candidate
+The current source map at `2d4f7bd7549445a8df9f01a5b895192826bab60c` adds
+`radioinspector/web/frequency_routes.py` to the seven historical paths. The gate
+checks all eight hashes together for this producer. Historical producers still
+match their complete seven-file maps.
+The bounded history retains sixteen additional complete seven-file maps. The candidate
 list pagination map pins the Python HTTP and OpenAPI sources at `097fc436c63e8c5e18831a6fb393021c2a6c9641`.
 The live-capability schema adds no HTTP operation. Its complete source map is
 pinned at `bb64f27716b510c1b5580fa299c17017bf3314d1`; the earlier maps remain intact.
 The archive relocation snapshot at `9597f50002e9d669a713497f50177296dc62c702` verifies that Python opens the selected existing database after a move. All seven source hashes are pinned together. The route and CLI inventories match the previous snapshot.
+The CLI startup snapshot at `244bdcd19c809edf4255295f2710c2b7bb18d6be` changes when backends load. It preserves the argument parser and all 17 subcommands.
 Historical source snapshots remain recorded, but a producer without the new RMS
 method cannot pass the extended public profile. The original source-only profile
 remains available; unavailable routes never satisfy a required successful case.
 
-The committed inventory records **118 Python v1 paths /136 operations**, ten
-legacy `/api/*` operations, 17 `radioinspector` subcommands and ten console entry
+The three-source pilot adds an evidence cursor, a stream-scoped original and a read-only backup receipt. The reviewed source map for this extension is `3e30b8c795d86d391ca5de9bb48890c40a0dbf30`. The two duty endpoints also have exact cross-backend replay comparisons in the pilot.
+
+The committed inventory records **127 Python v1 paths and 146 operations**, ten
+legacy `/api/*` operations, 17 `radioinspector` subcommands and twelve console entry
 points, with authority-source hashes. A changed authority fails before launch
-until its inventory is explicitly regenerated and reviewed. The public profile executes176 cases:
+until its inventory is explicitly regenerated and reviewed. The 186 public profile cases cover
 source/domain flows, 20,000-point commit/history, receiver/candidate integer Hz
 above JavaScript's safe range, valid JSON/NDJSON exports, bounded SSE, published
 route rejection cases and typed202/poll/idempotency/conflict/terminal-cancel
@@ -239,3 +246,9 @@ including the earlier direct-script import failure. The script regression now
 executes the real isolated entry point rather than relying on module imports.
 Complete API/CLI compatibility, target performance and physical acceptance
 remain separate release gates.
+
+On 1 December 2026 the three-instrument pilot was also run through this local public profile. The runtime sources were at `c64638c`. Both Python nodes agreed in all 186 cases. The Rust candidate passed 176, differed in eight and returned explicit unavailability for two. All three pilot endpoints and the public OpenAPI document passed. The exact-original checks also cover escaped identifiers and a frozen evidence cursor.
+
+Four mismatches involved the timestamp spelling on an original spectrum and its projections. Both forms represent the same UTC instant and the strict comparator retains the difference. The other four concerned capabilities, worker fields, the error text for a frequency bookmark and the typed tinySA capability/protocol comparison. The two unavailable operations were frequency-history creation and the explicit per-stream recover route. Scoped per-stream start used by the physical timeout test is a separate supported operation.
+
+The private Mac candidate source `0c3d63e234902880395739c25d96921d4a73b8cb` was tested on Linux with the same public profile. Two Python nodes matched in all 186 cases. Rust matched in 179, with seven mismatches and zero unavailable operations. Frequency history and explicit stream recovery now passed their public cases. All three CLI probes passed for every node. Four mismatches concern the UTC spelling on original measurements and projections. The other three concern worker fields, the bookmark error message and tinySA control capabilities/status. The public parity gate still returns a failure and Python remains the accepted default. The Mac image and the Linux parity executables have independent binary hashes.

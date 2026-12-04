@@ -3,6 +3,7 @@ from __future__ import annotations
 from array import array
 import base64
 from datetime import datetime,timedelta,timezone
+from functools import lru_cache
 import hashlib
 import heapq
 import io
@@ -57,12 +58,24 @@ def observation(config,index):
         'decoded_mode':None,'audio_uri':None,'metadata':{'synthetic':True,'benchmark_index':index}}
 
 
+@lru_cache(maxsize=1)
+def _pcm_period():
+    samples = array('h', ((frame * 7919 + 17) % 65536 - 32768 for frame in range(65536)))
+    if sys.byteorder != 'little':
+        samples.byteswap()
+    return samples.tobytes()
+
+
 def pcm_chunks(start_frame,frames,*,chunk_frames=32_768):
-    for offset in range(0,frames,chunk_frames):
-        block=array('h',(((start_frame+offset+j)*7919+17)%65536-32768
-                         for j in range(min(chunk_frames,frames-offset))))
-        if sys.byteorder!='little':block.byteswap()
-        yield block.tobytes()
+    period = _pcm_period()
+    for offset in range(0, frames, chunk_frames):
+        start = ((start_frame + offset) % 65536) * 2
+        size = min(chunk_frames, frames - offset) * 2
+        if start + size <= len(period):
+            yield period[start:start + size]
+        else:
+            copies, tail = divmod(size - (len(period) - start), len(period))
+            yield b''.join((period[start:], period * copies, period[:tail]))
 
 
 def audio_segment(config,index):
@@ -81,7 +94,7 @@ def audio_segment(config,index):
 def encode(value):return json.dumps(value,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':')).encode()
 
 
-def measurement_hash(kind,value):
+def _measurement_fields(value):
     fields=('id','session_id','stream_id','interval','level_unit')
     result={key:value[key] for key in fields}
     def utc_time(text):
@@ -91,6 +104,27 @@ def measurement_hash(kind,value):
             raise ValueError('Time zone or source precision changed')
         return moment.astimezone(timezone.utc).isoformat(timespec='microseconds')
     result['interval']={key:utc_time(value['interval'][key]) for key in ('started_at','ended_at')}
+    return result
+
+
+def same_sweep(received, offered):
+    """Compare every ACK/export source field without converting floats to hex JSON."""
+    actual_hz, expected_hz = received['frequencies_hz'], offered['frequencies_hz']
+    if (actual_hz != expected_hz or any(type(hz) is not int for hz in actual_hz)
+            or any(type(hz) is not int for hz in expected_hz)):
+        return False
+    # Both arrays use this host's native f64 layout. Byte comparison also
+    # distinguishes signed zero and the last bit of a binary64 measurement.
+    if array('d', received['levels']).tobytes() != array('d', offered['levels']).tobytes():
+        return False
+    actual = _measurement_fields(received)
+    expected = _measurement_fields(offered)
+    actual['settings'], expected['settings'] = received['settings'], offered['settings']
+    return encode(actual) == encode(expected)
+
+
+def measurement_hash(kind,value):
+    result = _measurement_fields(value)
     if kind=='sweep':
         hz=value['frequencies_hz']
         if any(type(item) is not int for item in hz):raise ValueError('Noninteger frequency')

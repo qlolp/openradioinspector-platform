@@ -1,0 +1,29 @@
+{
+  "session_id": "cold-session",
+  "sweep_id": "sweep-precise",
+  "observation_id": "ar-zero",
+  "utc_day": "2026-11-10",
+  "started_at": "2026-11-10T20:04:06.000001Z",
+  "ended_at": "2026-11-10T20:04:06.987654Z",
+  "frequencies_json": "[99999999,100000003]",
+  "settings_json": "{\"label\":\"приём\"}",
+  "lineages": [
+    {
+      "node": "north",
+      "levels_json": "[-0.0,-91.12345678901234]",
+      "level_bits_le": "0000000000000080",
+      "sweep_fingerprint": "23d17e9c0a3c905be215a7130a36f726f9bd145043add501a5ac098a239f6a75",
+      "observation_fingerprint": "64e44ea7520f0e2b691eec4546ab93020bf0e166239b60611f4711a98fcb013d"
+    },
+    {
+      "node": "south",
+      "levels_json": "[-0.0,-91.12345678901235]",
+      "level_bits_le": "0000000000000000",
+      "sweep_fingerprint": "f0caff1d485be8040541d63f9ed43fad0f73fc0b055094728d52c76d3e470dc3",
+      "observation_fingerprint": "d6d91741f66d398b8729f80c696842e83b8b8c9c85798c959f439cde28644caf"
+    }
+  ],
+  "start_us": 1794341046000001,
+  "end_us": 1794341046987654,
+  "oversize_sweep_fingerprint": "747f8fdd94615f60d14062e47d524dc2d915d0c05207dbdf5046941c9bbc52e8"
+}

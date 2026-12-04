@@ -18,15 +18,27 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
         tip = '--all' if history_from is None else git(
             'rev-parse', '--verify', '--end-of-options', history_from + '^{commit}'
         ).decode().strip()
-        for line in git('rev-list', '--objects', tip).decode().splitlines():
+        for line in git('rev-list', '--objects', tip).decode(errors='surrogateescape').splitlines():
             oid, _, path = line.partition(' ')
             if oid in blocked or any(path == p or path.startswith(p+'/') for p in FORBIDDEN):
                 bad.append((oid, path))
+        # rev-list names each object only once. A blob shared with an allowed
+        # path must still be detected at every forbidden name in a past tree.
+        changes = git('log', '--full-history', '-m', '--root', '--raw', '--no-abbrev',
+                      '--no-renames', '--diff-filter=AMT', '--format=', '-z', tip, '--', *FORBIDDEN)
+        records = iter(changes.split(b'\0'))
+        aliases = set()
+        for metadata in records:
+            if metadata.strip():
+                oid = metadata.split()[3].decode('ascii')
+                path = next(records).decode(errors='surrogateescape')
+                aliases.add((oid, path))
+        bad.extend(sorted(aliases.difference(bad)))
     else:
         for item in git('ls-tree', '-rz', revision).split(b'\0'):
             if not item:
                 continue
-            metadata, path = item.decode().split('\t', 1)
+            metadata, path = item.decode(errors='surrogateescape').split('\t', 1)
             _, kind, oid = metadata.split()
             if kind == 'blob' and (oid in blocked or any(path == p or path.startswith(p+'/') for p in FORBIDDEN)):
                 bad.append((oid, path))
@@ -35,21 +47,19 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
 
 def artifact_violations(path, blocked):
     bad = []
-    def check(name, data):
-        oid = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
+    def check(name, data=None):
+        oid = "" if data is None else hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         normalized = "/" + name.strip("/")
         if oid in blocked or any(normalized.endswith("/" + p) or "/" + p + "/" in normalized for p in FORBIDDEN):
             bad.append((oid, name))
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             for member in archive.infolist():
-                if not member.is_dir():
-                    check(member.filename, archive.read(member))
+                check(member.filename, None if member.is_dir() else archive.read(member))
     else:
         with tarfile.open(path) as archive:
             for member in archive:
-                if member.isfile():
-                    check(member.name, archive.extractfile(member).read())
+                check(member.name, archive.extractfile(member).read() if member.isfile() else None)
     return bad
 
 

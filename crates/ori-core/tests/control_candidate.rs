@@ -2011,6 +2011,11 @@ async fn explicit_guard_analyzer_handoff_binds_once_and_keeps_actual_acquisition
         .await;
     assert_eq!(status, 409);
     assert_eq!(server.factory.opens.load(Ordering::SeqCst), opens);
+    let (status, denied) = server
+        .request("POST", &format!("{base}/recover"), Some(json!({})), None)
+        .await;
+    assert_eq!(status, 409, "{denied}");
+    assert_eq!(server.factory.opens.load(Ordering::SeqCst), opens);
     let (status, connected) = server
         .request(
             "POST",

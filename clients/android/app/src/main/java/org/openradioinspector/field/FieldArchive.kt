@@ -36,7 +36,7 @@ internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kin
 
 internal data class CommittedSample(
     val frequencies: List<Long>, val values: List<Double>, val unit: String,
-    val progress: Long, val total: Long, val receiver: FieldSample?, val id: String,
+    val progress: Long, val total: Long, val receiver: FieldSample?, val id: String, val endedAt: String,
 )
 
 /** Accessed only from the service's ordered archive executor. */
@@ -169,7 +169,7 @@ internal class FieldArchive private constructor(
         })
         if (progress == total) pass = measuredPass + 1
         return CommittedSample(frequencies, values, unit, progress, total,
-            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null, id)
+            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null, id, utc)
     }
 
     fun finish(interruption: String?) {

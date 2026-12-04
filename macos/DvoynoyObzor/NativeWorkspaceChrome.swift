@@ -41,11 +41,21 @@ struct NativeConnectionPane: View {
                 }
                 Picker("Сеанс", selection: Binding(get: { model.selectedSessionID }, set: model.selectSession).exactID) {
                     Text("Не выбран").tag(PlatformExactID(""))
-                    ForEach(model.sessions, id: \.exactID) { Text("\($0.name) · \($0.state)").tag($0.exactID) }
+                    ForEach(model.sessions, id: \.exactID) { session in
+                        Text(session.streams.contains(where: \.isRFExplorer3G) ? session.name : "\(session.name) · \(session.state)")
+                            .tag(session.exactID)
+                    }
                 }.disabled(!model.connected || model.busy)
             }
             if !localServiceRequired { securityControls }
-            ErrorLine(text: model.errorText)
+            if model.analyzer?.isRFExplorer3G == true, model.operatorClient != nil {
+                NativeAnalyzerReceptionLabel(model: model).font(.callout)
+                NativeRFExplorerArchiveStatus(receptionAt: model.rfExplorerReception)
+            }
+            if model.errorText != model.rfExplorerStartError,
+               model.analyzer?.isRFExplorer3G != true || model.rfExplorerReception(at: Date()).phase != .failed {
+                ErrorLine(text: model.errorText)
+            }
             if model.usesBundledLegacyHelper {
                 Label("Локальное вспомогательное ядро: завершается вместе с приложением. Для автономной охраны подключите отдельную службу ядра.", systemImage: "desktopcomputer")
                     .font(.caption).foregroundStyle(.secondary)
@@ -148,28 +158,49 @@ struct NativeContinuityBar: View {
         return NativeContinuityLabels.coverage(value, coreReachable: model.coreReachable,
             statusVerified: verified)
     }
-    private var archiveLabel: String {
-        guard model.coreReachable else { return "Архив · состояние не подтверждено" }
+    private func archiveLabel(at now: Date) -> String {
+        guard model.coreStatusCurrent(at: now) else { return "Архив · состояние не подтверждено" }
         guard let capacity = model.displayArchiveCapacity else { return "Состояние архива неизвестно" }
         if capacity.measurementWritesBlocked { return "Запись в архив заблокирована" }
         let state = ["unlimited": "без лимита", "ok": "норма", "warning": "мало места", "full": "заполнен", "unavailable": "недоступен"][capacity.state.rawValue] ?? capacity.state.rawValue
         return "Архив · " + state
     }
-    private var recordingLabel: String {
-        guard model.coreReachable, let capacity = model.displayArchiveCapacity else { return "Запись не подтверждена" }
+    private func recordingLabel(at now: Date) -> String {
+        guard model.workerStatusCurrent(at: now), let capacity = model.displayArchiveCapacity else { return "Запись не подтверждена" }
         if capacity.measurementWritesBlocked { return "Запись заблокирована" }
+        func receiving(_ worker: PlatformWorker) -> Bool {
+            guard worker.alive, worker.state == "running", worker.stopping != true,
+                  (worker.consecutiveErrors ?? 0) == 0, (worker.measurements ?? 0) > 0,
+                  let utc = worker.lastMeasurementAt, let ended = NativeSpectrumTimeline.date(utc) else { return false }
+            return (-1...RemoteDualModel.measurementFreshnessInterval).contains(now.timeIntervalSince(ended))
+        }
+        if model.analyzer?.isRFExplorer3G == true {
+            let reception = model.rfExplorerReception(at: now)
+            if reception.phase == .recording { return "Идёт запись" }
+            if let receiver = model.worker(for: model.receiver?.id), receiving(receiver) {
+                return "Идёт запись AR-DV1"
+            }
+            switch reception.phase {
+            case .waiting: return "Ожидается первая запись"
+            case .stopped: return "Запись RF Explorer остановлена"
+            default: return "Запись не подтверждена"
+            }
+        }
         let workers = [model.analyzer?.id, model.receiver?.id].compactMap { model.worker(for: $0) }
         guard !workers.isEmpty else { return "Запись не подтверждена" }
         let active = workers.filter(\.alive)
         guard !active.isEmpty else { return "Запись остановлена" }
-        if active.contains(where: { $0.state == "running" && ($0.measurements ?? 0) > 0 }) { return "Запись идёт" }
+        if active.contains(where: receiving) { return "Запись идёт" }
         if active.allSatisfy({ $0.state == "running" && $0.measurements == 0 }) { return "Ожидается первая запись" }
         return "Запись не подтверждена"
     }
-    private func activity(_ stream: String?) -> String {
+    private func activity(_ stream: String?, at now: Date) -> String {
         guard let stream else { return "не выбран" }
-        guard model.coreReachable else { return "связь потеряна" }
-        guard let worker = model.worker(for: stream) else { return "приём не подтверждён" }
+        guard model.coreStatusCurrent(at: now) else { return "связь не подтверждена" }
+        if model.analyzer?.isRFExplorer3G == true, PlatformExactID.same(model.analyzer?.id, stream) {
+            return model.rfExplorerReception(at: now).title
+        }
+        guard model.workerStatusCurrent(at: now), let worker = model.worker(for: stream) else { return "приём не подтверждён" }
         if worker.stopping == true { return "останавливается" }
         if worker.state == "degraded" || worker.state == "error" { return "ошибка приёма" }
         return worker.alive ? "приём идёт" : "остановлен"
@@ -183,17 +214,18 @@ struct NativeContinuityBar: View {
     var body: some View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let verified = workspace.projectStatusIsCurrent()
+            let coreCurrent = model.coreStatusCurrent(at: context.date)
             VStack(alignment: .leading, spacing: 3) {
                 HStack(spacing: 16) {
                     HStack(spacing: 4) {
                         Image(systemName: "network").accessibilityHidden(true)
-                        Text(model.coreReachable ? "Ядро на связи" : "Нет связи с ядром")
+                        Text(coreCurrent ? "Ядро на связи" : "Нет подтверждённой связи с ядром")
                             .accessibilityIdentifier("continuity.core")
                     }
-                        .foregroundStyle(model.coreReachable ? Color.green : Color.orange)
-                    Text(recordingLabel)
+                        .foregroundStyle(coreCurrent ? Color.green : Color.orange)
+                    Text(recordingLabel(at: context.date))
                         .accessibilityIdentifier("continuity.recording")
-                    Text(archiveLabel)
+                    Text(archiveLabel(at: context.date))
                         .accessibilityIdentifier("continuity.archive")
                     if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
                         Text(guardLabel(verified: verified))
@@ -211,11 +243,11 @@ struct NativeContinuityBar: View {
                 }.font(.caption).lineLimit(1)
                 HStack(spacing: 16) {
                     if let analyzer = model.analyzer {
-                        Text(analyzer.device + " · " + activity(analyzer.id)).accessibilityIdentifier("continuity.analyzer")
+                        Text(analyzer.device + " · " + activity(analyzer.id, at: context.date)).accessibilityIdentifier("continuity.analyzer")
                     }
                     if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
                         if let receiver = model.receiver {
-                            Text("AR-DV1 · " + activity(receiver.id)).accessibilityIdentifier("continuity.receiver")
+                            Text("AR-DV1 · " + activity(receiver.id, at: context.date)).accessibilityIdentifier("continuity.receiver")
                         }
                         Text(coverage(verified: verified)).help(coverage(verified: verified))
                             .accessibilityIdentifier("continuity.coverage")

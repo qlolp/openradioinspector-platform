@@ -5,6 +5,9 @@ export type {JSONValue, JSONObject, Integer} from './codec.ts';
 export type AudioEvidenceInfoEncoding = "pcm16_le";
 export type BrowserPairingAccessScope = "operator" | "reader";
 export type BrowserPairingCredential = "browser_cookie";
+export type ColdSourceLocationsKind = "sweep" | "observation" | "artifact";
+export type ColdSourceLocationsRestoredCopyStatus = "registered" | "untracked";
+export type ColdSourceLocationsStatus = "located" | "not_found" | "catalog_unavailable" | "ambiguous_source";
 export type DutyNotificationTestRequestChannel = "telegram" | "webhook";
 export type DutyScheduleConfigMode = "continuous" | "until" | "weekly";
 export type HistoryJobOperation = "export" | "summary" | "occupancy";
@@ -73,6 +76,30 @@ export interface BrowserPairing {
   access_scope?: BrowserPairingAccessScope;
   credential: BrowserPairingCredential;
   paired: true;
+  [key: string]: unknown;
+}
+
+export interface ColdSourceLocation {
+  ended_at: string;
+  node: string;
+  restored_registered: boolean;
+  sha256: string;
+  started_at: string;
+  stream_id: string;
+  utc_day: string;
+  volume_id: string;
+  volume_label: string;
+  [key: string]: unknown;
+}
+
+export interface ColdSourceLocations {
+  kind: ColdSourceLocationsKind;
+  locations: Array<ColdSourceLocation>;
+  restored_copy_status: ColdSourceLocationsRestoredCopyStatus;
+  session_id: string;
+  source_id: string;
+  status: ColdSourceLocationsStatus;
+  truncated: boolean;
   [key: string]: unknown;
 }
 
@@ -315,6 +342,7 @@ export interface NativePairing {
 }
 
 export interface NodeArchiveLocation {
+  archive_generation?: string;
   available_bytes: Integer | null;
   database: string;
   label: string;
@@ -509,6 +537,49 @@ export interface RecognizedGuardEvent {
   [key: string]: unknown;
 }
 
+export interface RoomComparedStream {
+  coverage: RoomVisitCoverage;
+  current_count: Integer;
+  current_stream: string;
+  device: string;
+  excluded_current?: Integer;
+  excluded_reference?: Integer;
+  grids: Array<JSONObject>;
+  level_unit: string;
+  quality: string;
+  reference_count: Integer;
+  reference_coverage: RoomVisitCoverage;
+  reference_stream: string;
+  [key: string]: unknown;
+}
+
+export interface RoomComparison {
+  current: RoomVisitSnapshot;
+  method_version: string;
+  reference: RoomVisitSnapshot;
+  replay: boolean;
+  rf_exposure_seconds: number | null;
+  schema_version: Integer;
+  streams: Array<RoomComparedStream>;
+  [key: string]: unknown;
+}
+
+export interface RoomVisitCoverage {
+  first: string | null;
+  gaps_over_30s: Array<JSONObject>;
+  last: string | null;
+  [key: string]: unknown;
+}
+
+export interface RoomVisitSnapshot {
+  id: string;
+  name: string;
+  originals: Array<Array<JSONObject>>;
+  profile: JSONObject;
+  streams: Array<JSONObject>;
+  [key: string]: unknown;
+}
+
 export interface ScanBand {
   id: string;
   max_revisit_seconds: number;
@@ -523,6 +594,7 @@ export interface ScanBand {
 
 export interface ScanPlanConfig {
   bands: Array<ScanBand>;
+  expected_archive_generation?: string;
   name: string;
   [key: string]: unknown;
 }
@@ -828,6 +900,106 @@ const schemas = {...baselineSchemas, ...{
     "required": [
       "paired",
       "credential"
+    ],
+    "type": "object"
+  },
+  "ColdSourceLocation": {
+    "properties": {
+      "ended_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "node": {
+        "type": "string"
+      },
+      "restored_registered": {
+        "type": "boolean"
+      },
+      "sha256": {
+        "pattern": "^[a-f0-9]{64}$",
+        "type": "string"
+      },
+      "started_at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "stream_id": {
+        "type": "string"
+      },
+      "utc_day": {
+        "type": "string"
+      },
+      "volume_id": {
+        "type": "string"
+      },
+      "volume_label": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "node",
+      "stream_id",
+      "started_at",
+      "ended_at",
+      "utc_day",
+      "sha256",
+      "volume_id",
+      "volume_label",
+      "restored_registered"
+    ],
+    "type": "object"
+  },
+  "ColdSourceLocations": {
+    "properties": {
+      "kind": {
+        "enum": [
+          "sweep",
+          "observation",
+          "artifact"
+        ],
+        "type": "string"
+      },
+      "locations": {
+        "items": {
+          "$ref": "#/components/schemas/ColdSourceLocation"
+        },
+        "maxItems": 16,
+        "type": "array"
+      },
+      "restored_copy_status": {
+        "enum": [
+          "registered",
+          "untracked"
+        ],
+        "type": "string"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "source_id": {
+        "type": "string"
+      },
+      "status": {
+        "enum": [
+          "located",
+          "not_found",
+          "catalog_unavailable",
+          "ambiguous_source"
+        ],
+        "type": "string"
+      },
+      "truncated": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "session_id",
+      "kind",
+      "source_id",
+      "status",
+      "restored_copy_status",
+      "truncated",
+      "locations"
     ],
     "type": "object"
   },
@@ -2166,6 +2338,10 @@ const schemas = {...baselineSchemas, ...{
   },
   "NodeArchiveLocation": {
     "properties": {
+      "archive_generation": {
+        "description": "Opaque recording node generation. Pass it as expected_archive_generation on setup writes. A restarted node returns 409 archive_changed before writing.",
+        "type": "string"
+      },
       "available_bytes": {
         "format": "uint64",
         "type": [
@@ -3150,6 +3326,288 @@ const schemas = {...baselineSchemas, ...{
     ],
     "type": "object"
   },
+  "RoomComparedStream": {
+    "properties": {
+      "coverage": {
+        "$ref": "#/components/schemas/RoomVisitCoverage"
+      },
+      "current_count": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "current_stream": {
+        "type": "string"
+      },
+      "device": {
+        "type": "string"
+      },
+      "excluded_current": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "excluded_reference": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "grids": {
+        "items": {
+          "properties": {
+            "current_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "current_source_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "episodes": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "fingerprint": {
+              "type": "string"
+            },
+            "first_hz": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "last_hz": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "quality": {
+              "type": "string"
+            },
+            "reference_count": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "reference_source_ids": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "trace": {
+              "properties": {
+                "current_dbm": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                },
+                "current_source": {
+                  "type": "string"
+                },
+                "frequency_hz": {
+                  "items": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": "array"
+                },
+                "reference_p95_dbm": {
+                  "items": {
+                    "type": "number"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "frequency_hz",
+                "reference_p95_dbm",
+                "current_dbm",
+                "current_source"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fingerprint",
+            "first_hz",
+            "last_hz",
+            "current_count",
+            "quality",
+            "episodes"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "level_unit": {
+        "type": "string"
+      },
+      "quality": {
+        "type": "string"
+      },
+      "reference_count": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "reference_coverage": {
+        "$ref": "#/components/schemas/RoomVisitCoverage"
+      },
+      "reference_stream": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "device",
+      "level_unit",
+      "current_stream",
+      "reference_stream",
+      "current_count",
+      "reference_count",
+      "coverage",
+      "reference_coverage",
+      "quality",
+      "grids"
+    ],
+    "type": "object"
+  },
+  "RoomComparison": {
+    "properties": {
+      "current": {
+        "$ref": "#/components/schemas/RoomVisitSnapshot"
+      },
+      "method_version": {
+        "type": "string"
+      },
+      "reference": {
+        "$ref": "#/components/schemas/RoomVisitSnapshot"
+      },
+      "replay": {
+        "type": "boolean"
+      },
+      "rf_exposure_seconds": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "schema_version": {
+        "maximum": 1,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "streams": {
+        "items": {
+          "$ref": "#/components/schemas/RoomComparedStream"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "method_version",
+      "replay",
+      "reference",
+      "current",
+      "streams",
+      "rf_exposure_seconds"
+    ],
+    "type": "object"
+  },
+  "RoomVisitCoverage": {
+    "properties": {
+      "first": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "gaps_over_30s": {
+        "items": {
+          "properties": {
+            "after": {
+              "type": "string"
+            },
+            "before": {
+              "type": "string"
+            },
+            "seconds": {
+              "type": "number"
+            }
+          },
+          "required": [
+            "after",
+            "before",
+            "seconds"
+          ],
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "last": {
+        "type": [
+          "string",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "first",
+      "last",
+      "gaps_over_30s"
+    ],
+    "type": "object"
+  },
+  "RoomVisitSnapshot": {
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "name": {
+        "type": "string"
+      },
+      "originals": {
+        "items": {
+          "items": {
+            "type": "object"
+          },
+          "type": "array"
+        },
+        "type": "array"
+      },
+      "profile": {
+        "properties": {
+          "receive_path": {
+            "type": "string"
+          },
+          "room": {
+            "type": "string"
+          },
+          "site": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "site",
+          "room",
+          "receive_path"
+        ],
+        "type": "object"
+      },
+      "streams": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "id",
+      "name",
+      "profile",
+      "streams",
+      "originals"
+    ],
+    "type": "object"
+  },
   "ScanBand": {
     "additionalProperties": false,
     "properties": {
@@ -3221,6 +3679,11 @@ const schemas = {...baselineSchemas, ...{
         "maxItems": 16,
         "minItems": 1,
         "type": "array"
+      },
+      "expected_archive_generation": {
+        "description": "Optional precondition from the recording node. Checked before saving the plan.",
+        "type": "string",
+        "writeOnly": true
       },
       "name": {
         "maxLength": 200,
@@ -3661,6 +4124,10 @@ export const decodeAudioRangeMark = (value: JSONValue): AudioRangeMark => walk(s
 export const encodeAudioRangeMark = (value: AudioRangeMark): string => stringifyJSON(walk(schemas.AudioRangeMark as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeBrowserPairing = (value: JSONValue): BrowserPairing => walk(schemas.BrowserPairing as unknown as Schema,value,false) as unknown as BrowserPairing;
 export const encodeBrowserPairing = (value: BrowserPairing): string => stringifyJSON(walk(schemas.BrowserPairing as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeColdSourceLocation = (value: JSONValue): ColdSourceLocation => walk(schemas.ColdSourceLocation as unknown as Schema,value,false) as unknown as ColdSourceLocation;
+export const encodeColdSourceLocation = (value: ColdSourceLocation): string => stringifyJSON(walk(schemas.ColdSourceLocation as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeColdSourceLocations = (value: JSONValue): ColdSourceLocations => walk(schemas.ColdSourceLocations as unknown as Schema,value,false) as unknown as ColdSourceLocations;
+export const encodeColdSourceLocations = (value: ColdSourceLocations): string => stringifyJSON(walk(schemas.ColdSourceLocations as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeCredentialRevocation = (value: JSONValue): CredentialRevocation => walk(schemas.CredentialRevocation as unknown as Schema,value,false) as unknown as CredentialRevocation;
 export const encodeCredentialRevocation = (value: CredentialRevocation): string => stringifyJSON(walk(schemas.CredentialRevocation as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeDutyNotificationReceipt = (value: JSONValue): DutyNotificationReceipt => walk(schemas.DutyNotificationReceipt as unknown as Schema,value,false) as unknown as DutyNotificationReceipt;
@@ -3757,6 +4224,14 @@ export const decodeReceiverPanoramaBin = (value: JSONValue): ReceiverPanoramaBin
 export const encodeReceiverPanoramaBin = (value: ReceiverPanoramaBin): string => stringifyJSON(walk(schemas.ReceiverPanoramaBin as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeRecognizedGuardEvent = (value: JSONValue): RecognizedGuardEvent => walk(schemas.RecognizedGuardEvent as unknown as Schema,value,false) as unknown as RecognizedGuardEvent;
 export const encodeRecognizedGuardEvent = (value: RecognizedGuardEvent): string => stringifyJSON(walk(schemas.RecognizedGuardEvent as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeRoomComparedStream = (value: JSONValue): RoomComparedStream => walk(schemas.RoomComparedStream as unknown as Schema,value,false) as unknown as RoomComparedStream;
+export const encodeRoomComparedStream = (value: RoomComparedStream): string => stringifyJSON(walk(schemas.RoomComparedStream as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeRoomComparison = (value: JSONValue): RoomComparison => walk(schemas.RoomComparison as unknown as Schema,value,false) as unknown as RoomComparison;
+export const encodeRoomComparison = (value: RoomComparison): string => stringifyJSON(walk(schemas.RoomComparison as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeRoomVisitCoverage = (value: JSONValue): RoomVisitCoverage => walk(schemas.RoomVisitCoverage as unknown as Schema,value,false) as unknown as RoomVisitCoverage;
+export const encodeRoomVisitCoverage = (value: RoomVisitCoverage): string => stringifyJSON(walk(schemas.RoomVisitCoverage as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeRoomVisitSnapshot = (value: JSONValue): RoomVisitSnapshot => walk(schemas.RoomVisitSnapshot as unknown as Schema,value,false) as unknown as RoomVisitSnapshot;
+export const encodeRoomVisitSnapshot = (value: RoomVisitSnapshot): string => stringifyJSON(walk(schemas.RoomVisitSnapshot as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeScanBand = (value: JSONValue): ScanBand => walk(schemas.ScanBand as unknown as Schema,value,false) as unknown as ScanBand;
 export const encodeScanBand = (value: ScanBand): string => stringifyJSON(walk(schemas.ScanBand as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeScanPlanConfig = (value: JSONValue): ScanPlanConfig => walk(schemas.ScanPlanConfig as unknown as Schema,value,false) as unknown as ScanPlanConfig;
@@ -5128,6 +5603,23 @@ export const runtimeOperations = [
   },
   {
     "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "private_backup_status"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_private_backup_status",
+    "path": "/api/v1/private-backup/status",
+    "path_parameters": [],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
       "rust-candidate"
     ],
     "capabilities": [
@@ -5333,6 +5825,50 @@ export const runtimeOperations = [
     ],
     "query": [
       "stream_id"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "archive_source_locations"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_archive_locations",
+    "path": "/api/v1/sessions/{id}/archive/locations",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "source_id",
+      "kind"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "archive_source_locations"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_archive_original",
+    "path": "/api/v1/sessions/{id}/archive/original",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "source_id",
+      "kind",
+      "segment_sha256",
+      "node"
     ],
     "request_features": []
   },
@@ -5635,6 +6171,28 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "duty_evidence"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_duty_evidence",
+    "path": "/api/v1/sessions/{id}/duty-evidence",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "at",
+      "frequency_hz"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "dvb_t_evaluation"
     ],
     "max_request_bytes": 8192,
@@ -5725,10 +6283,13 @@ export const runtimeOperations = [
   },
   {
     "backends": [
-      "python-legacy"
+      "python-legacy",
+      "rust-candidate"
     ],
     "capabilities": [],
-    "features": [],
+    "features": [
+      "frequency_history"
+    ],
     "max_request_bytes": 24576,
     "method": "POST",
     "operation_id": "post_api_v1_sessions_id_frequency_history",
@@ -6181,6 +6742,26 @@ export const runtimeOperations = [
   },
   {
     "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "room_visit_comparison"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_room_comparison",
+    "path": "/api/v1/sessions/{id}/room-comparison",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "reference"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
       "python-legacy",
       "rust-candidate"
     ],
@@ -6286,6 +6867,28 @@ export const runtimeOperations = [
     "path_parameters": [
       "id",
       "stream_id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "duty_evidence"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
+    "path": "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",
+    "path_parameters": [
+      "id",
+      "stream_id",
+      "kind",
+      "source_id"
     ],
     "query": [],
     "request_features": []
@@ -6581,10 +7184,13 @@ export const runtimeOperations = [
   },
   {
     "backends": [
-      "python-legacy"
+      "python-legacy",
+      "rust-candidate"
     ],
     "capabilities": [],
-    "features": [],
+    "features": [
+      "explicit_stream_recovery"
+    ],
     "max_request_bytes": 65536,
     "method": "POST",
     "operation_id": "post_api_v1_sessions_id_streams_stream_id_recover",

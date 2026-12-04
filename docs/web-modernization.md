@@ -7,6 +7,11 @@ are committed. Neither Node nor an Internet connection is needed at user runtime
 
 ## Implemented workflows
 
+* Spectrum-guard desk (0.5 slice, synthetic): Settings hub (Ctrl/Cmd+,),
+  station indicators, pause-display without stopping receive, persistent event
+  side panel with Signal ID Workbench, realtime unauthorized banner, site
+  profile / shift journal / walkthrough template. Event details are a mounted
+  side card, not a modal. [Product roadmap](product-spectrum-guard-roadmap.md).
 * Local Monitoring/Research selection, system/light/dark themes, keyboard focus,
   skip link, modal focus restoration and Alt+M / Alt+R navigation. Switching
   screens never changes the global guard.

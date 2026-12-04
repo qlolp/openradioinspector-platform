@@ -4,7 +4,7 @@ from __future__ import annotations
 import hashlib
 
 from .config import BenchmarkError, Config
-from .source import identifier, measurement_hash, observation, sweep
+from .source import identifier, measurement_hash, observation, same_sweep, sweep
 from tools.modernization.api_parity import load_json
 
 MAX_EXPORT_BYTES = 8 * 1024**3
@@ -70,7 +70,9 @@ class ExportProof:
                         or (kind, index) in self.seen or self.counts[kind] >= self.expected[kind]:
                     raise ValueError('source identity')
                 expected = (sweep if kind == 'sweep' else observation)(self.config, index)
-                if measurement_hash(kind, item) != measurement_hash(kind, expected):
+                matches = (same_sweep(item, expected) if kind == 'sweep'
+                           else measurement_hash(kind, item) == measurement_hash(kind, expected))
+                if not matches:
                     raise ValueError('original source bytes')
                 self.seen.add((kind, index))
                 self.counts[kind] += 1

@@ -261,6 +261,7 @@
 				<string>1D1674F30BC47BB3EC5517E8</string>
 				<string>AFABC9CC0C2A80D302371C4E</string>
 				<string>CBE8C0C913EE6DB9AF79448C</string>
+				<string>C4224854DBF345BCB83A74B1</string>
 			</array>
 			<key>sourceTree</key>
 			<string>&lt;group&gt;</string>
@@ -483,6 +484,7 @@
 				<string>8F43D5ACE707816512DB3776</string>
 				<string>CA285B2C9A5549DA5E040F46</string>
 				<string>34C1488AF39A7B5AFDFCBBDC</string>
+				<string>EB81F656621E4F9681E1B4F2</string>
 			</array>
 			<key>runOnlyForDeploymentPostprocessing</key>
 			<string>0</string>
@@ -1052,6 +1054,26 @@
 			<string>PBXBuildFile</string>
 			<key>fileRef</key>
 			<string>CBE8C0C913EE6DB9AF79448C</string>
+		</dict>
+		<key>C4224854DBF345BCB83A74B1</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXFileReference</string>
+			<key>lastKnownFileType</key>
+			<string>text</string>
+			<key>name</key>
+			<string>public-site.txt</string>
+			<key>path</key>
+			<string>../../docs/field/public-site.txt</string>
+			<key>sourceTree</key>
+			<string>&lt;group&gt;</string>
+		</dict>
+		<key>EB81F656621E4F9681E1B4F2</key>
+		<dict>
+			<key>isa</key>
+			<string>PBXBuildFile</string>
+			<key>fileRef</key>
+			<string>C4224854DBF345BCB83A74B1</string>
 		</dict>
 	</dict>
 	<key>rootObject</key>

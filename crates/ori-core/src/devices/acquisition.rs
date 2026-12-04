@@ -48,6 +48,31 @@ impl Default for Phases {
     }
 }
 impl Worker {
+    pub(super) fn duty_acquisition_status(&self, alive: bool) -> Value {
+        let phases = self.acquisition.lock().expect("acquisition phase poisoned");
+        let (phase, start) = if !alive {
+            ("stopped", None)
+        } else if !phases.ready {
+            ("preparing", None)
+        } else if phases.commit_started_at.is_some() {
+            ("commit", phases.commit_started_at)
+        } else if phases.poll_started_at.is_some() {
+            ("poll", phases.poll_started_at)
+        } else {
+            ("idle", None)
+        };
+        let age = phases
+            .last_cycle_finished_at
+            .map(|t| t.elapsed().as_secs_f64());
+        let freshness = match age {
+            None => "missing",
+            Some(seconds) if seconds > crate::duty_evidence::FRESH_SECONDS => "stale",
+            Some(_) => "fresh",
+        };
+        json!({"phase":phase,"phase_elapsed_seconds":start.map(|t|t.elapsed().as_secs_f64()),
+            "last_commit_age_seconds":age,"freshness":freshness})
+    }
+
     pub(super) fn poll_in_flight(&self) -> bool {
         self.acquisition
             .lock()

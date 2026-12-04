@@ -1,7 +1,7 @@
 name: Modern Web and Windows clients
 on:
   push:
-    branches: [main, 'release/0.4.0', 'codex/**']
+    branches: [main, 'release/0.4.0']
     paths: [
       ".gitattributes",
       ".cargo/**",
@@ -116,6 +116,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable action, exact compiler below
         with:
           toolchain: '1.99.1'

@@ -12,6 +12,7 @@ pub use audio::AudioOptions;
 mod automation_binding;
 mod background;
 mod checkpoint_budget;
+mod cold_history;
 mod core_backup;
 pub mod devices;
 mod domain_http;
@@ -26,13 +27,16 @@ mod http;
 mod instrument_control;
 mod legacy;
 pub use legacy::LegacyConfig;
+mod duty_evidence;
 mod manual_requests;
 mod media;
+mod private_backup_status;
 mod private_worker;
 mod raw_export;
 mod receiver_panorama;
 mod recovery;
 mod rf_explorer_history;
+mod room_visits;
 mod security;
 pub mod task_execution;
 mod tasks;
@@ -126,6 +130,8 @@ pub struct CoreConfig {
     pub mode: CoreMode,
     pub identity: Option<RuntimeIdentity>,
     pub max_archive_bytes: Option<u64>,
+    /// The node only reads public-status.json from the backup worker's state directory.
+    pub private_backup_state: Option<PathBuf>,
     pub body_timeout: Duration,
     pub lan_security: Option<LanSecurityConfig>,
     /// Trusted executable/argv selected by the operator, never by an HTTP body.
@@ -151,6 +157,13 @@ impl CoreConfig {
             mode: CoreMode::Shadow,
             identity: None,
             max_archive_bytes: None,
+            private_backup_state: std::env::var_os("ORI_PRIVATE_BACKUP_STATE")
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+                .or_else(|| {
+                    std::env::home_dir()
+                        .map(|home| home.join(".local/state/openradioinspector/private-backup"))
+                }),
             body_timeout: Duration::from_secs(10),
             lan_security: None,
             analysis_worker: None,
@@ -180,6 +193,7 @@ pub struct Core {
     pub(crate) config: CoreConfig,
     pub(crate) security: Arc<security::SecurityState>,
     pub(crate) archive: Option<Archive>,
+    pub(crate) archive_generation: String,
     pub(crate) devices: Option<Arc<devices::DeviceManager>>,
     pub(crate) domains: std::sync::OnceLock<domains::Domains>,
     pub(crate) tasks: std::sync::OnceLock<Arc<tasks::Tasks>>,
@@ -194,6 +208,7 @@ pub struct Core {
         std::sync::OnceLock<Arc<acquisition_pressure::AcquisitionPressure>>,
     pub(crate) raw_exports: std::sync::OnceLock<Arc<raw_export::RawExports>>,
     pub(crate) effect_io: Arc<Semaphore>,
+    pub(crate) cold_history_reads: Arc<Semaphore>,
     pub(crate) webhook_slots: Arc<Semaphore>,
     pub(crate) webhook_client: reqwest::Client,
     writer: Mutex<Option<WriterLease>>,
@@ -325,6 +340,7 @@ impl Core {
                 }
             };
             let mut archive_config = ArchiveConfig::new(&config.database);
+            archive_config.prefer_compact_on_create = true;
             archive_config.require_existing =
                 config.database.parent() != Some(&config.data_directory);
             archive_config.max_database_bytes = config.max_archive_bytes;
@@ -377,6 +393,7 @@ impl Core {
             config,
             security,
             archive,
+            archive_generation: new_id(),
             devices,
             domains: std::sync::OnceLock::new(),
             tasks: std::sync::OnceLock::new(),
@@ -390,6 +407,7 @@ impl Core {
             acquisition_pressure: std::sync::OnceLock::new(),
             raw_exports: std::sync::OnceLock::new(),
             effect_io: Arc::new(Semaphore::new(2)),
+            cold_history_reads: Arc::new(Semaphore::new(1)),
             webhook_slots: Arc::new(Semaphore::new(2)),
             webhook_client,
             writer: Mutex::new(writer.and_then(|mut starting| starting.0.take())),
@@ -934,3 +952,6 @@ mod close_tests {
         core.archive.as_ref().unwrap().close().await.unwrap();
     }
 }
+
+#[cfg(test)]
+mod duty_evidence_tests;

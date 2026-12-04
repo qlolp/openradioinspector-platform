@@ -1,17 +1,6 @@
 import Foundation
 import SpektrKomandy
 
-enum NativeDutySource: String, CaseIterable {
-    case tinySA = "tinysa", rfExplorer = "rf_explorer", ardv1
-    var title: String {
-        switch self {
-        case .tinySA: "tinySA Ultra"
-        case .rfExplorer: PlatformRFExplorerConfiguration.device
-        case .ardv1: "AOR AR-DV1"
-        }
-    }
-}
-
 enum NativeDutyAcquisition: Equatable {
     case tinySA(port: String, grid: PlatformSerialReceiveConfiguration, secondary: String?)
     case rfExplorer(PlatformRFExplorerConfiguration, secondary: String?)

@@ -2143,3 +2143,222 @@
   padding-top: 0.8rem;
   margin-top: 0.8rem;
 }
+
+.rf-recording-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  margin: 12px 0;
+}
+.rf-recording-facts dt,
+.archive-budget dd small,
+.archive-budget li small {
+  display: block;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.rf-recording-facts dd {
+  margin: 3px 0 0;
+}
+.rf-recording-facts dd small {
+  display: block;
+}
+.archive-budget {
+  margin: 1rem 0;
+  padding: 0.8rem 1rem;
+  border-inline-start: 3px solid var(--line);
+  background: var(--panel);
+}
+.archive-budget h3,
+.archive-budget p {
+  margin: 0 0 0.4rem;
+}
+.archive-budget details {
+  margin-top: 0.5rem;
+}
+/* Spectrum guard console: settings, alerts, event side panel */
+.station-indicators {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin: 0 0 10px;
+  font-size: 12px;
+}
+.station-indicators .indicator {
+  padding: 3px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel);
+}
+.station-indicators .indicator.ok {
+  border-color: color-mix(in srgb, var(--signal) 45%, var(--line));
+}
+.station-indicators .indicator.warn {
+  border-color: color-mix(in srgb, var(--danger) 40%, var(--line));
+}
+.alert-banner {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  align-items: flex-start;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, var(--line));
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--danger) 12%, var(--panel));
+}
+.alert-banner-flash {
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--danger) 35%, transparent);
+}
+.alert-banner small {
+  display: block;
+  letter-spacing: 0.08em;
+  font-size: 10px;
+}
+.alert-banner strong {
+  display: block;
+  font-size: 18px;
+}
+.settings-hub {
+  display: grid;
+  grid-template-columns: minmax(140px, 200px) minmax(0, 1fr);
+  gap: 16px;
+  min-width: min(920px, 92vw);
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.settings-nav button {
+  text-align: left;
+}
+.settings-nav button.active {
+  border-color: var(--signal);
+}
+.event-side-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.event-side-panel.collapsed .queue-list {
+  display: none;
+}
+.queue-row[data-priority='unauthorized'] {
+  border-left: 3px solid var(--danger);
+  padding-left: 8px;
+}
+.queue-row[data-unread='true'] strong::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-left: 6px;
+  border-radius: 50%;
+  background: var(--danger);
+  vertical-align: middle;
+}
+.signal-id-workbench {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.workbench-heading {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.workbench-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+.workbench-tabs button[aria-pressed='true'] {
+  border-color: var(--signal);
+}
+.event-card-preview {
+  max-height: 220px;
+  overflow: auto;
+  font-size: 11px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+}
+.badge.warn {
+  background: color-mix(in srgb, var(--danger) 18%, transparent);
+  color: var(--danger);
+}
+.live-grid.measurement-first > .panel.spectrum-panel {
+  min-height: 420px;
+}
+@media (max-width: 960px) {
+  .settings-hub {
+    grid-template-columns: 1fr;
+  }
+  .station-indicators {
+    font-size: 11px;
+  }
+}
+
+/* Keep the live plot and event actions visible on compact operator displays. */
+@media (min-width: 900px) and (max-height: 900px) {
+  .app-shell main {
+    padding-top: 4px;
+  }
+  .station-context {
+    margin-bottom: 4px;
+  }
+  .spectrum-panel {
+    padding-block: 10px;
+  }
+  .spectrum-panel .spectrum-plot {
+    height: clamp(140px, 20vh, 180px);
+  }
+  .spectrum-panel .band-overview canvas {
+    height: 56px;
+  }
+  .station-indicators {
+    gap: 4px 10px;
+    margin-bottom: 2px;
+  }
+  .station-indicators .indicator {
+    padding: 1px 6px;
+    font-size: 11px;
+  }
+  .alert-banner {
+    gap: 10px;
+    margin-bottom: 2px;
+    padding: 4px 10px;
+  }
+  .alert-banner > div:first-child {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+    min-width: 0;
+  }
+  .alert-banner strong {
+    font-size: 14px;
+  }
+  .alert-banner span,
+  .alert-banner p {
+    font-size: 11px;
+    line-height: 1.2;
+  }
+  .alert-banner p {
+    flex-basis: 100%;
+    margin: 2px 0 0;
+  }
+  .alert-banner > .actions {
+    flex-shrink: 0;
+  }
+  .alert-banner button {
+    min-height: 28px;
+    padding: 4px 8px;
+    font-size: 12px;
+  }
+}

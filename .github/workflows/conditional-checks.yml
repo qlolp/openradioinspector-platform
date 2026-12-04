@@ -10,12 +10,19 @@ jobs:
   changes:
     name: Compare PR files
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
     outputs:
       clients: ${{ steps.compare.outputs.clients }}
       reference: ${{ steps.compare.outputs.reference }}
+      prior: ${{ steps.prior.outputs.prior }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Gate scripts follow the workflow revision, including PRs opened before its rollout.
+          ref: ${{ github.sha }}
           fetch-depth: 0
           persist-credentials: false
       - id: compare
@@ -23,11 +30,26 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: python3 tools/ci/pr_checks.py paths "$BASE" "$HEAD_SHA" >> "$GITHUB_OUTPUT"
+      - id: prior
+        name: Find completed evidence for an unchanged PR
+        if: >-
+          github.run_attempt == '1' &&
+          (github.event.action == 'edited' || github.event.action == 'labeled' || github.event.action == 'unlabeled') &&
+          (steps.compare.outputs.clients == 'true' || steps.compare.outputs.reference == 'true')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NUMBER: ${{ github.event.number }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MODE: ${{ contains(github.event.pull_request.labels.*.name, 'full-reference-load') && 'full' || 'smoke' }}
+          CLIENTS: ${{ steps.compare.outputs.clients }}
+          REFERENCE: ${{ steps.compare.outputs.reference }}
+        run: python3 tools/ci/pr_checks.py prior "$NUMBER" "$BASE" "$HEAD_SHA" "$MODE" "$CLIENTS" "$REFERENCE" >> "$GITHUB_OUTPUT"
 
   clients:
     name: Test modern clients
     needs: changes
-    if: needs.changes.outputs.clients == 'true'
+    if: needs.changes.outputs.clients == 'true' && !needs.changes.outputs.prior
     permissions:
       contents: read
       actions: read
@@ -36,7 +58,7 @@ jobs:
   reference:
     name: Test native reference load
     needs: changes
-    if: needs.changes.outputs.reference == 'true'
+    if: needs.changes.outputs.reference == 'true' && !needs.changes.outputs.prior
     uses: ./.github/workflows/windows-load.yml
     with:
       full: ${{ contains(github.event.pull_request.labels.*.name, 'full-reference-load') }}
@@ -46,6 +68,7 @@ jobs:
     if: always()
     needs: [changes, clients, reference]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     strategy:
       fail-fast: false
       matrix:
@@ -57,13 +80,15 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.sha }}
           sparse-checkout: tools/ci
           persist-credentials: false
-      - name: Verify required jobs
+      - name: ${{ needs.changes.outputs.prior && format('Verify original run {0}', needs.changes.outputs.prior) || 'Verify required jobs' }}
         env:
           SUITE: ${{ matrix.suite }}
           COMPARISON: ${{ needs.changes.result }}
           SELECTED: ${{ needs.changes.outputs[matrix.suite] }}
           RESULT: ${{ needs[matrix.suite].result }}
           EVIDENCE: ${{ toJSON(needs[matrix.suite].outputs) }}
-        run: python3 tools/ci/pr_checks.py verify "$SUITE" "$COMPARISON" "$SELECTED" "$RESULT" "$EVIDENCE"
+          PRIOR: ${{ needs.changes.outputs.prior }}
+        run: python3 tools/ci/pr_checks.py verify "$SUITE" "$COMPARISON" "$SELECTED" "$RESULT" "$EVIDENCE" "$PRIOR" >> "$GITHUB_STEP_SUMMARY"

@@ -29,6 +29,39 @@ public enum BrowserPairingCredential: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum ColdSourceLocationsKind: String, Sendable, Codable, CaseIterable {
+    case sweep = "sweep"
+    case observation = "observation"
+    case artifact = "artifact"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum ColdSourceLocationsRestoredCopyStatus: String, Sendable, Codable, CaseIterable {
+    case registered = "registered"
+    case untracked = "untracked"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum ColdSourceLocationsStatus: String, Sendable, Codable, CaseIterable {
+    case located = "located"
+    case not_found = "not_found"
+    case catalog_unavailable = "catalog_unavailable"
+    case ambiguous_source = "ambiguous_source"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum DutyNotificationTestRequestChannel: String, Sendable, Codable, CaseIterable {
     case telegram = "telegram"
     case webhook = "webhook"
@@ -507,6 +540,116 @@ public struct BrowserPairing: ContractModel, Equatable, Sendable {
         if let value = access_scope { object["access_scope"] = value.json }
         object["credential"] = credential.json
         object["paired"] = .bool(paired)
+        return .object(object)
+    }
+}
+
+public struct ColdSourceLocation: ContractModel, Equatable, Sendable {
+    public var ended_at: UtcTimestamp
+    public var node: String
+    public var restored_registered: Bool
+    public var sha256: String
+    public var started_at: UtcTimestamp
+    public var stream_id: String
+    public var utc_day: String
+    public var volume_id: String
+    public var volume_label: String
+    public var extra: JSONObject
+    public init(ended_at: UtcTimestamp, node: String, restored_registered: Bool, sha256: String, started_at: UtcTimestamp, stream_id: String, utc_day: String, volume_id: String, volume_label: String, extra: JSONObject = [:]) {
+        self.ended_at = ended_at
+        self.node = node
+        self.restored_registered = restored_registered
+        self.sha256 = sha256
+        self.started_at = started_at
+        self.stream_id = stream_id
+        self.utc_day = utc_day
+        self.volume_id = volume_id
+        self.volume_label = volume_label
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let ended_atValue = object.removeValue(forKey: "ended_at") else { throw ContractError.invalid("Missing ended_at") }
+        ended_at = try UtcTimestamp(json: ended_atValue)
+        guard let nodeValue = object.removeValue(forKey: "node") else { throw ContractError.invalid("Missing node") }
+        node = try nodeValue.requireString()
+        guard let restored_registeredValue = object.removeValue(forKey: "restored_registered") else { throw ContractError.invalid("Missing restored_registered") }
+        restored_registered = try restored_registeredValue.requireBool()
+        guard let sha256Value = object.removeValue(forKey: "sha256") else { throw ContractError.invalid("Missing sha256") }
+        sha256 = try sha256Value.requireString()
+        guard let started_atValue = object.removeValue(forKey: "started_at") else { throw ContractError.invalid("Missing started_at") }
+        started_at = try UtcTimestamp(json: started_atValue)
+        guard let stream_idValue = object.removeValue(forKey: "stream_id") else { throw ContractError.invalid("Missing stream_id") }
+        stream_id = try stream_idValue.requireString()
+        guard let utc_dayValue = object.removeValue(forKey: "utc_day") else { throw ContractError.invalid("Missing utc_day") }
+        utc_day = try utc_dayValue.requireString()
+        guard let volume_idValue = object.removeValue(forKey: "volume_id") else { throw ContractError.invalid("Missing volume_id") }
+        volume_id = try volume_idValue.requireString()
+        guard let volume_labelValue = object.removeValue(forKey: "volume_label") else { throw ContractError.invalid("Missing volume_label") }
+        volume_label = try volume_labelValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["ended_at"] = ended_at.json
+        object["node"] = .string(node)
+        object["restored_registered"] = .bool(restored_registered)
+        object["sha256"] = .string(sha256)
+        object["started_at"] = started_at.json
+        object["stream_id"] = .string(stream_id)
+        object["utc_day"] = .string(utc_day)
+        object["volume_id"] = .string(volume_id)
+        object["volume_label"] = .string(volume_label)
+        return .object(object)
+    }
+}
+
+public struct ColdSourceLocations: ContractModel, Equatable, Sendable {
+    public var kind: ColdSourceLocationsKind
+    public var locations: [ColdSourceLocation]
+    public var restored_copy_status: ColdSourceLocationsRestoredCopyStatus
+    public var session_id: String
+    public var source_id: String
+    public var status: ColdSourceLocationsStatus
+    public var truncated: Bool
+    public var extra: JSONObject
+    public init(kind: ColdSourceLocationsKind, locations: [ColdSourceLocation], restored_copy_status: ColdSourceLocationsRestoredCopyStatus, session_id: String, source_id: String, status: ColdSourceLocationsStatus, truncated: Bool, extra: JSONObject = [:]) {
+        self.kind = kind
+        self.locations = locations
+        self.restored_copy_status = restored_copy_status
+        self.session_id = session_id
+        self.source_id = source_id
+        self.status = status
+        self.truncated = truncated
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try ColdSourceLocationsKind(json: kindValue)
+        guard let locationsValue = object.removeValue(forKey: "locations") else { throw ContractError.invalid("Missing locations") }
+        locations = try locationsValue.requireArray().map { try ColdSourceLocation(json: $0) }
+        guard let restored_copy_statusValue = object.removeValue(forKey: "restored_copy_status") else { throw ContractError.invalid("Missing restored_copy_status") }
+        restored_copy_status = try ColdSourceLocationsRestoredCopyStatus(json: restored_copy_statusValue)
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let source_idValue = object.removeValue(forKey: "source_id") else { throw ContractError.invalid("Missing source_id") }
+        source_id = try source_idValue.requireString()
+        guard let statusValue = object.removeValue(forKey: "status") else { throw ContractError.invalid("Missing status") }
+        status = try ColdSourceLocationsStatus(json: statusValue)
+        guard let truncatedValue = object.removeValue(forKey: "truncated") else { throw ContractError.invalid("Missing truncated") }
+        truncated = try truncatedValue.requireBool()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["kind"] = kind.json
+        object["locations"] = .array(locations.map { $0.json })
+        object["restored_copy_status"] = restored_copy_status.json
+        object["session_id"] = .string(session_id)
+        object["source_id"] = .string(source_id)
+        object["status"] = status.json
+        object["truncated"] = .bool(truncated)
         return .object(object)
     }
 }
@@ -1554,13 +1697,15 @@ public struct NativePairing: ContractModel, Equatable, Sendable {
 }
 
 public struct NodeArchiveLocation: ContractModel, Equatable, Sendable {
+    public var archive_generation: String?
     public var available_bytes: UInt64?
     public var database: String
     public var label: String
     public var relocation: String
     public var storage_id: String
     public var extra: JSONObject
-    public init(available_bytes: UInt64? = nil, database: String, label: String, relocation: String, storage_id: String, extra: JSONObject = [:]) {
+    public init(archive_generation: String? = nil, available_bytes: UInt64? = nil, database: String, label: String, relocation: String, storage_id: String, extra: JSONObject = [:]) {
+        self.archive_generation = archive_generation
         self.available_bytes = available_bytes
         self.database = database
         self.label = label
@@ -1570,6 +1715,7 @@ public struct NodeArchiveLocation: ContractModel, Equatable, Sendable {
     }
     public init(json: JSONValue) throws {
         var object = try json.requireObject()
+        if let value = object.removeValue(forKey: "archive_generation"), value != .null { archive_generation = try value.requireString() } else { archive_generation = nil }
         guard let available_bytesValue = object.removeValue(forKey: "available_bytes") else { throw ContractError.invalid("Missing available_bytes") }
         available_bytes = available_bytesValue == .null ? nil : try available_bytesValue.requireUInt64()
         guard let databaseValue = object.removeValue(forKey: "database") else { throw ContractError.invalid("Missing database") }
@@ -1584,6 +1730,7 @@ public struct NodeArchiveLocation: ContractModel, Equatable, Sendable {
     }
     public var json: JSONValue {
         var object = extra
+        if let value = archive_generation { object["archive_generation"] = .string(value) }
         if let value = available_bytes { object["available_bytes"] = .integer(String(value)) } else { object["available_bytes"] = .null }
         object["database"] = .string(database)
         object["label"] = .string(label)
@@ -2427,6 +2574,199 @@ public struct RecognizedGuardEvent: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct RoomComparedStream: ContractModel, Equatable, Sendable {
+    public var coverage: RoomVisitCoverage
+    public var current_count: UInt64
+    public var current_stream: String
+    public var device: String
+    public var excluded_current: UInt64?
+    public var excluded_reference: UInt64?
+    public var grids: [JSONObject]
+    public var level_unit: String
+    public var quality: String
+    public var reference_count: UInt64
+    public var reference_coverage: RoomVisitCoverage
+    public var reference_stream: String
+    public var extra: JSONObject
+    public init(coverage: RoomVisitCoverage, current_count: UInt64, current_stream: String, device: String, excluded_current: UInt64? = nil, excluded_reference: UInt64? = nil, grids: [JSONObject], level_unit: String, quality: String, reference_count: UInt64, reference_coverage: RoomVisitCoverage, reference_stream: String, extra: JSONObject = [:]) {
+        self.coverage = coverage
+        self.current_count = current_count
+        self.current_stream = current_stream
+        self.device = device
+        self.excluded_current = excluded_current
+        self.excluded_reference = excluded_reference
+        self.grids = grids
+        self.level_unit = level_unit
+        self.quality = quality
+        self.reference_count = reference_count
+        self.reference_coverage = reference_coverage
+        self.reference_stream = reference_stream
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let coverageValue = object.removeValue(forKey: "coverage") else { throw ContractError.invalid("Missing coverage") }
+        coverage = try RoomVisitCoverage(json: coverageValue)
+        guard let current_countValue = object.removeValue(forKey: "current_count") else { throw ContractError.invalid("Missing current_count") }
+        current_count = try current_countValue.requireUInt64()
+        guard let current_streamValue = object.removeValue(forKey: "current_stream") else { throw ContractError.invalid("Missing current_stream") }
+        current_stream = try current_streamValue.requireString()
+        guard let deviceValue = object.removeValue(forKey: "device") else { throw ContractError.invalid("Missing device") }
+        device = try deviceValue.requireString()
+        if let value = object.removeValue(forKey: "excluded_current"), value != .null { excluded_current = try value.requireUInt64() } else { excluded_current = nil }
+        if let value = object.removeValue(forKey: "excluded_reference"), value != .null { excluded_reference = try value.requireUInt64() } else { excluded_reference = nil }
+        guard let gridsValue = object.removeValue(forKey: "grids") else { throw ContractError.invalid("Missing grids") }
+        grids = try gridsValue.requireArray().map { try $0.requireObject() }
+        guard let level_unitValue = object.removeValue(forKey: "level_unit") else { throw ContractError.invalid("Missing level_unit") }
+        level_unit = try level_unitValue.requireString()
+        guard let qualityValue = object.removeValue(forKey: "quality") else { throw ContractError.invalid("Missing quality") }
+        quality = try qualityValue.requireString()
+        guard let reference_countValue = object.removeValue(forKey: "reference_count") else { throw ContractError.invalid("Missing reference_count") }
+        reference_count = try reference_countValue.requireUInt64()
+        guard let reference_coverageValue = object.removeValue(forKey: "reference_coverage") else { throw ContractError.invalid("Missing reference_coverage") }
+        reference_coverage = try RoomVisitCoverage(json: reference_coverageValue)
+        guard let reference_streamValue = object.removeValue(forKey: "reference_stream") else { throw ContractError.invalid("Missing reference_stream") }
+        reference_stream = try reference_streamValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["coverage"] = coverage.json
+        object["current_count"] = .integer(String(current_count))
+        object["current_stream"] = .string(current_stream)
+        object["device"] = .string(device)
+        if let value = excluded_current { object["excluded_current"] = .integer(String(value)) }
+        if let value = excluded_reference { object["excluded_reference"] = .integer(String(value)) }
+        object["grids"] = .array(grids.map { .object($0) })
+        object["level_unit"] = .string(level_unit)
+        object["quality"] = .string(quality)
+        object["reference_count"] = .integer(String(reference_count))
+        object["reference_coverage"] = reference_coverage.json
+        object["reference_stream"] = .string(reference_stream)
+        return .object(object)
+    }
+}
+
+public struct RoomComparison: ContractModel, Equatable, Sendable {
+    public var current: RoomVisitSnapshot
+    public var method_version: String
+    public var reference: RoomVisitSnapshot
+    public var replay: Bool
+    public var rf_exposure_seconds: Double?
+    public var schema_version: UInt64
+    public var streams: [RoomComparedStream]
+    public var extra: JSONObject
+    public init(current: RoomVisitSnapshot, method_version: String, reference: RoomVisitSnapshot, replay: Bool, rf_exposure_seconds: Double? = nil, schema_version: UInt64, streams: [RoomComparedStream], extra: JSONObject = [:]) {
+        self.current = current
+        self.method_version = method_version
+        self.reference = reference
+        self.replay = replay
+        self.rf_exposure_seconds = rf_exposure_seconds
+        self.schema_version = schema_version
+        self.streams = streams
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let currentValue = object.removeValue(forKey: "current") else { throw ContractError.invalid("Missing current") }
+        current = try RoomVisitSnapshot(json: currentValue)
+        guard let method_versionValue = object.removeValue(forKey: "method_version") else { throw ContractError.invalid("Missing method_version") }
+        method_version = try method_versionValue.requireString()
+        guard let referenceValue = object.removeValue(forKey: "reference") else { throw ContractError.invalid("Missing reference") }
+        reference = try RoomVisitSnapshot(json: referenceValue)
+        guard let replayValue = object.removeValue(forKey: "replay") else { throw ContractError.invalid("Missing replay") }
+        replay = try replayValue.requireBool()
+        guard let rf_exposure_secondsValue = object.removeValue(forKey: "rf_exposure_seconds") else { throw ContractError.invalid("Missing rf_exposure_seconds") }
+        rf_exposure_seconds = rf_exposure_secondsValue == .null ? nil : try rf_exposure_secondsValue.requireDouble()
+        guard let schema_versionValue = object.removeValue(forKey: "schema_version") else { throw ContractError.invalid("Missing schema_version") }
+        schema_version = try schema_versionValue.requireUInt64()
+        guard let streamsValue = object.removeValue(forKey: "streams") else { throw ContractError.invalid("Missing streams") }
+        streams = try streamsValue.requireArray().map { try RoomComparedStream(json: $0) }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["current"] = current.json
+        object["method_version"] = .string(method_version)
+        object["reference"] = reference.json
+        object["replay"] = .bool(replay)
+        if let value = rf_exposure_seconds { object["rf_exposure_seconds"] = .number(value) } else { object["rf_exposure_seconds"] = .null }
+        object["schema_version"] = .integer(String(schema_version))
+        object["streams"] = .array(streams.map { $0.json })
+        return .object(object)
+    }
+}
+
+public struct RoomVisitCoverage: ContractModel, Equatable, Sendable {
+    public var first: String?
+    public var gaps_over_30s: [JSONObject]
+    public var last: String?
+    public var extra: JSONObject
+    public init(first: String? = nil, gaps_over_30s: [JSONObject], last: String? = nil, extra: JSONObject = [:]) {
+        self.first = first
+        self.gaps_over_30s = gaps_over_30s
+        self.last = last
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let firstValue = object.removeValue(forKey: "first") else { throw ContractError.invalid("Missing first") }
+        first = firstValue == .null ? nil : try firstValue.requireString()
+        guard let gaps_over_30sValue = object.removeValue(forKey: "gaps_over_30s") else { throw ContractError.invalid("Missing gaps_over_30s") }
+        gaps_over_30s = try gaps_over_30sValue.requireArray().map { try $0.requireObject() }
+        guard let lastValue = object.removeValue(forKey: "last") else { throw ContractError.invalid("Missing last") }
+        last = lastValue == .null ? nil : try lastValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = first { object["first"] = .string(value) } else { object["first"] = .null }
+        object["gaps_over_30s"] = .array(gaps_over_30s.map { .object($0) })
+        if let value = last { object["last"] = .string(value) } else { object["last"] = .null }
+        return .object(object)
+    }
+}
+
+public struct RoomVisitSnapshot: ContractModel, Equatable, Sendable {
+    public var id: String
+    public var name: String
+    public var originals: [[JSONObject]]
+    public var profile: JSONObject
+    public var streams: [JSONObject]
+    public var extra: JSONObject
+    public init(id: String, name: String, originals: [[JSONObject]], profile: JSONObject, streams: [JSONObject], extra: JSONObject = [:]) {
+        self.id = id
+        self.name = name
+        self.originals = originals
+        self.profile = profile
+        self.streams = streams
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        guard let nameValue = object.removeValue(forKey: "name") else { throw ContractError.invalid("Missing name") }
+        name = try nameValue.requireString()
+        guard let originalsValue = object.removeValue(forKey: "originals") else { throw ContractError.invalid("Missing originals") }
+        originals = try originalsValue.requireArray().map { try $0.requireArray().map { try $0.requireObject() } }
+        guard let profileValue = object.removeValue(forKey: "profile") else { throw ContractError.invalid("Missing profile") }
+        profile = try profileValue.requireObject()
+        guard let streamsValue = object.removeValue(forKey: "streams") else { throw ContractError.invalid("Missing streams") }
+        streams = try streamsValue.requireArray().map { try $0.requireObject() }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["id"] = .string(id)
+        object["name"] = .string(name)
+        object["originals"] = .array(originals.map { .array($0.map { .object($0) }) })
+        object["profile"] = .object(profile)
+        object["streams"] = .array(streams.map { .object($0) })
+        return .object(object)
+    }
+}
+
 public struct ScanBand: ContractModel, Equatable, Sendable {
     public var id: String
     public var max_revisit_seconds: Double
@@ -2483,10 +2823,12 @@ public struct ScanBand: ContractModel, Equatable, Sendable {
 
 public struct ScanPlanConfig: ContractModel, Equatable, Sendable {
     public var bands: [ScanBand]
+    public var expected_archive_generation: String?
     public var name: String
     public var extra: JSONObject
-    public init(bands: [ScanBand], name: String, extra: JSONObject = [:]) {
+    public init(bands: [ScanBand], expected_archive_generation: String? = nil, name: String, extra: JSONObject = [:]) {
         self.bands = bands
+        self.expected_archive_generation = expected_archive_generation
         self.name = name
         self.extra = extra
     }
@@ -2494,6 +2836,7 @@ public struct ScanPlanConfig: ContractModel, Equatable, Sendable {
         var object = try json.requireObject()
         guard let bandsValue = object.removeValue(forKey: "bands") else { throw ContractError.invalid("Missing bands") }
         bands = try bandsValue.requireArray().map { try ScanBand(json: $0) }
+        if let value = object.removeValue(forKey: "expected_archive_generation"), value != .null { expected_archive_generation = try value.requireString() } else { expected_archive_generation = nil }
         guard let nameValue = object.removeValue(forKey: "name") else { throw ContractError.invalid("Missing name") }
         name = try nameValue.requireString()
         extra = object
@@ -2501,6 +2844,7 @@ public struct ScanPlanConfig: ContractModel, Equatable, Sendable {
     public var json: JSONValue {
         var object = extra
         object["bands"] = .array(bands.map { $0.json })
+        if let value = expected_archive_generation { object["expected_archive_generation"] = .string(value) }
         object["name"] = .string(name)
         return .object(object)
     }
@@ -2759,6 +3103,7 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_monitoring_projects_project_
 RuntimeOperationDescriptor(operationId: "get_api_v1_monitoring_projects_project_id_status",method: "GET",path: "/api/v1/monitoring-projects/{project_id}/status",backends: ["python-legacy", "rust-candidate"],features: ["monitoring_projects"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["project_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_monitoring_projects_project_id_storage",method: "GET",path: "/api/v1/monitoring-projects/{project_id}/storage",backends: ["python-legacy", "rust-candidate"],features: ["monitoring_projects"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["project_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_openapi_json",method: "GET",path: "/api/v1/openapi.json",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_private_backup_status",method: "GET",path: "/api/v1/private-backup/status",backends: ["python-legacy", "rust-candidate"],features: ["private_backup_status"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_security_browser_session",method: "POST",path: "/api/v1/security/browser-session",backends: ["rust-candidate"],features: [],capabilities: ["lan_tls"], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 4096),
 RuntimeOperationDescriptor(operationId: "delete_api_v1_security_credentials_current",method: "DELETE",path: "/api/v1/security/credentials/current",backends: ["rust-candidate"],features: [],capabilities: ["lan_tls"], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 4096),
 RuntimeOperationDescriptor(operationId: "post_api_v1_security_credentials_current_revoke",method: "POST",path: "/api/v1/security/credentials/current/revoke",backends: ["rust-candidate"],features: [],capabilities: ["lan_tls"], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 4096),
@@ -2771,6 +3116,8 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id",method: "GET",p
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_analytics_summary",method: "GET",path: "/api/v1/sessions/{id}/analytics/summary",backends: ["python-legacy", "rust-candidate"],features: ["session_analytics"],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_export",method: "GET",path: "/api/v1/sessions/{id}/archive/export",backends: ["python-legacy", "rust-candidate"],features: ["session_archive_export"],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_export_ndjson",method: "GET",path: "/api/v1/sessions/{id}/archive/export.ndjson",backends: ["python-legacy", "rust-candidate"],features: ["session_archive_export"],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_locations",method: "GET",path: "/api/v1/sessions/{id}/archive/locations",backends: ["rust-candidate"],features: ["archive_source_locations"],capabilities: [], requestFeatures: [], query: ["source_id", "kind"], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_archive_original",method: "GET",path: "/api/v1/sessions/{id}/archive/original",backends: ["rust-candidate"],features: ["archive_source_locations"],capabilities: [], requestFeatures: [], query: ["source_id", "kind", "segment_sha256", "node"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_audio_segments",method: "POST",path: "/api/v1/sessions/{id}/audio-segments",backends: ["python-legacy", "rust-candidate"],features: ["audio_segment_ingest"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 16777216),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_audio_status",method: "GET",path: "/api/v1/sessions/{id}/audio/status",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_audio_stream",method: "GET",path: "/api/v1/sessions/{id}/audio/stream",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
@@ -2787,12 +3134,13 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_candidates_by_id
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_candidates_candidate_id",method: "GET",path: "/api/v1/sessions/{id}/candidates/{candidate_id}",backends: ["python-legacy", "rust-candidate"],features: ["candidate_investigations"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "candidate_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_candidates_candidate_id_dismiss",method: "POST",path: "/api/v1/sessions/{id}/candidates/{candidate_id}/dismiss",backends: ["python-legacy", "rust-candidate"],features: ["candidate_investigations"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "candidate_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_candidates_candidate_id_investigations",method: "POST",path: "/api/v1/sessions/{id}/candidates/{candidate_id}/investigations",backends: ["python-legacy", "rust-candidate"],features: ["candidate_investigations"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "candidate_id"], maxRequestBytes: 65536),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_duty_evidence",method: "GET",path: "/api/v1/sessions/{id}/duty-evidence",backends: ["python-legacy", "rust-candidate"],features: ["duty_evidence"],capabilities: [], requestFeatures: [], query: ["at", "frequency_hz"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_dvb_evaluation",method: "POST",path: "/api/v1/sessions/{id}/dvb-evaluation",backends: ["python-legacy", "rust-candidate"],features: ["dvb_t_evaluation"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 8192),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_field_strength_rms_v2",method: "POST",path: "/api/v1/sessions/{id}/field-strength-rms-v2",backends: ["python-legacy", "rust-candidate"],features: ["field_strength_rms_v2"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_frequency_bookmarks",method: "GET",path: "/api/v1/sessions/{id}/frequency-bookmarks",backends: ["python-legacy", "rust-candidate"],features: ["frequency_bookmarks"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_frequency_bookmarks",method: "POST",path: "/api/v1/sessions/{id}/frequency-bookmarks",backends: ["python-legacy", "rust-candidate"],features: ["frequency_bookmarks"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 8192),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_frequency_counter",method: "POST",path: "/api/v1/sessions/{id}/frequency-counter",backends: ["python-legacy", "rust-candidate"],features: ["frequency_counter"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 8192),
-RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_frequency_history",method: "POST",path: "/api/v1/sessions/{id}/frequency-history",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 24576),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_frequency_history",method: "POST",path: "/api/v1/sessions/{id}/frequency-history",backends: ["python-legacy", "rust-candidate"],features: ["frequency_history"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 24576),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_frequency_rounding",method: "POST",path: "/api/v1/sessions/{id}/frequency-rounding",backends: ["python-legacy", "rust-candidate"],features: ["frequency_raster_rounding"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 524288),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_investigations",method: "GET",path: "/api/v1/sessions/{id}/investigations",backends: ["python-legacy", "rust-candidate"],features: ["candidate_investigations"],capabilities: [], requestFeatures: [], query: ["state"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_investigations_by_id_investigation_id",method: "GET",path: "/api/v1/sessions/{id}/investigations/by-id/{investigation_id}",backends: ["python-legacy", "rust-candidate"],features: ["candidate_investigations"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "investigation_id"], maxRequestBytes: nil),
@@ -2816,12 +3164,14 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_phonogram_status
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_phonogram_stop",method: "POST",path: "/api/v1/sessions/{id}/phonogram/stop",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_phonogram_wav",method: "GET",path: "/api/v1/sessions/{id}/phonogram/wav",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_rf_explorer_band_power",method: "POST",path: "/api/v1/sessions/{id}/rf-explorer-band-power",backends: ["python-legacy", "rust-candidate"],features: ["rf_explorer_band_power"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 8192),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_room_comparison",method: "GET",path: "/api/v1/sessions/{id}/room-comparison",backends: ["rust-candidate"],features: ["room_visit_comparison"],capabilities: [], requestFeatures: [], query: ["reference"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_signal_list_export",method: "GET",path: "/api/v1/sessions/{id}/signal-list/export",backends: ["python-legacy", "rust-candidate"],features: ["signal_list_exchange"],capabilities: [], requestFeatures: [], query: ["name", "stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_signal_list_import",method: "POST",path: "/api/v1/sessions/{id}/signal-list/import",backends: ["python-legacy", "rust-candidate"],features: ["signal_list_exchange"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 524288),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_start",method: "POST",path: "/api/v1/sessions/{id}/start",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_stop",method: "POST",path: "/api/v1/sessions/{id}/stop",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams",method: "GET",path: "/api/v1/sessions/{id}/streams",backends: ["rust-candidate"],features: ["sessions"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}",backends: ["python-legacy", "rust-candidate"],features: ["sessions"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",backends: ["python-legacy", "rust-candidate"],features: ["duty_evidence"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id", "kind", "source_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_instrument_artifacts",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/instrument/artifacts",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_instrument_artifacts_artifact_id",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/instrument/artifacts/{artifact_id}",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id", "artifact_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_instrument_artifacts_artifact_id_content",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/instrument/artifacts/{artifact_id}/content",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id", "artifact_id"], maxRequestBytes: nil),
@@ -2838,7 +3188,7 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_i
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_instrument_settings",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/instrument/settings",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_receiver_panorama",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/receiver-panorama",backends: ["rust-candidate"],features: ["ardv1_receiver_panorama"],capabilities: [], requestFeatures: [], query: ["pass", "columns", "context_id"], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_receiver_panorama_point",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/receiver-panorama/point",backends: ["rust-candidate"],features: ["ardv1_receiver_panorama"],capabilities: [], requestFeatures: [], query: ["pass", "frequency_hz", "context_id"], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
-RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_recover",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/recover",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_recover",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/recover",backends: ["python-legacy", "rust-candidate"],features: ["explicit_stream_recovery"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["limit", "before"], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["columns", "hold_since"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_point",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}/point",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["frequency_hz", "hold_since"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),

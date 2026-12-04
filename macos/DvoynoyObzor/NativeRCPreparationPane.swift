@@ -178,10 +178,13 @@ struct NativeRCPreparationPane: View {
                         if flow.draft.source == .ardv1, let step = range["step_hz"].integer, step > 0 {
                             let points = (try? flow.draft.receiverGrid()).map { String($0.pointCount) } ?? range["points"].scalar
                             Text("\(start)–\(stop) Гц · шаг \(FrequencyText.formatKHzRussian(fromHertz: step)) кГц · точек \(points)")
+                        } else if flow.draft.source == .rfExplorer {
+                            Text("\(start)–\(stop) Гц · шаг " + (settings["survey_step_hz"].integer == 10_000 ? "10 кГц" : "по ответу прибора"))
                         } else {
                             Text("\(start)–\(stop) Гц · шаг \(range["step_hz"].scalar) Гц · точек \(range["points"].scalar)")
                         }
                     }
+                    passPreview
                 } else {
                     Text(flow.draft.source.title).font(.headline)
                     if flow.draft.source == .rfExplorer {
@@ -237,8 +240,10 @@ struct NativeRCPreparationPane: View {
                                 if let grid = try? flow.draft.receiverGrid() { Text("\(grid.pointCount) точек за проход").monospacedDigit()
                                     .accessibilityIdentifier("duty.grid-count").accessibilityValue(String(grid.pointCount)) }
                             }
-                            Text("Последовательный FM-приём с проверкой RX. Период возврата рассчитывается по архивным наблюдениям.").font(.caption)
+                            Text("Последовательные точки FM · исходные отсчёты S-метра (s_meter_count).").font(.caption)
                         }
+                        if flow.draft.source == .tinySA { Text("Уровни спектра · dBm").font(.caption) }
+                        Text("Время прохода · нет сопоставимых измерений").font(.caption).foregroundStyle(.secondary)
                     }
                     if let reason = validationReason { Text(reason).font(.caption).foregroundStyle(.secondary) }
                     Button("Создать профиль и проект") {
@@ -283,22 +288,31 @@ struct NativeRCPreparationPane: View {
     private var nodeStorage: some View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Архив на узле").font(.headline)
-            if flow.location != .null {
-                Text(flow.location["label"].text + " · " + flow.location["database"].text)
-                if let free = flow.location["available_bytes"].integer {
-                    Text("Доступно \(ByteCountFormatter.string(fromByteCount: free, countStyle: .file))")
-                }
-                Text("Каталог выбирается на узле при остановленной службе. На личном Mac откройте «Подключение» → «Папка архива».").font(.caption)
-            } else if !flow.locationError.isEmpty {
-                Text("Узел не сообщил расположение архива. " + flow.locationError).font(.caption)
-            } else { Text("Запрос к узлу…").font(.caption) }
+            NativeNodeArchiveLocation(location: flow.location, error: flow.locationError, localOwner: model.localArchiveOwner)
+            archiveBudget
         }
+    }
+
+    private var archiveBudget: some View {
+        NativeArchiveBudget(report: verified ? workspace.preflight["storage"] : .null,
+                            sessionID: workspace.project["active_session_id"].text)
+    }
+
+    private var passPreview: some View {
+        let plan = NativeDutyPassPreview(source: flow.draft.source, project: workspace.project)
+        let duration = verified ? plan.seconds(performance: workspace.preflight["performance"]) : nil
+        let units = flow.draft.source == .ardv1 ? "Последовательных точек S-метра за проход" : "Окон спектра за проход (dBm)"
+        return VStack(alignment: .leading, spacing: 3) {
+            Text(units + " · " + (plan.count.map(String.init) ?? "по границам активного входа"))
+            Text("Оценка времени прохода · " + (duration.map { $0.formatted(.number.precision(.fractionLength(0...2))) + " с по измерениям" } ?? "нет сопоставимых измерений"))
+        }.font(.caption).monospacedDigit()
     }
 
     private var connection: some View {
         GroupBox("3 · Архив на узле и пробный приём") {
             VStack(alignment: .leading, spacing: 8) {
                 nodeStorage
+                passPreview
                 if workspace.canCorrectDraftPorts {
                     DisclosureGroup("Исправить порты проекта") {
                         ForEach(["analyzer", "receiver"], id: \.self) { role in
@@ -325,21 +339,41 @@ struct NativeRCPreparationPane: View {
                     Text("Ядро проверяет режим входа tinySA при подготовке.").font(.caption)
                 }
                 sampleEvidence
-                ForEach(Array(workspace.preflight["workers"].items.enumerated()), id: \.offset) { _, worker in
-                    HStack {
-                        Text(worker["device"].text.isEmpty ? worker["stream_id"].text : worker["device"].text)
-                        Text(worker["state"].text).foregroundStyle(.secondary)
-                        if !worker["current"]["receiver_firmware"].text.isEmpty { Text("прошивка \(worker["current"]["receiver_firmware"].text)") }
-                    }.font(.caption)
-                    if !worker["last_error"].text.isEmpty { ErrorLine(text: worker["last_error"].text) }
+                ForEach(Array((verified ? workspace.preflight["workers"].items : []).enumerated()), id: \.offset) { _, worker in
+                    if flow.draft.source == .rfExplorer, let run = NativeDutyRun(workspace.project),
+                       run.stream == PlatformExactID(worker["stream_id"].text) {
+                        let evidence = NativeRFExplorerReception.preflightWorker(worker)
+                        NativeRFExplorerArchiveStatus(receptionAt: { now in
+                            if run.stream == model.analyzer?.exactID, run.session == PlatformExactID(model.selectedSessionID),
+                               model.worker(for: model.analyzer?.id) != nil {
+                                return model.rfExplorerReception(at: now)
+                            }
+                            return NativeRFExplorerReception(worker: evidence, current: workspace.preflightIsCurrent(),
+                                opening: false, startError: nil, displayStale: false, now: now,
+                                freshness: RemoteDualModel.measurementFreshnessInterval)
+                        }, showTitle: true)
+                    } else {
+                        HStack {
+                            Text(worker["device"].text.isEmpty ? worker["stream_id"].text : worker["device"].text)
+                            Text(NativeDeviceStatus.title(worker["state"].text)).foregroundStyle(.secondary)
+                            if !worker["current"]["receiver_firmware"].text.isEmpty { Text("прошивка \(worker["current"]["receiver_firmware"].text)") }
+                        }.font(.caption)
+                        if ["degraded", "error"].contains(worker["state"].text), !worker["last_error"].text.isEmpty {
+                            ErrorLine(text: worker["last_error"].text)
+                        }
+                    }
                 }
                 if let sweep = model.spectrumPresentation.sweeps.last,
                    PlatformExactID.same(sweep.sessionId, workspace.project["active_session_id"].text),
                    case .object(let identity)? = sweep.settings?["device_identity"], case .string(let firmware)? = identity["firmware"] {
                     Text("Прошивка из исходного свипа · \(firmware)").font(.caption)
                 }
-                Text("Среднее время свипа: \(workspace.preflight["performance"]["mean_sweep_seconds"].scalar) с · период обзора: \(workspace.preflight["performance"]["mean_observed_cycle_seconds"].scalar) с")
-                    .font(.caption).monospacedDigit()
+                if verified {
+                    let receiver = flow.draft.source == .ardv1
+                    let duration = workspace.preflight["performance"][receiver ? "mean_observation_seconds" : "mean_sweep_seconds"]
+                    Text((receiver ? "Среднее время одной точки AR-DV1" : "Среднее время одного свипа") + " · " + NativeBandCoverage.duration(duration))
+                        .font(.caption).monospacedDigit()
+                }
             }.disabled(workspace.isArmed)
         }
     }
@@ -405,6 +439,7 @@ struct NativeRCPreparationPane: View {
     private var acceptance: some View {
         GroupBox("5 · Постановка на охрану") {
             VStack(alignment: .leading, spacing: 8) {
+                archiveBudget
                 if verified {
                     ForEach(Array(workspace.preflight["checks"].items.enumerated()), id: \.offset) { _, check in
                         Label(check["detail"].text, systemImage: check["ok"].bool == true ? "checkmark.circle" : "exclamationmark.circle").font(.caption)

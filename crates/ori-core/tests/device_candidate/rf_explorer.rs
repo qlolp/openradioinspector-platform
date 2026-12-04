@@ -23,8 +23,17 @@ impl TransportFactory for DuplexFactory {
         Box::pin(async move {
             self.opens.fetch_add(1, Ordering::AcqRel);
             let bad_identity = stream.port.as_deref() == Some("wrong-device");
+            let silent = stream.port.as_deref() == Some("silent-device");
             let tuned = stream.port.as_deref() == Some("owned-window");
             let survey = stream.port.as_deref() == Some("owned-survey");
+            let unpaced = stream.port.as_deref() == Some("unpaced-originals");
+            let duty_band = match stream.port.as_deref() {
+                Some("duty-crosscheck") => Some("0100000"),
+                Some("duty-split") => Some("0101120"),
+                _ => None,
+            };
+            let normal = matches!(stream.port.as_deref(), Some("normal-on" | "normal-refused"));
+            let refused = stream.port.as_deref() == Some("normal-refused");
             let (host, mut peer) = tokio::io::duplex(4096);
             tokio::spawn(async move {
                 let mut command = [0; 4];
@@ -32,6 +41,12 @@ impl TransportFactory for DuplexFactory {
                     return;
                 }
                 assert_eq!(&command, b"#\x04C0");
+                if silent {
+                    let mut rest = Vec::new();
+                    peer.read_to_end(&mut rest).await.unwrap();
+                    assert!(rest.is_empty());
+                    return;
+                }
                 let model = if bad_identity {
                     b"#C2-M:003,005,01.33\r\n"
                 } else {
@@ -39,6 +54,67 @@ impl TransportFactory for DuplexFactory {
                 };
                 let banner = b"RF Explorer 01.34 27-Apr-22 01.04.05\r\n";
                 let mut reply = [banner.as_slice(), model, CONFIG].concat();
+                if unpaced {
+                    let cfg = std::str::from_utf8(CONFIG)
+                        .unwrap()
+                        .replace(",004\r\n", ",000\r\n");
+                    let mut two = [banner.as_slice(), model, cfg.as_bytes()].concat();
+                    for level in [40, 90] {
+                        two.extend_from_slice(b"$S\x70");
+                        two.extend_from_slice(&[level; 112]);
+                        two.extend_from_slice(b"\r\n");
+                    }
+                    peer.write_all(&two).await.unwrap();
+                    let mut rest = Vec::new();
+                    let _ = peer.read_to_end(&mut rest).await;
+                    return;
+                }
+                if let Some(start) = duty_band {
+                    let config = std::str::from_utf8(CONFIG)
+                        .unwrap()
+                        .replace("0100000,", &format!("{start},"))
+                        .replace(",004\r\n", ",000\r\n");
+                    let profile = [banner.as_slice(), model, config.as_bytes()].concat();
+                    peer.write_all(&profile).await.unwrap();
+                    let gap = [b"$S\x70".as_slice(), &[35; 112], b"!!"].concat();
+                    peer.write_all(&gap).await.unwrap();
+                    peer.read_exact(&mut command).await.unwrap();
+                    assert_eq!(&command, b"#\x04C0");
+                    let mut confirmed = profile;
+                    for level in [84, 90] {
+                        confirmed.extend_from_slice(b"$S\x70");
+                        confirmed.extend_from_slice(&[level; 112]);
+                        confirmed.extend_from_slice(b"\r\n");
+                    }
+                    peer.write_all(&confirmed).await.unwrap();
+                    let mut rest = Vec::new();
+                    let _ = peer.read_to_end(&mut rest).await;
+                    return;
+                }
+                if normal {
+                    peer.write_all(&reply).await.unwrap();
+                    let mut change = [0; 5];
+                    peer.read_exact(&mut change).await.unwrap();
+                    assert_eq!(&change, b"#\x05C+\x00");
+                    let mut query = [0; 4];
+                    peer.read_exact(&mut query).await.unwrap();
+                    assert_eq!(&query, b"#\x04C0");
+                    // A queued held sweep and an optimistic mode notification
+                    // cannot substitute for the fresh full working configuration.
+                    let stale = [b"$S\x70".as_slice(), &[42; 112], b"\r\n#C+0\r\n"].concat();
+                    peer.write_all(&stale).await.unwrap();
+                    reply.extend_from_slice(b"$S\x70");
+                    reply.extend_from_slice(&[165; 112]);
+                    reply.extend_from_slice(b"\r\n");
+                    if !refused {
+                        let mode = reply.windows(5).position(|w| w == b"004\r\n").unwrap();
+                        reply[mode + 2] = b'0';
+                    }
+                    peer.write_all(&reply).await.unwrap();
+                    let mut rest = Vec::new();
+                    peer.read_to_end(&mut rest).await.unwrap();
+                    return;
+                }
                 if survey {
                     peer.write_all(&reply).await.unwrap();
                     for (start, stop) in
@@ -651,6 +727,43 @@ async fn failed_identity_and_stop_both_release_the_shared_port() {
 }
 
 #[tokio::test]
+async fn a_silent_c0_explains_failed_start_and_releases_the_port_without_archiving_a_sweep() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::live(root.path());
+    config.devices.io_limits.text_timeout = Duration::from_millis(250);
+    let factory = Arc::new(DuplexFactory::default());
+    config.devices.transport = Some(factory.clone());
+    let server = Server::start(config).await;
+    for (id, port) in [("silent", "silent-device"), ("recovered", "port-a")] {
+        let mut stream = explorer(port);
+        stream["id"] = json!(id);
+        setup(&server, json!({"id":id,"name":id,"streams":[stream]})).await;
+    }
+    let (code, error) = worker(&server, "silent", "silent", "start").await;
+    assert_eq!(code, 400, "{error}");
+    assert_eq!(error["error"]["code"], "worker_error");
+    assert!(
+        error["error"]["message"].as_str().unwrap().contains("C0"),
+        "{error}"
+    );
+    let (code, sweeps) = server
+        .request(
+            "GET",
+            "/api/v1/sessions/silent/sweeps?stream_id=silent&limit=1",
+            None,
+        )
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(sweeps["data"], json!([]));
+    assert_eq!(factory.opens.load(Ordering::Acquire), 1);
+    let (code, started) = worker(&server, "recovered", "recovered", "start").await;
+    assert_eq!(code, 200, "{started}");
+    wait_measurements(&server, "recovered", "recovered").await;
+    assert_eq!(factory.opens.load(Ordering::Acquire), 2);
+    server.stop().await;
+}
+
+#[tokio::test]
 async fn named_frequency_sets_are_session_scoped_versioned_and_idempotent() {
     let directory = tempfile::tempdir().unwrap();
     let server = Server::start(CoreConfig::replay(directory.path())).await;
@@ -679,4 +792,134 @@ async fn named_frequency_sets_are_session_scoped_versioned_and_idempotent() {
         .await;
     assert_eq!(other["data"]["items"], json!([]));
     server.stop().await;
+}
+
+#[tokio::test]
+async fn selected_normal_mode_requires_full_readback_before_archiving_real_time_levels() {
+    for (port, accepted) in [("normal-on", true), ("normal-refused", false)] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::live(directory.path());
+        config.devices.transport = Some(Arc::new(DuplexFactory::default()));
+        let server = Server::start(config).await;
+        let mut stream = explorer(port);
+        stream["settings"]["detector"] = json!("normal");
+        setup(
+            &server,
+            json!({"id":"normal-select","name":"Detector fixture","streams":[stream]}),
+        )
+        .await;
+        let (code, result) = worker(&server, "normal-select", "rfe", "start").await;
+        assert_eq!(code, if accepted { 200 } else { 400 }, "{result}");
+        if accepted {
+            wait_measurements(&server, "normal-select", "rfe").await;
+        }
+        let (code, result) = server
+            .request("GET", "/api/v1/sessions/normal-select/sweeps", None)
+            .await;
+        assert_eq!(code, 200);
+        if accepted {
+            assert_eq!(result["data"][0]["settings"]["detector"], "normal");
+            assert_eq!(
+                result["data"][0]["settings"]["artifact_kind"],
+                "raw_spectrum"
+            );
+            assert_eq!(result["data"][0]["levels"][0], -82.5);
+        } else {
+            assert_eq!(result["data"].as_array().unwrap().len(), 0);
+        }
+        server.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn field_runner_one_second_single_tile_plans_archive_fresh_normal_with_pass_identity() {
+    for (port, start) in [
+        ("duty-crosscheck", 100_000_000u64),
+        ("duty-split", 101_120_000),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::live(directory.path());
+        config.devices.transport = Some(Arc::new(DuplexFactory::default()));
+        let server = Server::start(config).await;
+        let mut stream = explorer(port);
+        // Exact RF settings emitted by tools/operator_duty_field.py for each field plan.
+        stream["settings"] = json!({"adapter":ADAPTER,"start_hz":start,"stop_hz":start+1_110_000,
+            "baud":500_000,"survey_step_hz":10_000,"detector":"normal","period_s":1});
+        setup(
+            &server,
+            json!({"id":"field-grid","name":"RF field fixture","streams":[stream]}),
+        )
+        .await;
+        let (code, body) = worker(&server, "field-grid", "rfe", "start").await;
+        assert_eq!(code, 200, "{body}");
+        wait_measurements(&server, "field-grid", "rfe").await;
+        let (code, body) = server
+            .request("GET", "/api/v1/sessions/field-grid/sweeps", None)
+            .await;
+        assert_eq!(code, 200);
+        let row = &body["data"][0];
+        assert_eq!(row["levels"], json!(vec![-45.; 112]));
+        assert_eq!(
+            row["frequencies_hz"],
+            json!((0..112).map(|i| start + 10_000 * i).collect::<Vec<_>>())
+        );
+        assert_eq!(row["settings"]["artifact_kind"], "raw_spectrum");
+        assert_eq!(row["settings"]["detector"], "normal");
+        let survey = &row["settings"]["survey"];
+        assert!(survey["pass_id"].as_str().unwrap().ends_with("-1"));
+        assert_eq!(
+            (
+                survey["pass"].as_u64(),
+                survey["tile"].as_u64(),
+                survey["tiles"].as_u64()
+            ),
+            (Some(1), Some(1), Some(1))
+        );
+        server.stop().await;
+    }
+}
+
+#[tokio::test]
+async fn omitted_or_zero_rf_worker_period_archives_both_queued_originals_in_order() {
+    for period in [None, Some(0)] {
+        let directory = tempfile::tempdir().unwrap();
+        let mut config = CoreConfig::live(directory.path());
+        config.devices.transport = Some(Arc::new(DuplexFactory::default()));
+        let server = Server::start(config).await;
+        let mut stream = explorer("unpaced-originals");
+        stream["settings"]["detector"] = json!("normal");
+        if let Some(value) = period {
+            stream["settings"]["period_s"] = json!(value);
+        }
+        setup(
+            &server,
+            json!({"id":"originals","name":"Unpaced originals","streams":[stream]}),
+        )
+        .await;
+        let (code, body) = worker(&server, "originals", "rfe", "start").await;
+        assert_eq!(code, 200, "{body}");
+        let mut rows = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+            loop {
+                let (_, body) = server
+                    .request("GET", "/api/v1/sessions/originals/sweeps", None)
+                    .await;
+                let rows = body["data"].as_array().unwrap();
+                if rows.len() == 2 {
+                    break rows.clone();
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        })
+        .await
+        .expect("unpaced acquisition must retain both originals");
+        rows.sort_by(|a, b| {
+            a["interval"]["started_at"]
+                .as_str()
+                .unwrap()
+                .cmp(b["interval"]["started_at"].as_str().unwrap())
+        });
+        assert_eq!(rows[0]["levels"][0], -20.);
+        assert_eq!(rows[1]["levels"][0], -45.);
+        server.stop().await;
+    }
 }

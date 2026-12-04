@@ -14,9 +14,14 @@ struct SizeSample {
     allocated: Option<u64>,
     database: Option<u64>,
     wal: Option<u64>,
+    wal_length: Option<u64>,
 }
 #[derive(Default)]
-pub(crate) struct GrowthWindow(VecDeque<SizeSample>);
+pub(crate) struct GrowthWindow {
+    recent: VecDeque<SizeSample>,
+    wal_peak: Option<u64>,
+    wal_allocation_peak: Option<u64>,
+}
 
 #[derive(Default)]
 struct Growth {
@@ -24,29 +29,38 @@ struct Growth {
     physical: Option<f64>,
     database: Option<f64>,
     wal: Option<f64>,
+    logical_daily: Option<u128>,
+    wal_peak: Option<u64>,
+    wal_allocation_peak: Option<u64>,
 }
 
 impl GrowthWindow {
     fn observe(&mut self, sample: SizeSample) -> Growth {
+        self.wal_peak = self.wal_peak.max(sample.wal_length);
+        self.wal_allocation_peak = self.wal_allocation_peak.max(sample.wal);
         // Calls from clients and supervisor ticks share one bounded window per archive.
         // Discard stale data and ignore out-of-order / repeated reads of the same second.
         while self
-            .0
+            .recent
             .front()
             .is_some_and(|old| sample.at.saturating_sub(old.at) > SAMPLE_WINDOW)
         {
-            self.0.pop_front();
+            self.recent.pop_front();
         }
         if self
-            .0
+            .recent
             .back()
             .is_none_or(|last| sample.at.saturating_sub(last.at) >= Duration::from_secs(1))
         {
-            self.0.push_back(sample);
+            self.recent.push_back(sample);
         }
-        let latest = self.0.back().expect("first sample was inserted");
-        let mut growth = Growth::default();
-        for previous in &self.0 {
+        let latest = self.recent.back().expect("first sample was inserted");
+        let mut growth = Growth {
+            wal_peak: self.wal_peak,
+            wal_allocation_peak: self.wal_allocation_peak,
+            ..Growth::default()
+        };
+        for previous in &self.recent {
             let span = latest.at.saturating_sub(previous.at);
             if span < MIN_SPAN {
                 continue;
@@ -57,6 +71,10 @@ impl GrowthWindow {
                 |before: u64, after: u64| after.saturating_sub(before) as f64 / span.as_secs_f64();
             let logical = slope(previous.logical, latest.logical);
             growth.logical = Some(growth.logical.unwrap_or(0.).max(logical));
+            let daily = (u128::from(latest.logical.saturating_sub(previous.logical))
+                * 86_400_000_000_000)
+                .div_ceil(span.as_nanos());
+            growth.logical_daily = growth.logical_daily.max(Some(daily));
             let update = |rate: &mut Option<f64>, before: Option<u64>, after: Option<u64>| {
                 if let Some((before, after)) = before.zip(after) {
                     *rate = Some(rate.unwrap_or(0.).max(slope(before, after)));
@@ -103,52 +121,37 @@ impl GuardService {
         });
         let receiver_primary = project["primary_source_kind"] == "ardv1";
         let sid = s(&project, "active_session_id")?;
-        let stream = s(
-            &project,
-            if receiver_primary {
-                "receiver_stream_id"
-            } else {
-                "analyzer_stream_id"
-            },
-        )?;
-        let mut sample = self.archive.sweep_storage_sample(sid, stream).await?;
-        if receiver_primary {
-            let observations = self
-                .archive
-                .list_observations(sid, Some(stream), 64)
-                .await?;
-            sample.count = observations.len() as i64;
-            sample.first_started_at = observations
-                .first()
-                .and_then(|v| v["interval"]["started_at"].as_str())
-                .map(str::to_owned);
-            sample.last_ended_at = observations
-                .last()
-                .and_then(|v| v["interval"]["ended_at"].as_str())
-                .map(str::to_owned);
-            let mut bytes = 0;
-            for v in &observations {
-                bytes += spaced_json(v, true)?.len() as i64;
-            }
-            sample.column_bytes = Some(bytes);
-            sample.array_bytes = None;
+        let sample = self
+            .archive
+            .project_storage_sample(
+                sid,
+                project["analyzer_stream_id"].as_str(),
+                project["receiver_stream_id"].as_str(),
+            )
+            .await?;
+        let primary = if receiver_primary {
+            &sample.receiver
+        } else {
+            &sample.analyzer
         }
-        let mean_stored_sweep_bytes = sample
+        .as_ref()
+        .ok_or_else(|| invalid("missing storage forecast primary stream"))?;
+        let mean_stored_sweep_bytes = primary
             .array_bytes
-            .map(|bytes| bytes as f64 / sample.count as f64);
+            .map(|bytes| bytes as f64 / primary.count as f64);
         let mut rate = None;
-        if sample.count >= 2
+        if primary.count >= 2
             && let (Some(first), Some(last), Some(bytes)) = (
-                &sample.first_started_at,
-                &sample.last_ended_at,
-                sample.column_bytes,
+                &primary.first_started_at,
+                &primary.last_ended_at,
+                primary.column_bytes,
             )
         {
             let span = elapsed(first, last)?;
             if span > 0. {
                 // Forecast the original plus ledger, with room for record envelopes.
                 // Measured whole-archive page growth below may raise this estimate.
-                rate = Some(2. * (bytes as f64 + 256. * sample.count as f64) / span);
+                rate = Some(2. * (bytes as f64 + 256. * primary.count as f64) / span);
             }
         }
         let source_rate_measured = rate.is_some_and(|rate| rate.is_finite() && rate > 0.);
@@ -170,6 +173,7 @@ impl GuardService {
                 allocated,
                 database: sample.database_allocated_bytes,
                 wal: sample.wal_allocated_bytes,
+                wal_length: sample.wal_bytes,
             });
         if let Some(logical) = growth.logical.filter(|r| *r > 0.) {
             rate = Some(rate.unwrap_or(0.).max(logical));
@@ -267,13 +271,28 @@ impl GuardService {
             "rate_source":"measured_archive_or_conservative_payload_window","automatic_deletion":false
         });
         if receiver_primary {
-            report["sampled_observations"] = json!(sample.count);
+            report["sampled_observations"] = json!(primary.count);
         } else {
-            report["sampled_sweeps"] = json!(sample.count);
+            report["sampled_sweeps"] = json!(primary.count);
             report["mean_stored_sweep_bytes"] = json!(mean_stored_sweep_bytes);
         }
         report["projected_bytes_per_day"] = json!(rate.filter(|r| *r > 0.).map(|r| r * 86_400.));
         report["wal_bytes"] = json!(sample.wal_bytes);
+        let sources = crate::storage_budget::sources(&project, &sample)?;
+        report["budget_30d"] = crate::storage_budget::BudgetSpace {
+            size,
+            free,
+            quota: capacity["max_database_bytes"].as_u64(),
+            minimum,
+            reserve_backup,
+            reserve_restore,
+            wal_current: sample.wal_bytes,
+            wal_peak: growth.wal_peak,
+            wal_allocated: sample.wal_allocated_bytes,
+            wal_allocation_peak: growth.wal_allocation_peak,
+            observed_daily: growth.logical_daily,
+        }
+        .report(sid, &sources);
         report["writer_queue"] = json!(self.archive.queue_status());
         if startup_basis_used {
             report["rate_source"] = json!("validated_preflight_startup");

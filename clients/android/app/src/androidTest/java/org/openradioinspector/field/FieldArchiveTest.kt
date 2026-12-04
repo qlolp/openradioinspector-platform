@@ -87,7 +87,9 @@ class FieldArchiveTest {
                 for ((pass, tile) in listOf(1 to 1, 1 to 2, 2 to 1)) {
                     val first = 100_000_000 + (tile - 1) * 10_000
                     val raw = """{"kind":"raw_spectrum","frequencies_hz":[$first],"levels":[-42.5],"level_unit":"dBm","interval":{"started_at":"2026-01-01T00:00:00.000000Z","ended_at":"2026-01-01T00:00:00.100000Z"},"settings":{"survey":{"pass":$pass,"tile":$tile,"tiles":2}}}"""
-                    assertEquals(tile.toLong(), store.measurement(raw, config).progress)
+                    val committed = store.measurement(raw, config)
+                    assertEquals(tile.toLong(), committed.progress)
+                    assertEquals("2026-01-01T00:00:00.100000Z", committed.endedAt)
                 }
                 store.finish(null)
             }

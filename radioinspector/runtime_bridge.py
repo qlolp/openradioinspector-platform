@@ -161,48 +161,55 @@ def _archive_pointer(database):
     return _local_selection(database, 8192, _ARCHIVE_POINTER)
 
 
+def selected_archive_path(directory, database):
+    """Resolve the node selection read-only; callers intending to write must hold its lease."""
+    marker = directory / '.ori-runtime' / 'archive-location.json'
+    if database != directory / 'sessions.sqlite3':
+        return database
+    pointer = _archive_pointer(database)
+    try:
+        marker.lstat()
+    except FileNotFoundError:
+        if pointer is None:
+            return database
+        selected = pointer
+    else:
+        selected = _local_selection(marker, 8192)
+        if pointer is None:
+            # Upgrade the previous on-disk selection and retain its stale node
+            # copy with the stopped Supervisor before admitting another writer.
+            raise RuntimeBridgeError(500, 'runtime_archive_location_requires_stopped_supervisor')
+        if selected != pointer:
+            raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
+    identifier = selected.get('id')
+    if (set(selected) != {'directory', 'id', 'version'} or not isinstance(identifier, str)
+            or len(identifier) != 64 or any(c not in '0123456789abcdef' for c in identifier)
+            or not isinstance(selected['directory'], str)):
+        raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
+    storage = Path(selected['directory'])
+    _safe_path(storage)
+    if storage == directory:
+        raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
+    _private((storage / '.ori-runtime').lstat(), directory=True)
+    owner = _local_selection(storage / '.ori-runtime' / 'archive-owner.json', 1024)
+    if owner != {'id': identifier, 'version': 1}:
+        raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
+    target = storage / 'sessions.sqlite3'
+    _safe_path(target)
+    before = target.lstat()
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
+        raise RuntimeBridgeError(500, 'runtime_unsafe_path')
+    return target
+
+
 def _open_archive_writer(directory, database):
     """Follow the supervisor selection under the same two writer locks as Rust."""
     lease = _writer_lease(directory)
     try:
-        marker = directory / '.ori-runtime' / 'archive-location.json'
-        if database != directory / 'sessions.sqlite3':
+        target = selected_archive_path(directory, database)
+        if target == database:
             return lease, database
-        pointer = _archive_pointer(database)
-        try:
-            marker.lstat()
-        except FileNotFoundError:
-            if pointer is None:
-                return lease, database
-            selected = pointer
-        else:
-            selected = _local_selection(marker, 8192)
-            if pointer is None:
-                # Upgrade the previous on-disk selection and retain its stale node
-                # copy with the stopped Supervisor before admitting another writer.
-                raise RuntimeBridgeError(500, 'runtime_archive_location_requires_stopped_supervisor')
-            if selected != pointer:
-                raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
-        identifier = selected.get('id')
-        if (set(selected) != {'directory', 'id', 'version'} or not isinstance(identifier, str)
-                or len(identifier) != 64 or any(c not in '0123456789abcdef' for c in identifier)
-                or not isinstance(selected['directory'], str)):
-            raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
-        storage = Path(selected['directory'])
-        _safe_path(storage)
-        if storage == directory:
-            raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
-        _private((storage / '.ori-runtime').lstat(), directory=True)
-        owner = _local_selection(storage / '.ori-runtime' / 'archive-owner.json', 1024)
-        if owner != {'id': identifier, 'version': 1}:
-            raise RuntimeBridgeError(500, 'runtime_invalid_archive_location')
-        target = storage / 'sessions.sqlite3'
-        _safe_path(target)
-        before = target.lstat()
-        if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
-            raise RuntimeBridgeError(500, 'runtime_unsafe_path')
-        storage_lease = _writer_lease(storage)
-        return _ArchiveLeases(lease, storage_lease), target
+        return _ArchiveLeases(lease, _writer_lease(target.parent)), target
     except BaseException:
         lease.close()
         raise

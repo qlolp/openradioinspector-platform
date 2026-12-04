@@ -42,7 +42,11 @@ struct NodeView: View {
                                         Text(verbatim: item.type)
                                         Text(verbatim: "#\(item.id) · \(item.occurredAt)").font(.caption)
                                         if let id = item.sweepID, let session = item.sessionID, let stream = item.streamID {
-                                            NavigationLink("Исходный спектр") { OriginalSweep(reader: reader, session: session, stream: stream, id: id) }
+                                            NavigationLink("Открыть исходный свип") { OriginalSweep(reader: reader, session: session, stream: stream, id: id) }
+                                        } else if let id = item.observationID, let session = item.sessionID, let stream = item.streamID {
+                                            NavigationLink("Открыть исходное наблюдение") {
+                                                OriginalObservation(reader: reader, session: session, stream: stream, id: id)
+                                            }
                                         }
                                     }
                                 }
@@ -147,7 +151,7 @@ private struct RemoteSpectrum: View {
             } else { Text("Ожидание подключения к узлу") }
             if let failure { Text(failure).foregroundStyle(.red) }
         }
-        .navigationTitle("Последний спектр")
+        .navigationTitle("Последний сохранённый свип")
         .task(id: model.revision) {
             guard let reader = model.reader else { return }
             do {
@@ -221,10 +225,11 @@ private struct OriginalSweep: View {
             else if let failure { Text(failure).foregroundStyle(.red) }
             else { ProgressView() }
         }
-        .navigationTitle("Исходный спектр")
-        .task(id: id) {
+        .navigationTitle("Исходный свип")
+        .task(id: PlatformExactID(id)) {
+            value = nil; failure = nil
             do {
-                let source = try await reader.sweep(session: session, stream: stream, id: id)
+                let source = try await reader.sweep(session: session, stream: stream, id: id, locateMissing: true)
                 try Task.checkCancellation()
                 value = source
             } catch { if !Task.isCancelled { failure = error.localizedDescription } }
@@ -232,6 +237,30 @@ private struct OriginalSweep: View {
     }
 }
 
+private struct OriginalObservation: View {
+    let reader: PlatformFieldReader
+    let session, stream, id: String
+    @State private var value: PlatformObservation?
+    @State private var failure: String?
+
+    var body: some View {
+        List {
+            LabeledContent("ID", value: id)
+            if let value { ObservationSection(observation: value) }
+            else if let failure { Text(failure).foregroundStyle(.red) }
+            else { ProgressView() }
+        }
+        .navigationTitle("Исходное наблюдение")
+        .task(id: PlatformExactID(id)) {
+            value = nil; failure = nil
+            do {
+                let row = try await reader.observation(session: session, stream: stream, id: id)
+                try Task.checkCancellation()
+                value = row
+            } catch { if !Task.isCancelled { failure = error.localizedDescription } }
+        }
+    }
+}
 
 private struct ReceiverHistory: View {
     let model: NodeModel
@@ -241,7 +270,9 @@ private struct ReceiverHistory: View {
 
     var body: some View {
         List {
-            if rows.isEmpty && failure == nil { Text("Наблюдений пока нет") }
+            if !model.running || model.reader == nil {
+                Text(rows.isEmpty ? "Ожидание подключения к узлу" : "Нет связи · показаны ранее полученные наблюдения")
+            } else if rows.isEmpty && failure == nil { Text("Наблюдений пока нет") }
             if let failure { Text(failure).foregroundStyle(.red) }
             ForEach(rows.reversed(), id: \.exactID) { observation in
                 NavigationLink {

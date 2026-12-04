@@ -1725,6 +1725,7 @@ dependencies = [
  "ori-history",
  "ori-instruments",
  "ori-legacy",
+ "ori-monitoring",
  "ori-runtime",
  "ori-session",
  "ori-stream",

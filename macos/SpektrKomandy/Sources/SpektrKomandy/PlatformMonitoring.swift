@@ -5,12 +5,13 @@ import FoundationNetworking
 
 public enum MonitoringValue: Codable, Equatable, Sendable {
     case object([String: MonitoringValue]), array([MonitoringValue]), string(String)
-    case integer(Int64), number(Double), boolean(Bool), null
+    case integer(Int64), unsigned(UInt64), number(Double), boolean(Bool), null
     public init(from decoder: Decoder) throws {
         let box = try decoder.singleValueContainer()
         if box.decodeNil() { self = .null }
         else if let x = try? box.decode(Bool.self) { self = .boolean(x) }
         else if let x = try? box.decode(Int64.self) { self = .integer(x) }
+        else if let x = try? box.decode(UInt64.self) { self = .unsigned(x) }
         else if let x = try? box.decode(Double.self) { self = .number(x) }
         else if let x = try? box.decode(String.self) { self = .string(x) }
         else if let x = try? box.decode([String: MonitoringValue].self) { self = .object(x) }
@@ -23,6 +24,7 @@ public enum MonitoringValue: Codable, Equatable, Sendable {
         case .array(let x): try box.encode(x)
         case .string(let x): try box.encode(x)
         case .integer(let x): try box.encode(x)
+        case .unsigned(let x): try box.encode(x)
         case .number(let x): try box.encode(x)
         case .boolean(let x): try box.encode(x)
         case .null: try box.encodeNil()
@@ -34,8 +36,11 @@ public enum MonitoringValue: Codable, Equatable, Sendable {
     public var items: [MonitoringValue] { if case .array(let x) = self { return x }; return [] }
     public var bool: Bool? { if case .boolean(let x) = self { return x }; return nil }
     public var integer: Int64? { if case .integer(let x) = self { return x }; return nil }
+    public var unsignedInteger: UInt64? {
+        switch self { case .unsigned(let x): return x; case .integer(let x): return UInt64(exactly: x); default: return nil }
+    }
     public var double: Double? {
-        switch self { case .integer(let x): return Double(x); case .number(let x): return x; default: return nil }
+        switch self { case .integer(let x): return Double(x); case .unsigned(let x): return Double(x); case .number(let x): return x; default: return nil }
     }
     public var utcDate: Date? {
         let formatter = ISO8601DateFormatter()
@@ -48,6 +53,7 @@ public enum MonitoringValue: Codable, Equatable, Sendable {
         switch self {
         case .string(let x): return x
         case .integer(let x): return String(x)
+        case .unsigned(let x): return String(x)
         case .number(let x): return String(x)
         case .boolean(let x): return x ? "да" : "нет"
         default: return "—"

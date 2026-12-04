@@ -199,7 +199,10 @@ def run_load(app,manifest,output,*,smoke_seconds=None,transport='auto',respect_s
         report['components']['production']['status']='passed' if producer_status==0 else 'failed'
         report['resources']=assess_resources(produced.get('resources',{}),minimum_seconds=config.duration_seconds)
         report['components']['resources']['status']=report['resources']['status']
-        background.production_done.set();background.wait();background.cancel();background.join()
+        background.production_done.set()
+        background.wait(produced)
+        background.cancel()
+        background.join()
         queue.thread.join(config.request_timeout+2)
         if queue.thread.is_alive():queue.close()
         report.update(producer_status=producer_status,producer_report='producer/report.json',counts=produced.get('counts'),

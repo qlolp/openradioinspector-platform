@@ -16,11 +16,11 @@ systemctl is-active openradioinspector-pi-rc
 sudo -u ori-pi-rc /usr/lib/openradioinspector-pi-rc/ori-supervisor status /var/lib/openradioinspector-pi-rc
 ```
 
-For a private engineering RC directory, verify its bundled `SHA256SUMS` and use `sudo dpkg -i ./openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb`. The installable 0.4.0 CI DEB has the Debian filename `openradioinspector-pi-rc_0.4.0-1_arm64.deb`. The public packaging workflow assigns the platform filename shown above. All use the same Debian package and systemd unit.
+For a private engineering RC directory, verify its bundled `SHA256SUMS` and use `sudo dpkg -i ./openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb`. The installable 0.4.0 CI DEB has the Debian filename `openradioinspector-pi-rc_0.4.0-1_arm64.deb`. The published download carries the platform filename above. All use the same Debian package and systemd unit.
 
 Open **http://127.0.0.1:8770/modern/** in the Pi browser and confirm the loopback connection. `/api/v1/health` reports the running core. Closing every browser window leaves the service running. The service starts at boot and opens the instruments only when a session explicitly requests them. The previous wheel installation uses another account, unit and archive. If it already owns port 8770, stop that service deliberately before installing the RC or assign it another port.
 
-The service user `ori-pi-rc` has a private data directory and receives `dialout` as a supplementary group from systemd. Program files and the service configuration are owned by root. Choose one primary instrument (tinySA Ultra, RF Explorer 3G Combo Standard or AOR AR-DV1). If an analyzer has a separate AR-DV1 for event checks, connect the two devices to distinct serial ports. Check `ls -l /dev/serial/by-id/` and `stat -Lc '%A %U %G %n' /dev/serial/by-id/*`. Use persistent device identities and the firmware profiles supported by the core. Raspberry Pi OS normally gives these serial devices to `dialout`. Device connection and acquisition require separate operator actions. The service does not grant serial access to unrelated desktop users.
+The service user `ori-pi-rc` has a private data directory and receives `dialout` as a supplementary group from systemd. Program files and the service configuration are owned by root. Connect the tinySA Ultra and AR-DV1 to distinct serial ports. Check `ls -l /dev/serial/by-id/` and `stat -Lc '%A %U %G %n' /dev/serial/by-id/*`. Use persistent device identities and the firmware profiles supported by the core. Raspberry Pi OS normally gives these serial devices to `dialout`. Device connection and acquisition require separate operator actions. The service does not grant serial access to unrelated desktop users.
 
 | Location | Contents |
 |---|---|

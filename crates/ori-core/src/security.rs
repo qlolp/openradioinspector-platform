@@ -61,6 +61,8 @@ impl AuthContext {
                 | ("GET", ["health" | "capabilities" | "sessions" | "events"])
                 | ("GET", ["events", "history" | "ws"])
                 | ("GET", ["sessions", _])
+                | ("GET", ["private-backup", "status"])
+                | ("GET", ["sessions", _, "archive", "locations" | "original"])
                 | (
                     "GET",
                     [
@@ -77,6 +79,8 @@ impl AuthContext {
                     "GET",
                     ["sessions", _, "streams" | "sweeps" | "observations", _]
                 )
+                | ("GET", ["sessions", _, "duty-evidence" | "room-comparison"])
+                | ("GET", ["sessions", _, "streams", _, "duty-source", _, _])
                 | ("GET", ["sessions", _, "streams", _, "receiver-panorama"])
                 | (
                     "GET",

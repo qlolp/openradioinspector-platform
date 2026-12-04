@@ -16,6 +16,7 @@ on:
       - 'tools/field/play_distribution.py'
       - 'tests/test_field_archive.py'
       - 'tests/test_android_distribution.py'
+      - 'tests/test_android_boot_workflow.py'
       - 'tests/android_distribution_integration.py'
       - 'contracts/fixtures/field-archive-v1.orifield'
       - 'macos/SpektrKomandy/**'
@@ -98,7 +99,7 @@ jobs:
           FIELD_TEST_AAB: ${{ github.workspace }}/clients/android/app/build/outputs/bundle/release/app-release.aab
           FIELD_TEST_DEBUG_APK: ${{ github.workspace }}/clients/android/app/build/outputs/apk/debug/app-debug.apk
           FIELD_TEST_BUNDLETOOL: ${{ runner.temp }}/bundletool.jar
-        run: python3 -m unittest -v tests.test_android_distribution tests.test_android_notices tests.android_distribution_integration
+        run: python3 -m unittest -v tests.test_android_boot_workflow tests.test_android_distribution tests.test_android_notices tests.android_distribution_integration
 
       - name: Retain Field build for sideload and Play rehearsal
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -111,24 +112,178 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-      - name: Enable emulator hardware acceleration
+      - name: Verify KVM and prepare boot diagnostics
+        id: kvm
         run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/field-boot"
+          install -d -m 700 "$proof"
+          echo 'phase=udev' > "$proof/kvm.txt"
+          trap 'echo "udev_exit=$?" >> "$proof/kvm.txt"' ERR
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-field-kvm.rules
           sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
+          sudo udevadm trigger --settle --name-match=kvm
+          trap - ERR
+          python3 - <<'KVM' | tee -a "$proof/kvm.txt"
+          import fcntl, os, sys
+          try:
+              with open('/dev/kvm', 'rb+', buffering=0) as kvm:
+                  version = fcntl.ioctl(kvm, 0xAE00)  # KVM_GET_API_VERSION
+                  print(f'api_version={version}')
+                  if version != 12:
+                      sys.exit(1)
+                  os.close(fcntl.ioctl(kvm, 0xAE01, 0))  # KVM_CREATE_VM
+          except OSError as error:
+              print(f'kvm_errno={error.errno}')
+              sys.exit(1)
+          print('create_vm=ok')
+          KVM
+
+          # Emulator AVD creation needs several free GiB after Gradle/Cargo/NDK.
+          df -h
+          rm -rf target \
+                 clients/android/app/build/intermediates \
+                 clients/android/app/build/tmp \
+                 clients/android/app/build/kotlin \
+                 clients/android/.gradle
+          rm -rf "$HOME/.gradle/caches/transforms-3" \
+                 "$HOME/.gradle/caches/journal-1" \
+                 "$HOME/.gradle/caches/build-cache-1" || true
+          # Drop unused preinstalled runner bulk; keep the pinned Field NDK/SDK.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk-bundle \
+                      /usr/local/share/powershell /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+          cat > "$RUNNER_TEMP/field-boot-watch.py" <<'WATCH'
+          import os, subprocess, time
+          from pathlib import Path
+
+          root = Path(os.environ['RUNNER_TEMP'])
+          adb = Path(os.environ['ANDROID_HOME']) / 'platform-tools/adb'
+          stop = root / 'field-boot-stop'
+          def query(*args):
+              try:
+                  result = subprocess.run([adb, '-s', 'emulator-5554', *args], capture_output=True,
+                                          stdin=subprocess.DEVNULL, timeout=2)
+              except subprocess.TimeoutExpired:
+                  return 'timeout', b''
+              except OSError:
+                  return 'unavailable', b''
+              if result.returncode:
+                  for text, state in [(b'not found', 'missing'), (b'offline', 'offline'), (b'unauthorized', 'unauthorized')]:
+                      if text in result.stderr:
+                          return state, b''
+                  return f'adb_error_{result.returncode}', b''
+              return 'ok', result.stdout
+
+          def known(value, allowed):
+              return value if value in allowed else 'unknown'
+
+          started = time.monotonic()
+          try:
+              with (root / 'field-boot-adb.live').open('w', buffering=1) as output:
+                  output.write('elapsed_s\tstate\tsys.boot_completed\tinit.svc.bootanim\tinit.svc.zygote\n')
+                  # The action owns readiness and emu kill. This read-only sampler exits on either outcome.
+                  while not stop.exists() and time.monotonic() - started < 60 * 50:
+                      state, raw = query('get-state')
+                      if state == 'ok':
+                          state = known(raw.decode('ascii', 'replace').strip(), ('device', 'offline', 'unauthorized', 'bootloader', 'recovery'))
+                      props = ['-', '-', '-']
+                      if state == 'device':
+                          status, raw = query('shell', 'getprop sys.boot_completed; getprop init.svc.bootanim; getprop init.svc.zygote')
+                          if status == 'ok':
+                              fields = raw.decode('ascii', 'replace').splitlines()
+                              if len(fields) == 3:
+                                  props = [known(fields[0], ('', '0', '1')) or 'unset',
+                                           *[known(v, ('', 'running', 'stopped', 'stopping', 'restarting')) or 'unset' for v in fields[1:]]]
+                          else:
+                              props[0] = status
+                      print(int(time.monotonic() - started), state, *props, sep='\t', file=output)
+                      if props[0] == '1':
+                          break
+                      for _ in range(5):
+                          if stop.exists():
+                              break
+                          time.sleep(1)
+          finally:
+              (root / 'field-boot-finished').touch()
+          WATCH
 
       - name: Exercise the ARM64 APK on Android 12 with Google APIs ABI translation
+        id: emulator
         uses: reactivecircus/android-emulator-runner@1dcd0090116d15e7c562f8db72807de5e036a4ed # v2.34.0
         with:
           api-level: 31
           target: google_apis
           arch: x86_64
+          emulator-port: 5554
           working-directory: clients/android
+          # The pinned runner polls this serial, then kills it before returning on a boot timeout.
+          pre-emulator-launch-script: >-
+            adb start-server && {
+            python3 "$RUNNER_TEMP/field-boot-watch.py" </dev/null >/dev/null 2>&1 &
+            echo "$!" > "$RUNNER_TEMP/field-boot-watcher"; }
+          # @actions/exec parses a shell command here. Escaped inner quotes keep the log path one argument.
+          emulator-options: >-
+            -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+            -partition-size 2048
+            -logcat 'BootAnimation:I Zygote:I SystemServer:I *:S' -logcat-output \"$RUNNER_TEMP/field-guest-boot.raw\"
           script: |
+            touch "$RUNNER_TEMP/field-boot-stop"
             adb shell getprop ro.product.cpu.abilist | grep -F arm64-v8a
             bash ci/capture-emulator-ui.sh
             ./gradlew --no-daemon --stacktrace -Pandroid.testInstrumentationRunnerArguments.publishFieldInterop=true :app:connectedDebugAndroidTest
             adb pull /sdcard/Download/ORIFieldInterop "$RUNNER_TEMP/field-download"
+
+      - name: Collect private evidence for a failed KVM check or emulator boot
+        id: boot_proof
+        if: failure() && (steps.kvm.outcome == 'failure' || steps.emulator.outcome == 'failure')
+        run: |
+          set -euo pipefail
+          proof="$RUNNER_TEMP/field-boot"
+          # The first test command runs only after the action observes a complete boot.
+          if [[ -e "$RUNNER_TEMP/field-boot-stop" ]]; then exit 0; fi
+          touch "$RUNNER_TEMP/field-boot-stop"
+          if [[ -e "$RUNNER_TEMP/field-boot-watcher" ]]; then
+            for _ in {1..8}; do
+              [[ -e "$RUNNER_TEMP/field-boot-finished" ]] && break
+              sleep 1
+            done
+          fi
+          python3 - <<'STAGES' > "$proof/guest-stages.txt"
+          import os, re
+          from pathlib import Path
+          root = Path(os.environ['RUNNER_TEMP'])
+          live = root / 'field-boot-adb.live'
+          if live.is_file():
+              with live.open('rb') as source:
+                  samples = source.read(256 * 1024)
+              # Freeze complete records even if the sampler was interrupted during an ADB call.
+              (root / 'field-boot/adb.tsv').write_bytes(samples[:samples.rfind(b'\n') + 1])
+          raw = root / 'field-guest-boot.raw'
+          print(f'guest_log_created={int(raw.is_file())}')
+          if raw.is_file():
+              with raw.open('rb') as source:
+                  data = source.read(1024 * 1024)
+              # Only emit allowlisted tag counts, never guest message text or host paths.
+              for tag in (b'BootAnimation', b'Zygote', b'SystemServer'):
+                  timestamp = rb'(?:(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+)?'
+                  pattern = rb'^(?:[VDIWEF]/' + tag + rb'\s*\(|' + timestamp + rb'(?:\d+\s+){0,3}[VDIWEF]\s+' + tag + rb'\s*:)'
+                  print(f'{tag.decode()}_lines_in_first_MiB={len(re.findall(pattern, data, re.MULTILINE))}')
+          STAGES
+          echo 'retain=true' >> "$GITHUB_OUTPUT"
+
+      - name: Retain private boot diagnostics
+        if: failure() && github.event.repository.private && steps.boot_proof.outputs.retain == 'true'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: android-field-boot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/field-boot/kvm.txt
+            ${{ runner.temp }}/field-boot/adb.tsv
+            ${{ runner.temp }}/field-boot/guest-stages.txt
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Verify the Android export with the offline reader
         shell: bash

@@ -1,12 +1,17 @@
 //! Compatible canonical SQLite archive. All mutations run on one bounded dedicated writer.
 mod actor;
+pub use actor::check_response_size;
 mod backup;
 mod bookmarks;
 mod candidate_precision;
 mod checkpoint;
+mod cold_source;
+pub use cold_source::{COLD_SOURCE_BYTE_LIMIT, verified_cold_source};
 mod domains;
 mod duty_outbox;
+mod duty_snapshot;
 pub use duty_outbox::{ClaimedDutyDelivery, DutyChannel, DutyKind, DutyOccurrence};
+pub use duty_snapshot::{DUTY_SWEEP_LIMIT, DutySnapshot};
 mod error;
 mod export_indexes;
 mod json;
@@ -16,7 +21,8 @@ mod panorama_events;
 mod queries;
 mod query_indexes;
 mod receiver_panorama;
-pub use receiver_panorama::verified_receiver_scan_context;
+mod sweep_summaries;
+pub use receiver_panorama::{verified_receiver_readback, verified_receiver_scan_context};
 mod rf_explorer;
 mod rows;
 mod schema;
@@ -25,12 +31,12 @@ mod session_queries;
 mod snapshot_export;
 mod storage_sample;
 mod validate;
-pub use storage_sample::SweepStorageSample;
+pub use storage_sample::{ProjectStorageSample, StreamStorageWindow, SweepStorageSample};
 mod writer;
 pub use backup::{
     BackupCancellation, BackupIoBudget, BackupOptions, backup_stopped_archive,
-    checkpoint_stopped_archive, init_compact_archive, materialize_archive,
-    materialize_stopped_archive, restore_backup, verify_backup,
+    checkpoint_stopped_archive, compact_archive, compact_stopped_archive, init_compact_archive,
+    materialize_archive, materialize_stopped_archive, restore_backup, verify_backup,
 };
 pub use checkpoint::{CheckpointBudget, CheckpointIoPermit};
 pub use error::{ArchiveError, Result};

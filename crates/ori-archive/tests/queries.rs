@@ -47,6 +47,66 @@ async fn storage_forecast_keeps_the_utc_span_of_a_migrated_stream() {
 }
 
 #[tokio::test]
+async fn dense_receiver_storage_window_uses_recent_inserts_across_legacy_utc_offsets() {
+    let (_dir, path) = legacy();
+    Archive::open(ArchiveConfig::new(&path))
+        .unwrap()
+        .close()
+        .await
+        .unwrap();
+    let mut old = rusqlite::Connection::open(&path).unwrap();
+    let (session, stream): (String, String) = old
+        .query_row(
+            "SELECT session_id,stream_id FROM observations LIMIT 1",
+            [],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .unwrap();
+    let tx = old.transaction().unwrap();
+    for i in 0..130 {
+        let timestamp = if i < 128 {
+            "2026-11-10T13:00:00.000001+14:00".to_owned()
+        } else {
+            format!("2026-11-09T12:00:0{}.000002-12:00", i - 127)
+        };
+        tx.execute("INSERT INTO observations(id,session_id,stream_id,started_at,ended_at,frequency_hz,mode,level,level_unit,metadata_json)
+            VALUES(?1,?2,?3,?4,?4,100000003,'FM',137,'s_meter_count','{}')",
+            rusqlite::params![format!("old-offset-{i}"),session,stream,timestamp]).unwrap();
+    }
+    tx.execute("INSERT INTO sessions SELECT 'other-session',contract_version,name,state,created_at,started_at,ended_at,metadata_json FROM sessions WHERE id=?",[&session]).unwrap();
+    tx.execute("INSERT INTO streams SELECT 'other-device','other-session',device,role,level_unit,label,port,model,serial_number,firmware,state,capabilities_json,settings_json FROM streams WHERE id=?",[&stream]).unwrap();
+    tx.execute_batch("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<1050)
+        INSERT INTO observations(id,session_id,stream_id,started_at,ended_at,frequency_hz,mode,level,level_unit,metadata_json)
+        SELECT 'other-'||i,'other-session','other-device','2026-11-12T00:00:00Z','2026-11-12T00:00:00Z',100000003,'FM',137,'s_meter_count','{}' FROM n").unwrap();
+    let plan=tx.query_row("EXPLAIN QUERY PLAN SELECT rowid FROM observations INDEXED BY ori_observations_arrival_v1
+        WHERE session_id=? AND stream_id=? ORDER BY rowid DESC LIMIT 128", [&session,&stream],|r|r.get::<_,String>(3)).unwrap();
+    assert!(
+        plan.contains("COVERING INDEX ori_observations_arrival_v1"),
+        "{plan}"
+    );
+    tx.commit().unwrap();
+    drop(old);
+    let archive = Archive::open(ArchiveConfig::new(path)).unwrap();
+    let window = archive
+        .project_storage_sample(&session, None, Some(&stream))
+        .await
+        .unwrap()
+        .receiver
+        .unwrap();
+    assert_eq!(window.count, 128);
+    assert_eq!(
+        window.first_started_at.as_deref(),
+        Some("2026-11-09T23:00:00.000001Z")
+    );
+    assert_eq!(
+        window.last_started_at.as_deref(),
+        Some("2026-11-10T00:00:02.000002Z")
+    );
+    assert_eq!(window.last_ended_at, window.last_started_at);
+    archive.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn bounded_utf16_history_and_context_use_canonical_utc_and_exact_utf8_id_ties() {
     let (_dir, path) = legacy();
     let archive = Archive::open(ArchiveConfig::new(path)).unwrap();
@@ -309,5 +369,51 @@ async fn summaries_freeze_ingestion_half_open_time_and_whole_source_first_peak_w
             .await
             .is_err()
     );
+    archive.close().await.unwrap();
+}
+
+#[tokio::test]
+async fn native_writer_persists_exact_first_peak_and_legacy_updates_invalidate_it() {
+    let (_dir, path) = legacy();
+    let archive = Archive::open(ArchiveConfig::new(&path)).unwrap();
+    let mut value = archive.get_sweep("arrival-last").await.unwrap().unwrap();
+    value["id"] = json!("new-peak");
+    value["frequencies_hz"] = json!([1, 2, 3]);
+    value["levels"] = json!([-4.0, -0.0, 0.0]);
+    archive.append_sweeps(vec![value]).await.unwrap();
+    let db = rusqlite::Connection::open(&path).unwrap();
+    let cached: (i64, i64, String) = db.query_row(
+        "SELECT point_count,peak_hz,peak_level_json FROM ori_sweep_summaries_v1 WHERE sweep_id='new-peak'",
+        [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+    ).unwrap();
+    assert_eq!(cached, (3, 2, "-0.0".into()));
+    let query = SweepQuery::session("fixture-сессия");
+    let boundary = archive
+        .sweep_ingestion_boundary("fixture-сессия")
+        .await
+        .unwrap();
+    let warm = archive
+        .sweep_summaries(query.clone(), boundary)
+        .await
+        .unwrap();
+    let item = warm.items.iter().find(|s| s["id"] == "new-peak").unwrap();
+    assert!(item["peak_level"].as_f64().unwrap().is_sign_negative());
+    db.execute(
+        "UPDATE sweeps SET levels_json='[-4,0,12]' WHERE id='new-peak'",
+        [],
+    )
+    .unwrap();
+    let count: i64 = db
+        .query_row(
+            "SELECT COUNT(*) FROM ori_sweep_summaries_v1 WHERE sweep_id='new-peak'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 0);
+    let cold = archive.sweep_summaries(query, boundary).await.unwrap();
+    let item = cold.items.iter().find(|s| s["id"] == "new-peak").unwrap();
+    assert_eq!(item["peak_frequency_hz"], 3);
+    assert_eq!(item["peak_level"], 12);
     archive.close().await.unwrap();
 }

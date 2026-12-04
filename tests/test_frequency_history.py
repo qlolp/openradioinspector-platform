@@ -193,10 +193,11 @@ class FrequencyHistoryHTTPTests(unittest.TestCase):
         thread = threading.Thread(target=server.serve_forever,kwargs={'poll_interval':.01},daemon=True)
         thread.start()
         self.addCleanup(lambda:(server.shutdown(),thread.join(3),server.server_close()))
-        def request(method, path, payload=None):
+        def request(method, path, payload=None, *, session_id=session.id, headers=None):
             c = http.client.HTTPConnection('127.0.0.1',server.server_address[1],timeout=3)
-            c.request(method,f'/api/v1/sessions/{session.id}/'+path,
-                body=None if payload is None else json.dumps(payload),headers={'Content-Type':'application/json'})
+            body = payload if payload is None or isinstance(payload, bytes) else json.dumps(payload)
+            c.request(method, f'/api/v1/sessions/{session_id}/{path}', body=body,
+                      headers={'Content-Type': 'application/json', **(headers or {})})
             r=c.getresponse(); data=json.loads(r.read()); status=r.status;c.close();return status,data
         status, data = request('POST','frequency-history',self.query(session))
         self.assertEqual(status,200,data)
@@ -206,3 +207,30 @@ class FrequencyHistoryHTTPTests(unittest.TestCase):
         self.assertEqual(request('GET','frequency-bookmarks')[1]['data']['items'][0]['name'],'A')
         self.assertEqual(request('POST','frequency-history?unexpected=1',self.query(session))[0],400)
         self.assertEqual(request('POST','frequency-history',{**self.query(session),'frequencies_hz':[]})[0],400)
+
+        for method, resource, body in (
+            ('GET', 'frequency-bookmarks', None),
+            ('POST', 'frequency-bookmarks', {'name': 'A', 'entries': [{'label': 'A', 'frequency_hz': 150}]}),
+            ('POST', 'frequency-history', self.query(session)),
+        ):
+            with self.subTest(method=method, resource=resource):
+                status, data = request(method, resource + '/', body, session_id='missing%2Fid')
+                self.assertEqual(status, 404, data)
+                self.assertEqual(data['error']['code'], 'session_not_found')
+                self.assertEqual(data['error']['message'], 'Сеанс не найден: missing/id')
+
+        # GET sees parsed parameters, while POST rejects even a bare question
+        # mark after checking framing and before decoding JSON or using the ID.
+        self.assertEqual(request('GET', 'frequency-bookmarks?')[0], 200)
+        self.assertEqual(request('GET', 'frequency-bookmarks?limit=1', session_id='missing')[0], 400)
+        for resource, limit in (('frequency-bookmarks', 8192), ('frequency-history', 24576)):
+            with self.subTest(resource=resource):
+                status, data = request('POST', resource + '?', b'x', session_id='missing')
+                self.assertEqual(status, 400, data)
+                self.assertEqual(data['error']['message'], 'Анализ не принимает параметры запроса')
+                status, data = request('POST', resource + '?', b'x' * (limit + 1))
+                self.assertEqual(status, 413, data)
+                self.assertEqual(data['error']['code'], 'request_too_large')
+                status, data = request('POST', resource + '?', b'x', headers={'Origin': 'https://example.org'})
+                self.assertEqual(status, 403, data)
+                self.assertEqual(request('POST', resource, b'', session_id='missing')[0], 400)

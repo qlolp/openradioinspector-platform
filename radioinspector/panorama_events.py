@@ -1,9 +1,10 @@
-"""Create a compact panorama archive or materialize one as a fresh schema-6 copy."""
+"""Initialize a compact archive or convert between schema 6 and 7 on a verified copy."""
 from __future__ import annotations
 
 import argparse
 from contextlib import closing
 import hashlib
+from importlib.resources import files
 import json
 import os
 from pathlib import Path
@@ -35,15 +36,18 @@ def check_schema(db, version):
 
 
 def writer_format(db, legacy_max, opt_in):
+    """None selects compact for new node archives. True requires compact format."""
     version = db.execute("PRAGMA user_version").fetchone()[0]
     compact = check_schema(db, version)
     if version > legacy_max and not compact:
         raise ValueError(f"Неподдерживаемая версия архива сеансов: {version}")
-    initialize = opt_in and not compact
-    if initialize and (version or db.execute(
-            "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone()):
+    if opt_in is False or compact:
+        return version, compact, False
+    empty = version == 0 and db.execute(
+        "SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' LIMIT 1").fetchone() is None
+    if opt_in and not empty:
         raise ValueError("Compact initialization requires an empty archive")
-    return version, compact, initialize
+    return version, compact, empty
 
 
 def _json(value):
@@ -130,6 +134,48 @@ def materialize_copy(db):
     db.execute("PRAGMA user_version=6")
 
 
+def _compact_utc(value):
+    try:
+        return parse_time(value).isoformat(timespec="microseconds")
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def _compact_copy(db):
+    """Only the two verified vectors are replaced. Event IDs and cursors stay in place."""
+    if db.execute("SELECT 1 FROM events WHERE sequence <= 0 LIMIT 1").fetchone():
+        raise ValueError("Invalid durable event sequence")
+    db.create_function("ori_sweep_vector_digest", 2, _digest, deterministic=True)
+    db.create_function("ori_compact_utc", 1, _compact_utc, deterministic=True)
+    sql = files(__package__).joinpath("compact_sweep_history.sql").read_text(encoding="utf-8")
+    db.execute(INSTALL)
+    after = 0
+    while True:
+        last = db.execute("""SELECT max(sequence) FROM (
+            SELECT sequence FROM events WHERE sequence>? AND event_type='sweep.received'
+            ORDER BY sequence LIMIT 16)""", (after,)).fetchone()[0]
+        if last is None:
+            break
+        db.execute(sql, (after + 1, last))
+        after = last
+    db.execute(f"PRAGMA user_version={VERSION}")
+
+
+def _cursor_fingerprint(db):
+    # The legacy detector resumes by sweep ROWID. Stream and monitoring record
+    # order are observable too. VACUUM may change implicit rowids.
+    result = hashlib.sha256()
+    for table, key in (("sweeps", "id"), ("streams", "id"), ("monitoring_records", "json_array(kind,id)")):
+        if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone() is None:
+            continue
+        result.update(table.encode())
+        for rowid, identifier in db.execute(f"SELECT rowid,{key} FROM {table} ORDER BY rowid"):
+            data = identifier.encode("utf-8")
+            result.update(rowid.to_bytes(8, "big", signed=True) + len(data).to_bytes(8, "big"))
+            result.update(data)
+    return result.digest()
+
+
 def _fresh(path):
     for suffix in ("", "-wal", "-shm", "-journal"):
         entry = Path(str(path) + suffix)
@@ -163,42 +209,82 @@ def initialize(destination):
         _publish(path, destination)
 
 
-def materialize(source, destination):
+def _convert(source, destination, *, compact_output, stopped):
     from .recovery_backup import _integrity
 
     destination = Path(destination).absolute()
     _fresh(destination)
-    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".ori-materialize-") as stage:
+    with tempfile.TemporaryDirectory(dir=destination.parent, prefix=".ori-convert-") as stage:
         path = Path(stage) / "archive.sqlite"
-        uri = Path(source).resolve(strict=True).as_uri() + "?mode=ro"
-        with closing(sqlite3.connect(uri, uri=True)) as original, closing(sqlite3.connect(path)) as db:
+        source = Path(source).resolve(strict=True)
+        uri = source.as_uri() + ("?mode=rw" if stopped else "?mode=ro")
+        with closing(sqlite3.connect(uri, uri=True, timeout=0 if stopped else 5)) as original, closing(sqlite3.connect(path)) as db:
+            if stopped:
+                # Attach the normal WAL index before requesting exclusive ownership.
+                original.execute("PRAGMA schema_version").fetchone()
+                original.execute("PRAGMA locking_mode=EXCLUSIVE")
+                original.execute("BEGIN EXCLUSIVE")
+                original.commit()
             original.execute("BEGIN")
-            if original.execute("PRAGMA user_version").fetchone()[0] not in (6, VERSION):
+            version = original.execute("PRAGMA user_version").fetchone()[0]
+            if compact_output and version != 6:
+                raise ValueError("Compact conversion requires archive schema 6")
+            if version not in (6, VERSION):
                 raise ValueError("Materialization requires archive schema 6 or 7")
             original.backup(db, pages=128)
+            original.rollback()
             db.execute("PRAGMA journal_mode=DELETE")
             db.execute("PRAGMA synchronous=FULL")
             db.execute("PRAGMA foreign_keys=ON")
             _integrity(db)
             with db:
                 db.execute("BEGIN IMMEDIATE")
-                materialize_copy(db)
+                if compact_output:
+                    _compact_copy(db)
+                else:
+                    materialize_copy(db)
+            if compact_output:
+                original_cursors = _cursor_fingerprint(db)
+                db.execute("VACUUM")
+                if _cursor_fingerprint(db) != original_cursors:
+                    raise ValueError("Archive cursors changed during compaction")
             _integrity(db)
+            if stopped:
+                checkpoint = original.execute("PRAGMA wal_checkpoint(TRUNCATE)").fetchone()
+                if checkpoint not in ((0, 0, 0), (0, -1, -1)):
+                    raise ValueError("Could not checkpoint stopped archive")
+        if stopped:
+            for suffix in ("-wal", "-shm", "-journal"):
+                entry = Path(str(source) + suffix)
+                if entry.exists() or entry.is_symlink():
+                    raise ValueError("Stopped archive still has a SQLite sidecar")
         _publish(path, destination)
+
+
+def materialize(source, destination, *, stopped=False):
+    _convert(source, destination, compact_output=False, stopped=stopped)
+
+
+def compact(source, destination, *, stopped=False):
+    _convert(source, destination, compact_output=True, stopped=stopped)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="action", required=True)
     sub.add_parser("init").add_argument("destination")
-    convert = sub.add_parser("materialize")
-    convert.add_argument("source")
-    convert.add_argument("destination")
+    for name in ("materialize", "compact"):
+        convert = sub.add_parser(name)
+        convert.add_argument("--stopped", action="store_true", help="Acquire exclusive source ownership and checkpoint before publication")
+        convert.add_argument("source")
+        convert.add_argument("destination")
     args = parser.parse_args()
     if args.action == "init":
         initialize(args.destination)
+    elif args.action == "compact":
+        compact(args.source, args.destination, stopped=args.stopped)
     else:
-        materialize(args.source, args.destination)
+        materialize(args.source, args.destination, stopped=args.stopped)
 
 
 if __name__ == "__main__":

@@ -26,19 +26,40 @@ from .contracts import (
     SessionEvent,
     Sweep,
     ensure_utc,
+    format_time,
     parse_time,
     to_primitive,
 )
+from . import sweep_summaries
+from .archive_snapshot import _observation
 from .sweep_references import check_reference_creation
 from .observation_precision import decode_level
 from .sweep_context import ContextIncompatibleError, validate_context_request
+from .three_source_duty import DETECTION_WINDOW, MAX_INPUT_BYTES, WINDOW_LIMIT, baseline_cutoffs
 
 SCHEMA_VERSION = 6
 ARCHIVE_WARNING_THRESHOLD = 0.9
+_DUTY_ORDER = "ORDER BY julianday(ended_at) DESC, context_utc(ended_at) DESC, id DESC LIMIT ?"
+_DUTY_SCOPE = """
+    WHERE session_id=? AND stream_id=? AND julianday(ended_at)<=julianday(?)
+    AND context_utc(ended_at)<=?
+"""
+_DUTY_SWEEP_SIZE = """
+    length(CAST(frequencies_json AS BLOB)) + length(CAST(levels_json AS BLOB))
+    + length(CAST(settings_json AS BLOB))
+"""
+_DUTY_OBSERVATION_SIZE = """
+    length(CAST(metadata_json AS BLOB)) + length(CAST(mode AS BLOB))
+    + COALESCE(length(CAST(audio_uri AS BLOB)), 0)
+"""
 
 
 class ArchiveReadBusy(RuntimeError):
     """The bounded read pool is full; ingestion remains available."""
+
+
+class ArchiveQueryBudgetError(RuntimeError):
+    """The requested snapshot exceeds its source byte budget."""
 
 
 class ArchiveCapacityExceededError(RuntimeError):
@@ -75,7 +96,7 @@ class SQLiteSessionStore:
     """Потокобезопасное хранилище платформы на стандартном ``sqlite3``."""
 
     def __init__(self, path: str, *, max_database_bytes: Optional[int] = None,
-                 compact_sweep_events: bool = False, require_existing: bool = False) -> None:
+                 compact_sweep_events: Optional[bool] = False, require_existing: bool = False) -> None:
         if not isinstance(path, str) or not path.strip():
             raise ValueError("Путь к базе сеансов не должен быть пустым")
         if max_database_bytes is not None and (
@@ -128,6 +149,7 @@ class SQLiteSessionStore:
                 install_extension(self._connection)
                 candidate_precision.install_extension(self._connection)
                 self._create_ingestion_schema(backfill=version < 6)
+                sweep_summaries.install_index(self._connection)
                 if initialize:
                     self._connection.execute(panorama_events.INSTALL)
                 self._compact = compact or initialize
@@ -266,6 +288,7 @@ class SQLiteSessionStore:
             );
             CREATE INDEX IF NOT EXISTS observations_stream_time
                 ON observations(stream_id, started_at, id);
+            CREATE INDEX IF NOT EXISTS ori_observations_arrival_v1 ON observations(session_id,stream_id);
             CREATE INDEX IF NOT EXISTS observations_target_time ON observations (
                 session_id, stream_id, frequency_hz,
                 (CASE WHEN instr(started_at, '.') = 0
@@ -327,6 +350,11 @@ class SQLiteSessionStore:
         for statement in schema.split(";"):
             if statement.strip():
                 self._connection.execute(statement)
+        for kind in ("sweep", "observation"):
+            self._connection.execute(f"""
+                CREATE INDEX IF NOT EXISTS ori_duty_{kind}_time_v1
+                ON {kind}s(session_id, stream_id, julianday(ended_at) DESC)
+            """)
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(investigations)")}
         if "listening_started_at" not in columns:
             self._connection.execute("ALTER TABLE investigations ADD COLUMN listening_started_at TEXT")
@@ -444,6 +472,7 @@ class SQLiteSessionStore:
             uri = Path(self.path).expanduser().resolve().as_uri() + '?mode=ro'
             connection = sqlite3.connect(uri, uri=True, timeout=.1)
             connection.row_factory = sqlite3.Row
+            connection.create_function('context_utc', 1, lambda value: _archive_time(parse_time(value)), deterministic=True)
             connection.create_function('context_utf8', 1, lambda value: value.encode('utf-8'), deterministic=True)
             connection.execute('PRAGMA query_only=ON')
             connection.execute('BEGIN')
@@ -723,15 +752,14 @@ class SQLiteSessionStore:
 
     def _insert_event(self, event: SessionEvent) -> None:
         """Вставляет событие в транзакции вызывающего метода без отдельного commit."""
-        data = to_primitive(event)
         self._connection.execute(
             """
             INSERT INTO events (sequence, event_type, occurred_at, session_id, payload_json)
             VALUES (?, ?, ?, ?, ?)
             """,
             (
-                data["sequence"], data["event_type"], data["occurred_at"],
-                data["session_id"], _json(data["payload"]),
+                event.sequence, event.event_type, format_time(event.occurred_at),
+                event.session_id, _json(event.payload),
             ),
         )
 
@@ -807,9 +835,11 @@ class SQLiteSessionStore:
                 self._insert_event(event)
 
     def _insert_sweep(self, sweep: Sweep) -> tuple[str, str]:
-        data = to_primitive(sweep)
-        hz = _json(data["frequencies_hz"])
-        levels = _json(data["levels"])
+        peak = sweep.validated_peak_bin()
+        hz = json.dumps(sweep.frequencies_hz, separators=(",", ":"), allow_nan=False)
+        levels = json.dumps(sweep.levels, separators=(",", ":"), allow_nan=False)
+        started = _archive_time(sweep.interval.started_at)
+        ended = _archive_time(sweep.interval.ended_at)
         self._connection.execute(
             """
             INSERT INTO sweeps (
@@ -818,21 +848,18 @@ class SQLiteSessionStore:
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                data["id"], data["session_id"], data["stream_id"],
-                _archive_time(sweep.interval.started_at),
-                _archive_time(sweep.interval.ended_at),
-                hz, levels,
-                data["level_unit"], _json(data["settings"]),
+                sweep.id, sweep.session_id, sweep.stream_id, started, ended,
+                hz, levels, sweep.level_unit, _json(sweep.settings),
             ),
         )
         self._connection.execute('INSERT INTO monitoring_sweep_index VALUES (?,?,?,?,?,?)',
-            (sweep.id,sweep.session_id,_archive_time(sweep.interval.started_at),_archive_time(sweep.interval.ended_at),
-             min(sweep.frequencies_hz),max(sweep.frequencies_hz)))
+            (sweep.id, sweep.session_id, started, ended, sweep.frequencies_hz[0], sweep.frequencies_hz[-1]))
 
-        self._connection.execute(
+        ingestion = self._connection.execute(
             "INSERT INTO sweep_ingestion(sweep_id, session_id, stream_id) VALUES (?, ?, ?)",
             (sweep.id, sweep.session_id, sweep.stream_id),
         )
+        sweep_summaries.insert_index(self._connection, sweep, ingestion.lastrowid, peak=peak)
         return hz, levels
 
     def record_observation(
@@ -932,6 +959,62 @@ class SQLiteSessionStore:
                 f"SELECT * FROM sweeps WHERE {clause}", parameters
             ).fetchone()
             return None if row is None else self._sweep_from_row(row)
+
+    def read_duty_window(self, session: MonitoringSession, at: datetime) -> dict[str, list[Sweep | ReceiverObservation]]:
+        """Read all independent source heads on one short SQLite snapshot."""
+        result = {}
+        remaining = MAX_INPUT_BYTES
+        with self.read_snapshot() as reader:
+            for stream in session.streams:
+                receiver = stream.role.value == "receiver"
+                limit = 1 if receiver else WINDOW_LIMIT
+                table, size = ("observations", _DUTY_OBSERVATION_SIZE) if receiver else ("sweeps", _DUTY_SWEEP_SIZE)
+                sql = f"SELECT id, started_at, ended_at, ({size}) AS size FROM {table} {_DUTY_SCOPE} {_DUTY_ORDER}"
+                cutoff = _archive_time(at)
+                rows = reader.execute(sql, (session.id, stream.id, cutoff, cutoff, limit)).fetchall()
+                if not receiver and len(rows) == WINDOW_LIMIT:
+                    cutoffs = baseline_cutoffs(parse_time(rows[DETECTION_WINDOW]["ended_at"]),
+                                                parse_time(rows[-1]["started_at"]))
+                    if cutoffs:
+                        rows = rows[:DETECTION_WINDOW]
+                        seen = {row["id"] for row in rows}
+                        for instant in cutoffs:
+                            cutoff = _archive_time(instant)
+                            row = reader.execute(sql, (session.id, stream.id, cutoff, cutoff, 1)).fetchone()
+                            if row is not None and row["id"] not in seen:
+                                rows.append(row)
+                                seen.add(row["id"])
+                remaining -= sum(row["size"] + len(row["id"].encode("utf-8")) + 256 for row in rows)
+                if remaining < 0:
+                    raise ArchiveQueryBudgetError("Duty evidence exceeds its four-MiB input budget")
+                kind = "observation" if receiver else "sweep"
+                result[stream.id] = [
+                    self._read_duty_source(reader, session.id, stream.id, kind, row["id"]) for row in rows
+                ]
+        return result
+
+    def get_duty_source(
+        self, session_id: str, stream_id: str, kind: str, source_id: str,
+    ) -> Optional[Sweep | ReceiverObservation]:
+        with self.read_snapshot() as reader:
+            return self._read_duty_source(reader, session_id, stream_id, kind, source_id)
+
+    def _read_duty_source(
+        self, reader: sqlite3.Connection, session_id: str, stream_id: str, kind: str, source_id: str,
+    ) -> Optional[Sweep | ReceiverObservation]:
+        params = (source_id, session_id, stream_id)
+        if kind == "sweep":
+            row = reader.execute(
+                "SELECT * FROM sweeps WHERE id=? AND session_id=? AND stream_id=?", params
+            ).fetchone()
+            return None if row is None else self._sweep_from_row(row)
+        row = reader.execute("""
+            SELECT source.*, precision.level_bits_le FROM observations AS source
+            LEFT JOIN ori_observation_level_bits AS precision
+                ON precision.observation_id=source.id
+            WHERE source.id=? AND source.session_id=? AND source.stream_id=?
+        """, params).fetchone()
+        return None if row is None else _observation(row)
 
     def get_sweep_context(
         self, session_id: str, sweep_id: str, *, before: int, after: int,

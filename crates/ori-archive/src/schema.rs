@@ -131,20 +131,23 @@ pub(crate) fn functions(db: &Connection) -> Result<()> {
 }
 
 fn initialize_compact(db: &Connection, config: &ArchiveConfig, main: i64) -> Result<bool> {
-    let initialize = config.compact_sweep_events && main != crate::panorama_events::VERSION;
-    if initialize
-        && (main != 0
-            || db.query_row(
-                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%')",
-                [],
-                |r| r.get::<_, bool>(0),
-            )?)
+    if main == crate::panorama_events::VERSION
+        || !(config.compact_sweep_events || config.prefer_compact_on_create)
     {
+        return Ok(false);
+    }
+    let empty = main == 0
+        && !db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name NOT LIKE 'sqlite_%')",
+            [],
+            |r| r.get::<_, bool>(0),
+        )?;
+    if config.compact_sweep_events && !empty {
         return Err(crate::error::invalid(
             "compact initialization requires an empty archive",
         ));
     }
-    Ok(initialize)
+    Ok(empty)
 }
 
 pub(crate) fn writer(
@@ -182,6 +185,9 @@ pub(crate) fn writer(
     let initialize_compact = initialize_compact(&tx, config, main)?;
     // Only fixed canonical DDL from the actual Python empty archive.
     tx.execute_batch(include_str!("schema_v6.sql"))?;
+    tx.execute_batch(include_str!(
+        "../../../radioinspector/sweep_summary_index.sql"
+    ))?;
     crate::queries::install_scan_window_scope(&tx)?;
     crate::bookmarks::install(&tx)?;
     crate::duty_outbox::install(&tx)?;

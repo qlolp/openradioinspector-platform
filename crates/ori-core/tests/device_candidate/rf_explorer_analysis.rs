@@ -3,7 +3,7 @@ use super::*;
 use ori_contracts::DeviceStream;
 use ori_core::devices::{BoxTransport, DeviceFuture, DeviceResult, TransportFactory};
 use ori_runtime::worker::WorkerSpec;
-use std::io::Cursor;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const POINTS: usize = 112;
 const EXPANSION: &str = "1,000,0015000,2700000,0600000";
@@ -39,7 +39,14 @@ impl TransportFactory for SyntheticFrames {
                     wire.extend_from_slice(b"\r\n");
                 }
             }
-            Ok(Box::new(tokio::io::join(Cursor::new(wire), tokio::io::sink())) as BoxTransport)
+            let (host, mut analyzer) = tokio::io::duplex(4096);
+            tokio::spawn(async move {
+                let mut query = [0; 4];
+                analyzer.read_exact(&mut query).await.unwrap();
+                assert_eq!(&query, b"#\x04C0");
+                analyzer.write_all(&wire).await.unwrap();
+            });
+            Ok(Box::new(host) as BoxTransport)
         })
     }
 }

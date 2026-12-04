@@ -5,6 +5,7 @@ mod receipt;
 pub(crate) use receipt::RetainedWorkerHandle;
 mod acquisition;
 mod cyclic_scan;
+mod duty_heads;
 mod rf_explorer;
 mod scan;
 mod simulator;
@@ -184,6 +185,7 @@ pub struct WorkerStatus {
     pub consecutive_errors: u64,
     pub last_error: Option<String>,
     pub last_measurement_id: Option<String>,
+    pub first_measurement_at: Option<String>,
     pub last_measurement_at: Option<String>,
     pub started_at: Option<String>,
     pub ended_at: Option<String>,
@@ -226,6 +228,7 @@ impl WorkerStatus {
             consecutive_errors: 0,
             last_error: None,
             last_measurement_id: None,
+            first_measurement_at: None,
             last_measurement_at: None,
             started_at: None,
             ended_at: None,
@@ -344,7 +347,7 @@ impl Default for Lifecycle {
         }
     }
 }
-struct Ticket {
+pub(crate) struct Ticket {
     target: Target,
     lifecycle: Arc<Lifecycle>,
     generation: u64,
@@ -524,6 +527,17 @@ impl DeviceManager {
             .ok_or_else(|| DeviceError::Worker(format!("Поток не принадлежит сеансу: {id}")))
     }
     fn admit(self: &Arc<Self>, target: Target) -> DeviceResult<Ticket> {
+        self.admit_start(target, false)
+    }
+    pub(crate) fn admit_recovery(
+        self: &Arc<Self>,
+        target: Target,
+        session: &Value,
+    ) -> DeviceResult<Ticket> {
+        Self::stream(&parse_session(session)?, &target.stream_id)?;
+        self.admit_start(target, true)
+    }
+    fn admit_start(self: &Arc<Self>, target: Target, recovery: bool) -> DeviceResult<Ticket> {
         let mut registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
         if registry.closed {
             return Err(DeviceError::Closed);
@@ -531,17 +545,36 @@ impl DeviceManager {
         if registry.stopping.contains_key(&target.session_id) {
             return Err(DeviceError::Cancelled);
         }
+        if recovery {
+            let previous = registry.workers.get(&target).ok_or_else(|| {
+                DeviceError::Worker("Нет остановленного исполнителя для восстановления".into())
+            })?;
+            if !previous.finished_ok() {
+                return Err(DeviceError::Worker(
+                    "Сначала явно остановите текущий приём".into(),
+                ));
+            }
+        }
         // Cached/lifecycle entries are bounded too. Remove only fully drained,
         // unreferenced old targets; never evict a live/pending owner.
         if registry.lifecycles.len() >= 128 && !registry.lifecycles.contains_key(&target) {
             let removable = registry.lifecycles.iter().find_map(|(key, lifecycle)| {
-                (!registry.pending.contains_key(key)
-                    && registry
-                        .workers
-                        .get(key)
-                        .is_none_or(|worker| worker.finished_ok())
-                    && Arc::strong_count(lifecycle) == 1)
-                    .then_some(key.clone())
+                if registry.pending.contains_key(key)
+                    || registry.stopping.contains_key(&key.session_id)
+                {
+                    return None;
+                }
+                // A cached worker itself owns one lifecycle reference. Any extra
+                // worker or lifecycle owner may still be using this generation.
+                let unused = match registry.workers.get(key) {
+                    Some(worker) => {
+                        worker.finished_ok()
+                            && Arc::strong_count(worker) == 1
+                            && Arc::strong_count(lifecycle) == 2
+                    }
+                    None => Arc::strong_count(lifecycle) == 1,
+                };
+                unused.then_some(key.clone())
             });
             if let Some(key) = removable {
                 registry.lifecycles.remove(&key);
@@ -550,7 +583,14 @@ impl DeviceManager {
                 return Err(DeviceError::QueueFull);
             }
         }
-        if registry.pending.len() >= self.options.max_workers
+        // A pending start reserves its future slot under this same lock.
+        // Registered workers that still hold their start ticket count once.
+        let active_without_ticket = registry
+            .workers
+            .iter()
+            .filter(|(key, worker)| !registry.pending.contains_key(*key) && !worker.finished_ok())
+            .count();
+        if active_without_ticket + registry.pending.len() >= self.options.max_workers
             || registry.pending.contains_key(&target)
         {
             return Err(DeviceError::QueueFull);
@@ -617,6 +657,13 @@ impl DeviceManager {
         gates: Arc<dyn Fn(&Target) -> ExecutionGate + Send + Sync>,
     ) -> DeviceResult<Vec<WorkerStatus>> {
         let session = self.session(session).await?;
+        if session.metadata.as_ref().is_some_and(|meta| {
+            meta.contains_key("duty_plan") && meta.get("replay") == Some(&Value::Bool(true))
+        }) {
+            return Err(DeviceError::Invalid(
+                "Recorded duty sessions do not open device workers".into(),
+            ));
+        }
         if session.state != "running" {
             return Err(DeviceError::Worker(
                 "Сначала запустите сеанс мониторинга".into(),
@@ -632,24 +679,45 @@ impl DeviceManager {
                 Err(error) => return Err(error),
             }
         }
+        // Preserve the legacy startup ordering for existing single/pair sessions.
+        // Duty sources have independent permits and may finish preparing in any order.
+        let independent = session
+            .metadata
+            .as_ref()
+            .is_some_and(|m| m.contains_key("duty_plan"))
+            && admissions.len() == 3;
         let owned = self.clone();
         tokio::spawn(async move {
-            let mut results = Vec::new();
-            for (ticket, gate, stream) in admissions {
-                match owned.start_admitted(ticket, gate, false).await {
-                    Ok(worker) => results.push(worker),
-                    Err(DeviceError::Cancelled | DeviceError::Closed) => {
-                        return Err(DeviceError::Cancelled);
-                    }
-                    Err(error) => {
-                        let mut status = WorkerStatus::idle(&stream);
-                        status.state = "error".into();
-                        status.last_error = Some(error.to_string());
-                        results.push(status);
+            use futures_util::{StreamExt, TryStreamExt};
+            let starts = admissions.into_iter().map(|(ticket, gate, stream)| {
+                let owned = owned.clone();
+                async move {
+                    match owned.start_admitted(ticket, gate, false).await {
+                        Ok(worker) => Ok(worker),
+                        Err(DeviceError::Cancelled | DeviceError::Closed) => {
+                            Err(DeviceError::Cancelled)
+                        }
+                        Err(error) => {
+                            let mut status = WorkerStatus::idle(&stream);
+                            status.state = "error".into();
+                            status.last_error = Some(error.to_string());
+                            Ok(status)
+                        }
                     }
                 }
+            });
+            // Always await all concurrently started siblings, including cleanup.
+            if independent {
+                futures_util::future::join_all(starts)
+                    .await
+                    .into_iter()
+                    .collect()
+            } else {
+                futures_util::stream::iter(starts)
+                    .buffered(1)
+                    .try_collect()
+                    .await
             }
-            Ok(results)
         })
         .await
         .map_err(|_| DeviceError::Worker("Session worker start task failed".into()))?
@@ -663,6 +731,13 @@ impl DeviceManager {
         let _lifecycle = ticket.lifecycle.lock.lock().await;
         self.check_ticket(&ticket)?;
         let session = self.session(&ticket.target.session_id).await?;
+        if session.metadata.as_ref().is_some_and(|meta| {
+            meta.contains_key("duty_plan") && meta.get("replay") == Some(&Value::Bool(true))
+        }) {
+            return Err(DeviceError::Invalid(
+                "Recorded duty sessions do not open device workers".into(),
+            ));
+        }
         if session.state != "running" {
             return Err(DeviceError::Worker(
                 "Сначала запустите сеанс мониторинга".into(),
@@ -855,6 +930,7 @@ impl DeviceManager {
             stream: stream.clone(),
             instance,
             control,
+            duty_head: duty_heads::DutyHead::new(&session),
             native,
             released,
             port,
@@ -1112,16 +1188,14 @@ impl DeviceManager {
             let registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
             registry.lifecycles.keys().cloned().collect::<Vec<_>>()
         };
-        let results = futures_util::future::join_all(
-            targets
-                .iter()
-                .map(|target| self.stop_stream(&target.session_id, &target.stream_id)),
-        )
-        .await;
-        for result in results {
-            result?;
+        // Shutdown has signalled every worker. Drain their receipts without
+        // flooding the bounded archive reader pool with one lookup per target.
+        let mut result = Ok(());
+        for target in targets {
+            let stopped = self.stop_stream(&target.session_id, &target.stream_id).await;
+            result = result.and(stopped.map(|_| ()));
         }
-        Ok(())
+        result
     }
 }
 struct PendingStart {
@@ -1184,6 +1258,19 @@ struct ScopeSettings {
     #[serde(default)]
     cyclic: bool,
 }
+/// Check the same physical profile used by the worker before saving a duty
+/// configuration. This validates settings only; no serial port is opened.
+pub(crate) fn validate_duty_profile(raw: &Value) -> DeviceResult<()> {
+    let stream: DeviceStream = serde_json::from_value(raw.clone())
+        .map_err(|_| DeviceError::Invalid("Invalid duty stream".into()))?;
+    let settings = stream.settings.clone().unwrap_or_default();
+    Profile::read(&stream)?;
+    transport::baud(&settings)?;
+    simulator::period(&settings)?;
+    simulator::integer(&settings, "max_consecutive_errors", 3, 1, 100)?;
+    Ok(())
+}
+
 impl Profile {
     fn read(stream: &DeviceStream) -> DeviceResult<Self> {
         let s = stream.settings.clone().unwrap_or_default();
@@ -1366,6 +1453,7 @@ struct Worker {
     stream: DeviceStream,
     instance: String,
     native: Option<Native>,
+    duty_head: Option<duty_heads::DutyHead>,
     released: Option<Arc<transport::Released>>,
     port: Option<String>,
     status: Mutex<WorkerStatus>,
@@ -1451,6 +1539,9 @@ impl Worker {
                     self.confirmed_tunes.load(Ordering::Acquire).into();
             }
             self.control.project(Some(native), &mut status.current);
+        }
+        if self.duty_head.is_some() {
+            status.current["acquisition"] = self.duty_acquisition_status(status.alive);
         }
         status.worker_instance = Some(self.instance.clone());
         if let Some(scan) = &self.cyclic_scan {
@@ -1728,7 +1819,9 @@ impl Worker {
                         Err(ori_instruments::InstrumentError::PolicyDenied)
                     }
                 });
-                connection.poll(&self.stream, &self.instance, check).await
+                connection
+                    .poll(&self.stream, &self.instance, self.period, check)
+                    .await
             }
             Adapter::Native(Native::Analyzer(actor)) => {
                 let worker = self.clone();
@@ -2110,7 +2203,7 @@ impl Worker {
             };
             let mut continue_band = false;
             match committed {
-                Ok(committed) => {
+                Ok(mut committed) => {
                     let source = &committed.items[0];
                     if let (Some(scan), Some(point)) = (&self.cyclic_scan, cyclic_point) {
                         scan.committed(point, source);
@@ -2141,12 +2234,18 @@ impl Worker {
                         status.last_measurement_id = source["id"].as_str().map(str::to_owned);
                         status.last_measurement_at =
                             source["interval"]["ended_at"].as_str().map(str::to_owned);
+                        if status.measurements == 1 {
+                            status.first_measurement_at = status.last_measurement_at.clone();
+                        }
                         (
                             self.scope_points
                                 .is_some_and(|points| status.measurements == points as u64),
                             status.state == "running",
                         )
                     };
+                    if let Some(head) = &self.duty_head {
+                        head.committed(&mut committed);
+                    }
                     if scope_complete {
                         break;
                     }

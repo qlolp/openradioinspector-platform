@@ -8,6 +8,7 @@ import sys
 from urllib.parse import quote
 
 REPOSITORY = "qlolp/openradioinspector-app"
+STOREFRONT = "qlolp/openradioinspector-releases"
 BRANCHES = ("main", "release/0.4.0")
 BRANCH_RULE = "OpenRadioInspector protected branches"
 BRANCH_POLICY = Path(__file__).resolve().parents[2] / "docs/release/main-protection.json"
@@ -201,6 +202,23 @@ def github(method, endpoint, body=None):
     if result.returncode:
         raise RuntimeError(f"{method} {endpoint}: {result.stderr.strip()}")
     return json.loads(result.stdout) if result.stdout.strip() else {}
+
+
+
+def verify_storefront():
+    repo = github("GET", f"repos/{STOREFRONT}")
+    if (repo.get("full_name") != STOREFRONT or repo.get("visibility") != "public"
+            or repo.get("fork") is not False or repo.get("archived") is not False
+            or repo.get("default_branch") != "main"):
+        raise ValueError("expected the standalone public storefront")
+    base = f"repos/{STOREFRONT}"
+    rules = github("GET", base + "/rules/branches/main?per_page=100")
+    if any(rule.get("type") == "pull_request" and
+           rule.get("parameters", {}).get("required_approving_review_count", 0) >= 1 for rule in rules):
+        return
+    classic = github("GET", base + "/branches/main/protection/required_pull_request_reviews")
+    if classic.get("required_approving_review_count", 0) < 1:
+        raise ValueError("at least one approving review is required on public main")
 
 
 def main():

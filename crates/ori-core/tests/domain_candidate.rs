@@ -1,4 +1,7 @@
 //! Public HTTP + actual temporary archive/owned simulator effects.
+#[path = "domain_candidate/cold_history.rs"]
+mod cold_history;
+
 use ori_contracts::{parse_json_value, to_json_vec};
 use ori_core::{Core, CoreConfig, RuntimeIdentity};
 use serde_json::{Value, json};

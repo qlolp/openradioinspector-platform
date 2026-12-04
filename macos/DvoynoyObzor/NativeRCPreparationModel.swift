@@ -177,7 +177,7 @@ final class NativeRCPreparationModel: ObservableObject {
         }
         await workspace.startPreparation()
         guard current(token), owns(workspace) else { return }
-        message = "Ожидаются первая запись и накопление совместимых измерений для эталона."
+        message = workspace.isCollecting ? "Ожидаются архивные измерения для эталона." : ""
     }
 
     func verifiedOriginal(_ workspace: MonitoringWorkspaceModel) -> NativeDutyOriginal? {

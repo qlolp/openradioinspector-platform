@@ -16,16 +16,15 @@ class ContextHTTPFixtureTests(unittest.TestCase):
             store = SQLiteSessionStore(str(Path(directory) / "archive.sqlite"))
             service = SessionService(store=store, clock=lambda: BASE)
             transactions = []
-            source_writes = 0
+            previous_count = 0
 
             def trace(statement):
-                nonlocal source_writes
-                if statement.startswith("BEGIN"):
-                    source_writes = 0
-                elif statement.lstrip().startswith("INSERT INTO sweeps ("):
-                    source_writes += 1
-                elif statement == "COMMIT":
-                    transactions.append(source_writes)
+                nonlocal previous_count
+                if statement == "COMMIT":
+                    # SQLite may trace the outer INSERT again for each trigger it runs.
+                    count = store._connection.execute("SELECT COUNT(*) FROM sweeps").fetchone()[0]
+                    transactions.append(count - previous_count)
+                    previous_count = count
 
             try:
                 self.assertEqual(store._connection.execute("PRAGMA synchronous").fetchone()[0], 2)

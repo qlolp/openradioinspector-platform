@@ -230,12 +230,16 @@ class ReleaseGateTests(unittest.TestCase):
         allowed = [(name + ".test_synthetic", reason)
                    for name, reason in release.WINDOWS_SKIPPED_CLASSES.items()]
         allowed.extend(release.WINDOWS_SKIPPED_TESTS.items())
+        non_linux = list(release.NON_LINUX_SKIPPED_TESTS.items())
         unexpected = [("tests.test_live.LiveTests.test_http", "POSIX pseudo terminals required"),
                       (allowed[0][0], "Optional synthetic core HTTP fixture"),
                       ("tests.test_windows_release_flows.WindowsReleaseFlowTests.test_form", "Opt-in hidden Tk desktop test")]
-        self.assertEqual(release.unexpected_skips(allowed, platform="nt"), [])
-        self.assertEqual(release.unexpected_skips(allowed + unexpected, platform="nt"), unexpected)
-        self.assertEqual(release.unexpected_skips(allowed, platform="posix"), allowed)
+        self.assertEqual(release.unexpected_skips(allowed + non_linux, platform="nt"), [])
+        self.assertEqual(release.unexpected_skips(allowed + non_linux + unexpected, platform="nt"), unexpected)
+        self.assertEqual(release.unexpected_skips(allowed, platform="posix", host="linux"), allowed)
+        self.assertEqual(release.unexpected_skips(non_linux, platform="posix", host="darwin"), [])
+        self.assertEqual(release.unexpected_skips(non_linux + unexpected, platform="posix", host="darwin"), unexpected)
+        self.assertEqual(release.unexpected_skips(non_linux, platform="posix", host="linux"), non_linux)
 
     def test_python_suite_records_and_rejects_unexpected_skips(self):
         class Skipped(unittest.TestCase):
@@ -557,16 +561,21 @@ class OwnedProcessTests(unittest.TestCase):
         self.assertTrue(fixture.log.closed)
 
     def test_windows_job_accounting_can_settle_after_clean_process_exit(self):
-        fixture=self.fixture(self.good_body());fixture.ready(5)
-        if fixture.job is not None:self.addCleanup(fixture.job.close)
-        fixture.job=Mock()
-        # Windows signals the parent handle before job accounting necessarily
-        # removes its last process. No live descendant exists in this fixture.
-        fixture.job.active.side_effect=[1,0]
-        with patch.object(release,'_stop_command') as stop,redirect_stdout(io.StringIO()) as output:
-            fixture.close(.1)
+        fixture = self.fixture(self.good_body())
+        fixture.ready(5)
+        if fixture.job is not None:
+            self.addCleanup(fixture.job.close)
+        # This test starts after the real process exits. Its scheduler latency
+        # is independent of the simulated transition in Job accounting.
+        fixture.process.stdin.close()
+        self.assertEqual(fixture.process.wait(timeout=5), 0)
+        fixture.job = Mock()
+        fixture.job.active.side_effect = [1, 0]
+        with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()) as output:
+            fixture.close(1)
         stop.assert_not_called()
-        self.assertIn('archive unchanged',output.getvalue())
+        self.assertEqual(fixture.job.active.call_count, 2)
+        self.assertIn("archive unchanged", output.getvalue())
 
     def test_windows_job_that_remains_active_still_fails_closed(self):
         fixture=self.fixture(self.good_body());fixture.ready(5)
@@ -760,10 +769,69 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         child = f"from pathlib import Path; import time; Path({str(ready)!r}).write_text('ready'); time.sleep(30)"
         parent = (f"import subprocess,sys,time; from pathlib import Path; subprocess.Popen([sys.executable, '-c', {child!r}]); "
                   f"\nwhile not Path({str(ready)!r}).exists(): time.sleep(0.01)")
-        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(release.ReleaseCheckError, "active owned descendant"):
+        with redirect_stdout(io.StringIO()), self.assertRaisesRegex(release.ReleaseCheckError, "^leaked-success: command left an active owned descendant$"):
             release.run_command([sys.executable, "-c", parent], name="leaked-success",
                                 environment=self.environment, directory=self.directory,
                                 timeout=5, shutdown_timeout=2)
+        self.assertTrue(ready.is_file())
+        (self.directory / "leaked-success.log").unlink()
+
+    def test_empty_windows_job_waits_for_its_log_writer(self):
+        job_class = release.WindowsJob
+        for leaked in (False, True):
+            with self.subTest(leaked=leaked):
+                job = Mock()
+                job.active.return_value = 0
+                job.wait_for_log_writers.side_effect = lambda *args: job_class.wait_for_log_writers(*args)
+                process = Mock(returncode=0, stdin=io.BytesIO())
+                sharing_error = PermissionError("inherited log writer")
+                sharing_error.winerror = 32
+                api = Mock(GENERIC_READ=0x80000000, OPEN_EXISTING=3, NULL=0)
+                def reopen(*_args):
+                    self.assertTrue(spawn.call_args.kwargs["stdout"].closed)
+                    if api.CreateFile.call_count == 1:
+                        raise sharing_error
+                    return 51
+                api.CreateFile.side_effect = reopen
+                with patch.dict(sys.modules, {"_winapi": api}), \
+                        patch.object(release.sys, "platform", "win32"), \
+                        patch.object(release, "_process_options", return_value={}), \
+                        patch.object(release, "WindowsJob", return_value=job), \
+                        patch.object(release, "_job_still_active", return_value=leaked), \
+                        patch.object(release.subprocess, "Popen", return_value=process) as spawn, \
+                        redirect_stdout(io.StringIO()):
+                    args = dict(name="log-owner", environment=self.environment, directory=self.directory,
+                                timeout=1, shutdown_timeout=1)
+                    if leaked:
+                        with self.assertRaisesRegex(release.ReleaseCheckError, "^log-owner: command left an active owned descendant$"):
+                            release.run_command(["synthetic-command"], **args)
+                        job.terminate.assert_called_once_with()
+                    else:
+                        release.run_command(["synthetic-command"], **args)
+                        job.terminate.assert_not_called()
+                expected = call(str(self.directory / "log-owner.log"), api.GENERIC_READ, 5, 0, 3, 0, 0)
+                self.assertEqual(api.CreateFile.call_args_list, [expected, expected])
+                api.CloseHandle.assert_called_once_with(51)
+
+    def test_windows_log_cleanup_preserves_deadline_and_other_io_errors(self):
+        for code in (32, 5):
+            with self.subTest(winerror=code):
+                error = PermissionError("log probe failed")
+                error.winerror = code
+                api = Mock()
+                api.CreateFile.side_effect = error
+                with patch.dict(sys.modules, {"_winapi": api}), patch.object(release.time, "sleep") as sleep:
+                    if code == 32:
+                        with self.assertRaisesRegex(release.ReleaseCheckError, "Timed out") as result:
+                            release.WindowsJob.wait_for_log_writers(self.directory / "owned.log", 0)
+                        self.assertIs(result.exception.__cause__, error)
+                    else:
+                        with self.assertRaises(PermissionError) as result:
+                            release.WindowsJob.wait_for_log_writers(self.directory / "owned.log", time.monotonic() + 20)
+                        self.assertIs(result.exception, error)
+                sleep.assert_not_called()
+                api.CreateFile.assert_called_once()
+                api.CloseHandle.assert_not_called()
 
     def test_windows_supervisor_cannot_start_before_job_assignment(self):
         events = []

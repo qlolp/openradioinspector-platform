@@ -72,6 +72,7 @@ async function capabilities(page: Page) {
       monitoring_signal_catalog: true,
       explicit_serial_adapters: true,
       archive_location: true,
+      archive_source_locations: true,
       serial_port_candidates: true,
       monitoring_draft_port_correction: true,
       rf_explorer_3g_spectrum: true,
@@ -295,9 +296,7 @@ test('receiver duty opens measured-only pass, waterfall and original evidence in
   await expect(panel.getByText('Pass 5', { exact: true })).toBeVisible();
 });
 
-test('receiver event opens its exact observation and hold/resume uses an explicit receiver lease', async ({
-  page,
-}) => {
+async function openReceiverEvent(page: Page) {
   await page.addInitScript((id) => localStorage.setItem('ori-modern-project', id), pid);
   const writes: { path: string; body: unknown }[] = [];
   let held = false;
@@ -398,7 +397,14 @@ test('receiver event opens its exact observation and hold/resume uses an explici
   );
   await openDesk(page);
   await page.getByTestId('event-row').getByRole('button', { name: 'Details' }).click();
-  const dialog = page.getByRole('dialog', { name: 'Event details' });
+  const dialog = page.getByRole('region', { name: 'Event details' });
+  return { dialog, writes };
+}
+
+test('receiver event opens its exact observation and hold/resume uses an explicit receiver lease', async ({
+  page,
+}) => {
+  const { dialog, writes } = await openReceiverEvent(page);
   await expect(dialog).not.toContainText('dBm');
   await expect(dialog.getByRole('region', { name: 'Signal hypotheses' })).toContainText(
     'Synthetic broadcast service',
@@ -419,6 +425,121 @@ test('receiver event opens its exact observation and hold/resume uses an explici
       { path: 'manual/tune', body: { token: 'test-lease', frequency_hz: 100020000, mode: 'FM' } },
       { path: 'manual/return', body: { token: 'test-lease' } },
     ]);
+});
+
+test('receiver event locates offline segments and opens only verified unambiguous originals', async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  const { dialog, writes } = await openReceiverEvent(page);
+  let registered = false,
+    conflictingLineages = false,
+    restoreValid = false,
+    restoreReads = 0;
+  const originalPath = '**/api/v1/sessions/' + sid + '/observations/' + raw.id;
+  await page.route(originalPath, (route) =>
+    route.fulfill({
+      status: 404,
+      json: {
+        error: {
+          code: 'observation_not_found',
+          message: 'Original missing from the active archive',
+        },
+      },
+    }),
+  );
+  await page.route('**/api/v1/sessions/' + sid + '/archive/locations?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('kind')).toBe('observation');
+    expect(query.get('source_id')).toBe(raw.id);
+    const where = {
+      node: 'training-node',
+      stream_id: stream,
+      started_at: started,
+      ended_at: ended,
+      utc_day: '2026-11-20',
+      sha256: 'f'.repeat(64),
+      volume_id: 'fixture-drive-01',
+      volume_label: 'Synthetic archive SSD',
+      restored_registered: registered,
+    };
+    return route.fulfill({
+      json: envelope({
+        session_id: sid,
+        kind: 'observation',
+        source_id: raw.id,
+        status: conflictingLineages ? 'ambiguous_source' : 'located',
+        truncated: false,
+        restored_copy_status: registered ? 'registered' : 'untracked',
+        locations: conflictingLineages
+          ? [
+              where,
+              {
+                ...where,
+                node: 'other-lineage',
+                volume_label: 'Second archive SSD',
+                sha256: 'a'.repeat(64),
+              },
+            ]
+          : [where],
+      }),
+    });
+  });
+  await dialog.getByRole('button', { name: 'Original observation' }).click();
+  const location = dialog.getByRole('region', { name: 'Archived source location' });
+  await expect(location).toContainText('Synthetic archive SSD');
+  await expect(location).toContainText(raw.id);
+  await expect(location).toContainText('f'.repeat(64));
+  await expect(location).toContainText('register-restored');
+  await expect(dialog.getByRole('button', { name: 'Original observation' })).toHaveCount(0);
+  expect(writes).toEqual([]);
+  await dialog.getByRole('button', { name: 'Close event' }).click();
+  await page.getByTestId('locale-select').selectOption('ru');
+  await page.getByTestId('event-row').getByRole('button', { name: 'Подробности' }).click();
+  const eventRu = page.getByRole('region', { name: 'Подробности события', exact: true });
+  await eventRu.getByRole('button', { name: 'Исходное наблюдение' }).click();
+  const mediaRu = eventRu.getByRole('region', { name: 'Где хранится исходник' });
+  await expect(mediaRu).toContainText('Synthetic archive SSD');
+  await mediaRu.screenshot({ path: test.info().outputPath('web-event-archive-volume-ru.png') });
+  await eventRu.getByRole('button', { name: 'Закрыть событие' }).click();
+  await page.getByTestId('locale-select').selectOption('en');
+  await page.getByTestId('event-row').getByRole('button', { name: 'Details' }).click();
+  await dialog.getByRole('button', { name: 'Original observation' }).click();
+  await expect(location).toContainText('Synthetic archive SSD');
+  await page.route('**/api/v1/sessions/' + sid + '/archive/original?*', (route) => {
+    const query = new URL(route.request().url()).searchParams;
+    expect(query.get('segment_sha256')).toBe('f'.repeat(64));
+    expect(query.get('source_id')).toBe(raw.id);
+    restoreReads++;
+    return restoreValid
+      ? route.fulfill({ json: envelope(raw) })
+      : route.fulfill({
+          status: 409,
+          json: { error: { code: 'restore_unavailable', message: 'File changed' } },
+        });
+  });
+  expect(restoreReads).toBe(0);
+  registered = true;
+  await dialog.getByRole('button', { name: 'Check source availability' }).click();
+  await expect.poll(() => restoreReads).toBe(1);
+  await expect(location).toContainText('Synthetic archive SSD');
+  conflictingLineages = true;
+  await dialog.getByRole('button', { name: 'Check source availability' }).click();
+  await expect(location).toContainText('Multiple catalogue candidates.');
+  await expect(location).toContainText('Second archive SSD');
+  await expect(location).toContainText('other-lineage');
+  await expect(location).not.toContainText('register-restored');
+  expect(restoreReads).toBe(1);
+  conflictingLineages = false;
+  restoreValid = true;
+  await dialog.getByRole('button', { name: 'Check source availability' }).click();
+  const restored = page.getByRole('dialog', { name: 'Original observation' });
+  await expect(restored).toContainText(raw.id);
+  await expect(restored).toContainText('Verified restored original');
+  await expect(restored).toContainText('f'.repeat(64));
+  await page.getByRole('button', { name: 'Close original' }).click();
+  await expect(location).toHaveCount(0);
+  expect(writes).toEqual([]);
 });
 
 test('five steps require an archived sample and confirmed baseline before scheduling with notification channels off', async ({
@@ -455,11 +576,15 @@ test('five steps require an archived sample and confirmed baseline before schedu
     });
     await r.fulfill({ json: envelope(data) });
   });
+  let archiveGeneration = 'a'.repeat(32);
+  let switchDuringWrite = false;
+  const attemptedGenerations: string[] = [];
   await page.route('**/api/v1/archive/location', (r) =>
     r.fulfill({
       json: envelope({
         storage_id: 'node-archive',
-        label: 'Synthetic SSD',
+        archive_generation: archiveGeneration,
+        label: 'Synthetic SSD · ' + archiveGeneration,
         database: 'sessions.sqlite3',
         available_bytes: 8589934592,
         relocation: 'local-supervisor',
@@ -468,7 +593,18 @@ test('five steps require an archived sample and confirmed baseline before schedu
   );
   await page.route('**/api/v1/sessions', async (r) => {
     if (r.request().method() !== 'POST') return r.continue();
-    writes.push({ path: 'sessions', body: r.request().postDataJSON() });
+    const body = r.request().postDataJSON();
+    attemptedGenerations.push(body.expected_archive_generation);
+    if (switchDuringWrite) {
+      switchDuringWrite = false;
+      archiveGeneration = 'd'.repeat(32);
+    }
+    if (body.expected_archive_generation !== archiveGeneration)
+      return r.fulfill({
+        status: 409,
+        json: { error: { code: 'archive_changed', message: 'Recording node changed' } },
+      });
+    writes.push({ path: 'sessions', body });
     await r.fulfill({ json: envelope({ id: sid, name: 'Synthetic duty', streams: [] }) });
   });
   await page.route('**/api/v1/monitoring-projects', async (r) => {
@@ -591,6 +727,40 @@ test('five steps require an archived sample and confirmed baseline before schedu
                       available_bytes: 8 * 1024 ** 3,
                       shortfall_bytes: 0,
                       projected_bytes_per_day: 8640000,
+                      filesystem_free_bytes: 8 * 1024 ** 3,
+                      wal_bytes: 1024 ** 2,
+                      capacity: { database_bytes: 16 * 1024 ** 2 },
+                      budget_30d: {
+                        target_days: 30,
+                        session_id: sid,
+                        observed_archive_bytes_per_day: 128 * 1024 ** 2,
+                        status: 'shortfall',
+                        bytes_per_day: 256 * 1024 ** 2,
+                        required_free_bytes: 10 * 1024 ** 3,
+                        shortfall_bytes: 2 * 1024 ** 3,
+                        filesystem_shortfall_bytes: 2 * 1024 ** 3,
+                        quota_shortfall_bytes: 0,
+                        available_days: 22,
+                        wal_peak_bytes: 4 * 1024 ** 2,
+                        wal_peak_allocated_bytes: 4 * 1024 ** 2,
+                        wal_reserve_basis: 'allocated_bytes',
+                        wal_reserve_bytes: 4 * 1024 ** 2,
+                        minimum_free_bytes: 128 * 1024 ** 2,
+                        backup_reserve_bytes: 1024 ** 3,
+                        restore_reserve_bytes: 1024 ** 3,
+                        sources: [
+                          {
+                            kind: 'ardv1',
+                            stream_id: stream,
+                            level_unit: 's_meter_count',
+                            sample_count: 64,
+                            sampled_bytes: 65536,
+                            started_at: started,
+                            ended_at: ended,
+                            bytes_per_day: 256 * 1024 ** 2,
+                          },
+                        ],
+                      },
                     }
                   : { items: [], next_cursor: null };
     await r.fulfill({ json: envelope(data) });
@@ -613,12 +783,49 @@ test('five steps require an archived sample and confirmed baseline before schedu
   await wizard.getByLabel('AR-DV1 serial port').fill('SYNTHETIC-NO-OPEN');
   await wizard.getByRole('button', { name: 'Next', exact: true }).click();
   await wizard.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(wizard.getByRole('region', { name: '30-day archive budget' })).toContainText(
+    '30-day capacity unknown',
+  );
+  const startReceive = wizard.getByRole('button', { name: 'Start receive collection' });
+  await expect(startReceive).toBeDisabled();
   await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
   await wizard.getByLabel('Antenna and receive path notes').fill('Synthetic fixture');
   await wizard.getByLabel('Receive path and antenna checked').check();
   await wizard.getByLabel('Location and ordinary RF environment checked').check();
+  await expect(startReceive).toBeEnabled();
+  archiveGeneration = 'b'.repeat(32);
+  await wizard.getByRole('button', { name: 'Back', exact: true }).click();
+  await wizard.getByRole('button', { name: 'Next', exact: true }).click();
+  await expect(wizard.locator('option[value="node-archive"]')).toHaveText(
+    'Synthetic SSD · ' + archiveGeneration + ' · sessions.sqlite3',
+  );
+  await expect(startReceive).toBeDisabled();
+  await expect(startReceive).toHaveAccessibleDescription(
+    'Choose the current archive on the recording node.',
+  );
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  await expect(startReceive).toBeEnabled();
+  archiveGeneration = 'c'.repeat(32);
+  await startReceive.click();
+  await expect(startReceive).toBeDisabled();
   expect(writes).toEqual([]);
-  await wizard.getByRole('button', { name: 'Start receive collection' }).click();
+  expect(attemptedGenerations).toEqual([]);
+  // The rejection refreshes the archive identity asynchronously. Select only
+  // after the new generation is presented, rather than reselecting stale data.
+  await expect(wizard.locator('option[value="node-archive"]')).toHaveText(
+    'Synthetic SSD · ' + archiveGeneration + ' · sessions.sqlite3',
+  );
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  switchDuringWrite = true;
+  await startReceive.click();
+  await expect.poll(() => attemptedGenerations).toEqual(['c'.repeat(32)]);
+  await expect(startReceive).toBeDisabled();
+  expect(writes).toEqual([]);
+  await expect(wizard.locator('option[value="node-archive"]')).toHaveText(
+    'Synthetic SSD · ' + archiveGeneration + ' · sessions.sqlite3',
+  );
+  await wizard.getByLabel('Archive on the recording node').selectOption('node-archive');
+  await startReceive.click();
   await expect.poll(() => collecting).toBe(true);
   await expect(wizard.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0);
   await wizard.getByRole('button', { name: 'Close setup' }).click();
@@ -627,9 +834,25 @@ test('five steps require an archived sample and confirmed baseline before schedu
     wizard.getByRole('heading', { name: 'Archive and first measurement' }),
   ).toBeVisible();
   await expect(wizard.getByLabel('Archive on the recording node')).toHaveValue('node-archive');
+  const budget = wizard.getByRole('region', { name: '30-day archive budget' });
+  await expect(budget).toContainText('Space shortfall for 30 days');
+  await expect(budget).toContainText('Shortfall · 2 GiB');
+  await budget.getByText('Recording rates and reserves', { exact: true }).click();
+  await expect(budget).toContainText('256 MiB / day');
+  await budget.getByText('Recording rates and reserves', { exact: true }).click();
   await expect(wizard.getByRole('button', { name: 'Next', exact: true })).toHaveCount(0);
   sampled = true;
   await expect(wizard).toContainText(raw.id, { timeout: 7000 });
+  await wizard.getByRole('button', { name: 'Close setup' }).click();
+  await page.getByTestId('locale-select').selectOption('ru');
+  await page.getByRole('button', { name: 'Настроить дежурство' }).click();
+  const ruWizard = page.getByRole('dialog', { name: 'Подготовка проекта только для приёма' });
+  await expect(ruWizard).toContainText(raw.id);
+  await expect(ruWizard).toContainText('На 30 суток не хватает места');
+  await ruWizard.screenshot({ path: test.info().outputPath('web-duty-budget-30d-ru.png') });
+  await ruWizard.getByRole('button', { name: 'Закрыть мастер' }).click();
+  await page.getByTestId('locale-select').selectOption('en');
+  await page.getByRole('button', { name: 'Duty setup' }).click();
   const original = wizard.locator('details').filter({ hasText: 'Open archived original' });
   await expect(original).toContainText('100,020,000 Hz');
   await expect(original).toContainText('13 S-meter counts');
@@ -672,6 +895,9 @@ test('five steps require an archived sample and confirmed baseline before schedu
   expect(writes.find((write) => write.path === 'settings')?.body).toEqual({
     archive: { minimum_retention_seconds: 36000, reserve_backup: true, reserve_restore: false },
   });
+  expect(writes.slice(0, 4).map((w) => w.body.expected_archive_generation)).toEqual(
+    Array(4).fill('d'.repeat(32)),
+  );
   expect(writes[0].body.streams).toHaveLength(1);
   expect(writes.at(-1)?.body).toEqual({
     resume_after_restart: false,

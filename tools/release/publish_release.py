@@ -12,6 +12,7 @@ import subprocess
 import tempfile
 
 from . import release_acceptance as gate, repository_settings as policy
+from .publication_receipt import record_publication
 from .macos_rc_package import digest, read_json, write_json
 from .release_artifacts import (ARTIFACTS, LINUX_AMD64, LINUX_CI, LINUX_RELEASE_TAG, STABLE_PLATFORMS,
                                 check_manifest, checksum_list, keys, platform_tag, require, sha, verify_sums, write_sums)
@@ -199,8 +200,12 @@ class Repository:
 
     def publish(self, folder, tag, prerelease):
         require_environment_approval(self, 'release-publication')
+        sums = digest(folder / 'SHA256SUMS')
+        release = self.publish_files(folder, tag, prerelease, release_body(self.revision, sums))
+        record_publication(release, tag, self.revision, sums)
+
+    def publish_files(self, folder, tag, prerelease, body):
         self.immutable(tag)
-        body = release_body(self.revision, digest(folder / 'SHA256SUMS'))
         expected = dict(tag_name=tag, name=tag, body=body, target_commitish=self.revision, prerelease=prerelease)
         release = self.find_release(tag)
         if release is not None:
@@ -226,6 +231,7 @@ class Repository:
         self.require_tag(tag, self.revision)
         verify_remote_assets(self.api(endpoint), paths)
         print(release['html_url'])
+        return release
 
 
 def release_body(revision, checksum):

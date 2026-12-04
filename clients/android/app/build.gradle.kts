@@ -12,7 +12,7 @@ val generatedJni = layout.buildDirectory.dir("generated/jniLibs")
 val policyAssets = layout.buildDirectory.dir("generated/fieldPolicyAssets")
 val noticeAssets = layout.buildDirectory.dir("generated/fieldNoticeAssets")
 val copyFieldInformation by tasks.registering(Sync::class) {
-    from(rootProject.file("../../docs/field")) { include("privacy.md", "support.md") }
+    from(rootProject.file("../../docs/field")) { include("privacy.md", "support.md", "public-site.txt") }
     into(policyAssets)
 }
 android {
