@@ -145,6 +145,7 @@ class ThreeSourceDutyTests(unittest.TestCase):
         self.assertEqual(evidence["classification"], "corroborated_candidate")
         self.assertEqual(evidence["frequency_hz"], TARGET_HZ)
         self.assertFalse(evidence["alert"])
+        self.assertEqual(evidence["acquisition_timing"], {"gap_us": 0, "midpoint_spread_us": 0})
         sources = evidence["sources"]
         self.assertEqual([row["source_id"] for row in sources], ["duty-tiny-24", "duty-rf-24", "duty-ar/raw"])
         self.assertEqual([row["level"] for row in sources], [-91, -91, 7])

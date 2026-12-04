@@ -1,0 +1,88 @@
+repository,device_mention,declared_license,review_status,description
+https://github.com/Amigos26/AOR-DV10-Raspberry-Suite,AR-DV1,GPL-3.0,candidate,
+https://github.com/BH6EMP/tinySA-CN-BH6EMP,tinySA,unspecified,candidate,tinySA中文化:中文固件+SA频谱 App+QtTinySA汉化
+https://github.com/BajanBob/Bosun,AR-DV1,MIT,candidate,Everyday HF decoder
+https://github.com/CSN8079/RF-Scope,tinySA,MIT,candidate,Portable RF and network monitor with TinySA Ultra USB spectrum analyzer support for Android
+https://github.com/Hagtronics/tinySA-Ultra-Phase-Noise,tinySA,MIT,candidate,tinySA Ultra Phase Noise Measurement App
+https://github.com/Hakim-Abdurrashid/tinyview,tinySA,NOASSERTION,candidate,"Live view and control of a tinySA Ultra spectrum analyzer, with a definition for every part of the window. Windows, macOS and Linux."
+https://github.com/Kolya2025/hackrf-tinysa-desktop,tinySA,unspecified,candidate,
+https://github.com/LC-Linkous/tinySA_python,tinySA,GPL-2.0,reviewed,[PUBLIC] An unofficial Python API. Python control for the tinySA device line. Verified on Windows and Linux. On PyPI as tsapython
+https://github.com/LC-Linkous/tinysa-web,tinySA,GPL-2.0,candidate,[PUBLIC] a web ui for operating the TinySA device line via serial control
+https://github.com/M0FXBANDREAS/AOR-DC10-Controller-MK2-HamTech-M0FXB,AR-DV1,unspecified,candidate,AOR-DC10 Controller MK2 HamTech M0FXB
+https://github.com/M0FXBANDREAS/AOR-DV1--LIVE-READ-SOFTWARE-CPS-FIRMWARE-LOADER,AR-DV1,unspecified,candidate,AOR DV1- LIVE READ SOFTWARE & CPS/FIRMWARE LOADER
+https://github.com/N7SIX/tinySA-Ultra,tinySA,unspecified,candidate,
+https://github.com/OD5TB/AORDV10,AR-DV1,NOASSERTION,candidate,
+https://github.com/PhysicistJohn/Atom-TinySA-Twin,tinySA,MIT,candidate,
+https://github.com/PureHertz/tinySA_labview,tinySA,MIT,candidate,Small LabVIEW interface for tinySA
+https://github.com/RFExplorer/RFExplorer,RF Explorer,unspecified,candidate,Perl module for controller the RFExplorer Spectrum Analyzer
+https://github.com/RFExplorer/RFExplorer-for-.NET,RF Explorer,LGPL-3.0,reviewed,RF Explorer libraries for general development in .NET and Mono
+https://github.com/RFExplorer/RFExplorer-for-Python,RF Explorer,LGPL-3.0,reviewed,RF Explorer libraries and examples for Python 3
+https://github.com/RFExplorer/RFExplorer-for-Windows,RF Explorer,LGPL-3.0,candidate,RF Explorer for Windows official repository
+https://github.com/StepanKoshman/TinySA,tinySA,unspecified,candidate,
+https://github.com/ToH-LE/tinySA-Scanner,tinySA,unspecified,candidate,Remote Control and Convert Realtime Data From a tinySA Ultra to CSV ready to import to Wireless Work Bench (tinySA to WWB)
+https://github.com/Wontfallo/TinySA-Ultra,tinySA,unspecified,candidate,A better GUI FOR the TinySA-Ultra
+https://github.com/aa1i/RFExplorer-tkinter,RF Explorer,unspecified,candidate,Python/tkinter GUI to control RF Explorer / Signal Generator
+https://github.com/abnoname/RFExplorer-RFEStudio,RF Explorer,MIT,candidate,GUI for RFExplorer Spectrum Analyzer using Xamarin Forms and Oxyplot
+https://github.com/alhosani-abdulla/tinysa-lo-characterization,tinySA,unspecified,candidate,Automated power characterization system for ADF4351 LO using tinySA Ultra spectrum analyzer
+https://github.com/andthen59/tinySA-ultra,tinySA,unspecified,candidate,
+https://github.com/aor-app/ar-data-editor,AR-DV1,MIT,candidate,
+https://github.com/aor-app/ar-web-api-sample,AR-DV1,MIT,candidate,
+https://github.com/aor-app/ar-web-receiver-client,AR-DV1,MIT,candidate,
+https://github.com/aor-app/ar-web-receiver-client_v1904B,AR-DV1,MIT,candidate,
+https://github.com/aor-app/ar-web-receiver-server,AR-DV1,MIT,candidate,
+https://github.com/arocholl/rfexplorer,RF Explorer,unspecified,candidate,Automatically exported from code.google.com/p/rfexplorer
+https://github.com/berkon/wireless-microphone-analyzer,tinySA / RF Explorer,MIT,reviewed,"Scans the spectrum for free/congested wireless microphone channels (""RF Explorer"" or ""TinySA"" hardware is required!)"
+https://github.com/bradbbot/TinySAforRFguys,tinySA,unspecified,candidate,
+https://github.com/brendanpuck/ar-dv1-webcontroller,AR-DV1,GPL-2.0,reviewed,A web controller for the AOR AR-DV1 using node.js on the backend
+https://github.com/brendanpuck/scanner-on-web,AR-DV1,GPL-2.0,candidate,A node app to create a web interface that allows the user to communicate with a scanning receiver
+https://github.com/burgerwdev/tinysa-webgen,tinySA,MIT,candidate,A Web Console for TinySA Signal Generator mode.
+https://github.com/cj-vana/tinysa-coordinator,tinySA,unspecified,candidate,Web app for TinySA Ultra spectrum analyzer - export scans to Wireless Workbench & WSM
+https://github.com/cjheath/tinysa-web,tinySA,unspecified,candidate,A host application for a TinySA which serves a Web UI for remote control
+https://github.com/cr/pyRFExplorer,RF Explorer,Unlicense,candidate,RF Explorer GUI in Python
+https://github.com/cyber-g/TinySA-Ultra-Tools,tinySA,GPL-3.0,candidate,Simple Linux scripts to control a tinySA Ultra over USB serial
+https://github.com/dbilyk/RFExplorer-High-Res-Scanning-Automation,RF Explorer,LGPL-3.0,candidate,
+https://github.com/dead-guru/tinySA,tinySA,unspecified,candidate,
+https://github.com/elraval/tinySA-Ultra-scan-tool,tinySA,unspecified,candidate,Tool for combining multiple tinySA Ultra CSV files into a single Shure Wireless Workbench (WWB) compatible CSV file
+https://github.com/erikkaashoek/tinySA,tinySA,unspecified,reviewed,tiny Spectrum Analyzer
+https://github.com/erikkaashoek/tinySA-app,tinySA,unspecified,candidate,
+https://github.com/erikkaashoek/tinysa-qt6,tinySA,GPL-3.0,candidate,Native C++ port of part of QTtinySA
+https://github.com/erikkaashoek/tinysa-saver,tinySA,GPL-3.0,reviewed,"A tool for reading, displaying and saving data from the tinySA"
+https://github.com/exDB2OO/tinySA,tinySA,GPL-3.0,candidate,"A very small, cheap and easy to build spectrum analyzer with remarkable performance"
+https://github.com/f4iey/pyAOR,AR-DV1,GPL-3.0,reviewed,Python Integration of remote control into AOR AR-DV1 receiver
+https://github.com/fr3k-d3v/tinysa-spectrum,tinySA,unspecified,candidate,
+https://github.com/fredfeldman/ScannerMasterControl,AR-DV1,GPL-3.0,candidate,"Windows app to control, monitor, log and record Uniden SDS100/SDS200 scanners"
+https://github.com/g4ixt/QtTinySA,tinySA,GPL-3.0,reviewed,A Python 'TinySA' GUI programme using Qt and PySide6
+https://github.com/glompos21/tinysa-web,tinySA,MIT,candidate,
+https://github.com/ikatkov/tinysa-mcp,tinySA,MIT,candidate,"Headless tinySA USB measurements via MCP and CLI, with CSV exports and ASCII spectrum charts"
+https://github.com/jnthek/tinysa_tools,tinySA,GPL-3.0,candidate,Tools for visualising data from TinySA. Mostly python based tools.
+https://github.com/kaboom748/tinySA,tinySA,unspecified,candidate,tinySA Ultra Generator WebSerial
+https://github.com/kalkyl/tinysa-web,tinySA,unspecified,candidate,tinySA spectrum analyzer Web UI
+https://github.com/kkettinger/go-tinysa,tinySA,MIT,candidate,A Go SDK for the tinySA spectrum analyzer.
+https://github.com/kkettinger/tsactl,tinySA,GPL-3.0,candidate,A command line tool for the tinySA spectrum analyzer.
+https://github.com/kris2475/Real-Time-Spectrum-Plotting-Automated-Data-Logging-for-TinySA-Ultra,tinySA,MIT,candidate,"Python-based data logger for the TinySA Ultra spectrum analyser. Continuously captures RF spectrum sweeps, saves amplitude vs. frequency data to timestamped CSV files, and supports user-defined frequency ranges and logging intervals. Ideal "
+https://github.com/ksuaning-au/tinySAWeb,tinySA,unspecified,candidate,Quick streamlit app for using tinySA spectrum analyzer.
+https://github.com/loiseichel-arch/tinysa-wwb,tinySA,unspecified,candidate,
+https://github.com/manahiyo831/tinySA_mcp,tinySA,MIT,candidate,This is experimental MCP server for operating tinySA.
+https://github.com/marcelobrake/rfexplorer_linux,RF Explorer,Apache-2.0,candidate,
+https://github.com/mballesteros-IEEE/Radio-at-433MHz,RF Explorer,unspecified,candidate,"Use cheapest sensor and RF Explorer Spectrum Analyzer with Sniffer to understand modulation, transmission techniques and antennas"
+https://github.com/mbsound/fReqon---RF-Analysis-Tool-for-Harogic-Analyzers,tinySA,NOASSERTION,candidate,A tool to scan and monitor RF Spectrum built for Harogic RF Analyzers (and TinySA)
+https://github.com/mkupferman/rfexplorer-detailed-scan,RF Explorer,MIT,reviewed,"Scans broad frequency bands on an RF Explorer with lower effective resolution bandwidth, saving scan data to a file."
+https://github.com/mrbaranovskiy/rfExplorer,RF Explorer,unspecified,candidate,
+https://github.com/niccellular/tinySA,tinySA,GPL-3.0,candidate,Simple tinySA plugin
+https://github.com/nitrious36/tinysa-fw-updater,tinySA,MIT,candidate,"Auto-detecting firmware updater for tinySA and tinySA Ultra (ZS405/406/407). Windows & Linux, flashes official builds over USB DFU."
+https://github.com/noldono/tinySCPI,tinySA,MIT,candidate,"An interface application developed for the low-cost spectrum analyzer, the tinySA."
+https://github.com/octofuzz/RFExplorer-Understand-2.1,RF Explorer,unspecified,candidate,"Receive-only RF field instrument for M5Stack Cardputer ADV: RF/GNSS discovery, dossiers, geotagged satellite logbook, GNSS UTC sync and colour waterfall."
+https://github.com/orobertg/tinySA_API,tinySA,NOASSERTION,candidate,Tiny Spectrum Analyzer API
+https://github.com/patrykorwat/web-spectrum,tinySA,AGPL-3.0,candidate,"Web app spectrum analyzers for tinySA, RTL-SDR and SDRplay"
+https://github.com/pauloonofre/tinySA-AR-field-probe,tinySA,unspecified,candidate,Augmented Reality tool for RF mapping using the tinySA
+https://github.com/pe1obw/pn_scope,tinySA,unspecified,candidate,"Tool to make phase noise plots using a Siglent SSA3000X spectrum analyzer, Pluto SDR or TinySA"
+https://github.com/romartak/sdrkit,tinySA,NOASSERTION,candidate,"Pocket spectrum analyzer + multimode radio + signal decoder on a Raspberry Pi Zero 2 W and RTL-SDR, used from your phone's browser. Sweep 0.5–1766 MHz, tap a signal to hear it, identify digital modes, decode pagers, APRS, sensors and ADS-B,"
+https://github.com/roxio/AOR-AR-DV10-Suite,AR-DV1,MIT,candidate,AOR AR-DV10 Web Suite with Cli (semi support DV1 Dv3)
+https://github.com/russel053/aor-dv-web-bridge-ui,AR-DV1,MIT,candidate,aor-dv-web-bridge-ui
+https://github.com/samuel/rfexplorer,RF Explorer,MIT,candidate,Go library and tools to communicate with the RF Explorer handheld spectrum analyzer
+https://github.com/sandraschi/spectrum-analyzer-mcp,tinySA,NOASSERTION,candidate,FastMCP 3.2+ - Spectrum Analyzer MCP. RTL-SDR / TinySA spectrum tools and simulator.
+https://github.com/shafee-khan-bd/tinySA,tinySA,unspecified,candidate,TinySA small spectrum analyzer driver and HOST service
+https://github.com/soundbase-lab/RFExplorer-Plugin,RF Explorer,NOASSERTION,candidate,SoundBase Plugin to control the RF Explorer device
+https://github.com/ti3wti/Spectrum-Analyzer,tinySA / RF Explorer,MIT,candidate,"Windows desktop program for viewing and controlling two low-cost handheld spectrum analyzers from a PC, the **RF Explorer** and the **tinySA**, in one window"
+https://github.com/tolgabalci/tinysa-screen,tinySA,MIT,candidate,"The screen of your tinySA spectrum analyzer, live in a window on your Mac: share it in a call, click to control it."
+https://github.com/zleytus/rfe,RF Explorer,Apache-2.0,reviewed,Control RF Explorer spectrum analyzers and signal generators over USB
