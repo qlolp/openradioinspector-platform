@@ -1,7 +1,10 @@
 import io
+import os
+import tarfile
 import tempfile
 from pathlib import Path
 import unittest
+import zipfile
 from unittest.mock import patch
 
 from tools.release import pilot_packages as pilot
@@ -51,6 +54,40 @@ class PilotPackageTests(unittest.TestCase):
             self.assertEqual(Path(env["CARGO_HOME"]).parent, scratch)
             self.assertEqual(Path(env["RUSTUP_HOME"]).parent, scratch)
             self.assertFalse((scratch / "existing").exists())
+
+    def test_linux_packages_use_the_matching_private_node_distribution(self):
+        for target, (arch, checksum) in toolchain.LINUX_NODE.items():
+            with self.subTest(target=target), tempfile.TemporaryDirectory() as tmp:
+                scratch = Path(tmp)
+                env = {"PATH": ""}
+
+                def download(url, path, expected):
+                    self.assertEqual(expected, checksum)
+                    self.assertTrue(url.endswith(f"linux-{arch}.tar.xz"))
+                    member = tarfile.TarInfo(f"node-v{toolchain.NODE_VERSION}-linux-{arch}/bin/node")
+                    member.mode = 0o755
+                    with tarfile.open(path, "w:xz") as archive:
+                        archive.addfile(member)
+
+                with patch.object(toolchain, "fetch_verified", side_effect=download):
+                    toolchain.prepare_package_node(target, scratch, env)
+                self.assertTrue((Path(env["PATH"].split(os.pathsep)[0]) / "node").is_file())
+
+    def test_windows_node_uses_verified_binaries_from_the_temporary_zip(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            scratch = Path(tmp)
+
+            def make_zip(url, path, checksum):
+                self.assertTrue(url.endswith("/node-v26.13.0-win-x64.zip"))
+                self.assertEqual(len(checksum), 64)
+                with zipfile.ZipFile(path, "w") as output:
+                    for name in ("node.exe", "npm.cmd"):
+                        output.writestr(f"node-v26.13.0-win-x64/{name}", name)
+
+            with patch.object(toolchain, "fetch_verified", side_effect=make_zip):
+                binary = toolchain.private_windows_node(scratch)
+            self.assertEqual(binary.parent, scratch)
+            self.assertEqual((binary / "node.exe").read_text(), "node.exe")
 
     def test_ios_uses_xcode_without_fetching_rust(self):
         with patch.object(toolchain, "fetch_rustup") as fetch:
