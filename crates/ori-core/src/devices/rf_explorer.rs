@@ -1,13 +1,15 @@
 use super::{DeviceError, DeviceResult, transport::OwnedTransport};
 use ori_contracts::{DeviceRole, DeviceStream, JSONObject};
-use ori_instruments::{CancellationHandle, ExecutionCheck, IoLimits, RfExplorer};
+use ori_instruments::{
+    CancellationHandle, ExecutionCheck, IoLimits, RfExplorer, RfExplorerDetectorPolicy,
+};
 use serde_json::{Value, json};
 use std::sync::Mutex;
 
 pub(super) const ADAPTER: &str = "rf-explorer-3g-serial";
 pub(super) enum ReceivePlan {
-    Window(Option<(u64, u64)>),
-    Survey(Option<(u64, u64)>),
+    Window(Option<(u64, u64)>, RfExplorerDetectorPolicy),
+    Survey(Option<(u64, u64)>, RfExplorerDetectorPolicy),
 }
 
 pub(super) fn receive_plan(
@@ -33,6 +35,7 @@ pub(super) fn receive_plan(
             key.as_str(),
             "adapter"
                 | "baud"
+                | "detector"
                 | "start_hz"
                 | "stop_hz"
                 | "survey_step_hz"
@@ -49,6 +52,15 @@ pub(super) fn receive_plan(
             "RF Explorer period_s must be a number".into(),
         ));
     }
+    let detector = match settings.get("detector") {
+        None => RfExplorerDetectorPolicy::FollowDevice,
+        Some(value) if value == "normal" => RfExplorerDetectorPolicy::Normal,
+        Some(_) => {
+            return Err(DeviceError::Invalid(
+                "RF Explorer detector selection supports normal".into(),
+            ));
+        }
+    };
     let window = match (settings.get("start_hz"), settings.get("stop_hz")) {
         (None, None) => None,
         (Some(start), Some(stop)) => Some(start.as_u64().zip(stop.as_u64()).ok_or_else(|| {
@@ -68,11 +80,11 @@ pub(super) fn receive_plan(
         }
         ori_instruments::validate_rf_explorer_survey_bounds(window)
             .map_err(|error| DeviceError::Invalid(error.to_string()))?;
-        Ok(ReceivePlan::Survey(window))
+        Ok(ReceivePlan::Survey(window, detector))
     } else {
         ori_instruments::validate_rf_explorer_window(window)
             .map_err(|error| DeviceError::Invalid(error.to_string()))?;
-        Ok(ReceivePlan::Window(window))
+        Ok(ReceivePlan::Window(window, detector))
     }
 }
 
@@ -86,8 +98,12 @@ pub(super) struct Connection {
 impl Connection {
     pub fn new(io: OwnedTransport, plan: ReceivePlan, limits: IoLimits) -> DeviceResult<Self> {
         let driver = match plan {
-            ReceivePlan::Window(bounds) => RfExplorer::new(io, bounds, limits)?,
-            ReceivePlan::Survey(bounds) => RfExplorer::new_survey(io, bounds, limits)?,
+            ReceivePlan::Window(bounds, policy) => {
+                RfExplorer::new(io, bounds, limits)?.with_detector_policy(policy)
+            }
+            ReceivePlan::Survey(bounds, policy) => {
+                RfExplorer::new_survey(io, bounds, limits)?.with_detector_policy(policy)
+            }
         };
         Ok(Self {
             cancel: driver.cancellation_handle(),
@@ -109,17 +125,30 @@ impl Connection {
         let driver = slot.as_mut().ok_or(DeviceError::Closed)?;
         let result = driver.prepare_checked(check).await;
         self.cache(driver);
+        if matches!(result, Err(ori_instruments::InstrumentError::Timeout))
+            && driver.c0_timed_out_without_reply()
+        {
+            return Err(DeviceError::Worker(
+                "После запроса конфигурации C0 ядро не получило ни одного байта от RF Explorer. Проверьте питание прибора, выбранный USB-порт и настройку скорости 500000 бод."
+                    .into(),
+            ));
+        }
         Ok(result?)
     }
     pub async fn poll(
         &self,
         stream: &DeviceStream,
         instance: &str,
+        period: std::time::Duration,
         check: ExecutionCheck,
     ) -> DeviceResult<Value> {
         let mut slot = self.driver.lock().await;
         let driver = slot.as_mut().ok_or(DeviceError::Closed)?;
-        let result = driver.poll_checked(check).await;
+        let result = if period.is_zero() {
+            driver.poll_checked(check).await
+        } else {
+            driver.poll_latest_checked(check).await
+        };
         self.cache(driver);
         let mut sample = result?;
         if let Some(survey) = sample.settings.get_mut("survey") {

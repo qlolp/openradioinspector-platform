@@ -218,3 +218,117 @@ async fn implicit_or_disabled_physical_adapters_never_open_at_session_start() {
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn explicit_recovery_requires_a_drained_worker_and_restarts_only_that_stream() {
+    let directory = tempfile::tempdir().unwrap();
+    let server = Server::start(CoreConfig::replay(directory.path())).await;
+    setup(&server, fixture("rc")).await;
+    let (_, caps) = server.request("GET", "/api/v1/capabilities", None).await;
+    assert_eq!(caps["data"]["features"]["explicit_stream_recovery"], true);
+    let path = "/api/v1/sessions/rc/streams/analyzer/recover";
+    let empty = json!({});
+    for (session, stream, status, code, message) in [
+        (
+            "missing",
+            "unknown",
+            404,
+            "session_not_found",
+            "Сеанс не найден: missing",
+        ),
+        (
+            "rc",
+            "unknown",
+            400,
+            "worker_error",
+            "Поток не принадлежит сеансу: unknown",
+        ),
+        (
+            "rc",
+            "analyzer",
+            400,
+            "worker_error",
+            "Нет остановленного исполнителя для восстановления",
+        ),
+    ] {
+        let route = format!("/api/v1/sessions/{session}/streams/{stream}/recover");
+        let (actual, body) = server.request("POST", &route, Some(&empty)).await;
+        assert_eq!(actual, status, "{body}");
+        assert_eq!(body["error"]["code"], code);
+        assert_eq!(body["error"]["message"], message);
+    }
+    for invalid in [
+        json!({"mode":"force"}),
+        json!({"control_owner":"owner"}),
+        json!([]),
+    ] {
+        assert_eq!(server.request("POST", path, Some(&invalid)).await.0, 400);
+    }
+    assert_eq!(
+        server
+            .request("POST", "/api/v1/sessions/rc/workers/start", Some(&empty))
+            .await
+            .0,
+        200
+    );
+    wait_measurements(&server, "rc", "analyzer").await;
+    let sibling = wait_measurements(&server, "rc", "receiver").await;
+    assert_eq!(
+        server.request("POST", path, Some(&empty)).await.1["error"]["code"],
+        "worker_error"
+    );
+    assert_eq!(
+        server
+            .request(
+                "POST",
+                "/api/v1/sessions/rc/streams/analyzer/stop",
+                Some(&empty)
+            )
+            .await
+            .0,
+        200
+    );
+    let sweeps = "/api/v1/sessions/rc/sweeps?stream_id=analyzer&limit=1";
+    let (status, before) = server.request("GET", sweeps, None).await;
+    assert_eq!(status, 200, "{before}");
+    let original_id = before["data"][0]["id"].as_str().unwrap();
+    let (a, b) = tokio::join!(
+        server.request("POST", path, Some(&empty)),
+        server.request("POST", path, Some(&empty))
+    );
+    assert_ne!(a.0 == 200, b.0 == 200, "{a:?} {b:?}");
+    let started = if a.0 == 200 { a.1 } else { b.1 };
+    assert_eq!(
+        started["data"]["recovery"],
+        json!({"requires_new_measurement":true,"watch_resumed":false})
+    );
+    assert_eq!(started["data"]["alive"], true);
+    wait_measurements(&server, "rc", "analyzer").await;
+    let (status, after_restart) = server.request("GET", sweeps, None).await;
+    assert_eq!(status, 200, "{after_restart}");
+    let fresh = &after_restart["data"][0];
+    assert_ne!(fresh["id"].as_str().unwrap(), original_id);
+    assert_eq!(fresh["session_id"], "rc");
+    assert_eq!(fresh["stream_id"], "analyzer");
+    assert!(
+        fresh["interval"]["started_at"].as_str().unwrap()
+            >= started["data"]["started_at"].as_str().unwrap()
+    );
+    assert_eq!(fresh["level_unit"], "dBm");
+    assert_eq!(fresh["frequencies_hz"], json!([100, 105, 110]));
+    assert_eq!(fresh["levels"], json!([-100.0, -100.0, -100.0]));
+    let after = wait_measurements(&server, "rc", "receiver").await;
+    assert_eq!(sibling["started_at"], after["started_at"]);
+    assert!(after["alive"].as_bool().unwrap());
+    let (status, stopped) = server
+        .request("POST", "/api/v1/sessions/rc/stop", Some(&empty))
+        .await;
+    assert_eq!(status, 200, "{stopped}");
+    let (status, denied) = server.request("POST", path, Some(&empty)).await;
+    assert_eq!(status, 400, "{denied}");
+    assert_eq!(
+        denied["error"]["message"],
+        "Сначала запустите сеанс мониторинга"
+    );
+    server.stop().await;
+}

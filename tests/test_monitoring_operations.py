@@ -77,9 +77,9 @@ class OperationalTests(unittest.TestCase):
         self.assertGreaterEqual(report['wal_bytes'], 0)
 
     def test_flat_archive_without_sweeps_has_an_unknown_rate(self):
-        with patch('radioinspector.monitoring.operations.time.monotonic', return_value=100.) as clock:
+        with patch('radioinspector.monitoring.operations.time.monotonic_ns', return_value=100_000_000_000) as clock:
             first = self.service.storage_report(self.project['id'])
-            clock.return_value = 106.
+            clock.return_value = 106_000_000_000
             idle = self.service.storage_report(self.project['id'])
         self.assertEqual(idle['capacity']['database_bytes'], first['capacity']['database_bytes'])
         self.assertEqual(idle['sampled_sweeps'], 0)
@@ -132,12 +132,152 @@ class OperationalTests(unittest.TestCase):
                 self.assertEqual(row[0], expected)
                 self.assertLess(steps, 1000, f'{stream} scanned unrelated history')
                 if stream == 'sparse':
-                    self.assertEqual(tuple(row[3:]), (canonical(early.interval.started_at),
-                                                      canonical(late.interval.ended_at)))
+                    self.assertEqual(tuple(row[3:6]), (canonical(early.interval.started_at),
+                                                      canonical(late.interval.ended_at), canonical(late.interval.started_at)))
             dense = db.execute(_query(), (session.id, 'busy')).fetchone()
             self.assertEqual(dense[0], 128)
-            self.assertEqual(tuple(dense[3:]), (canonical(sweep(899).interval.started_at),
-                                                canonical(sweep(1026).interval.ended_at)))
+            self.assertEqual(tuple(dense[3:6]), (canonical(sweep(899).interval.started_at),
+                                                canonical(sweep(1026).interval.ended_at), canonical(sweep(1026).interval.started_at)))
+
+    def test_month_prices_both_streams_and_preserves_the_primary_duty_forecast(self):
+        from tests.test_persistence import observation_payload
+
+        sid = self.session.id
+        analyzer = self.project['analyzer_stream_id']
+        receiver = self.project['receiver_stream_id']
+        report = lambda: self.service.storage_report(self.project['id'])
+        for i in range(2):
+            self.sessions.ingest_sweep(sweep(i, session=sid, stream=analyzer))
+        partial = report()
+        month = partial['budget_30d']
+        self.assertGreater(partial['bytes_per_second'], 0)
+        self.assertEqual(month['status'], 'unknown')
+        self.assertEqual([s['sample_count'] for s in month['sources']], [2, 0])
+        self.assertIsNone(month['shortfall_bytes'])
+
+        for i in range(2):
+            record = observation_payload(sid, receiver, i)
+            record['interval'] = {'started_at': '2026-01-02T01:00:00.000001+01:00',
+                                  'ended_at': '2026-01-02T00:00:00.100001Z'}
+            self.sessions.ingest_observation(record)
+        self.assertIsNone(report()['budget_30d']['sources'][1]['bytes_per_day'])
+        record = observation_payload(sid, receiver, 2)
+        record['interval'] = {'started_at': '2026-01-02T00:00:01.000001Z',
+                              'ended_at': '2026-01-02T00:00:01.000002Z'}
+        self.sessions.ingest_observation(record)
+        with patch('radioinspector.monitoring.operations.shutil.disk_usage',
+                   return_value=SimpleNamespace(free=10**15)) as usage:
+            month = report()['budget_30d']
+            a, r = month['sources']
+            self.assertEqual((a['kind'], a['level_unit'], r['kind'], r['level_unit']),
+                             ('analyzer', 'dBm', 'ardv1', 's_meter_count'))
+            self.assertEqual((r['started_at'], r['ended_at']),
+                             ('2026-01-02T00:00:00.000001Z', '2026-01-02T00:00:01.000002Z'))
+            numerator = 2 * (r['sampled_bytes'] + 256 * 3) * 86_400_000_000
+            self.assertEqual(r['bytes_per_day'], (numerator + 1_000_000) // 1_000_001)
+            daily = a['bytes_per_day'] + r['bytes_per_day']
+            self.assertEqual(month['bytes_per_day'], daily)
+            self.assertEqual(month['required_free_bytes'], month['minimum_free_bytes'] + month['wal_reserve_bytes'] + daily * 30)
+            usage.return_value.free = month['required_free_bytes'] - 1
+            short = report()
+            self.assertEqual((short['budget_30d']['status'], short['budget_30d']['shortfall_bytes'],
+                              short['budget_30d']['available_days']), ('shortfall', 1, 29))
+            self.assertTrue(short['ready'])
+            usage.side_effect = OSError('volume offline')
+            self.assertEqual(report()['budget_30d']['status'], 'unknown')
+
+    def test_month_costs_wal_peak_and_copies_once_and_compares_both_limits_exactly(self):
+        from radioinspector.monitoring.storage_sample import CapacitySamples, storage_budget
+
+        samples = CapacitySamples()
+        size = (1 << 53) + 7
+        samples.observe(0, size - 9, 140, 180)
+        _, observed, peak, allocation_peak = samples.observe(6_000_000_000, size, 120, 110)
+        self.assertEqual((observed, peak, allocation_peak), (129600, 140, 180))
+        _, _, peak, allocation_peak = samples.observe(90_000_000_000, size, 99, 100)
+        self.assertEqual((peak, allocation_peak), (140, 180))
+        config = dict(minimum_free_bytes=56, reserve_backup=True, reserve_restore=True)
+        rate = observed
+        need = 56 + 80 + 2 * size + 3 * 30 * rate
+        capacity = dict(database_bytes=size, max_database_bytes=size + 30 * rate - 3)
+        def report(rate, free, allocation):
+            return storage_budget('session', [dict(bytes_per_day=rate)], capacity, config, free=free,
+                                  wal=99, peak=peak, observed_daily=observed, allocated=allocation,
+                                  allocation_peak=allocation_peak)
+        month = report(1, need - 1, 100)
+        self.assertEqual((month['backup_reserve_bytes'], month['restore_reserve_bytes']), (size + 30 * rate,) * 2)
+        self.assertEqual((month['wal_reserve_bytes'], month['required_free_bytes']), (80, need))
+        self.assertEqual((month['available_days'], month['filesystem_shortfall_bytes'],
+                          month['quota_shortfall_bytes'], month['shortfall_bytes']), (29, 1, 3, 3))
+        capacity['max_database_bytes'] = size - 1
+        month = report(1, need, 100)
+        self.assertEqual((month['available_days'], month['quota_shortfall_bytes']), (0, 30 * rate + 1))
+        fallback = report(1, need, None)
+        self.assertEqual((fallback['wal_reserve_basis'], fallback['wal_reserve_bytes']), ('file_length', 41))
+        month = report(None, need, 100)
+        self.assertEqual(month['status'], 'unknown')
+        self.assertIsNone(month['bytes_per_day'])
+
+    def test_receiver_window_seeks_stream_and_normalizes_offset_timestamps_inside_limit(self):
+        from radioinspector.contracts import ReceiverObservation
+        from radioinspector.monitoring.storage_sample import _query
+        from tests.test_persistence import observation_payload
+
+        receiver = self.project['receiver_stream_id']
+        other = self.sessions.create_session({'name': 'Other', 'streams': [
+            {'id': 'busy-rx', 'role': 'receiver', 'device': 'fixture', 'level_unit': 's_meter_count'}]})
+        store = self.sessions._store
+        with store._measurement_transaction():
+            for i in range(140):
+                store._insert_observation(ReceiverObservation.from_dict(observation_payload(other.id, 'busy-rx', i)))
+            for i in (501, 502):
+                store._insert_observation(ReceiverObservation.from_dict(observation_payload(self.session.id, receiver, i)))
+            store._connection.execute("UPDATE observations SET started_at=?, ended_at=? WHERE id='observation-501'",
+                                      ('2026-05-12T01:02:03.100001+05:00', '2026-05-12T01:02:05.000001+05:00'))
+        with store.read_snapshot() as db:
+            actual = db.execute(_query(True), (other.id, 'busy-rx')).fetchone()
+            self.assertEqual(actual[0], 128)
+            for stream, session, count in ((receiver, self.session.id, 2), (receiver, other.id, 0), ('missing', self.session.id, 0)):
+                steps = []
+                db.set_progress_handler(lambda: steps.append(100) or 0, 100)
+                try:
+                    row = db.execute(_query(True), (session, stream)).fetchone()
+                finally:
+                    db.set_progress_handler(None, 0)
+                self.assertEqual(row[0], count)
+                self.assertLess(sum(steps), 1000)
+                if count:
+                    self.assertEqual(row[3], '2026-05-11T20:02:03.100001Z')
+
+    def test_dense_receiver_window_follows_insertion_with_mixed_historical_offsets(self):
+        from radioinspector.contracts import ReceiverObservation
+        from radioinspector.monitoring.storage_sample import _query
+        from tests.test_persistence import observation_payload
+
+        receiver = self.project['receiver_stream_id']
+        other = self.sessions.create_session({'name': 'Other', 'streams': [
+            {'id': 'other-rx', 'role': 'receiver', 'device': 'fixture', 'level_unit': 's_meter_count'}]})
+        store = self.sessions._store
+        with store._measurement_transaction():
+            for i in range(130):
+                store._insert_observation(ReceiverObservation.from_dict(
+                    observation_payload(self.session.id, receiver, i)))
+                # The first 128 have later local wall clocks and earlier UTC instants.
+                timestamp = ('2026-11-10T13:00:00.000001+14:00' if i < 128 else
+                             f'2026-11-09T12:00:0{i-127}.000002-12:00')
+                store._connection.execute('UPDATE observations SET started_at=?,ended_at=? WHERE id=?',
+                                          (timestamp, timestamp, f'observation-{i}'))
+            for i in range(1000, 2050):
+                store._insert_observation(ReceiverObservation.from_dict(observation_payload(other.id, 'other-rx', i)))
+        with store.read_snapshot() as db:
+            plan = '\n'.join(row[3] for row in db.execute('EXPLAIN QUERY PLAN ' + _query(True),
+                                                         (self.session.id, receiver)))
+            self.assertIn('COVERING INDEX ori_observations_arrival_v1', plan)
+            self.assertNotIn('TEMP B-TREE', plan)
+            sample = db.execute(_query(True), (self.session.id, receiver)).fetchone()
+            self.assertEqual(sample[0], 128)
+            self.assertEqual(tuple(sample[3:6]), ('2026-11-09T23:00:00.000001Z',
+                             '2026-11-10T00:00:02.000002Z', '2026-11-10T00:00:02.000002Z'))
 
     def test_settings_never_echo_webhook_secret_and_invalid_request_is_atomic(self):
         value=self.service.update_settings(self.project['id'],dict(webhook=dict(enabled=True,url='http://127.0.0.1/hook',secret='private-fixture-secret')))

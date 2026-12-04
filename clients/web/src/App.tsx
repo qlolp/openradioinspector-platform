@@ -4,39 +4,40 @@ import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
 import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
+import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { Prepare } from './Prepare';
-import { preparationReady } from './station';
+import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
+import { eventGapText, preparationReady } from './station';
 import { BaselineCounts, sourceNames } from './DutySetup';
 import {
   EventReceiverPanorama,
   OriginalObservation,
-  readObservation,
   ReceiverHold,
   ReceiverPanorama,
 } from './ReceiverPanorama';
-import { RfExplorerPass, type LocalHold } from './RfExplorerPass';
+import { RfExplorerPass, SourceAge, type LocalHold } from './RfExplorerPass';
+import {
+  isWorkerSweepCandidate,
+  failedRfWorker,
+  SweepDisplayBadge,
+  RfRecordingFacts,
+} from './RfRecording';
 import { RfExplorer, RfExplorerSettings } from './RfExplorer';
+import { readEventSource, readProjectSweep, type SourceLocations } from './EventSource';
 import { RfExplorerResearch } from './RfExplorerResearch';
 import { rfExplorerAvailable, rfExplorerReadback } from './rf-explorer';
 import { Research } from './Research';
-import { PairedRechecks, supportsPairedRechecks } from './PairedRechecks';
-import { AudioEvidence } from './AudioEvidence';
 import { ScanPlan } from './ScanPlan';
 import { coverageBands, scanChoices, scanKey } from './scan-plan';
 import { prepareSweep } from './pipeline';
-import {
-  BandOverview,
-  CoverageRow,
-  EventQueue,
-  EventReceiver,
-  SignalHypotheses,
-  Qualification,
-  Recovery,
-  StationStatus,
-} from './StationPanels';
+import { BandOverview, CoverageRow, Qualification, Recovery, StationStatus } from './StationPanels';
+import { AlertBanner } from './AlertBanner';
+import { EventSidePanel } from './EventSidePanel';
+import { SettingsHub } from './SettingsHub';
+import { isUnauthorizedCandidate } from './signal-id';
 import { remember, save, useDesk, type Desk } from './useDesk';
 import type { Connection } from './transport';
-import type { MonitoringEvent, Observation, Page, Sweep } from './types';
+import type { DisplaySweep, MonitoringEvent, Observation, Sweep } from './types';
 
 function PreparationPanel({ desk }: { desk: Desk }) {
   const [name, setName] = useState(() => t('Ordinary environment')),
@@ -370,17 +371,33 @@ export function App({
   connectionLabel?: string;
 }) {
   useLocale();
-  const [requestedWorkspace, setWorkspace] = useState(() => remember('workspace', 'monitoring'));
+  const [requestedWorkspace, setWorkspace] = useState(() =>
+    readOnly ? 'rf-explorer' : remember('workspace', 'monitoring'),
+  );
   const [rfSelection, setRfSelection] = useState(() => remember('rf-explorer-session', ''));
   const desk = useDesk(
     transport,
-    readOnly || requestedWorkspace === 'rf-explorer' ? rfSelection : undefined,
+    requestedWorkspace === 'rf-explorer' ? rfSelection : undefined,
     readOnly,
   );
+  const tripleAvailable =
+    desk.capabilities?.features.three_source_duty === true &&
+    desk.capabilities?.features.duty_evidence === true;
+  const [prepareTriple, setPrepareTriple] = useState(false);
   const workspace =
-    requestedWorkspace === 'rf-explorer' && !desk.rfActive ? 'monitoring' : requestedWorkspace;
+    requestedWorkspace === 'three-instrument' && !tripleAvailable
+      ? 'monitoring'
+      : requestedWorkspace === 'rf-explorer' && !desk.rfActive
+        ? 'monitoring'
+        : requestedWorkspace;
   const availableRf = rfExplorerAvailable(desk.capabilities?.features);
   const [theme, setTheme] = useState(() => remember('theme', 'system'));
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [displayPaused, setDisplayPaused] = useState(false);
+  const [soundEnabled, setSoundEnabled] = useState(() => remember('alert-sound', '1') !== '0');
+  const [eventsCollapsed, setEventsCollapsed] = useState(false);
+  const [unread, setUnread] = useState<Set<string>>(() => new Set());
+  const [historyOverlayId, setHistoryOverlayId] = useState<string>();
   const [scanBand, setScanBand] = useState('');
   const [selectedEvent, setSelectedEvent] = useState<string>();
   const [wizard, setWizard] = useState<'new' | 'resume' | undefined>(),
@@ -392,23 +409,53 @@ export function App({
   const [originalOffset, setOriginalOffset] = useState(0),
     [audioUrl, setAudioUrl] = useState(''),
     [audioError, setAudioError] = useState('');
+  const [sourceLocation, setSourceLocation] = useState<SourceLocations>();
+  const [restoredFrom, setRestoredFrom] = useState<SourceLocations['locations'][number]>();
+  const [eventSourceError, setEventSourceError] = useState('');
   const [disposition, setDisposition] = useState('unreviewed'),
     [comment, setComment] = useState('');
   const audio = useRef<HTMLAudioElement>(null),
     dialogGeneration = useRef(0),
     dialogAbort = useRef(new AbortController());
+  const pausedRows = useRef<DisplaySweep[]>([]);
   const p = desk.project;
   const receiverOnly = p?.primary_source_kind === 'ardv1',
     rfPrimary = p?.primary_source_kind === 'rf_explorer';
+  const analyzerWorker = desk.guard?.workers.find(
+    (worker) =>
+      worker.stream_id === p?.analyzer_stream_id &&
+      (!worker.session_id || worker.session_id === p?.active_session_id),
+  );
+  const rfSavedRows = useMemo(
+    () =>
+      rfPrimary
+        ? desk.live.rows.filter(
+            (row) =>
+              row.session_id === p?.active_session_id &&
+              row.stream_id === (p?.primary_stream_id || p?.analyzer_stream_id),
+          )
+        : undefined,
+    [desk.live.rows, rfPrimary, p?.active_session_id, p?.primary_stream_id, p?.analyzer_stream_id],
+  );
   const scanBands = scanChoices(desk.live.rows, p);
   const selectedBand = scanBands.some((b) => b.key === scanBand)
     ? scanBand
     : (scanBands[0]?.key ?? '');
-  const displayRows = useMemo(
-    () =>
-      selectedBand ? desk.live.rows.filter((row) => scanKey(row) === selectedBand) : desk.live.rows,
-    [selectedBand, desk.live.rows],
-  );
+  const liveRows = useMemo(() => {
+    if (rfSavedRows) {
+      if (failedRfWorker(analyzerWorker) && !analyzerWorker?.measurements) return [];
+      return analyzerWorker?.alive
+        ? rfSavedRows.filter((row) => isWorkerSweepCandidate(row, analyzerWorker))
+        : rfSavedRows;
+    }
+    return selectedBand
+      ? desk.live.rows.filter((row) => scanKey(row) === selectedBand)
+      : desk.live.rows;
+  }, [selectedBand, desk.live.rows, rfSavedRows, analyzerWorker]);
+  const displayRows = useMemo(() => {
+    if (!displayPaused) pausedRows.current = liveRows;
+    return displayPaused ? pausedRows.current : liveRows;
+  }, [displayPaused, liveRows]);
   const planBand = p?.scan_plan?.config.bands.find(
     (band) => JSON.stringify([p.scan_plan!.id, band.id]) === selectedBand,
   );
@@ -447,9 +494,6 @@ export function App({
   const receiverWorker = desk.guard?.workers.find(
     (worker) => worker.stream_id === p?.receiver_stream_id,
   );
-  const analyzerWorker = desk.guard?.workers.find(
-    (worker) => worker.stream_id === p?.analyzer_stream_id,
-  );
   const receiverSettings = receiverWorker?.current;
   const actualFrequency = receiverSettings?.observed_frequency_hz;
   const requestedFrequency = receiverSettings?.requested_frequency_hz;
@@ -476,9 +520,10 @@ export function App({
     </>
   );
   const setScreen = (value: string) => {
-    if (readOnly) return;
+    if (readOnly && !['rf-explorer', 'three-instrument'].includes(value)) return;
+    setPrepareTriple(false);
     setWorkspace(value);
-    save('workspace', value);
+    if (!readOnly) save('workspace', value);
   };
   function legacy(event: MouseEvent<HTMLAnchorElement>) {
     if (transport.native) {
@@ -492,6 +537,9 @@ export function App({
   }, [theme]);
   useEffect(() => {
     setEvent(undefined);
+    setSourceLocation(undefined);
+    setRestoredFrom(undefined);
+    setEventSourceError('');
     setSelectedEvent(undefined);
     setSourceObservation(undefined);
     setRfHold({ since: '', visible: false });
@@ -508,6 +556,18 @@ export function App({
   }, [audioUrl]);
   useEffect(() => {
     const keyboard = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key === ',') {
+        e.preventDefault();
+        setSettingsOpen((open) => !open);
+        return;
+      }
+      if (
+        e.key === 'Escape' &&
+        !document.querySelector('dialog[open]') &&
+        dialogGeneration.current >= 0
+      ) {
+        closeEvent();
+      }
       if (e.altKey && !e.ctrlKey && !e.metaKey && !document.querySelector('dialog[open]')) {
         if (e.code === 'KeyM') {
           e.preventDefault();
@@ -522,17 +582,37 @@ export function App({
     window.addEventListener('keydown', keyboard);
     return () => window.removeEventListener('keydown', keyboard);
   }, []);
-  function closeEvent() {
+  useEffect(() => {
+    setUnread((previous) => {
+      const next = new Set(previous);
+      for (const item of desk.events) if (isUnauthorizedCandidate(item)) next.add(item.id);
+      return next;
+    });
+  }, [desk.events]);
+  function closeEvent(restoreFocus = true) {
     setEvent(undefined);
+    setSourceLocation(undefined);
+    setRestoredFrom(undefined);
+    setEventSourceError('');
     setAudioUrl('');
     setAudioError('');
+    setHistoryOverlayId(undefined);
+    if (restoreFocus)
+      document
+        .querySelector<HTMLButtonElement>('[data-testid="event-row"][data-selected="true"] button')
+        ?.focus();
     dialogGeneration.current++;
     dialogAbort.current.abort();
     dialogAbort.current = new AbortController();
   }
   async function openEvent(summary: MonitoringEvent) {
-    closeEvent();
+    closeEvent(false);
     setSelectedEvent(summary.id);
+    setUnread((previous) => {
+      const next = new Set(previous);
+      next.delete(summary.id);
+      return next;
+    });
     setEvent(summary);
     setDisposition(summary.disposition || 'unreviewed');
     setComment(summary.operator_comment || '');
@@ -553,19 +633,32 @@ export function App({
       signal,
     );
   }
+  function reviewEvent() {
+    if (!event) return;
+    const generation = dialogGeneration.current,
+      signal = dialogAbort.current.signal;
+    void desk.run(
+      'Review event',
+      async () => {
+        const value = await desk.api.project<MonitoringEvent>(
+          desk.projectId,
+          'events/' + encodePathSegment(event.id) + '/review',
+          { disposition, comment },
+          signal,
+        );
+        if (generation === dialogGeneration.current && !signal.aborted) setEvent(value);
+      },
+      ['events'],
+    );
+  }
   async function openOriginal(id: string) {
     const generation = dialogGeneration.current,
       signal = dialogAbort.current.signal;
     await desk.run(
       'Load original sweep',
       async () => {
-        const value = await desk.api.project<Sweep>(
-          desk.projectId,
-          'history/' + encodePathSegment(id),
-          undefined,
-          signal,
-        );
-        if (generation === dialogGeneration.current) {
+        const value = await readProjectSweep(desk.api, desk.projectId, id, signal);
+        if (!signal.aborted && generation === dialogGeneration.current) {
           setOriginal(value);
           setOriginalOffset(0);
         }
@@ -576,57 +669,37 @@ export function App({
   }
   async function eventOriginal() {
     if (!event) return;
-    const source = event.source_refs?.at(-1);
-    const obs = event.peak_source?.observation_id ? event.peak_source : source;
-    if (obs?.observation_id) {
-      const id = obs.observation_id,
-        generation = dialogGeneration.current,
-        signal = dialogAbort.current.signal;
-      await desk.run(
-        'Original observation',
-        async () => {
-          const original = await readObservation(
-            desk.api,
-            obs.session_id,
-            obs.stream_id,
-            id,
-            signal,
-          );
-          if (!signal.aborted && generation === dialogGeneration.current)
-            setSourceObservation(original);
-        },
-        [],
-        signal,
-      );
-      return;
-    }
-    const sweepId = event.peak_source?.sweep_id || source?.sweep_id;
-    if (sweepId) {
-      await openOriginal(sweepId);
-      return;
-    }
     const generation = dialogGeneration.current,
       signal = dialogAbort.current.signal;
+    setEventSourceError('');
     await desk.run(
-      'Load original event source',
+      'Check original source',
       async () => {
-        const sources = await desk.api.project<Page<{ sweep_id: string }>>(
-          desk.projectId,
-          'events/' + encodePathSegment(event.id) + '/sources?limit=1',
-          undefined,
-          signal,
-        );
-        if (generation !== dialogGeneration.current || signal.aborted) return;
-        if (!sources.items[0]) throw Error('No original sweep is available for this event');
-        const value = await desk.api.project<Sweep>(
-          desk.projectId,
-          'history/' + encodePathSegment(sources.items[0].sweep_id),
-          undefined,
-          signal,
-        );
-        if (generation === dialogGeneration.current) {
-          setOriginal(value);
-          setOriginalOffset(0);
+        try {
+          const found = await readEventSource(
+            desk.api,
+            desk.projectId,
+            event,
+            desk.capabilities?.features.archive_source_locations === true,
+            signal,
+          );
+          if (signal.aborted || generation !== dialogGeneration.current) return;
+          if ('catalog' in found) {
+            setSourceLocation(found.catalog);
+          } else {
+            setSourceLocation(undefined);
+            setRestoredFrom(found.restoredFrom);
+            if ('observation' in found) setSourceObservation(found.observation);
+            else {
+              setOriginal(found.sweep);
+              setOriginalOffset(0);
+              setOriginalPoint(undefined);
+            }
+          }
+        } catch (cause) {
+          if (!signal.aborted && generation === dialogGeneration.current)
+            setEventSourceError(cause instanceof Error ? cause.message : String(cause));
+          throw cause;
         }
       },
       [],
@@ -669,10 +742,24 @@ export function App({
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+  function closeOriginal() {
+    setOriginal(undefined);
+    setSourceObservation(undefined);
+    setRestoredFrom(undefined);
+  }
+  const restoreNote = restoredFrom && (
+    <p className="break">
+      {t('Verified restored original')} · {restoredFrom.node} ·{' '}
+      {restoredFrom.volume_label || restoredFrom.volume_id}
+      <br />
+      SHA-256 <code>{restoredFrom.sha256}</code>
+    </p>
+  );
   const originalDialog = original && (
-    <Modal label={t('Original sweep')} close={() => setOriginal(undefined)} wide>
+    <Modal label={t('Original sweep')} close={closeOriginal} wide>
       <div className="eyebrow">{t('IMMUTABLE SOURCE')}</div>
       <h2>{t('Original sweep')}</h2>
+      {restoreNote}
       <p>
         <strong>
           {original.levels.length}
@@ -759,7 +846,7 @@ export function App({
           {t('Next points')}
         </button>
         <button onClick={downloadOriginal}>{t('Download original JSON')}</button>
-        <button onClick={() => setOriginal(undefined)}>{t('Close original')}</button>
+        <button onClick={closeOriginal}>{t('Close original')}</button>
       </div>
     </Modal>
   );
@@ -779,6 +866,11 @@ export function App({
       )}
     </div>
   );
+  const rfFailure =
+    rfPrimary && failedRfWorker(analyzerWorker) ? analyzerWorker?.last_error : undefined;
+  const globalFailure = p?.duty?.last_error || desk.guard?.error || p?.last_error;
+  const guardFailure =
+    globalFailure && !(rfFailure && globalFailure.includes(rfFailure)) ? globalFailure : undefined;
   const coverage = p?.coverage || 'stopped';
   const dutyStatus = p?.duty?.status;
   const waitingDuty = p?.duty?.enabled && dutyStatus === 'waiting';
@@ -835,6 +927,14 @@ export function App({
                 <option value="light">{t('Light')}</option>
               </select>
             </label>
+            <button
+              className="text-button"
+              data-testid="open-settings"
+              aria-keyshortcuts="Control+, Meta+,"
+              onClick={() => setSettingsOpen(true)}
+            >
+              {t('Settings')}
+            </button>
             {onConnectionSettings && (
               <button className="text-button" onClick={onConnectionSettings}>
                 {t('Connection settings')}
@@ -868,6 +968,14 @@ export function App({
                 </button>
               </>
             )}
+            {tripleAvailable && (
+              <button
+                aria-pressed={workspace === 'three-instrument'}
+                onClick={() => setScreen('three-instrument')}
+              >
+                {t('Three-instrument desk')}
+              </button>
+            )}
             {availableRf && (
               <button aria-pressed={desk.rfActive} onClick={() => setScreen('rf-explorer')}>
                 RF Explorer
@@ -882,7 +990,7 @@ export function App({
       </header>
     </>
   );
-  if (readOnly && !desk.rfActive)
+  if (readOnly && !desk.rfActive && !(workspace === 'three-instrument' && tripleAvailable))
     return (
       <div className="app-shell">
         {header}
@@ -892,6 +1000,18 @@ export function App({
             {desk.capabilities ? t('RF Explorer archive unavailable') : t('Connecting')}
           </p>
         </main>
+      </div>
+    );
+  if (workspace === 'three-instrument' && tripleAvailable)
+    return (
+      <div className="app-shell">
+        {header}
+        <ThreeInstrumentDesk
+          key={desk.connectionVersion}
+          desk={desk}
+          readOnly={readOnly}
+          prepare={prepareTriple}
+        />
       </div>
     );
   if (desk.rfActive)
@@ -979,6 +1099,43 @@ export function App({
             </div>
           </div>
         </div>
+        <div className="station-indicators" aria-label={t('Station indicators')}>
+          <span className={'indicator ' + (desk.health ? 'ok' : 'warn')}>
+            {t('Core')}: {desk.health ? t('online') : t('connecting')}
+          </span>
+          <span
+            className={
+              'indicator ' + (analyzerWorker?.alive || receiverWorker?.alive ? 'ok' : 'warn')
+            }
+          >
+            {t('Receive')}:{' '}
+            {analyzerWorker?.alive || receiverWorker?.alive ? t('active') : t('idle')}
+          </span>
+          <span className={'indicator ' + (desk.storage ? 'ok' : 'warn')}>
+            {t('Archive')}: {desk.storage ? t('ready') : t('unknown')}
+          </span>
+          <span className={'indicator ' + (desk.guard?.active ? 'ok' : 'warn')}>
+            {t('Guard')}: {desk.guard?.active ? t('armed') : t('stopped')}
+          </span>
+          <span className={'indicator ' + (displayPaused ? 'warn' : latest ? 'ok' : 'warn')}>
+            {t('Display')}: {displayPaused ? t('paused') : latest ? t('live') : t('waiting')}
+          </span>
+        </div>
+        <AlertBanner
+          events={desk.events}
+          soundEnabled={soundEnabled}
+          onOpen={(item) => {
+            setScreen('monitoring');
+            void openEvent(item);
+          }}
+          onAck={(ids) =>
+            setUnread((previous) => {
+              const next = new Set(previous);
+              for (const id of ids) next.delete(id);
+              return next;
+            })
+          }
+        />
         <div className={'guard-strip ' + (desk.guard?.active ? 'guard-active' : '')}>
           <div className="guard-label">
             <span
@@ -995,15 +1152,13 @@ export function App({
           <div className="coverage">
             <strong>
               {coverage === 'wide'
-                ? t('Broad coverage active')
+                ? t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
                 : coverage === 'narrow'
                   ? t('Narrow search · broad coverage paused')
                   : t('Coverage: {state}', { state: titleCase(coverage) })}
             </strong>
             <small>
-              {p?.duty?.last_error ||
-                desk.guard?.error ||
-                p?.last_error ||
+              {guardFailure ||
                 (waitingDuty
                   ? t('The node will run preflight when the scheduled window opens.')
                   : desk.guard?.active
@@ -1016,6 +1171,13 @@ export function App({
             </small>
           </div>
           <div className="actions">
+            <button
+              className="text-button"
+              disabled={desk.busy}
+              onClick={() => setDisplayPaused((value) => !value)}
+            >
+              {displayPaused ? t('Resume display') : t('Pause display')}
+            </button>
             <a
               className="preparation-link"
               href="#receive-preparation"
@@ -1051,7 +1213,8 @@ export function App({
             </button>
           </div>
         </div>
-        {actionStatus}
+        {!(rfFailure && desk.action.state === 'Error' && desk.action.text.includes(rfFailure)) &&
+          actionStatus}
         <Recovery desk={desk} />
         {!receiverOnly && (
           <section hidden={workspace !== 'research'} aria-label={t('Research workspace')}>
@@ -1078,18 +1241,25 @@ export function App({
             />
           ) : (
             <Panel
-              title={t('Live spectrum')}
+              title={t('Spectrum window')}
               eyebrow={
                 p?.primary_source_kind ? sourceNames[p.primary_source_kind] : t('tinySA Ultra')
               }
               className="spectrum-panel"
               aside={
-                <span className="live-badge" data-testid="live-state">
-                  <span className={'dot ' + (desk.live.state.startsWith('Live') ? 'ok' : 'warn')} />
-                  {t(desk.live.state)}
-                </span>
+                <SweepDisplayBadge
+                  sweep={unavailable ?? latest}
+                  worker={analyzerWorker}
+                  running={
+                    !!desk.guard?.active || !!desk.search?.active || p?.state === 'collecting'
+                  }
+                  transport={desk.live.state}
+                />
               }
             >
+              {rfPrimary && (
+                <RfRecordingFacts worker={analyzerWorker} saved={rfSavedRows?.at(-1)} />
+              )}
               {rfPrimary &&
                 p?.primary_stream_id &&
                 desk.capabilities?.features.rf_explorer_survey_panorama === true &&
@@ -1103,7 +1273,7 @@ export function App({
                     api={desk.api}
                     session={p.active_session_id}
                     stream={p.primary_stream_id}
-                    running={!!desk.guard?.active || p.state === 'collecting'}
+                    running={!!analyzerWorker?.alive}
                     paused={false}
                     bookmarks={desk.capabilities.features.frequency_bookmarks === true}
                     readOnly={readOnly}
@@ -1240,25 +1410,55 @@ export function App({
                 <span data-testid="source-id">
                   {unavailable?.id || latest?.id || t('Waiting for a committed sweep')}
                 </span>
-                <span>{utc(unavailable?.interval.ended_at ?? latest?.interval.ended_at)}</span>
+                <span>
+                  {utc(unavailable?.interval.ended_at ?? latest?.interval.ended_at)}
+                  {!rfPrimary && (unavailable || latest) && (
+                    <>
+                      {' '}
+                      · {t('Source age')}{' '}
+                      <SourceAge at={unavailable?.interval.ended_at ?? latest?.interval.ended_at} />
+                    </>
+                  )}
+                </span>
               </div>
+              <small className="muted" data-testid="live-state">
+                {t('Event connection')} · {t(desk.live.state)}
+              </small>
               {desk.live.gaps > 0 && (
-                <p className="callout">
-                  {desk.live.gaps}
-                  {' ' +
-                    t(
-                      'client sequence/backlog gap(s). Replaying the archive from the last applied event; the render buffer is bounded.',
-                    )}
-                </p>
+                <p className="callout">{eventGapText(desk.live.gaps, desk.live.state)}</p>
               )}
             </Panel>
           )}
           <div className="side-stack">
             {workspace === 'monitoring' && (
-              <EventQueue
+              <EventSidePanel
                 desk={desk}
                 selected={selectedEvent}
+                event={event}
+                unread={unread}
+                collapsed={eventsCollapsed}
+                setCollapsed={setEventsCollapsed}
                 open={(item) => void openEvent(item)}
+                close={() => closeEvent()}
+                disposition={disposition}
+                setDisposition={setDisposition}
+                comment={comment}
+                setComment={setComment}
+                onReview={reviewEvent}
+                sourceLocation={sourceLocation}
+                eventSourceError={eventSourceError}
+                onOriginal={() => void eventOriginal()}
+                onPlayAudio={() => void playAudio()}
+                audioUrl={audioUrl}
+                audioError={audioError}
+                audioRef={audio}
+                transport={transport}
+                historyOverlayId={historyOverlayId}
+                setHistoryOverlayId={setHistoryOverlayId}
+                decodedVerified={
+                  !!receiverSettings?.frequency_readback &&
+                  receiverSettings.frequency_readback === true
+                }
               />
             )}
             {(!p || !!p.receiver_stream_id) && (
@@ -1361,6 +1561,13 @@ export function App({
             <PreparationPanel desk={desk} />
             {!receiverOnly && !rfPrimary && <ScanPlan desk={desk} />}
             <AllowedPanel desk={desk} />
+            <PrivateBackupStatus api={desk.api} />
+            <section className="panel">
+              <h2>{t('Diagnostics')}</h2>
+              <a href={transport.native ? './renderer-lab.html' : '/modern/renderer-lab.html'}>
+                {t('Renderer experiment')}
+              </a>
+            </section>
           </div>
         </section>
         <footer className="page-footer">
@@ -1373,137 +1580,48 @@ export function App({
           desk={desk}
           onLocalArchiveSettings={localWindows ? onConnectionSettings : undefined}
           resume={wizard === 'resume' ? p : undefined}
+          onThreeInstruments={
+            tripleAvailable && physicalDutyAvailable(desk)
+              ? () => {
+                  setWizard(undefined);
+                  setScreen('three-instrument');
+                  setPrepareTriple(true);
+                }
+              : undefined
+          }
           close={() => setWizard(undefined)}
         />
       )}
-      {event && (
-        <Modal label={t('Event details')} close={closeEvent}>
-          <h2>{t('Event details')}</h2>
-          <div className="event-frequency mono">{hz(event.center_frequency_hz)}</div>
-          <p>
-            {titleCase(event.kind)} · {event.peak_level}
-            {' ' + t(event.level_unit ?? 'dBm') + ' · '}
-            {event.source_count}
-            {' ' +
-              t(event.level_unit === 's_meter_count' ? 'source observations' : 'source sweeps')}
-          </p>
-          <dl className="status-list">
-            <div>
-              <dt>{t('First seen')}</dt>
-              <dd className="mono">{utc(event.first_seen)}</dd>
-            </div>
-            <div>
-              <dt>{t('Last seen')}</dt>
-              <dd className="mono">{utc(event.last_seen)}</dd>
-            </div>
-            <div>
-              <dt>{t('Analysis')}</dt>
-              <dd>{titleCase(event.analysis?.state || t('pending'))}</dd>
-            </div>
-            <div>
-              <dt>{t('Original event ID')}</dt>
-              <dd className="mono break">{event.id}</dd>
-            </div>
-          </dl>
-          <div className="actions">
-            <button
-              className="primary"
-              disabled={
-                desk.busy ||
-                (event.level_unit === 's_meter_count' &&
-                  !event.peak_source?.observation_id &&
-                  !event.source_refs?.some((s) => s.observation_id))
-              }
-              onClick={() => void eventOriginal()}
-            >
-              {t(event.level_unit === 's_meter_count' ? 'Original observation' : 'Original sweep')}
-            </button>
-            <button disabled={desk.busy || !event.analysis?.audio} onClick={() => void playAudio()}>
-              {t('Play audio')}
-            </button>
-          </div>
-          <EventReceiver event={event} api={desk.api} />
-          {desk.capabilities?.features.monitoring_signal_catalog === true && (
-            <SignalHypotheses api={desk.api} projectId={desk.projectId} event={event} />
-          )}
-          {supportsPairedRechecks(desk, event.run_session_id) && (
-            <PairedRechecks
-              key={JSON.stringify([desk.connectionVersion, desk.projectId, event.id])}
-              desk={desk}
-              eventId={event.id}
-            />
-          )}
-          <audio
-            ref={audio}
-            controls
-            src={audioUrl || undefined}
-            preload="none"
-            aria-label={t('Event audio evidence')}
-          />
-          {audioError && <p className="error-text">{t(audioError)}</p>}
-          {event.analysis?.audio && (
-            <AudioEvidence
-              key={desk.connectionVersion + '\0' + desk.projectId + '\0' + event.id}
-              api={desk.api}
-              projectId={desk.projectId}
-              eventId={event.id}
-              available={desk.capabilities?.features.audio_evidence_export === true}
-              audio={transport.audio}
-            />
-          )}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const generation = dialogGeneration.current,
-                signal = dialogAbort.current.signal;
-              void desk.run(
-                'Review event',
-                async () => {
-                  const value = await desk.api.project<MonitoringEvent>(
-                    desk.projectId,
-                    'events/' + encodePathSegment(event.id) + '/review',
-                    { disposition, comment },
-                    signal,
-                  );
-                  if (generation === dialogGeneration.current && !signal.aborted) setEvent(value);
-                },
-                ['events'],
-              );
-            }}
-          >
-            <label>
-              {t('Disposition')}
-              <select value={disposition} onChange={(e) => setDisposition(e.target.value)}>
-                {['unreviewed', 'authorized', 'false_positive', 'investigate'].map((value) => (
-                  <option key={value} value={value}>
-                    {titleCase(value)}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              {t('Operator comment')}
-              <textarea
-                maxLength={1000}
-                value={comment}
-                onChange={(e) => setComment(e.target.value)}
-              />
-            </label>
-            <div className="actions">
-              <button disabled={desk.busy}>{t('Save review')}</button>
-              <button type="button" onClick={closeEvent}>
-                {t('Close event')}
-              </button>
-            </div>
-          </form>
-        </Modal>
-      )}
+      <SettingsHub
+        desk={desk}
+        open={settingsOpen}
+        close={() => setSettingsOpen(false)}
+        theme={theme}
+        setTheme={setTheme}
+        displayPaused={displayPaused}
+        setDisplayPaused={setDisplayPaused}
+        soundEnabled={soundEnabled}
+        setSoundEnabled={setSoundEnabled}
+        onConnectionSettings={onConnectionSettings}
+        onDutySetup={() => setWizard(p ? 'resume' : 'new')}
+        onFocusPreparation={() => {
+          setScreen('monitoring');
+          document.getElementById('receive-preparation')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+        onFocusAllowed={() => {
+          setScreen('monitoring');
+          document.getElementById('receive-preparation')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+        onFocusScanPlan={() => {
+          setScreen('monitoring');
+          document.getElementById('receive-preparation')?.scrollIntoView({ behavior: 'smooth' });
+        }}
+      />
       {sourceObservation && (
-        <OriginalObservation
-          source={sourceObservation}
-          close={() => setSourceObservation(undefined)}
-        >
-          {event?.receiver_context_key &&
+        <OriginalObservation source={sourceObservation} close={closeOriginal}>
+          {restoreNote}
+          {!restoredFrom &&
+            event?.receiver_context_key &&
             desk.capabilities?.features.ardv1_receiver_panorama_context === true && (
               <EventReceiverPanorama
                 api={desk.api}

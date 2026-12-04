@@ -6,11 +6,16 @@ macOS SwiftUI в одном изолированном запуске. Он не
 
 ## Подготовка
 
-Из корня checkout установите Python 3.12, зависимости проекта и Node 24.
-Для Tk нужен доступный desktop; Linux CI использует Xvfb.
+Для локального прогона установите Python 3.12, Node 26 и Pandoc с поддержкой
+GFM. Проверьте `pandoc --version` в том же терминале, в котором запускаете тесты.
+Pandoc собирает страницы конфиденциальности и поддержки Field. Тест открывает обе
+страницы и сверяет текст, ссылки и состав опубликованных файлов.
+Матрица CI устанавливает сборку Pandoc для ОС и архитектуры runner по хешам
+из `requirements/field-renderer.lock`. Для Tk нужен рабочий стол. На Linux CI использует Xvfb.
 
 ```sh
-python -m pip install '.[serial,test]'
+python -m pip install --require-hashes -r requirements/core.lock
+python -m pip install --no-deps '.[serial,test]'
 python -m tests.run_release_checks --report-dir release-reports
 ```
 

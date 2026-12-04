@@ -1,4 +1,6 @@
 import { expect, it } from 'vitest';
+import { isWorkerSweepCandidate, rfDisplayLabel } from '../src/RfRecording';
+import type { WorkerStatus } from '../src/types';
 import { rfExplorerSession } from '../src/rf-explorer';
 import { responseValue } from '../src/wire';
 
@@ -164,4 +166,82 @@ it('only identifies an input from explicit device readback and keeps simulation 
     simulated: true,
     confirmed: true,
   });
+});
+
+it('requires a running worker, a saved sweep from this attempt and a fresh timestamp for a current display', () => {
+  const worker: WorkerStatus = {
+    stream_id: 'a',
+    device: 'RF Explorer',
+    adapter: 'rf-explorer-3g-serial',
+    state: 'running',
+    alive: true,
+    measurements: 1,
+    started_at: '2026-11-24T02:00:00.000009Z',
+    last_measurement_id: 'saved',
+    last_measurement_at: '2026-11-24T02:00:01Z',
+    current: {},
+  };
+  const sweep = {
+    id: 'saved',
+    interval: { started_at: worker.started_at!, ended_at: worker.last_measurement_at! },
+  };
+  const status = { worker, sweep, running: true, transport: 'Live · committed data' };
+  const now = Date.parse(sweep.interval.ended_at);
+  expect(rfDisplayLabel(status, now + 30_000)).toBe('Current saved sweep');
+  expect(rfDisplayLabel(status, now + 30_001)).toBe('No recent saved sweep');
+  expect(rfDisplayLabel(status, now - 1000)).toBe('Check measurement time');
+  expect(rfDisplayLabel({ ...status, worker: { ...worker, measurements: 0 } }, now)).toBe(
+    'Saved window awaiting worker confirmation',
+  );
+  expect(
+    rfDisplayLabel({ ...status, sweep: undefined, worker: { ...worker, measurements: 0 } }, now),
+  ).toBe('Awaiting first saved sweep');
+  expect(rfDisplayLabel({ ...status, worker: undefined }, now)).toBe('Archived sweep');
+  expect(
+    rfDisplayLabel({ ...status, worker: { ...worker, state: 'error', alive: false } }, now),
+  ).toBe('Acquisition interrupted');
+  expect(rfDisplayLabel({ ...status, paused: true }, now)).toBe('Display paused');
+  expect(rfDisplayLabel({ ...status, transport: 'Sequence gap — resynchronizing' }, now)).toBe(
+    'Event stream interrupted',
+  );
+  const previous = {
+    ...sweep,
+    id: 'previous',
+    interval: { started_at: '2026-11-24T02:00:00.000008Z', ended_at: worker.started_at! },
+  };
+  expect(isWorkerSweepCandidate(previous, worker)).toBe(false);
+  expect(rfDisplayLabel({ ...status, sweep: previous }, now)).toBe('Waiting for saved window');
+});
+
+it('waits for the worker ID when another producer imports into the running stream', () => {
+  const worker: WorkerStatus = {
+    stream_id: 'analyzer',
+    device: 'RF Explorer',
+    adapter: 'rf-explorer-3g-serial',
+    state: 'running',
+    alive: true,
+    measurements: 6,
+    started_at: '2026-11-24T02:00:00Z',
+    last_measurement_id: 'worker-6',
+    last_measurement_at: '2026-11-24T02:00:04Z',
+    current: {},
+  };
+  const sweep = {
+    id: 'import',
+    interval: { started_at: '2026-11-24T02:00:05Z', ended_at: '2026-11-24T02:00:06Z' },
+  };
+  const status = { worker, sweep, running: true, transport: 'Live · committed data' };
+  const now = Date.parse(sweep.interval.ended_at);
+  expect(isWorkerSweepCandidate(sweep, worker)).toBe(true);
+  expect(rfDisplayLabel(status, now)).toBe('Saved window awaiting worker confirmation');
+  const sameUtc = {
+    ...sweep,
+    interval: { started_at: worker.started_at!, ended_at: worker.last_measurement_at! },
+  };
+  expect(rfDisplayLabel({ ...status, sweep: sameUtc }, now)).toBe(
+    'Saved window awaiting worker confirmation',
+  );
+  expect(rfDisplayLabel({ ...status, sweep: { ...sameUtc, id: 'worker-6' } }, now)).toBe(
+    'Current saved sweep',
+  );
 });

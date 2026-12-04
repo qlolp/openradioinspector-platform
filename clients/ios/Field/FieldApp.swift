@@ -85,11 +85,69 @@ private enum FieldInformation: String, Hashable {
     case privacy, support
 
     var title: String { self == .privacy ? "Конфиденциальность" : "Поддержка" }
-    var publicURL: URL { URL(string: "https://qlolp.github.io/openradioinspector-app/field/\(rawValue)/")! }
+    private static let site: URL? = {
+        guard let file = Bundle.main.url(forResource: "public-site", withExtension: "txt"),
+              let text = try? String(contentsOf: file, encoding: .utf8),
+              let url = URL(string: text.trimmingCharacters(in: .whitespacesAndNewlines)),
+              url.scheme == "https", url.host != nil else { return nil }
+        return url
+    }()
+
+    var publicURL: URL? {
+        Self.site?.appendingPathComponent("field", isDirectory: true).appendingPathComponent(rawValue, isDirectory: true)
+    }
+
 }
 
 private struct FieldInformationView: View {
     @State var page: FieldInformation
+
+    private enum ParagraphPart {
+        case text(AttributedString)
+        case documentLink(String, URL, FieldInformation)
+    }
+
+    private func parts(_ markdown: String) -> [ParagraphPart] {
+        let text = (try? AttributedString(markdown: markdown)) ?? AttributedString(markdown)
+        var result: [ParagraphPart] = []
+        var start = text.startIndex
+        for (url, range) in text.runs[\.link] {
+            guard let url, let target = [FieldInformation.privacy, .support].first(where: {
+                url == $0.publicURL || url.relativeString == "\($0.rawValue).md"
+            }) else { continue }
+            if start < range.lowerBound {
+                result.append(.text(AttributedString(text[start..<range.lowerBound])))
+            }
+            result.append(.documentLink(String(text[range].characters), url, target))
+            start = range.upperBound
+        }
+        if start < text.endIndex {
+            result.append(.text(AttributedString(text[start..<text.endIndex])))
+        }
+        return result
+    }
+
+    private func paragraphView(_ markdown: String) -> some View {
+        let items = parts(markdown)
+        return VStack(alignment: .leading, spacing: 4) {
+            ForEach(items.indices, id: \.self) { index in
+                switch items[index] {
+                case .text(let text):
+                    Text(text).textSelection(.enabled)
+                case let .documentLink(label, url, target):
+                    Link(destination: url) {
+                        Text(verbatim: label)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                            .contentShape(Rectangle())
+                    }
+                    .environment(\.openURL, OpenURLAction { _ in
+                        page = target
+                        return .handled
+                    })
+                }
+            }
+        }
+    }
 
     var body: some View {
         ScrollView {
@@ -104,22 +162,18 @@ private struct FieldInformationView: View {
                             Text(String(paragraph.drop(while: { $0 == "#" || $0 == " " })))
                                 .font(.headline).accessibilityAddTraits(.isHeader)
                         } else {
-                            Text((try? AttributedString(markdown: paragraph)) ?? AttributedString(paragraph))
+                            paragraphView(paragraph)
                         }
                     }
-                    .environment(\.openURL, OpenURLAction { url in
-                        for target in [FieldInformation.privacy, .support] where url == target.publicURL {
-                            page = target
-                            return .handled
-                        }
-                        return .systemAction
-                    })
                 } else {
                     Text("Не удалось открыть документ в приложении.")
                 }
-                Link("Открыть в браузере", destination: page.publicURL)
+                if let url = page.publicURL {
+                    Link("Открыть в браузере", destination: url)
+                } else {
+                    Text("Адрес публичного сайта пока не настроен.")
+                }
             }
-            .textSelection(.enabled)
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding()
         }

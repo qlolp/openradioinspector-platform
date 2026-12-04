@@ -124,6 +124,7 @@ class FieldService : Service() {
 
     fun start(config: FieldConfig) {
         if (active != null || pending != null) return
+        events.update { FieldState(status = "Проверка USB-прибора", sessions = it.sessions) }
         try {
             config.checkedBaud()
             val device = usb.deviceList.values.singleOrNull { it.deviceId == config.deviceId }
@@ -143,7 +144,7 @@ class FieldService : Service() {
                 usb.requestPermission(device, grant)
             }
         } catch (e: Exception) {
-            pending = null
+                    pending = null
             idle("Ошибка запуска: ${e.message}")
         }
     }
@@ -204,15 +205,26 @@ class FieldService : Service() {
             if (job.stopReason.get() == null) UsbBridge.open(usb, job.device, job.config).use { bridge ->
                 job.bridge = bridge
                 if (job.stopReason.get() != null) return@use
+                val receiver = job.config.profile == "ardv1"
+                events.update { state ->
+                    if (job.stopReason.get() != null || !state.running) state
+                    else state.copy(status = if (receiver) "Порт открыт · ожидаем первую точку" else "Порт открыт · ожидаем первый свип")
+                }
                 val handle = NativeCapture.open(bridge.nativeFd, job.config.nativePlan().toString())
                 try {
                     while (job.stopReason.get() == null) {
                         val raw = NativeCapture.next(handle) ?: break
+                        if (events.value.firstCommittedAt == null) events.update { state ->
+                            if (job.stopReason.get() != null || !state.running) state
+                            else state.copy(status = "Прибор ответил · сохранение первой записи")
+                        }
                         val sample = write { requireNotNull(job.archive).measurement(raw, job.config) }
                         events.update { current ->
                             val previous = if (sample.frequencies == current.frequenciesHz) current.waterfall else emptyList()
-                            current.copy(status = "Идёт запись", measurementId = sample.id,
+                            val status = if (current.running && job.stopReason.get() == null) "Идёт запись" else current.status
+                            current.copy(status = status, measurementId = sample.id,
                                 measurementKind = if (sample.receiver == null) "sweep" else "observation", frequenciesHz = sample.frequencies,
+                                firstCommittedAt = current.firstCommittedAt ?: sample.endedAt, lastCommittedAt = sample.endedAt,
                                 values = sample.values, unit = sample.unit, sequence = current.sequence + 1,
                                 waterfall = if (sample.receiver == null) (previous + listOf(sample.values)).takeLast(64) else emptyList(),
                                 receiverSamples = sample.receiver?.let { (current.receiverSamples + it).takeLast(256) }

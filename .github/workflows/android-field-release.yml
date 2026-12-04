@@ -151,5 +151,13 @@ jobs:
           FIELD_PLAY_CERT_SHA256: ${{ vars.FIELD_PLAY_CERT_SHA256 }}
           FIELD_UPLOAD_CERT_SHA256: ${{ vars.FIELD_UPLOAD_CERT_SHA256 }}
           FIELD_REVIEWED_SUMS: ${{ needs.review.outputs.sums }}
+          ORI_PUBLICATION_RECEIPT: ${{ runner.temp }}/receipt.json
           FIELD_ACCEPTANCE_BUNDLE: ${{ steps.witness.outputs.bundle-path }}
         run: python3 -m tools.field.play_distribution publish --out "$RUNNER_TEMP/approved" --proof "$FIELD_ACCEPTANCE_BUNDLE"
+      - name: Seal the publication receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: storefront-publication-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt.json
+          if-no-files-found: error
+          retention-days: 90

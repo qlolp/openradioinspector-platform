@@ -84,7 +84,9 @@ struct ArchiveRecord: View {
                 else { ProgressView() }
                 if let link = row.link {
                     Section("Связанная запись") {
-                        NavigationLink(link.kind.title + " · " + link.identifier.rawValue, value: link)
+                        let title = link.kind == .sweep ? "Исходный свип" :
+                            (link.kind == .observation ? "Исходное наблюдение" : link.kind.title)
+                        NavigationLink(title + " · " + link.identifier.rawValue, value: link)
                             .accessibilityIdentifier("linked-" + link.kind.rawValue)
                     }
                 }

@@ -21,6 +21,35 @@ class RuntimeContractTests(unittest.TestCase):
     def documents(self):
         return json.loads(BASELINE.read_text()), json.loads(SOURCE.read_text())
 
+    def test_stream_recovery_requires_native_feature_and_operator_authorization(self):
+        baseline, extension = self.documents()
+        runtime = self.composer().compose_runtime_document(baseline, extension)
+        operation = runtime['paths']['/api/v1/sessions/{id}/streams/{stream_id}/recover']['post']
+        self.assertIn('rust-candidate', operation['x-ori-backends'])
+        self.assertEqual(operation['x-ori-feature-requirements'], ['explicit_stream_recovery'])
+        self.assertFalse(operation.get('x-ori-reader-access', False))
+
+    def test_cold_location_and_restored_original_use_read_scope_and_explicit_lineage(self):
+        baseline, extension = self.documents()
+        runtime = self.composer().compose_runtime_document(baseline, extension)
+        base = '/api/v1/sessions/{id}/archive/'
+        for action in ('locations', 'original'):
+            op = runtime['paths'][base + action]['get']
+            self.assertIn(op['operationId'], extension['reader_operations'])
+            self.assertEqual(op['x-ori-feature-requirements'], ['archive_source_locations'])
+            self.assertNotIn(base + action, baseline['paths'])
+            query = {p['name']: p for p in op['parameters'] if p['in'] == 'query'}
+            self.assertTrue(query['kind']['required'] and query['source_id']['required'])
+            if action == 'original':
+                self.assertTrue(query['segment_sha256']['required'])
+                self.assertFalse(query['node']['required'])
+                self.assertIn('413', op['responses'])
+            else:
+                self.assertNotIn('node', query)
+        fields = runtime['components']['schemas']['ColdSourceLocations']['properties']
+        self.assertIn('ambiguous_source', fields['status']['enum'])
+        self.assertEqual(fields['locations']['maxItems'], 16)
+
     def test_single_receiver_archive_reading_is_independent_of_live_usb(self):
         baseline, extension = self.documents()
         paths = self.composer().compose_runtime_document(baseline, extension)['paths']

@@ -3,7 +3,10 @@ use crate::{
     Core,
     error::{ApiError, ApiResult},
 };
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+use base64::{
+    Engine, alphabet,
+    engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig, URL_SAFE_NO_PAD},
+};
 use ori_archive::{MeasurementCursor, SweepQuery};
 use ori_contracts::{normalize_utc, parse_json_value, to_json_vec};
 use serde_json::{Value, json};
@@ -65,7 +68,24 @@ pub(crate) async fn summaries(
     if matches!((filter.min_hz,filter.max_hz),(Some(a),Some(b))if b<a) {
         return Err(ApiError::invalid("Summary frequency interval is reversed"));
     }
-    let filters = BTreeMap::from([
+    summary_page(
+        core,
+        session,
+        filter,
+        query.get("after").map(String::as_str),
+        None,
+    )
+    .await
+}
+
+async fn summary_page(
+    core: &Core,
+    session: &str,
+    mut filter: SweepQuery,
+    after: Option<&str>,
+    context: Option<Value>,
+) -> ApiResult<Value> {
+    let mut filters = BTreeMap::from([
         ("session_id", json!(session)),
         ("stream_id", json!(filter.stream_id)),
         ("start", json!(filter.start)),
@@ -73,22 +93,37 @@ pub(crate) async fn summaries(
         ("min_hz", json!(filter.min_hz)),
         ("max_hz", json!(filter.max_hz)),
     ]);
+    let is_frequency_history = context.is_some();
+    if let Some(context) = context {
+        filters.insert("context", context);
+    }
     let digest = Sha256::digest(
         to_json_vec(&filters).map_err(|_| ApiError::invalid("Summary filter encoding"))?,
     )
     .iter()
     .map(|byte| format!("{byte:02x}"))
     .collect::<String>();
-    let current = core.archive()?.sweep_ingestion_boundary(session).await?;
-    let mut boundary = current;
-    if let Some(after) = query.get("after") {
+    let mut cursor_boundary = None;
+    if let Some(after) = after {
         let invalid = || ApiError::invalid("Invalid summary cursor or changed filters");
         if after.is_empty() || after.len() > 16384 {
             return Err(invalid());
         }
-        let raw = URL_SAFE_NO_PAD
-            .decode(after.trim_end_matches('='))
-            .map_err(|_| invalid())?;
+        let raw = if is_frequency_history {
+            // Python b64decode(altchars=b"-_", validate=True) accepts mixed
+            // alphabets and unused trailing bits. Add exactly the missing padding.
+            let mut padded = after.replace('-', "+").replace('_', "/");
+            let missing = (4 - padded.len() % 4) % 4;
+            padded.extend(std::iter::repeat_n('=', missing));
+            GeneralPurpose::new(
+                &alphabet::STANDARD,
+                GeneralPurposeConfig::new().with_decode_allow_trailing_bits(true),
+            )
+            .decode(padded)
+        } else {
+            URL_SAFE_NO_PAD.decode(after.trim_end_matches('='))
+        }
+        .map_err(|_| invalid())?;
         let cursor = parse_json_value(&raw, 16384).map_err(|_| invalid())?;
         if cursor.as_object().is_none_or(|v| {
             v.len() != 5
@@ -100,7 +135,7 @@ pub(crate) async fn summaries(
         {
             return Err(invalid());
         }
-        boundary = cursor["boundary"].as_u64().ok_or_else(invalid)?;
+        cursor_boundary = Some(cursor["boundary"].as_u64().ok_or_else(invalid)?);
         let stamp = cursor["time"].as_str().ok_or_else(invalid)?;
         let id = cursor["id"]
             .as_str()
@@ -114,6 +149,24 @@ pub(crate) async fn summaries(
             id: id.into(),
         });
     }
+    if is_frequency_history {
+        let stream = filter
+            .stream_id
+            .as_deref()
+            .expect("frequency history stream");
+        let record = core.session(session).await?;
+        if !record["streams"]
+            .as_array()
+            .is_some_and(|streams| streams.iter().any(|s| s["id"] == stream))
+        {
+            return Err(ApiError::invalid(format!(
+                "Поток не принадлежит сеансу: {}",
+                stream
+            )));
+        }
+    }
+    let current = core.archive()?.sweep_ingestion_boundary(session).await?;
+    let boundary = cursor_boundary.unwrap_or(current);
     if boundary > current {
         return Err(ApiError::invalid(
             "Summary cursor belongs to a different archive state",
@@ -122,4 +175,181 @@ pub(crate) async fn summaries(
     let page = core.archive()?.sweep_summaries(filter, boundary).await?;
     let next=page.next_cursor.map(|cursor|to_json_vec(&json!({"v":1,"filter":digest,"boundary":boundary,"time":cursor.started_at,"id":cursor.id})).map(|raw|URL_SAFE_NO_PAD.encode(raw))).transpose().map_err(|_|ApiError::invalid("Summary cursor encoding"))?;
     Ok(json!({"items":page.items,"next_cursor":next}))
+}
+
+mod time;
+use time::history_time;
+
+pub(crate) async fn frequency_history(
+    core: &Core,
+    session: &str,
+    payload: Value,
+) -> ApiResult<Value> {
+    let required = ["stream_id", "frequencies_hz", "start", "end"];
+    if !payload.as_object().is_some_and(|map| {
+        required.iter().all(|k| map.contains_key(*k))
+            && map
+                .keys()
+                .all(|k| required.contains(&k.as_str()) || matches!(k.as_str(), "after" | "limit"))
+    }) {
+        return Err(ApiError::invalid(
+            "Нужны stream_id, frequencies_hz, start, end; допустимы limit и after",
+        ));
+    }
+    let stream = payload["stream_id"]
+        .as_str()
+        .filter(|s| (1..=128).contains(&s.chars().count()))
+        .ok_or_else(|| ApiError::invalid("Некорректный поток"))?;
+    let raw = payload["frequencies_hz"]
+        .as_array()
+        .filter(|items| (1..=4).contains(&items.len()))
+        .ok_or_else(|| ApiError::invalid("Выберите от одной до четырёх частот"))?;
+    let mut frequencies = Vec::new();
+    for value in raw {
+        let hz = value
+            .as_u64()
+            .filter(|hz| *hz <= 9_007_199_254_740_991)
+            .ok_or_else(|| ApiError::invalid("Частота должна быть целым числом Гц"))?;
+        if frequencies.contains(&hz) {
+            return Err(ApiError::invalid("Частоты не должны повторяться"));
+        }
+        frequencies.push(hz);
+    }
+    let start = history_time(&payload["start"])?;
+    let end = history_time(&payload["end"])?;
+    let limit = payload
+        .get("limit")
+        .map(|v| v.as_u64())
+        .unwrap_or(Some(100))
+        .filter(|n| (1..=100).contains(n))
+        .ok_or_else(|| ApiError::invalid("Summary limit must be 1..100"))? as usize;
+    if end <= start {
+        return Err(ApiError::invalid("Summary end must follow start"));
+    }
+    let after = match &payload["after"] {
+        Value::Null => None,
+        Value::String(s) => Some(s.as_str()),
+        _ => {
+            return Err(ApiError::invalid(
+                "Invalid summary cursor or changed filters",
+            ));
+        }
+    };
+    let mut filter = SweepQuery::session(session);
+    filter.start = Some(start.clone());
+    filter.end = Some(end.clone());
+    filter.stream_id = Some(stream.into());
+    filter.limit = limit;
+    let page = summary_page(
+        core,
+        session,
+        filter,
+        after,
+        Some(json!({"frequency_history_v1":frequencies})),
+    )
+    .await?;
+    let mut items = Vec::new();
+    for row in page["items"].as_array().expect("summary page") {
+        let id = row["id"].as_str().expect("summary id");
+        let sweep = core
+            .archive()?
+            .get_sweep(id)
+            .await?
+            .ok_or_else(|| ApiError::missing("sweep_not_found"))?;
+        items.push(history_item(sweep, &frequencies)?);
+    }
+    Ok(
+        json!({"session_id":session,"stream_id":stream,"start":start,"end":end,"frequencies_hz":frequencies,"items":items,"next_cursor":page["next_cursor"]}),
+    )
+}
+
+fn history_item(mut sweep: Value, frequencies: &[u64]) -> ApiResult<Value> {
+    let corrupt = || {
+        ApiError::from(ori_archive::ArchiveError::Corrupt(
+            "invalid frequency history source".into(),
+        ))
+    };
+    let grid = sweep["frequencies_hz"].as_array().ok_or_else(corrupt)?;
+    let levels = sweep["levels"]
+        .as_array()
+        .filter(|v| v.len() == grid.len())
+        .ok_or_else(corrupt)?;
+    let mut samples = Vec::new();
+    for &requested in frequencies {
+        let mut nearest = None;
+        let mut below = false;
+        let mut above = false;
+        for (index, bin) in grid.iter().enumerate() {
+            let hz = bin.as_u64().ok_or_else(corrupt)?;
+            below |= hz <= requested;
+            above |= hz >= requested;
+            let candidate = (requested.abs_diff(hz), hz, index);
+            nearest = Some(nearest.map_or(candidate, |old| candidate.min(old)));
+        }
+        let bin = nearest.filter(|_| below && above);
+        samples.push(json!({"requested_hz":requested,"frequency_hz":bin.map(|(_,hz,_)|hz),"level":bin.map(|(_,_,i)| &levels[i])}));
+    }
+    let mut settings = sweep["settings"].take();
+    let map = settings.as_object_mut().ok_or_else(corrupt)?;
+    map.remove("measurement_qualification");
+    map.remove("sequence");
+    let unknown = map.is_empty();
+    let mut context = json!({"stream":sweep["stream_id"],"unit":sweep["level_unit"],"grid":sweep["frequencies_hz"].take(),"settings":settings});
+    if unknown {
+        context["unknown_configuration"] = sweep["id"].clone();
+    }
+    context.sort_all_objects();
+    // Python interval fields use datetime.isoformat's automatic precision.
+    for field in ["started_at", "ended_at"] {
+        if let Some(stamp) = sweep["interval"][field]
+            .as_str()
+            .and_then(|v| v.strip_suffix(".000000Z"))
+        {
+            sweep["interval"][field] = json!(format!("{stamp}Z"));
+        }
+    }
+    let mut digest = Sha256::new();
+    hash_json(&mut digest, &context)?;
+    let segment_id = digest
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
+    Ok(
+        json!({"sweep_id":sweep["id"],"interval":sweep["interval"],"level_unit":sweep["level_unit"],"segment_id":segment_id,"samples":samples}),
+    )
+}
+
+// Compact, sorted UTF-8 JSON with Python's numeric spelling, including exponents.
+fn hash_json(hash: &mut Sha256, value: &Value) -> ApiResult<()> {
+    match value {
+        Value::Array(array) => {
+            hash.update(b"[");
+            for (i, item) in array.iter().enumerate() {
+                if i > 0 {
+                    hash.update(b",");
+                }
+                hash_json(hash, item)?;
+            }
+            hash.update(b"]");
+        }
+        Value::Object(object) => {
+            hash.update(b"{");
+            for (i, (key, item)) in object.iter().enumerate() {
+                if i > 0 {
+                    hash.update(b",");
+                }
+                hash.update(serde_json::to_vec(key).expect("JSON string"));
+                hash.update(b":");
+                hash_json(hash, item)?;
+            }
+            hash.update(b"}");
+        }
+        Value::Number(n) if !n.is_i64() && !n.is_u64() => hash.update(
+            ori_monitoring::python_canonical_json(value)
+                .map_err(|_| ApiError::invalid("Invalid archived number"))?,
+        ),
+        scalar => hash.update(scalar.to_string()),
+    }
+    Ok(())
 }

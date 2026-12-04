@@ -47,6 +47,62 @@ fn python(script: &str, paths: &[&Path]) -> Vec<u8> {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn compact_a_python_v6_snapshot_and_rollback_native_post_switch_events() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = temp.path().join("old.sqlite");
+    let working = temp.path().join("working.sqlite");
+    let rollback = temp.path().join("rollback.sqlite");
+    python(
+        r#"
+import sys
+from contextlib import closing
+from radioinspector.session_store import SQLiteSessionStore
+from tests.test_compact_panorama_events import record
+with closing(SQLiteSessionStore(sys.argv[1])) as store:
+    record(store)
+"#,
+        &[&source],
+    );
+    inspect(&source, 6);
+    ori_archive::compact_archive(&source, &working).unwrap();
+    inspect(&source, 6);
+    inspect(&working, 7);
+    assert!(ori_archive::compact_archive(&source, &working).is_err());
+
+    let archive = Archive::open(ArchiveConfig::new(&working)).unwrap();
+    let before = archive.events(0, 16).await.unwrap();
+    assert_eq!(before.len(), 2);
+    let mut next = fixture()["sweep"].clone();
+    next["id"] = json!("post-switch");
+    let new = archive.append_sweeps(vec![next]).await.unwrap().events;
+    let full = archive.events(0, 16).await.unwrap();
+    assert_eq!(archive.events(2, 16).await.unwrap(), new);
+    archive.close().await.unwrap();
+    materialize_stopped_archive(&working, &rollback).unwrap();
+    inspect(&rollback, 6);
+    let reader = Archive::open(ArchiveConfig::new(&rollback)).unwrap();
+    assert_eq!(reader.events(0, 16).await.unwrap(), full);
+    reader.close().await.unwrap();
+    let read = python(
+        r#"
+import json, sys
+from contextlib import closing
+from radioinspector.contracts import to_primitive
+from radioinspector.session_store import SQLiteSessionStore
+with closing(SQLiteSessionStore(sys.argv[1])) as store:
+    events = [to_primitive(event) for event in store.events()]
+    assert store.get_sweep('post-switch').levels[1].hex() == '-0x0.0p+0'
+    print(json.dumps(events))
+"#,
+        &[&rollback],
+    );
+    assert_eq!(
+        ori_archive::parse_json_value(&read, 65536).unwrap(),
+        json!(full)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stopped_export_preserves_committed_wal_and_refuses_a_pinned_reader() {
     let temp = tempfile::tempdir().unwrap();
     let source = temp.path().join("source.sqlite");
@@ -273,4 +329,98 @@ store.close()
     assert!(materialize_archive(&path, &fresh).is_err());
     assert!(init_compact_archive(&fresh).await.is_err());
     assert!(!fresh.exists());
+}
+
+#[tokio::test]
+async fn both_writers_share_summary_rows_and_python_backfill_preserves_native_numbers() {
+    for version in [6, 7] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("shared.sqlite");
+        let mut config = ArchiveConfig::new(&path);
+        config.compact_sweep_events = version == 7;
+        let archive = Archive::open(config).unwrap();
+        let fixture = fixture();
+        let mut session = fixture["session"].clone();
+        session["created_at"] = json!("2026-11-11T12:00:00Z");
+        archive.create_session(session).await.unwrap();
+        let mut native = fixture["sweep"].clone();
+        native["id"] = json!("native");
+        native["levels"] = json!([9007199254740993_i64, 9007199254740992_i64, 0, -1]);
+        archive.append_sweeps(vec![native]).await.unwrap();
+        archive.close().await.unwrap();
+        python(
+            r#"
+import json, sys
+from pathlib import Path
+from radioinspector.session_store import SQLiteSessionStore
+from radioinspector.session_service import SessionService
+from radioinspector.sweep_summaries import backfill
+fixture = json.loads(Path('contracts/fixtures/measurement-v1.json').read_text())
+store = SQLiteSessionStore(sys.argv[1], compact_sweep_events=None)
+service = SessionService(store=store)
+try:
+    page = service.sweep_summaries(fixture['session']['id'])
+    assert page['items'][0]['peak_frequency_hz'] == 100000001
+    with store._connection:
+        store._connection.execute("DELETE FROM ori_sweep_summaries_v1 WHERE sweep_id='native'")
+    assert backfill(store, 1) == 1
+    service.ingest_sweep(fixture['sweep'])
+finally:
+    service.close()
+"#,
+            &[&path],
+        );
+        let archive = Archive::open(ArchiveConfig::new(&path)).unwrap();
+        let sid = "fixture-сессия";
+        let boundary = archive.sweep_ingestion_boundary(sid).await.unwrap();
+        let page = archive
+            .sweep_summaries(ori_archive::SweepQuery::session(sid), boundary)
+            .await
+            .unwrap();
+        let native = page.items.iter().find(|row| row["id"] == "native").unwrap();
+        assert_eq!(native["peak_level"], 9007199254740993_i64);
+        let python = page
+            .items
+            .iter()
+            .find(|row| row["id"] == fixture["sweep"]["id"])
+            .unwrap();
+        assert!(python["peak_level"].as_f64().unwrap().is_sign_negative());
+        assert_eq!(python["peak_frequency_hz"], 100000002);
+        archive.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn sweep_receipt_byte_limit_is_exact_for_inline_and_compact_events() {
+    let fixture = fixture();
+    for compact in [false, true] {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("budget.sqlite");
+        let mut config = ArchiveConfig::new(&path);
+        config.compact_sweep_events = compact;
+        let archive = Archive::open(config).unwrap();
+        let mut session = fixture["session"].clone();
+        session["created_at"] = json!("2026-11-11T12:00:00Z");
+        archive.create_session(session).await.unwrap();
+        let mut sweep = fixture["sweep"].clone();
+        sweep["id"] = json!("α-0");
+        sweep["settings"]["site"] = json!("точка \"☀\"");
+        let original = archive.append_sweeps(vec![sweep.clone()]).await.unwrap();
+        let bytes = serde_json::to_vec(&original.events[0]).unwrap().len();
+        archive.close().await.unwrap();
+        for (index, budget) in [bytes - 1, bytes].into_iter().enumerate() {
+            let mut config = ArchiveConfig::new(&path);
+            config.max_response_bytes = budget;
+            let archive = Archive::open(config).unwrap();
+            sweep["id"] = json!(format!("α-{}", index + 1));
+            let receipt = archive.append_sweeps(vec![sweep.clone()]).await.unwrap();
+            assert_eq!(receipt.events_complete, budget == bytes);
+            assert_eq!(receipt.events.len(), usize::from(budget == bytes));
+            if let Some(event) = receipt.events.first() {
+                assert_eq!(serde_json::to_vec(event).unwrap().len(), bytes);
+                assert_eq!(event["payload"]["sweep"], receipt.items[0]);
+            }
+            archive.close().await.unwrap();
+        }
+    }
 }

@@ -519,10 +519,14 @@ impl DeviceManager {
         target: &Target,
         gate: ExecutionGate,
         paused: bool,
+        recovery_ticket: Option<super::Ticket>,
     ) -> DeviceResult<(WorkerStatus, super::RetainedWorkerHandle)> {
         Self::stream(&self.session(&target.session_id).await?, &target.stream_id)?;
         gate.check(None)?;
-        let ticket = self.admit(target.clone())?;
+        let ticket = match recovery_ticket {
+            Some(ticket) => ticket,
+            None => self.admit(target.clone())?,
+        };
         let identity = ticket.pending.identity.clone();
         let manager = self.clone();
         let original_gate = gate.clone();

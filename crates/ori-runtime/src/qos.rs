@@ -175,6 +175,10 @@ impl BackgroundQos {
             changed.await;
         }
     }
+    /// Cache-only foreground status. No child ledger or archive I/O is needed.
+    pub fn under_acquisition_pressure(&self) -> bool {
+        self.0.state.lock().map_or(true, |state| state.pressure)
+    }
     pub fn status(&self) -> QosStatus {
         match self.0.state.lock() {
             Ok(state) => QosStatus {

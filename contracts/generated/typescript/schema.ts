@@ -284,6 +284,281 @@ export const schemas = {
     ],
     "type": "object"
   },
+  "DutyEvidence": {
+    "additionalProperties": true,
+    "properties": {
+      "alert": {
+        "type": "boolean"
+      },
+      "analysis_state": {
+        "description": "deferred_acquisition_pressure reserves resources for measurement. deferred_analysis_busy means another analysis holds the reader. Both return only committed originals and defer baseline analysis.",
+        "type": "string"
+      },
+      "as_of": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "classification": {
+        "enum": [
+          "insufficient_evidence",
+          "observed",
+          "candidate",
+          "corroborated_candidate"
+        ],
+        "type": "string"
+      },
+      "evidence_source": {
+        "description": "live_committed_heads identifies the latest committed original held per native worker.",
+        "type": "string"
+      },
+      "frequency_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "plan": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "schema_version": {
+        "const": 1,
+        "type": "integer"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "sources": {
+        "items": {
+          "$ref": "#/components/schemas/DutyEvidenceSource"
+        },
+        "maxItems": 3,
+        "type": "array"
+      }
+    },
+    "required": [
+      "schema_version",
+      "session_id",
+      "plan",
+      "as_of",
+      "frequency_hz",
+      "classification",
+      "alert",
+      "sources"
+    ],
+    "type": "object"
+  },
+  "DutyEvidenceSource": {
+    "additionalProperties": true,
+    "properties": {
+      "age_seconds": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "baseline_p95_dbm": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "baseline_source_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "bin_index": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "candidate": {
+        "type": "boolean"
+      },
+      "coverage": {
+        "enum": [
+          "measured",
+          "unmeasured",
+          "missing"
+        ],
+        "type": "string"
+      },
+      "detector_version": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "device": {
+        "type": "string"
+      },
+      "excess_db": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "frequency_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "interval": {
+        "anyOf": [
+          {
+            "$ref": "#/components/schemas/TimeInterval"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      },
+      "level": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "level_unit": {
+        "type": "string"
+      },
+      "mad_db": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "quality": {
+        "type": "string"
+      },
+      "rbw_applied_state": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "rbw_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "region_kind": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "role": {
+        "type": "string"
+      },
+      "settings_readback": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "settings_source": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "simulated": {
+        "type": [
+          "boolean",
+          "null"
+        ]
+      },
+      "smaller_is_stronger": {
+        "type": "boolean"
+      },
+      "source_href": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "source_id": {
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "source_kind": {
+        "enum": [
+          "sweep",
+          "observation"
+        ],
+        "type": "string"
+      },
+      "step_hz": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "stream_id": {
+        "type": "string"
+      },
+      "threshold_db": {
+        "type": [
+          "number",
+          "null"
+        ]
+      },
+      "window_source_ids": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      }
+    },
+    "required": [
+      "stream_id",
+      "device",
+      "role",
+      "level_unit",
+      "source_kind",
+      "source_id",
+      "source_href",
+      "interval",
+      "frequency_hz",
+      "level",
+      "age_seconds",
+      "bin_index",
+      "rbw_hz",
+      "step_hz",
+      "coverage",
+      "quality",
+      "candidate",
+      "smaller_is_stronger",
+      "simulated",
+      "baseline_source_ids",
+      "window_source_ids",
+      "region_kind",
+      "threshold_db",
+      "detector_version",
+      "settings_source",
+      "settings_readback",
+      "rbw_applied_state",
+      "baseline_p95_dbm",
+      "mad_db",
+      "excess_db"
+    ],
+    "type": "object"
+  },
   "Envelope": {
     "additionalProperties": true,
     "properties": {
@@ -957,6 +1232,246 @@ export const schemas = {
     ],
     "type": "object"
   },
+  "MonitoringStorageBudget": {
+    "additionalProperties": true,
+    "properties": {
+      "available_days": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "backup_reserve_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "bytes_per_day": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "filesystem_shortfall_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "minimum_free_bytes": {
+        "format": "uint64",
+        "type": "integer"
+      },
+      "observed_archive_bytes_per_day": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "quota_shortfall_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "required_free_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "restore_reserve_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "shortfall_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "sources": {
+        "items": {
+          "$ref": "#/components/schemas/MonitoringStorageSource"
+        },
+        "maxItems": 2,
+        "type": "array"
+      },
+      "status": {
+        "enum": [
+          "sufficient",
+          "shortfall",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "target_days": {
+        "const": 30,
+        "format": "uint64",
+        "type": "integer"
+      },
+      "wal_peak_allocated_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "wal_peak_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "wal_reserve_basis": {
+        "enum": [
+          "allocated_bytes",
+          "file_length",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "wal_reserve_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "session_id",
+      "target_days",
+      "sources",
+      "status",
+      "wal_reserve_basis",
+      "minimum_free_bytes",
+      "bytes_per_day",
+      "observed_archive_bytes_per_day",
+      "wal_peak_bytes",
+      "wal_peak_allocated_bytes",
+      "wal_reserve_bytes",
+      "backup_reserve_bytes",
+      "restore_reserve_bytes",
+      "required_free_bytes",
+      "filesystem_shortfall_bytes",
+      "quota_shortfall_bytes",
+      "shortfall_bytes",
+      "available_days"
+    ],
+    "type": "object"
+  },
+  "MonitoringStorageReport": {
+    "additionalProperties": true,
+    "properties": {
+      "budget_30d": {
+        "$ref": "#/components/schemas/MonitoringStorageBudget"
+      },
+      "capacity": {
+        "$ref": "#/components/schemas/JSONObject"
+      },
+      "filesystem_free_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "minimum_free_bytes": {
+        "format": "uint64",
+        "type": "integer"
+      },
+      "wal_bytes": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      }
+    },
+    "required": [
+      "capacity",
+      "filesystem_free_bytes",
+      "minimum_free_bytes"
+    ],
+    "type": "object"
+  },
+  "MonitoringStorageSource": {
+    "additionalProperties": true,
+    "properties": {
+      "bytes_per_day": {
+        "format": "uint64",
+        "type": [
+          "integer",
+          "null"
+        ]
+      },
+      "ended_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "kind": {
+        "enum": [
+          "analyzer",
+          "ardv1"
+        ],
+        "type": "string"
+      },
+      "level_unit": {
+        "type": "string"
+      },
+      "sample_count": {
+        "format": "uint64",
+        "maximum": 128,
+        "type": "integer"
+      },
+      "sampled_bytes": {
+        "description": "Measured variable-width source column bytes in the bounded sample.",
+        "format": "uint64",
+        "type": "integer"
+      },
+      "started_at": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "stream_id": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "stream_id",
+      "level_unit",
+      "sample_count",
+      "sampled_bytes",
+      "started_at",
+      "ended_at",
+      "bytes_per_day"
+    ],
+    "type": "object"
+  },
   "NewSession": {
     "additionalProperties": true,
     "properties": {
@@ -984,6 +1499,48 @@ export const schemas = {
       }
     },
     "required": [],
+    "type": "object"
+  },
+  "PrivateBackupStatus": {
+    "additionalProperties": false,
+    "properties": {
+      "configured": {
+        "type": "boolean"
+      },
+      "last_error": {
+        "pattern": "^(authorization|quota|network|source|encryption|integrity|storage|unavailable)$",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_restored_utc": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "last_uploaded_utc": {
+        "format": "date-time",
+        "type": [
+          "string",
+          "null"
+        ]
+      },
+      "pending": {
+        "maximum": 9007199254740991,
+        "minimum": 0,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "configured",
+      "pending",
+      "last_uploaded_utc",
+      "last_restored_utc",
+      "last_error"
+    ],
     "type": "object"
   },
   "RFExplorerBandPowerRequest": {
@@ -1796,6 +2353,12 @@ export const operations = {
     "path": "/api/v1/openapi.json",
     "query": []
   },
+  "get_api_v1_private_backup_status": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/private-backup/status",
+    "query": []
+  },
   "get_api_v1_sessions": {
     "max_request_bytes": null,
     "method": "GET",
@@ -1888,6 +2451,15 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/candidates/{candidate_id}",
     "query": []
   },
+  "get_api_v1_sessions_id_duty_evidence": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/sessions/{id}/duty-evidence",
+    "query": [
+      "at",
+      "frequency_hz"
+    ]
+  },
   "get_api_v1_sessions_id_frequency_bookmarks": {
     "max_request_bytes": null,
     "method": "GET",
@@ -1967,6 +2539,12 @@ export const operations = {
     "max_request_bytes": null,
     "method": "GET",
     "path": "/api/v1/sessions/{id}/streams/{stream_id}",
+    "query": []
+  },
+  "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",
     "query": []
   },
   "get_api_v1_sessions_id_streams_stream_id_instrument_artifacts": {

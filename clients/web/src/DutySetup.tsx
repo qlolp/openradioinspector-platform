@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useId, useRef, useState } from 'react';
 import {
+  ApiError,
   receiveSession,
   receiverGridCount,
   tinyDutyPlan,
@@ -10,6 +11,7 @@ import { hz, Modal, utc } from './components';
 import { boardProfiles, rfExplorerReadback, surveyCounts } from './rf-explorer';
 import { t } from './i18n';
 import {
+  archiveBytesPerDay,
   estimatedBaselineSeconds,
   formatBytes,
   formatQuantity,
@@ -20,7 +22,7 @@ import { useArchiveRead } from './RfExplorerOriginals';
 import { encodePathSegment, originalJSON, originalObservationJSON } from './wire';
 import { message, type Desk } from './useDesk';
 import type { Project, Session, Sweep, Observation, Preflight } from './types';
-import { DutyPolicy, ArchiveForecast } from './DutyPolicy';
+import { DutyPolicy, ArchiveForecast, ArchiveBudget30d } from './DutyPolicy';
 
 export const sourceNames = {
   tinysa: 'tinySA Ultra',
@@ -127,6 +129,86 @@ function sourceOf(session?: Session): DutySource | undefined {
   if (['tinysa-sim', 'tinysa-serial'].includes(String(analyzer[0].settings?.adapter)))
     return 'tinysa';
 }
+function ExistingDutyPlan({ session, kind }: { session: Session; kind: DutySource }) {
+  const stream = session.streams.find(
+    (item) => item.role === (kind === 'ardv1' ? 'receiver' : 'spectrum_analyzer'),
+  )!;
+  const settings = stream.settings;
+  const grid = (kind === 'ardv1' ? settings.fast_scan : settings) as
+    Record<string, unknown> | undefined;
+  const start = typeof grid?.start_hz === 'number' ? grid.start_hz : undefined,
+    stop = typeof grid?.stop_hz === 'number' ? grid.stop_hz : undefined;
+  const step = grid?.survey_step_hz ?? grid?.step_hz;
+  let points = typeof settings.points === 'number' ? settings.points : undefined,
+    windows = kind === 'ardv1' ? undefined : 1;
+  if (start != null && stop != null && stop > start) {
+    if (kind === 'rf_explorer' && step === 10000) {
+      const survey = surveyCounts({ start_hz: start, stop_hz: stop });
+      points = survey.points;
+      windows = survey.windows;
+    } else if (kind === 'ardv1' && typeof step === 'number' && step > 0) {
+      points = Math.ceil((stop - start) / step) + 1;
+    }
+  } else if (kind === 'rf_explorer' && step === 10000) windows = undefined;
+  const spacing =
+    typeof step === 'number'
+      ? step
+      : start != null && stop != null && points && points > 1
+        ? (stop - start) / (points - 1)
+        : undefined;
+  return (
+    <>
+      <h3>{session.name}</h3>
+      <p>
+        {sourceNames[kind]} · {stream.port} · {t(stream.level_unit)}
+      </p>
+      <dl className="status-list">
+        <div>
+          <dt>{t('Planned range')}</dt>
+          <dd>
+            {start == null || stop == null ? (
+              t('Awaiting board readback')
+            ) : (
+              <>
+                {hz(start)} – {hz(stop)}
+              </>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('Bin spacing')}</dt>
+          <dd>{hz(spacing)}</dd>
+        </div>
+        <div>
+          <dt>{t('Frequencies per pass')}</dt>
+          <dd>{points == null ? t('Unavailable') : formatQuantity(points)}</dd>
+        </div>
+        {kind !== 'ardv1' && (
+          <div>
+            <dt>{t('Hardware windows')}</dt>
+            <dd>{windows ?? t('Unavailable')}</dd>
+          </div>
+        )}
+        <div>
+          <dt>{t('Estimated pass duration')}</dt>
+          <dd>{t('Awaiting measured rate')}</dd>
+        </div>
+      </dl>
+      {kind === 'ardv1' && <p>{t('Sequential receiver visits · raw S-meter counts')}</p>}
+      <details>
+        <summary>{t('Saved instrument settings')}</summary>
+        <pre className="raw-observation">
+          {JSON.stringify(
+            session.streams.map(({ device, port, settings }) => ({ device, port, settings })),
+            (_, v) => (typeof v === 'bigint' ? v.toString() : v),
+            2,
+          )}
+        </pre>
+      </details>
+    </>
+  );
+}
+
 export function BaselineCounts({ progress }: { progress?: Preflight['baseline_collection'] }) {
   if (!progress) return <>{t('Awaiting archive measurements')}</>;
   if (progress.bands)
@@ -211,11 +293,21 @@ function hzInput(value: string, decimals: number) {
 }
 type Archive = {
   storage_id: string;
+  archive_generation?: string;
   label: string;
   database: string;
   available_bytes: number | null;
   relocation: string;
 };
+function sameArchive(selection?: Archive, current?: Archive) {
+  return (
+    !!selection &&
+    !!current &&
+    selection.storage_id === current.storage_id &&
+    selection.database === current.database &&
+    selection.archive_generation === current.archive_generation
+  );
+}
 const headings = [
   'Choose instruments',
   'Range and spacing',
@@ -294,11 +386,13 @@ export function DutySetup({
   close,
   resume,
   onLocalArchiveSettings,
+  onThreeInstruments,
 }: {
   desk: Desk;
   close: () => void;
   resume?: Project;
   onLocalArchiveSettings?: () => void;
+  onThreeInstruments?: () => void;
 }) {
   const [usingSaved, setUsingSaved] = useState(!!resume);
   const [step, setStep] = useState(resume ? (resume.baseline_id ? 4 : 2) : 0),
@@ -316,7 +410,7 @@ export function DutySetup({
       desk.capabilities?.features.scan_plan_grid_10khz === true || kind !== 'tinysa' ? '10' : '100',
     );
   const [board, setBoard] = useState<keyof typeof boardProfiles>('expansion'),
-    [storage, setStorage] = useState('');
+    [storage, setStorage] = useState<Archive>();
   const [checks, setChecks] = useState<PathChecks>({
       notes: resume?.preparation?.antenna_notes ?? '',
       receive: !!resume?.preparation?.receive_path_confirmed,
@@ -363,9 +457,19 @@ export function DutySetup({
     false,
     portRevision,
   );
+  const [archiveRevision, refreshArchive] = useState(0);
+  const receiveHintId = useId();
   const archive = useArchiveRead<Archive>(
     desk.api,
     step === 2 && features.archive_location === true ? '/archive/location' : undefined,
+    0,
+    false,
+    archiveRevision,
+  );
+  const selectedGuard = p && desk.guard?.project.id === p.id ? desk.guard : undefined;
+  const w = selectedGuard?.workers.find(
+    (worker) =>
+      worker.stream_id === primary && (!worker.session_id || worker.session_id === activeSession),
   );
   const samplePath =
     prepared && step === 2 && activeSession && primary && p?.state === 'collecting'
@@ -380,13 +484,14 @@ export function DutySetup({
     (row: Observation | Sweep) =>
       row.session_id === activeSession &&
       row.stream_id === primary &&
+      (!w?.started_at || Date.parse(row.interval.started_at) >= Date.parse(w.started_at)) &&
       (receiver
         ? 'frequency_hz' in row && row.level_unit === 's_meter_count' && Number.isFinite(row.level)
         : 'frequencies_hz' in row &&
           row.level_unit === 'dBm' &&
           row.frequencies_hz.length > 0 &&
           row.levels.length === row.frequencies_hz.length),
-    [activeSession, primary, receiver],
+    [activeSession, primary, receiver, w?.started_at],
   );
   const hasOriginal = useCallback(
     (rows: (Observation | Sweep)[]) => rows.some(isOriginal),
@@ -410,11 +515,11 @@ export function DutySetup({
     Number.isSafeInteger(plannedSeconds) && plannedSeconds >= 60 && plannedSeconds <= 31_536_000;
   const backup = backupEdit ?? p?.archive?.reserve_backup ?? true;
   const restore = restoreEdit ?? p?.archive?.reserve_restore ?? true;
-  const w = desk.guard?.workers.find((worker) => worker.stream_id === primary),
-    rate = measuredRate(w);
+  const rate = measuredRate(w);
   const collectionError =
     p?.last_error ||
-    (p && desk.guard?.project.id === p.id ? w?.last_error || desk.guard.error : undefined);
+    (w && ['error', 'degraded'].includes(w.state) ? w.last_error : undefined) ||
+    selectedGuard?.error;
   let invalid = '',
     count: number | undefined,
     windows: number | undefined;
@@ -466,68 +571,106 @@ export function DutySetup({
     setLow(String(limits.low / 1e6));
     setHigh(String(limits.high / 1e6));
   }
-  async function start() {
-    if (
-      !storage ||
-      storage !== archive?.value?.storage_id ||
-      !checks.notes.trim() ||
-      !checks.receive ||
-      !checks.location ||
-      (!usingSaved && !existing && invalid)
-    )
-      return;
-    setStarting(true);
-    await desk.run(
-      'Start receive collection',
-      async () => {
-        let project = createdProject.current;
-        if (!project) {
-          const session =
-            existing ??
-            createdSession.current ??
-            (await desk.api.post<Session>('/sessions', receiveSession(form)));
-          createdSession.current = session;
-          project = await desk.api.post<Project>('/monitoring-projects', {
-            name,
-            site,
-            session_id: session.id,
-          });
-          createdProject.current = project;
-          setPrepared(project);
-        }
-        if (!planSaved.current && !usingSaved && !existing && form.tinyGrid) {
-          await desk.api.project(project.id, 'scan-plan', tinyDutyPlan(form));
-          planSaved.current = true;
-        }
-        await desk.api.project(project.id, 'preparation', {
-          antenna_notes: checks.notes,
-          receive_path_confirmed: checks.receive,
-          location_confirmed: checks.location,
-        });
-        await desk.loadProjects('', [], project);
-        setPrepared(project);
-        const preflight = await desk.api.project<Preflight>(project.id, 'preflight');
-        if (!preparationReady(preflight))
-          throw Error(
-            preflight.checks
-              .filter((c) => !c.ok)
-              .map((c) => c.detail)
-              .join(' · ') || 'Preparation needs attention',
-          );
-        const started = await desk.api.project<{ project: Project }>(
-          project.id,
-          'preparation/start',
-          {},
-        );
-        project = started.project;
-        setPrepared(project);
-        createdProject.current = project;
-        await desk.loadProjects('', [], project);
-        await desk.reloadSessions();
-      },
-      ['status', 'preflight', 'storage'],
+  function receiveBlocker(): string | undefined {
+    if (features.archive_location !== true)
+      return 'This node does not publish its archive location. Use a core with node archive selection.';
+    if (archive?.error) return archive.error;
+    if (!archive?.value) return 'Reading the archive location from the node…';
+    if (!sameArchive(storage, archive.value))
+      return 'Choose the current archive on the recording node.';
+    if (!checks.notes.trim()) return 'Describe the antenna and receive path.';
+    if (!checks.receive) return 'Confirm that the antenna and receive path have been checked.';
+    if (!checks.location) return 'Confirm the location and ordinary radio environment.';
+    if (!usingSaved && !existing && invalid) return invalid;
+  }
+  const receiveIssue =
+    step === 2 && !first && p?.state !== 'collecting' ? receiveBlocker() : undefined;
+  function selectArchive(next?: Archive) {
+    if (storage && !sameArchive(storage, next)) {
+      // A partially created draft belongs to the archive that acknowledged it.
+      createdSession.current = undefined;
+      createdProject.current = usingSaved ? resume : undefined;
+      planSaved.current = false;
+      setPrepared(createdProject.current);
+      setSessionId('');
+    }
+    setStorage(next);
+  }
+  async function beginCollection(selectedArchive: Archive) {
+    const current = await desk.api.get<Archive>('/archive/location');
+    if (!sameArchive(selectedArchive, current))
+      throw new ApiError('archive_changed', 'Choose the current archive on the recording node.');
+    const guard = current.archive_generation
+      ? { expected_archive_generation: current.archive_generation }
+      : {};
+    let project = createdProject.current;
+    if (!project) {
+      const session =
+        existing ??
+        createdSession.current ??
+        (await desk.api.post<Session>('/sessions', { ...receiveSession(form), ...guard }));
+      createdSession.current = session;
+      project = await desk.api.post<Project>('/monitoring-projects', {
+        name,
+        site,
+        session_id: session.id,
+        ...guard,
+      });
+      createdProject.current = project;
+      setPrepared(project);
+    }
+    if (!planSaved.current && !usingSaved && !existing && form.tinyGrid) {
+      await desk.api.project(project.id, 'scan-plan', { ...tinyDutyPlan(form), ...guard });
+      planSaved.current = true;
+    }
+    await desk.api.project(project.id, 'preparation', {
+      ...guard,
+      antenna_notes: checks.notes,
+      receive_path_confirmed: checks.receive,
+      location_confirmed: checks.location,
+    });
+    await desk.loadProjects('', [], project);
+    setPrepared(project);
+    const preflight = await desk.api.project<Preflight>(project.id, 'preflight');
+    if (!preparationReady(preflight))
+      throw Error(
+        preflight.checks
+          .filter((c) => !c.ok)
+          .map((c) => c.detail)
+          .join(' · ') || 'Preparation needs attention',
+      );
+    const started = await desk.api.project<{ project: Project }>(
+      project.id,
+      'preparation/start',
+      guard,
     );
-    setStarting(false);
+    project = started.project;
+    setPrepared(project);
+    createdProject.current = project;
+    await desk.loadProjects('', [], project);
+    await desk.reloadSessions();
+  }
+  async function start() {
+    if (desk.busy || starting || !storage || p?.state === 'collecting' || receiveBlocker()) return;
+    setStarting(true);
+    try {
+      await desk.run(
+        'Start receive collection',
+        async () => {
+          try {
+            await beginCollection(storage);
+          } catch (error) {
+            if (!(error instanceof ApiError) || error.code !== 'archive_changed') throw error;
+            selectArchive(undefined);
+            refreshArchive((revision) => revision + 1);
+            throw Error('Choose the current archive on the recording node.');
+          }
+        },
+        ['status', 'preflight', 'storage'],
+      );
+    } finally {
+      setStarting(false);
+    }
   }
   async function background() {
     if (
@@ -590,6 +733,11 @@ export function DutySetup({
         {t('Prepare a receive-only project')} · {step + 1} / 5
       </div>
       <h2>{t(headings[step])}</h2>
+      {step === 0 && !resume && onThreeInstruments && (
+        <button type="button" onClick={onThreeInstruments}>
+          {t('Prepare three instruments')}
+        </button>
+      )}
       <form
         onSubmit={(e) => {
           e.preventDefault();
@@ -748,23 +896,7 @@ export function DutySetup({
         )}
         {step === 1 &&
           (existing ? (
-            <>
-              <h3>{existing.name}</h3>
-              <p>
-                {sourceNames[selected]} · {t('Existing core session')}
-              </p>
-              <pre className="raw-observation">
-                {JSON.stringify(
-                  existing.streams.map((s) => ({
-                    device: s.device,
-                    port: s.port,
-                    settings: s.settings,
-                  })),
-                  (_, v) => (typeof v === 'bigint' ? v.toString() : v),
-                  2,
-                )}
-              </pre>
-            </>
+            <ExistingDutyPlan session={existing} kind={selected} />
           ) : (
             <>
               <p>
@@ -839,9 +971,16 @@ export function DutySetup({
                 <div className="baseline-status">
                   <span>{t('Frequencies per pass')}</span>
                   <strong>{formatQuantity(count)}</strong>
-                  {windows && (
+                  {windows ? (
                     <span>{t('{count} hardware windows', { count: formatQuantity(windows) })}</span>
+                  ) : (
+                    kind === 'ardv1' && (
+                      <span>{t('Sequential receiver visits · raw S-meter counts')}</span>
+                    )
                   )}
+                  <span>
+                    {t('Estimated pass duration')} · {t('Awaiting measured rate')}
+                  </span>
                 </div>
               )}
               {kind === 'ardv1' && (
@@ -879,8 +1018,12 @@ export function DutySetup({
               <select
                 required
                 disabled={starting || p?.state === 'collecting'}
-                value={p?.state === 'collecting' ? (archive?.value?.storage_id ?? '') : storage}
-                onChange={(e) => setStorage(e.target.value)}
+                value={
+                  p?.state === 'collecting' || sameArchive(storage, archive?.value)
+                    ? (archive?.value?.storage_id ?? '')
+                    : ''
+                }
+                onChange={(e) => selectArchive(e.target.value ? archive?.value : undefined)}
               >
                 <option value="">{t('Choose the node archive')}</option>
                 {archive?.value && (
@@ -903,14 +1046,15 @@ export function DutySetup({
                 {t('Leave setup for local archive settings')}
               </button>
             )}
-            {features.archive_location !== true && (
-              <p role="alert">
-                {t(
-                  'This node does not publish its archive location. Use a core with node archive selection.',
-                )}
-              </p>
+            {archive?.error && (
+              <button type="button" onClick={() => refreshArchive((revision) => revision + 1)}>
+                {t('Retry archive lookup')}
+              </button>
             )}
-            {archive?.error && <p role="alert">{t(archive.error)}</p>}
+            <ArchiveBudget30d
+              report={p && selectedGuard ? desk.storage : undefined}
+              sessionId={activeSession}
+            />
             <ReceiveChecks value={checks} change={(k, v) => setChecks((c) => ({ ...c, [k]: v }))} />
             {first ? (
               <>
@@ -926,7 +1070,9 @@ export function DutySetup({
                     ? formatQuantity(visitsPerPass / rate) + ' ' + t('s')
                     : t('Awaiting measured rate')}{' '}
                   · {t('Daily archive forecast')} ·{' '}
-                  {formatBytes(desk.storage?.projected_bytes_per_day)}
+                  {formatBytes(
+                    archiveBytesPerDay(selectedGuard ? desk.storage : undefined, activeSession),
+                  )}
                 </p>
               </>
             ) : (
@@ -982,7 +1128,7 @@ export function DutySetup({
                       setUsingSaved(false);
                       setSessionId('');
                       setPrepared(undefined);
-                      setStorage('');
+                      setStorage(undefined);
                       setConfirm(false);
                       createdProject.current = undefined;
                       createdSession.current = undefined;
@@ -997,8 +1143,12 @@ export function DutySetup({
                   </p>
                 </>
               )}
-            {collectionError && <p role="alert">{t(collectionError)}</p>}
-            {sampleRead?.error && <p role="alert">{t(sampleRead.error)}</p>}
+            {(collectionError || sampleRead?.error) && (
+              <p className="error-text" role="alert">
+                {t(collectionError || sampleRead!.error!)}{' '}
+                {t('Check the recording node and the selected port before retrying.')}
+              </p>
+            )}
           </>
         )}
         {step === 3 && (
@@ -1098,9 +1248,15 @@ export function DutySetup({
             )}
           </>
         )}
-        {desk.action.state === 'Error' && (
-          <p className="error-text" role="alert">
-            {t(desk.action.text)}
+        {desk.action.state === 'Error' &&
+          !(step === 2 && (collectionError || sampleRead?.error)) && (
+            <p className="error-text" role="alert">
+              {t(desk.action.text)}
+            </p>
+          )}
+        {receiveIssue && (
+          <p id={receiveHintId} className="muted" role="status">
+            {t(receiveIssue)}
           </p>
         )}
         <div className="actions">
@@ -1109,20 +1265,15 @@ export function DutySetup({
               {t('Back')}
             </button>
           )}
-          {step < 4 && (
+          {step < 4 && !(step === 2 && p?.state === 'collecting' && !first) && (
             <button
               className="primary"
+              aria-describedby={receiveIssue ? receiveHintId : undefined}
               disabled={
                 desk.busy ||
                 starting ||
                 (step === 1 && !existing && !!invalid) ||
-                (step === 2 &&
-                  !first &&
-                  (!storage ||
-                    !checks.receive ||
-                    !checks.location ||
-                    !checks.notes.trim() ||
-                    p?.state === 'collecting')) ||
+                !!receiveIssue ||
                 (step === 3 &&
                   !acct?.baseline_ready &&
                   (!confirm ||

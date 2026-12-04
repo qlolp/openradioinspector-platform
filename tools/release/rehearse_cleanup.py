@@ -8,9 +8,18 @@ import argparse
 from pathlib import Path
 import shutil
 import subprocess
-import sys
+import sysconfig
+import os
 
-from check_public_tree import FORBIDDEN
+if __package__:
+    from .check_public_tree import FORBIDDEN, violations
+else:
+    from check_public_tree import FORBIDDEN, violations
+
+
+def filter_repo_executable():
+    search = os.pathsep.join((sysconfig.get_path("scripts"), os.environ.get("PATH", "")))
+    return shutil.which("git-filter-repo", path=search)
 
 
 def run(repository, *args):
@@ -39,25 +48,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('repository', type=Path)
     parser.add_argument('output', type=Path, help='Must not exist; use private storage')
-    parser.add_argument('--blocked-blobs', type=Path, default=Path(__file__).with_name('blocked-blobs.txt'))
+    parser.add_argument('--blocked-blobs', type=Path, help='Override the two distribution registries')
     args = parser.parse_args()
     repository = args.repository.resolve()
     output = args.output.resolve()
     if output.exists() or output == repository or repository in output.parents:
         parser.error('Use a new private directory outside the source repository')
-    blocked = set(args.blocked_blobs.read_text().splitlines())
+    registries = [args.blocked_blobs] if args.blocked_blobs else [
+        Path(__file__).with_name('blocked-blobs.txt'), Path(__file__).with_name('deferred-source-blobs.txt')]
+    blocked = {line for registry in registries for line in registry.read_text().splitlines() if line}
     if 'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391' in blocked:
         parser.error('The common empty blob must never be globally stripped')
-    executable = str(Path(sys.executable).with_name('git-filter-repo'))
-    if not Path(executable).is_file():
-        executable = shutil.which('git-filter-repo')
+    executable = filter_repo_executable()
     if not executable:
         parser.error('Install the reviewed git-filter-repo version before rehearsal')
     old_refs = refs(repository)
     output.mkdir(mode=0o700)
     mirror = output/'clean.git'
     subprocess.run(['git', 'clone', '--mirror', '--no-hardlinks', str(repository), str(mirror)], check=True)
-    command = [executable, '--force', '--strip-blobs-with-ids', str(args.blocked_blobs.resolve())]
+    # A stripped modification can leave its parent's older allowed file at the tip.
+    # The local no-data export supplies object IDs; convert excluded modifications
+    # to explicit deletions so every sanitized tree equals the filtered original.
+    ids = ', '.join(repr(oid.encode('ascii')) for oid in sorted(blocked))
+    callback = ("if not isinstance(blob_id, bytes): raise ValueError('Expected a Git object ID')\n"
+                f"if blob_id in {{{ids}}}: return (filename, None, blob_id)\n"
+                "return (filename, mode, blob_id)")
+    command = [executable, '--force', '--file-info-callback', callback]
     for path in FORBIDDEN:
         command += ['--path', path]
     command += ['--invert-paths', '--refs', *old_refs]
@@ -73,6 +89,8 @@ def main():
             changed = sorted(path for path in set(expected)|set(actual) if expected.get(path) != actual.get(path))
             raise RuntimeError(f'Own paths/modes/content changed at {ref}: {changed[:20]!r}')
         lines.append(f'{ref}\t{old}\t{new_refs[ref]}\n')
+    if violations(mirror, blocked, history=True):
+        raise RuntimeError('Excluded paths or objects remain reachable in the rehearsal')
     (output/'ref-map.tsv').write_text(''.join(lines),encoding='utf-8')
     shutil.copyfile(mirror/'filter-repo/commit-map', output/'commit-map.tsv')
     # A partial/ref-explicit rewrite keeps unreachable old objects. Purge only

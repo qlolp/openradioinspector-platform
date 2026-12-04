@@ -267,6 +267,52 @@ async fn unplugged_rf_explorer_can_reopen_after_handshake_and_shutdown_both_fail
     core.close().await.unwrap();
 }
 
+#[tokio::test]
+async fn sequential_sessions_reclaim_only_unreferenced_workers() {
+    let directory = tempfile::tempdir().unwrap();
+    let core = core(directory.path(), Factory::new(false)).await;
+    let manager = core.devices.as_ref().unwrap();
+    let mut retained = None;
+    for index in 0..132 {
+        let session_id = format!("window-{index:03}");
+        let stream_id = format!("analyzer-{index:03}");
+        let mut fixture = session(&session_id);
+        let mut analyzer = fixture["streams"][1].take();
+        analyzer["id"] = json!(stream_id);
+        fixture["streams"] = json!([analyzer]);
+        core.archive()
+            .unwrap()
+            .create_session(fixture)
+            .await
+            .unwrap();
+        let target = Target::new(&session_id, &stream_id);
+        let started = manager
+            .start_stream(&session_id, &stream_id, manager.public_gate(target.clone()))
+            .await
+            .unwrap();
+        if index == 0 {
+            retained = Some(
+                manager
+                    .retain_started_worker(
+                        &target,
+                        started.worker_instance.as_deref().unwrap(),
+                        manager.public_gate(target.clone()),
+                    )
+                    .unwrap(),
+            );
+        }
+        manager.stop_stream(&session_id, &stream_id).await.unwrap();
+    }
+    let held = retained.unwrap();
+    {
+        let registry = manager.registry.lock().unwrap();
+        assert!(registry.workers.contains_key(held.target()));
+        assert!(registry.lifecycles.len() <= 128);
+    }
+    drop(held);
+    core.close().await.unwrap();
+}
+
 #[test]
 fn rf_explorer_line_rate_is_scoped_to_its_own_native_profile() {
     for (adapter, default) in [
@@ -326,6 +372,15 @@ async fn receiver_scope_commits_the_final_point_before_releasing_its_port() {
         .unwrap();
     observations.sort_by_key(|row| row["metadata"]["scan_index"].as_u64().unwrap());
     assert_eq!(observations.len(), 3);
+    let status = serde_json::to_value(&report).unwrap();
+    assert_eq!(
+        status["first_measurement_at"],
+        observations[0]["interval"]["ended_at"]
+    );
+    assert_eq!(
+        status["last_measurement_at"],
+        observations[2]["interval"]["ended_at"]
+    );
     for (row, frequency) in observations
         .iter()
         .zip([88_000_000, 88_100_000, 88_150_000])
@@ -540,8 +595,20 @@ async fn rejected_receiver_start_leaves_spectrum_recording_until_explicit_reconn
             .is_empty()
     );
     assert_eq!(factory.opens.load(Ordering::Acquire), 1);
+    assert_eq!(factory.drops.load(Ordering::Acquire), 1);
+    let target = Target::new("devices", "r");
+    let stale = manager.admit_start(target.clone(), true).unwrap();
+    manager.stop_stream("devices", "r").await.unwrap();
+    assert!(
+        manager
+            .start_instrument(&target, gate("r"), false, Some(stale))
+            .await
+            .is_err()
+    );
+    assert_eq!(factory.opens.load(Ordering::Acquire), 1);
+    let ticket = manager.admit_start(target.clone(), true).unwrap();
     manager
-        .start_stream("devices", "r", gate("r"))
+        .start_instrument(&target, gate("r"), false, Some(ticket))
         .await
         .unwrap();
     assert_eq!(factory.opens.load(Ordering::Acquire), 2);
@@ -1277,3 +1344,6 @@ async fn cyclic_scan_plan_commits_each_band_with_immutable_context_and_keeps_rec
         assert_eq!(sweep["settings"]["simulated"], true);
     }
 }
+
+#[path = "three_source_tests.rs"]
+mod three_source;

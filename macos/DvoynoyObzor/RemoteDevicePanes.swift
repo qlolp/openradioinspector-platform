@@ -142,7 +142,11 @@ struct RemoteUltraPane: View {
                                     client: model.client, sessionID: model.selectedSessionID, streamID: model.analyzer?.id ?? "",
                                     hasTinySAControls: model.operatorClient != nil && model.tinySAAnalyzer != nil, rfExplorer: model.analyzer?.isRFExplorer3G == true,
                                     openRFExplorerWindow: openRaw, analyzeRFExplorerSweep: analyze,
-                                    liveReceiving: model.followAnalyzerMeasurements && !model.measurementsStale,
+                                    liveReceiving: model.analyzer?.isRFExplorer3G == true
+                                        ? model.rfExplorerReception(at: Date()).phase == .recording
+                                        : model.followAnalyzerMeasurements && !model.measurementsStale,
+                                    receivingAt: model.analyzer?.isRFExplorer3G == true
+                                        ? { model.rfExplorerReception(at: $0).phase == .recording } : nil,
                                     measurementsStale: model.measurementsStale,
                                     presentationPaused: model.spectrumPresentation.paused,
                                     setPresentationPaused: { model.setSpectrumPaused($0) },
@@ -157,20 +161,23 @@ struct RemoteUltraPane: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
                 Label(model.analyzer?.device ?? "Спектроанализатор", systemImage: "waveform.path").font(.headline)
-                Text(model.analyzerReceptionLabel)
+                NativeAnalyzerReceptionLabel(model: model)
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if model.operatorClient != nil {
                     Button("Начать приём") { model.startStream(model.analyzer) }
-                        .disabled(model.analyzer == nil || model.busy || model.worker(for: model.analyzer?.id)?.alive == true)
+                        .disabled(!model.coreReachable || model.analyzer == nil || model.busy || model.worker(for: model.analyzer?.id)?.alive == true)
                     Button("Завершить приём") { model.stopStream(model.analyzer) }
-                        .disabled(model.worker(for: model.analyzer?.id)?.alive != true || model.busy)
+                        .disabled(!model.coreReachable || model.worker(for: model.analyzer?.id)?.alive != true || model.busy)
                     Menu("Ещё") {
                         Button("Прервать измерение", role: .destructive) { model.stopStream(model.analyzer, mode: .force) }
-                            .disabled(model.worker(for: model.analyzer?.id)?.alive != true || model.busy)
+                            .disabled(!model.coreReachable || model.worker(for: model.analyzer?.id)?.alive != true || model.busy)
                     }
                 }
             }.controlSize(.small)
+            if model.analyzer?.isRFExplorer3G == true, model.operatorClient != nil {
+                NativeRFExplorerArchiveStatus(receptionAt: model.rfExplorerReception)
+            }
             if !compact {
                 NativeMeasurementStatus(model: model)
                 if model.operatorClient != nil, let analyzer = model.tinySAAnalyzer {
@@ -212,10 +219,13 @@ struct RemoteUltraPane: View {
                 Spacer()
                 Button(detailsExpanded ? "Скрыть настройки" : "Настройки и анализ") { detailsExpanded.toggle() }
             }.controlSize(.small)
-            if let error = model.worker(for: model.analyzer?.id)?.lastError, !error.isEmpty {
+            if model.analyzer?.isRFExplorer3G != true, let error = model.worker(for: model.analyzer?.id)?.lastError, !error.isEmpty {
                 Text(error).font(.caption).foregroundStyle(.red).lineLimit(2).textSelection(.enabled)
             }
-            ErrorLine(text: model.errorText)
+            if model.errorText != model.rfExplorerStartError,
+               model.analyzer?.isRFExplorer3G != true || model.rfExplorerReception(at: Date()).phase != .failed {
+                ErrorLine(text: model.errorText)
+            }
         }.padding(6)
         .sheet(isPresented: $detailsExpanded) {
             VStack(alignment: .trailing) {

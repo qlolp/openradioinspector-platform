@@ -80,7 +80,13 @@ import SpektrKomandy
                     "streams": [["id": "source", "device": "RF Explorer 3G Combo", "role": "spectrum_analyzer",
                         "level_unit": "dBm", "port": port, "capabilities": ["sweep","waterfall"],
                         "state": acquiring ? "connected" : "disconnected", "settings": streamSettings]]]
-                let worker: [String: Any] = ["stream_id": "source", "state": acquiring ? "running" : "stopped", "alive": acquiring]
+                var worker: [String: Any] = ["stream_id": "source", "state": acquiring ? "running" : "stopped", "alive": acquiring]
+                if acquiring {
+                    worker["started_at"] = timestamp
+                    worker["measurements"] = 1
+                    worker["first_measurement_at"] = timestamp
+                    worker["last_measurement_at"] = timestamp
+                }
                 switch path {
                 case "/api/v1/capabilities":
                     try stub.reply(["features": ["rf_explorer_3g_spectrum": true, "rf_explorer_10khz_survey": survey,
@@ -243,10 +249,14 @@ import SpektrKomandy
             let connected = await model.connectRFExplorer(try PlatformRFExplorerConfiguration(port: core.port))
             #expect(!connected)
             #expect(model.errorText != nil)
+            #expect(model.rfExplorerReception(at: Date()).phase == .failed)
+            #expect(model.rfExplorerReception(at: Date()).recovery != nil)
             #expect(model.selectedSessionID == "rf")
             model.startStream(model.analyzer)
             for _ in 0..<400 where model.busy { try await Task.sleep(for: .milliseconds(5)) }
             #expect(model.worker(for: "source")?.alive == true)
+            #expect(model.rfExplorerReception(at: Date()).phase == .recording)
+            #expect(model.rfExplorerStartError == nil)
             #expect(core.posted == ["/api/v1/sessions", "/api/v1/sessions/rf/start",
                 "/api/v1/sessions/rf/streams/source/start", "/api/v1/sessions/rf/streams/source/start"])
         }

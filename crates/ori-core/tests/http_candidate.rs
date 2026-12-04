@@ -1154,6 +1154,7 @@ async fn capabilities_retain_public_client_fields_and_only_enable_implemented_fe
     );
     for feature in [
         "sweep_summaries",
+        "frequency_history",
         "audio_segment_ingest",
         "session_analytics",
     ] {
@@ -1560,6 +1561,48 @@ async fn operator_can_inspect_the_active_archive_without_exposing_a_filesystem_p
 }
 
 #[tokio::test]
+async fn setup_rejects_an_archive_generation_from_a_previous_node_before_writing() {
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let mut old = Server::start(CoreConfig::replay(first.path())).await;
+    let old_location = old.request("GET", "/api/v1/archive/location", None).await.1;
+    old.stop().await;
+    let mut node = Server::start(CoreConfig::replay(second.path())).await;
+    let current = node
+        .request("GET", "/api/v1/archive/location", None)
+        .await
+        .1;
+    let before = &old_location["data"];
+    let after = &current["data"];
+    assert_eq!(before["storage_id"], after["storage_id"]);
+    assert_eq!(before["database"], after["database"]);
+    assert_ne!(before["archive_generation"], after["archive_generation"]);
+    let mut session = fixture()["session"].clone();
+    session["expected_archive_generation"] = before["archive_generation"].clone();
+    for route in [
+        "/api/v1/sessions",
+        "/api/v1/monitoring-projects",
+        "/api/v1/monitoring-projects/sample/scan-plan",
+        "/api/v1/monitoring-projects/sample/preparation",
+        "/api/v1/monitoring-projects/sample/preparation/start",
+    ] {
+        let (status, error) = node.request("POST", route, Some(&session)).await;
+        assert_eq!(status, 409, "{route}: {error}");
+        assert_eq!(error["error"]["code"], "archive_changed");
+    }
+    let list = node.request("GET", "/api/v1/sessions", None).await.1;
+    assert!(list["data"].as_array().unwrap().is_empty());
+    session["expected_archive_generation"] = after["archive_generation"].clone();
+    assert_eq!(
+        node.request("POST", "/api/v1/sessions", Some(&session))
+            .await
+            .0,
+        201
+    );
+    node.stop().await;
+}
+
+#[tokio::test]
 async fn operator_selects_node_serial_candidates_without_opening_a_transport() {
     let directory = tempfile::tempdir().unwrap();
     let mut config = CoreConfig::replay(directory.path());
@@ -1580,6 +1623,211 @@ async fn operator_selects_node_serial_candidates_without_opening_a_transport() {
             .await
             .0,
         400
+    );
+    server.stop().await;
+}
+
+#[tokio::test]
+async fn private_backup_status_distinguishes_missing_and_corrupt_receipts() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::replay(dir.path());
+    config.private_backup_state = Some(dir.path().into());
+    let server = Server::start(config).await;
+    let (code, packet) = server
+        .request("GET", "/api/v1/private-backup/status", None)
+        .await;
+    assert_eq!(code, 200);
+    assert_eq!(
+        packet["data"],
+        json!({"configured":false,"pending":0,"last_uploaded_utc":null,
+        "last_restored_utc":null,"last_error":null})
+    );
+    assert_eq!(
+        server
+            .request("GET", "/api/v1/private-backup/status?file=other", None)
+            .await
+            .0,
+        400
+    );
+    let path = dir.path().join("public-status.json");
+    std::fs::write(&path, br#"{"configured":true,"pending":1,"last_uploaded_utc":"2026-12-01T02:00:00Z","last_restored_utc":null,"last_error":"do not expose url","private":"never emit"}"#).unwrap();
+    let (status, packet) = server
+        .request("GET", "/api/v1/private-backup/status", None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(
+        packet["data"],
+        json!({"configured":true,"pending":1,"last_uploaded_utc":"2026-12-01T02:00:00Z","last_restored_utc":null,"last_error":"unavailable"})
+    );
+    std::fs::write(path, "unreadable private string").unwrap();
+    let (code, packet) = server
+        .request("GET", "/api/v1/private-backup/status", None)
+        .await;
+    assert_eq!(code, 503);
+    assert!(!packet.to_string().contains("unreadable private string"));
+}
+
+#[tokio::test]
+async fn frequency_history_projects_originals_and_binds_frequency_order() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut server = Server::start(CoreConfig::replay(directory.path())).await;
+    create(&server).await;
+    let sid = "fixture-сессия";
+    for id in ["a", "b"] {
+        let mut sweep = fixture()["sweep"].clone();
+        sweep["id"] = json!(id);
+        sweep["frequencies_hz"] = json!([100, 200, 300, 400]);
+        let midpoint_gain = 1_000_000_000_000_000.0 + 0.25;
+        sweep["settings"] = json!({
+            "sequence": id,
+            "é": 1e-7,
+            "gain": midpoint_gain,
+            "measurement_qualification": {"status": id, "verified_through_hz": null}
+        });
+        if id == "a" {
+            sweep["interval"]["ended_at"] = json!("2026-11-11T12:00:01Z");
+        }
+        assert_eq!(
+            server
+                .request("POST", &route(sid, "/sweeps"), Some(&sweep))
+                .await
+                .0,
+            201
+        );
+    }
+    let url = route(sid, "/frequency-history");
+    let mut query = json!({"stream_id":"spectrum/one","start":"2026-11-11T14:00:00+03:00","end":"2026-11-11T13:00:00Z","limit":1,"frequencies_hz":[150,401]});
+    let (status, first) = server.request("POST", &url, Some(&query)).await;
+    assert_eq!(status, 200, "{first}");
+    let page = &first["data"];
+    let row = &page["items"][0];
+    assert_eq!(page["start"], "2026-11-11T11:00:00.000000Z");
+    assert_eq!(row["sweep_id"], "b");
+    assert_eq!(row["level_unit"], "dBm");
+    assert_eq!(row["interval"]["started_at"], "2026-11-11T12:00:00.123456Z");
+    assert_eq!(
+        row["samples"],
+        json!([{"requested_hz":150,"frequency_hz":100,"level":-100.125},{"requested_hz":401,"frequency_hz":null,"level":null}])
+    );
+    assert_eq!(
+        row["segment_id"],
+        "00cbba5b37f26b78a8a7d5cedd6395e2314044ddc9deb9cdcc6f40e64f209a21"
+    );
+    for (start, normalized) in [
+        ("2026-12-01T09:30Z", "2026-12-01T09:30:00.000000Z"),
+        ("2026-12-01T12:30+0300", "2026-12-01T09:30:00.000000Z"),
+        (
+            "20261201T123000,123456789+030000.12",
+            "2026-12-01T09:30:00.003456Z",
+        ),
+        ("2026-W49-2🕘09Z", "2026-12-01T09:00:00.000000Z"),
+        ("2026W492T0930-0030", "2026-12-01T10:00:00.000000Z"),
+        ("2026-12-01T09:30+00.9", "2026-12-01T09:30:00.000000Z"),
+    ] {
+        let mut iso = query.clone();
+        iso["start"] = json!(start);
+        iso["end"] = json!("2026-12-02T00Z");
+        let (status, result) = server.request("POST", &url, Some(&iso)).await;
+        assert_eq!(status, 200, "{start}: {result}");
+        assert_eq!(result["data"]["start"], normalized);
+    }
+    let mut late = fixture()["sweep"].clone();
+    late["id"] = json!("aa");
+    assert_eq!(
+        server
+            .request("POST", &route(sid, "/sweeps"), Some(&late))
+            .await
+            .0,
+        201
+    );
+    query["after"] = page["next_cursor"].clone();
+    let second = server.request("POST", &url, Some(&query)).await.1;
+    assert_eq!(second["data"]["items"][0]["sweep_id"], "a");
+    assert_eq!(second["data"]["items"][0]["segment_id"], row["segment_id"]);
+    assert_eq!(
+        second["data"]["items"][0]["interval"]["ended_at"],
+        "2026-11-11T12:00:01Z"
+    );
+    // Produced by Python sweep_summaries._page for the same snapshot.
+    query["after"] = json!(
+        "eyJ2IjoxLCJmaWx0ZXIiOiJlOTFkMGRmZTk1YTVlNjQ3ZDlmNjczODZjYjNiZWE2ODM2YzA3NDVkYzljMTRlYTUxNmY4ZDU1ZTZiZTUxZjE2IiwiYm91bmRhcnkiOjIsInRpbWUiOiIyMDI2LTExLTExVDEyOjAwOjAwLjEyMzQ1NloiLCJpZCI6ImIifQ"
+    );
+    query["start"] = json!("20261111T1400+0300");
+    let compatible = server.request("POST", &url, Some(&query)).await;
+    assert_eq!(compatible, (200, second));
+    let source_cursor = query["after"].as_str().unwrap().to_owned();
+    for padding in ["=", "=="] {
+        query["after"] = json!(format!("{source_cursor}{padding}"));
+        assert_eq!(server.request("POST", &url, Some(&query)).await.0, 200);
+    }
+    for malformed in [format!("{source_cursor}==="), format!("={source_cursor}")] {
+        query["after"] = json!(malformed);
+        let failure = server
+            .request("POST", &route("absent", "/frequency-history"), Some(&query))
+            .await;
+        assert_eq!(failure.0, 400);
+        assert_eq!(
+            failure.1["error"]["message"],
+            "Invalid summary cursor or changed filters"
+        );
+        assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
+    }
+    // The standard alphabet encodes a Python cursor with the UTF-8 id U+0FFF.
+    use base64::{
+        Engine,
+        engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD},
+    };
+    let mut decoded: Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(&source_cursor).unwrap()).unwrap();
+    decoded["id"] = json!("࿿");
+    let standard = STANDARD.encode(serde_json::to_vec(&decoded).unwrap());
+    assert!(standard.contains(['+', '/']));
+    query["after"] = json!(standard);
+    assert_eq!(server.request("POST", &url, Some(&query)).await.0, 200);
+    query["after"] = json!(source_cursor);
+    query["frequencies_hz"] = json!([401, 150]);
+    assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
+    query["after"] = Value::Null;
+    query["stream_id"] = json!("unknown");
+    assert_eq!(server.request("POST", &url, Some(&query)).await.0, 400);
+    query["stream_id"] = json!("spectrum/one");
+    for (key, value) in [
+        ("limit", json!(false)),
+        ("limit", json!(101)),
+        ("after", json!(23)),
+        ("frequencies_hz", json!([])),
+        ("frequencies_hz", json!([1, 1])),
+        ("frequencies_hz", json!([true])),
+        ("frequencies_hz", json!([1.2])),
+        ("frequencies_hz", json!([9007199254740992u64])),
+        ("end", json!("yesterday")),
+        ("end", json!("9999-12-31T23:59:59-01:00")),
+        ("start", json!("0001-01-01T00:00+00:01")),
+        ("end", json!("2026-12-01T12:00+24:00")),
+        ("end", json!("2026-11-12T00:00:00")),
+        ("unexpected", json!(true)),
+    ] {
+        let mut invalid = query.clone();
+        invalid[key] = value;
+        assert_eq!(
+            server.request("POST", &url, Some(&invalid)).await.0,
+            400,
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        server
+            .request("POST", &format!("{url}?limit=1"), Some(&query))
+            .await
+            .0,
+        400
+    );
+    assert_eq!(
+        server
+            .request("POST", &url, Some(&json!({"padding":"x".repeat(24576)})))
+            .await
+            .0,
+        413
     );
     server.stop().await;
 }

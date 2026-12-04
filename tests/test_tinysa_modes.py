@@ -1,4 +1,6 @@
 """RF off is not a transition from output/unknown to receiver input."""
+import base64
+import json
 import unittest
 from tests import test_tinysa_controller as fixtures
 
@@ -61,3 +63,39 @@ class TinySADeviceModeTests(unittest.TestCase):
         self.assertEqual(c.status()['device_mode'], 'unknown')
         self.assertTrue(self.adapter._restart_required)
         self.assertFalse(any(command.startswith('scanraw') for command in self.wire.sent))
+
+    def test_measurement_keeps_scanraw_source_and_uses_rbw_readback(self):
+        raw = b'{x\x00\x08x\x00\x10x\x00\x0c}'
+        c = self.make_controller({'scanraw 100000000 101000000 3 0': raw,
+                                  'rbw': b'usage: rbw {bandwidth}\r\n200Hz\r\n'})
+        before = len(self.wire.sent)
+        result = c.execute({'operation': 'measurement', 'parameters': {'method': 'peak', 'points': 3}})
+        self.assertEqual(self.wire.sent[before:], ['zero', 'scanraw 100000000 101000000 3 0', 'rbw'])
+        self.assertEqual(result['measurement']['unit'], 'Hz')
+        self.assertEqual(result['measurement']['value'], 100333333)
+        self.assertEqual(result['measurement']['details']['level_dbm'], -46.0)
+        artifact = result['artifact']
+        self.assertEqual(artifact['metadata']['rbw_applied_hz'], 200.0)
+        source = json.loads(base64.b64decode(artifact['data_base64']))['source']
+        self.assertEqual(source['level_unit'], 'dBm')
+        self.assertEqual(source['frequencies_hz'], [100000000, 100333333, 100666666])
+        self.assertEqual(base64.b64decode(source['wire_base64']), raw)
+        self.assertFalse(self.service.list_sweeps(self.session.id))
+
+    def test_receive_command_validation_and_lab_ownership_precede_serial_io(self):
+        c = self.make_controller()
+        before = list(self.wire.sent)
+        with self.assertRaisesRegex(ValueError, 'Неизвестная типизированная операция'):
+            c.execute({'operation': 'acquire.unsupported'})
+        with self.assertRaisesRegex(ValueError, 'Недопустимые параметры scanraw'):
+            c.execute({'operation': 'acquire.zero', 'parameters': {'points': True}})
+        self.assertEqual(self.wire.sent, before)
+
+        token = self.acquire(c)
+        before = list(self.wire.sent)
+        for operation in ('acquire.raw', 'acquire.zero'):
+            with self.subTest(operation=operation), self.assertRaisesRegex(ValueError, 'lab-аренда'):
+                c.execute({'operation': operation, 'lease_id': 'stale'})
+        with self.assertRaisesRegex(ValueError, 'требует monitoring'):
+            c.execute({'operation': 'measurement', 'lease_id': token, 'parameters': {'points': 3}})
+        self.assertEqual(self.wire.sent, before)

@@ -159,6 +159,7 @@ async fn reader_can_browse_measurements_while_mutations_and_unrelated_reads_are_
         format!("{session}/sweeps/{source}"),
         format!("{session}/sweeps?limit=1"),
         format!("{session}/sweep-summaries?limit=1"),
+        format!("{session}/archive/locations?kind=sweep&source_id={source}"),
         format!("{base}/events/history"),
     ] {
         let response = server
@@ -169,6 +170,29 @@ async fn reader_can_browse_measurements_while_mutations_and_unrelated_reads_are_
             .await
             .unwrap();
         assert_eq!(response.status(), 200, "{url}");
+    }
+
+    let cold = format!(
+        "{session}/archive/original?kind=sweep&source_id={source}&segment_sha256={}",
+        "a".repeat(64)
+    );
+    // A reader may request a local registered original even before a catalog is installed.
+    assert_eq!(
+        server
+            .client
+            .get(&cold)
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status(),
+        503
+    );
+    for url in [
+        cold,
+        format!("{session}/archive/locations?kind=sweep&source_id={source}"),
+    ] {
+        assert_eq!(server.client.get(url).send().await.unwrap().status(), 401);
     }
 
     let marker = format!(

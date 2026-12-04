@@ -62,6 +62,11 @@ WINDOWS_SKIPPED_TESTS = {
     "tests.test_release_v040.PosixPortOwnershipTests.test_second_open_is_rejected_before_changing_terminal_settings": "POSIX serial ownership",
     "tests.test_task_scheduler.TaskSchedulerTests.test_atomic_save_does_not_follow_predictable_tmp_symlink": "POSIX permission bits",
     "tests.test_task_scheduler.TaskSchedulerTests.test_atomic_save_preserves_permissions_and_defaults_to_owner_only": "POSIX permission bits",
+    "tests.test_android_boot_workflow.BootWorkflowTests.test_failed_boot_selects_only_preboot_evidence": "GitHub runs this shell step on Ubuntu",
+}
+# Linux-only hosted emulator checks skip on Windows and macOS; keep the reason exact.
+NON_LINUX_SKIPPED_TESTS = {
+    "tests.test_android_boot_workflow.BootWorkflowTests.test_kvm_creates_and_closes_a_vm_as_the_job_user": "The hosted emulator uses Linux KVM",
 }
 
 
@@ -114,14 +119,19 @@ def check_dependencies() -> None:
     print("Required dependencies available: NumPy, pySerial, Node, Tk", flush=True)
 
 
-def unexpected_skips(skipped: list[tuple[str, str]], *, platform: str = os.name) -> list[tuple[str, str]]:
+def unexpected_skips(skipped: list[tuple[str, str]], *, platform: str = os.name,
+                     host: str = sys.platform) -> list[tuple[str, str]]:
     def allowed(test: str, reason: str) -> bool:
-        if platform != "nt":
-            return False
-        expected = WINDOWS_SKIPPED_TESTS.get(test)
-        if expected is None:
-            expected = WINDOWS_SKIPPED_CLASSES.get(test.rsplit(".", 1)[0])
-        return expected == reason
+        if platform == "nt":
+            expected = WINDOWS_SKIPPED_TESTS.get(test)
+            if expected is None:
+                expected = WINDOWS_SKIPPED_CLASSES.get(test.rsplit(".", 1)[0])
+            if expected == reason:
+                return True
+            return NON_LINUX_SKIPPED_TESTS.get(test) == reason
+        if not host.startswith("linux"):
+            return NON_LINUX_SKIPPED_TESTS.get(test) == reason
+        return False
     return [(test, reason) for test, reason in skipped if not allowed(test, reason)]
 
 
@@ -415,6 +425,28 @@ class WindowsJob:
         if not self.api.QueryInformationJobObject(self.handle, 1, self.ctypes.byref(accounting), self.ctypes.sizeof(accounting), None):
             raise self.ctypes.WinError(self.ctypes.get_last_error())
         return accounting.ActiveProcesses
+
+    @staticmethod
+    def wait_for_log_writers(path: Path, deadline: float) -> None:
+        """Confirm teardown has closed inherited stdout/stderr handles."""
+        import _winapi
+
+        # FILE_SHARE_READ | FILE_SHARE_DELETE permits readers but conflicts with
+        # a remaining writer. The probe only opens the existing log for reading.
+        while True:
+            try:
+                handle = _winapi.CreateFile(str(path), _winapi.GENERIC_READ, 0x1 | 0x4,
+                                            _winapi.NULL, _winapi.OPEN_EXISTING, 0, _winapi.NULL)
+            except OSError as error:
+                if getattr(error, "winerror", None) != 32:  # ERROR_SHARING_VIOLATION
+                    raise
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise ReleaseCheckError(f"Timed out waiting for writers to close {path.name}") from error
+                time.sleep(min(.01, remaining))
+            else:
+                _winapi.CloseHandle(handle)
+                return
 
     def snapshot_diagnostics(self) -> dict:
         """Observe at most 32 members; never use these PID observations to signal.
@@ -754,6 +786,7 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
             process = subprocess.Popen(actual, cwd=ROOT, env=environment,
                                        stdin=subprocess.PIPE,
                                        stdout=log, stderr=subprocess.STDOUT, **_process_options())
+            log.close()  # Popen duplicated this handle for the supervisor.
             if job is None:
                 record = _register_group(process, environment)
             if job is not None:
@@ -761,8 +794,13 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
             process.stdin.write(b"go\n")
             process.stdin.close()
             process.wait(timeout=timeout)
-            if job is not None and _job_still_active(job,shutdown_timeout):
+            log_deadline = time.monotonic() + shutdown_timeout
+            # Snapshot after the settle wait so a leftover member is still visible,
+            # and so a clean exit still leaves Job evidence next to the command log.
+            still_active = job is not None and _job_still_active(job, shutdown_timeout)
+            if job is not None:
                 _save_windows_job_diagnostics(job, directory / (name + ".windows-job.json"))
+            if still_active:
                 raise ReleaseCheckError(f"{name}: command left an active owned descendant")
             if job is None and _signal_group(process, 0):
                 raise ReleaseCheckError(f"{name}: command left an active owned descendant")
@@ -777,6 +815,7 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
         except BaseException as error:
             cleanup_errors = []
             if process is not None:
+                log_deadline = time.monotonic() + shutdown_timeout
                 # Before a successful job assignment the supervisor can only
                 # wait on its pipe; close it, then terminate that direct child.
                 try:
@@ -787,6 +826,8 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
                         process.wait(timeout=shutdown_timeout)
                     else:
                         _stop_command(process, shutdown_timeout, job)
+                    if job is not None:
+                        job.wait_for_log_writers(path, log_deadline)
                 except BaseException as cleanup_error:
                     cleanup_errors.append(str(cleanup_error))
             if process is not None:
@@ -806,6 +847,8 @@ def run_command(command: list[str], *, name: str, environment: dict[str, str],
                 job.close()
             if process is not None:
                 _retire_stopped_group(record, process)
+    if job is not None:
+        job.wait_for_log_writers(path, log_deadline)
     output = _read(path)
     print(output, end="" if output.endswith("\n") else "\n", flush=True)
     if _llvm_negative_probe is not None:
@@ -1071,14 +1114,24 @@ def _retain_client_interop_diagnostics(directory: Path, destination: Path) -> No
 def _persist_release_report(directory: Path, report_dir: Path, *,
                             failure: BaseException | None, cleanup_errors: list[str],
                             swift: bool, modern: bool = False) -> None:
-    """Keep diagnostics, never fixture databases, home directories or build trees."""
+    """Keep diagnostics, never fixture databases, home directories or build trees.
+
+    Windows Job membership snapshots (*.windows-job.json) stay next to summary.json
+    for both the legacy python-node-tk command and modern-owned probes, including
+    local diagnostic runs outside Gitea Actions.
+    """
     report_dir.mkdir(parents=True, exist_ok=True)
     destination = Path(tempfile.mkdtemp(prefix="run-", dir=report_dir))
-    for source in [*directory.glob("*.log"), directory / "python-results.json", directory / 'monitoring-endurance.json', *directory.glob("modern-*.json")]:
-        if source.is_file():
-            if source.name.startswith('modern-windows-llvm-') and source.suffix == '.log':
-                continue  # The opt-in helper retains only its fixed, bounded probe logs.
-            shutil.copy2(source, destination / source.name)
+    copied = set()
+    for source in [*directory.glob("*.log"), directory / "python-results.json",
+                   directory / "monitoring-endurance.json", *directory.glob("modern-*.json"),
+                   *directory.glob("*.windows-job.json")]:
+        if source in copied or not source.is_file():
+            continue
+        if source.name.startswith("modern-windows-llvm-") and source.suffix == ".log":
+            continue  # The opt-in helper retains only its fixed, bounded probe logs.
+        shutil.copy2(source, destination / source.name)
+        copied.add(source)
     if (directory / 'modern-windows-llvm').is_dir():
         from tools.modernization.windows_llvm import retain_artifacts
         retain_artifacts(directory, destination)

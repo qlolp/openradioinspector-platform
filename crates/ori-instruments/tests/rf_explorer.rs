@@ -572,23 +572,133 @@ async fn model_and_config_need_a_real_line_delimited_supported_banner() {
 }
 
 #[tokio::test]
-async fn startup_byte_budget_expires_even_if_a_valid_banner_arrives_later() {
+async fn opening_discards_unframed_port_backlog_before_requesting_a_fresh_profile() {
+    for zeroes in [1986, 12 * 1024] {
+        let (wire, mut peer) = duplex(16 * 1024);
+        let mut analyzer = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+        let mut pending = vec![0; zeroes];
+        pending.extend_from_slice(&[0xa5; 15]);
+        peer.write_all(&pending).await.unwrap();
+        let producer = tokio::spawn(async move {
+            readback(&mut peer).await;
+            peer.write_all(&sweep(&[76; 112])).await.unwrap();
+        });
+        analyzer.prepare().await.unwrap();
+        assert_eq!(analyzer.poll().await.unwrap().levels, vec![-38.; 112]);
+        producer.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn excessive_preexisting_input_stops_before_any_configuration_query() {
+    let backlog = vec![0; 64 * 1024 + 1];
+    let (wire, mut peer) = duplex(backlog.len());
+    let mut analyzer = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+    peer.write_all(&backlog).await.unwrap();
+    assert!(
+        matches!(analyzer.prepare().await, Err(InstrumentError::Protocol(message))
+        if message.contains("input before C0"))
+    );
+    assert!(analyzer.cancellation_handle().is_tainted());
+    drop(analyzer);
+    let mut sent = Vec::new();
+    peer.read_to_end(&mut sent).await.unwrap();
+    assert!(sent.is_empty());
+}
+
+#[tokio::test]
+async fn a_backlog_of_standard_sweeps_at_reopen_is_never_published_as_fresh_data() {
     let (wire, mut peer) = duplex(32_768);
     let mut device = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
     let peer_task = tokio::spawn(async move {
         expect_bytes(&mut peer, QUERY).await;
+        let mut stale = [88; 112];
+        stale[8..8 + BANNER.len()].copy_from_slice(BANNER);
+        peer.write_all(b"orphan\r\n").await.unwrap();
         for _ in 0..200 {
-            peer.write_all(&sweep(&[88; 112])).await.unwrap();
+            peer.write_all(&sweep(&stale)).await.unwrap();
         }
         peer.write_all(BANNER).await.unwrap();
         peer.write_all(MODEL).await.unwrap();
         peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        peer.write_all(&sweep(&[76; 112])).await.unwrap();
     });
-    assert!(matches!(
-        device.prepare().await,
-        Err(InstrumentError::Protocol(_))
-    ));
+    device.prepare().await.unwrap();
+    assert_eq!(device.poll().await.unwrap().levels, vec![-38.; 112]);
     peer_task.await.unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_streaming_standard_does_not_need_to_go_silent_before_c0() {
+    let (mut device, mut peer) = setup(None);
+    let analyzer = tokio::spawn(async move {
+        peer.write_all(b"old fragment\r\n").await.unwrap();
+        let mut levels = [82; 112];
+        levels[7..7 + BANNER.len()].copy_from_slice(BANNER);
+        for part in sweep(&levels).chunks(12) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+            peer.write_all(part).await.unwrap();
+        }
+        tokio::time::timeout(Duration::from_millis(12), expect_bytes(&mut peer, QUERY))
+            .await
+            .expect("C0 must be sent at the complete sweep boundary");
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        peer.write_all(&sweep(&[70; 112])).await.unwrap();
+    });
+    device.prepare().await.unwrap();
+    assert_eq!(device.poll().await.unwrap().levels, vec![-35.; 112]);
+    analyzer.await.unwrap();
+}
+
+#[tokio::test]
+async fn an_already_queued_profile_after_a_sweep_boundary_is_discarded() {
+    let (mut device, mut peer) = setup(None);
+    let stale = sweep(&[82; 112]);
+    let mut pending = vec![0; 1024 - stale.len()];
+    pending.extend_from_slice(&stale);
+    pending.extend_from_slice(BANNER);
+    pending.extend_from_slice(b"#C2-M:003,005,01.33\r\n");
+    pending.extend_from_slice(CONFIG.as_bytes());
+    peer.write_all(&pending).await.unwrap();
+    let analyzer = tokio::spawn(async move {
+        readback(&mut peer).await;
+        peer.write_all(&sweep(&[70; 112])).await.unwrap();
+    });
+    device.prepare().await.unwrap();
+    assert_eq!(device.poll().await.unwrap().levels, vec![-35.; 112]);
+    analyzer.await.unwrap();
+}
+
+#[tokio::test]
+async fn startup_byte_budget_expires_even_if_a_valid_banner_arrives_later() {
+    let mut unclassified = vec![b'x'; 4096];
+    unclassified.extend_from_slice(b"\r\n");
+    unclassified.extend_from_slice(&sweep(&[88; 112]));
+    unclassified.extend_from_slice(&[b'y'; 4096]);
+    unclassified.extend_from_slice(b"\r\n");
+    let too_many_frames = sweep(&[88; 112]).repeat(1025);
+    for (backlog, expected) in [
+        (unclassified, "startup byte budget"),
+        (too_many_frames, "too many frames"),
+    ] {
+        let (wire, mut peer) = duplex(backlog.len() + 1024);
+        let mut device = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+        let peer_task = tokio::spawn(async move {
+            expect_bytes(&mut peer, QUERY).await;
+            peer.write_all(&backlog).await.unwrap();
+            peer.write_all(BANNER).await.unwrap();
+            peer.write_all(MODEL).await.unwrap();
+            peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        });
+        assert!(matches!(
+            device.prepare().await,
+            Err(InstrumentError::Protocol(message)) if message.contains(expected)
+        ));
+        assert!(device.cancellation_handle().is_tainted());
+        peer_task.await.unwrap();
+    }
 }
 
 #[tokio::test]
@@ -644,6 +754,46 @@ async fn opening_on_a_partial_record_shares_one_deadline_with_identity_and_can_b
 }
 
 #[tokio::test(start_paused = true)]
+async fn only_a_dispatched_c0_with_zero_response_bytes_is_reported_as_silent() {
+    for prefix in [b"".as_slice(), b"R", BANNER, MODEL] {
+        let (mut analyzer, mut instrument) = setup(None);
+        let peer = tokio::spawn(async move {
+            expect_bytes(&mut instrument, QUERY).await;
+            instrument.write_all(prefix).await.unwrap();
+            let mut later_commands = Vec::new();
+            instrument.read_to_end(&mut later_commands).await.unwrap();
+            assert!(later_commands.is_empty());
+        });
+        assert!(matches!(
+            analyzer.prepare().await,
+            Err(InstrumentError::Timeout)
+        ));
+        let status = analyzer.status();
+        assert_eq!(status["profile_verified"], false);
+        assert_eq!(status["restart_required"], true);
+        assert_eq!(
+            status["startup_failure"].as_str(),
+            prefix.is_empty().then_some("no_c0_reply")
+        );
+        drop(analyzer);
+        peer.await.unwrap();
+    }
+
+    let (mut wire, mut peer) = duplex(1);
+    wire.write_all(b"!").await.unwrap();
+    let mut analyzer = RfExplorer::new(wire, None, IoLimits::default()).unwrap();
+    assert!(matches!(
+        analyzer.prepare().await,
+        Err(InstrumentError::Timeout)
+    ));
+    assert!(analyzer.status()["startup_failure"].is_null());
+    drop(analyzer);
+    let mut sent = Vec::new();
+    peer.read_to_end(&mut sent).await.unwrap();
+    assert_eq!(&sent, b"!");
+}
+
+#[tokio::test(start_paused = true)]
 async fn the_configuration_query_and_receive_retune_each_get_one_response_deadline() {
     for delayed_confirmation in [false, true] {
         let (wire, mut peer) = duplex(2048);
@@ -695,3 +845,39 @@ async fn the_configuration_query_and_receive_retune_each_get_one_response_deadli
         peer_task.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn normal_policy_preserves_an_already_normal_device_and_refuses_subsequent_changes() {
+    // Normal configuration requires no setter. An observed calculator change
+    // must invalidate the next sample for both forms used by vendor SDKs.
+    for change in [b"#C+4\r\n".as_slice(), b"#C+\x04\r\n", CONFIG.as_bytes()] {
+        let (device, mut peer) = setup(None);
+        let mut device =
+            device.with_detector_policy(ori_instruments::RfExplorerDetectorPolicy::Normal);
+        let producer = tokio::spawn(async move {
+            expect_bytes(&mut peer, QUERY).await;
+            let config = CONFIG.replace(",004\r\n", ",000\r\n");
+            peer.write_all(BANNER).await.unwrap();
+            peer.write_all(MODEL).await.unwrap();
+            peer.write_all(config.as_bytes()).await.unwrap();
+            peer.write_all(&sweep(&[161; 112])).await.unwrap();
+            peer.write_all(change).await.unwrap();
+            peer.write_all(&sweep(&[10; 112])).await.unwrap();
+            let mut outgoing = Vec::new();
+            peer.read_to_end(&mut outgoing).await.unwrap();
+            assert!(outgoing.is_empty());
+        });
+        device.prepare().await.unwrap();
+        assert_eq!(device.poll().await.unwrap().kind, SpectrumKind::RawSpectrum);
+        assert!(matches!(
+            device.poll().await,
+            Err(InstrumentError::Rejected(_))
+        ));
+        assert_eq!(device.status()["restart_required"], true);
+        device.close().await.unwrap();
+        producer.await.unwrap();
+    }
+}
+
+#[path = "rf_explorer/latest.rs"]
+mod latest;

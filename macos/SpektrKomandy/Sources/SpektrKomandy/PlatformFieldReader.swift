@@ -84,8 +84,8 @@ public struct PlatformFieldReader: Sendable {
         try await client.archiveSweepPage(sessionID: session, streamID: stream, after: after)
     }
 
-    public func sweep(session: String, stream: String, id: String) async throws -> PlatformSweep {
-        try await client.archiveOriginalSweep(sessionID: session, streamID: stream, sweepID: id)
+    public func sweep(session: String, stream: String, id: String, locateMissing: Bool = false) async throws -> PlatformSweep {
+        try await client.archiveOriginalSweep(sessionID: session, streamID: stream, sweepID: id, locateMissing: locateMissing)
     }
 
     public func observations(session: String, stream: String) async throws -> [PlatformObservation] {
@@ -94,6 +94,18 @@ public struct PlatformFieldReader: Sendable {
             throw PlatformError.invalidResponse("Узел вернул наблюдения другого потока.")
         }
         return rows
+    }
+
+    public func observation(session: String, stream: String, id: String) async throws -> PlatformObservation {
+        let row: PlatformObservation = try await client.readArchiveSource(sessionID: session, streamID: stream,
+            kind: .observation, sourceID: id, locateMissing: true) {
+            try await client.get("/sessions/\(PlatformClient.segment(session))/observations/\(PlatformClient.segment(id))")
+        }
+        guard PlatformExactID.same(row.id, id), PlatformExactID.same(row.sessionId, session),
+              PlatformExactID.same(row.streamId, stream) else {
+            throw PlatformError.invalidResponse("Узел вернул другое исходное наблюдение.")
+        }
+        return row
     }
 
     public func events(after: Int64, limit: Int = 16) async throws -> [PlatformCommittedEvent] {
@@ -132,7 +144,7 @@ public struct PlatformFieldJournal: Sendable {
 public struct PlatformFieldEvent: Sendable, Identifiable {
     public let id: Int64
     public let type, occurredAt: String
-    public let sessionID, streamID, sweepID: String?
+    public let sessionID, streamID, sweepID, observationID: String?
 
     init(event: PlatformCommittedEvent) {
         id = event.sequence
@@ -141,5 +153,6 @@ public struct PlatformFieldEvent: Sendable, Identifiable {
         sessionID = event.sessionId
         streamID = event.payload.sweep?.streamId ?? event.payload.observation?.streamId
         sweepID = event.payload.sweep?.id
+        observationID = event.payload.observation?.id
     }
 }

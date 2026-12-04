@@ -426,6 +426,106 @@
         ],
         "type": "object"
       },
+      "ColdSourceLocation": {
+        "properties": {
+          "ended_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "node": {
+            "type": "string"
+          },
+          "restored_registered": {
+            "type": "boolean"
+          },
+          "sha256": {
+            "pattern": "^[a-f0-9]{64}$",
+            "type": "string"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "stream_id": {
+            "type": "string"
+          },
+          "utc_day": {
+            "type": "string"
+          },
+          "volume_id": {
+            "type": "string"
+          },
+          "volume_label": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "node",
+          "stream_id",
+          "started_at",
+          "ended_at",
+          "utc_day",
+          "sha256",
+          "volume_id",
+          "volume_label",
+          "restored_registered"
+        ],
+        "type": "object"
+      },
+      "ColdSourceLocations": {
+        "properties": {
+          "kind": {
+            "enum": [
+              "sweep",
+              "observation",
+              "artifact"
+            ],
+            "type": "string"
+          },
+          "locations": {
+            "items": {
+              "$ref": "#/components/schemas/ColdSourceLocation"
+            },
+            "maxItems": 16,
+            "type": "array"
+          },
+          "restored_copy_status": {
+            "enum": [
+              "registered",
+              "untracked"
+            ],
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "source_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "located",
+              "not_found",
+              "catalog_unavailable",
+              "ambiguous_source"
+            ],
+            "type": "string"
+          },
+          "truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "session_id",
+          "kind",
+          "source_id",
+          "status",
+          "restored_copy_status",
+          "truncated",
+          "locations"
+        ],
+        "type": "object"
+      },
       "CoreCandidateInfo": {
         "additionalProperties": true,
         "properties": {
@@ -567,6 +667,281 @@
           "device",
           "role",
           "level_unit"
+        ],
+        "type": "object"
+      },
+      "DutyEvidence": {
+        "additionalProperties": true,
+        "properties": {
+          "alert": {
+            "type": "boolean"
+          },
+          "analysis_state": {
+            "description": "deferred_acquisition_pressure reserves resources for measurement. deferred_analysis_busy means another analysis holds the reader. Both return only committed originals and defer baseline analysis.",
+            "type": "string"
+          },
+          "as_of": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "classification": {
+            "enum": [
+              "insufficient_evidence",
+              "observed",
+              "candidate",
+              "corroborated_candidate"
+            ],
+            "type": "string"
+          },
+          "evidence_source": {
+            "description": "live_committed_heads identifies the latest committed original held per native worker.",
+            "type": "string"
+          },
+          "frequency_hz": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "plan": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "schema_version": {
+            "const": 1,
+            "type": "integer"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/DutyEvidenceSource"
+            },
+            "maxItems": 3,
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "session_id",
+          "plan",
+          "as_of",
+          "frequency_hz",
+          "classification",
+          "alert",
+          "sources"
+        ],
+        "type": "object"
+      },
+      "DutyEvidenceSource": {
+        "additionalProperties": true,
+        "properties": {
+          "age_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "baseline_p95_dbm": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "baseline_source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "bin_index": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "candidate": {
+            "type": "boolean"
+          },
+          "coverage": {
+            "enum": [
+              "measured",
+              "unmeasured",
+              "missing"
+            ],
+            "type": "string"
+          },
+          "detector_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "device": {
+            "type": "string"
+          },
+          "excess_db": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "frequency_hz": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "interval": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimeInterval"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "level": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "level_unit": {
+            "type": "string"
+          },
+          "mad_db": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "quality": {
+            "type": "string"
+          },
+          "rbw_applied_state": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rbw_hz": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "region_kind": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "role": {
+            "type": "string"
+          },
+          "settings_readback": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "settings_source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "simulated": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "smaller_is_stronger": {
+            "type": "boolean"
+          },
+          "source_href": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_kind": {
+            "enum": [
+              "sweep",
+              "observation"
+            ],
+            "type": "string"
+          },
+          "step_hz": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "stream_id": {
+            "type": "string"
+          },
+          "threshold_db": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "window_source_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "stream_id",
+          "device",
+          "role",
+          "level_unit",
+          "source_kind",
+          "source_id",
+          "source_href",
+          "interval",
+          "frequency_hz",
+          "level",
+          "age_seconds",
+          "bin_index",
+          "rbw_hz",
+          "step_hz",
+          "coverage",
+          "quality",
+          "candidate",
+          "smaller_is_stronger",
+          "simulated",
+          "baseline_source_ids",
+          "window_source_ids",
+          "region_kind",
+          "threshold_db",
+          "detector_version",
+          "settings_source",
+          "settings_readback",
+          "rbw_applied_state",
+          "baseline_p95_dbm",
+          "mad_db",
+          "excess_db"
         ],
         "type": "object"
       },
@@ -2518,6 +2893,246 @@
         ],
         "type": "object"
       },
+      "MonitoringStorageBudget": {
+        "additionalProperties": true,
+        "properties": {
+          "available_days": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "backup_reserve_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "bytes_per_day": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "filesystem_shortfall_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_free_bytes": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "observed_archive_bytes_per_day": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "quota_shortfall_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "required_free_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "restore_reserve_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "shortfall_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "sources": {
+            "items": {
+              "$ref": "#/components/schemas/MonitoringStorageSource"
+            },
+            "maxItems": 2,
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "sufficient",
+              "shortfall",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "target_days": {
+            "const": 30,
+            "format": "uint64",
+            "type": "integer"
+          },
+          "wal_peak_allocated_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wal_peak_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "wal_reserve_basis": {
+            "enum": [
+              "allocated_bytes",
+              "file_length",
+              "unknown"
+            ],
+            "type": "string"
+          },
+          "wal_reserve_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "target_days",
+          "sources",
+          "status",
+          "wal_reserve_basis",
+          "minimum_free_bytes",
+          "bytes_per_day",
+          "observed_archive_bytes_per_day",
+          "wal_peak_bytes",
+          "wal_peak_allocated_bytes",
+          "wal_reserve_bytes",
+          "backup_reserve_bytes",
+          "restore_reserve_bytes",
+          "required_free_bytes",
+          "filesystem_shortfall_bytes",
+          "quota_shortfall_bytes",
+          "shortfall_bytes",
+          "available_days"
+        ],
+        "type": "object"
+      },
+      "MonitoringStorageReport": {
+        "additionalProperties": true,
+        "properties": {
+          "budget_30d": {
+            "$ref": "#/components/schemas/MonitoringStorageBudget"
+          },
+          "capacity": {
+            "$ref": "#/components/schemas/JSONObject"
+          },
+          "filesystem_free_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "minimum_free_bytes": {
+            "format": "uint64",
+            "type": "integer"
+          },
+          "wal_bytes": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "capacity",
+          "filesystem_free_bytes",
+          "minimum_free_bytes"
+        ],
+        "type": "object"
+      },
+      "MonitoringStorageSource": {
+        "additionalProperties": true,
+        "properties": {
+          "bytes_per_day": {
+            "format": "uint64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "ended_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "enum": [
+              "analyzer",
+              "ardv1"
+            ],
+            "type": "string"
+          },
+          "level_unit": {
+            "type": "string"
+          },
+          "sample_count": {
+            "format": "uint64",
+            "maximum": 128,
+            "type": "integer"
+          },
+          "sampled_bytes": {
+            "description": "Measured variable-width source column bytes in the bounded sample.",
+            "format": "uint64",
+            "type": "integer"
+          },
+          "started_at": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "stream_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "stream_id",
+          "level_unit",
+          "sample_count",
+          "sampled_bytes",
+          "started_at",
+          "ended_at",
+          "bytes_per_day"
+        ],
+        "type": "object"
+      },
       "NativePairing": {
         "additionalProperties": false,
         "properties": {
@@ -2582,6 +3197,10 @@
       },
       "NodeArchiveLocation": {
         "properties": {
+          "archive_generation": {
+            "description": "Opaque recording node generation. Pass it as expected_archive_generation on setup writes. A restarted node returns 409 archive_changed before writing.",
+            "type": "string"
+          },
           "available_bytes": {
             "format": "uint64",
             "type": [
@@ -2970,6 +3589,48 @@
         "required": [
           "pairing_code",
           "label"
+        ],
+        "type": "object"
+      },
+      "PrivateBackupStatus": {
+        "additionalProperties": false,
+        "properties": {
+          "configured": {
+            "type": "boolean"
+          },
+          "last_error": {
+            "pattern": "^(authorization|quota|network|source|encryption|integrity|storage|unavailable)$",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_restored_utc": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "last_uploaded_utc": {
+            "format": "date-time",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "pending": {
+            "maximum": 9007199254740991,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "configured",
+          "pending",
+          "last_uploaded_utc",
+          "last_restored_utc",
+          "last_error"
         ],
         "type": "object"
       },
@@ -3746,6 +4407,288 @@
         ],
         "type": "object"
       },
+      "RoomComparedStream": {
+        "properties": {
+          "coverage": {
+            "$ref": "#/components/schemas/RoomVisitCoverage"
+          },
+          "current_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "current_stream": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "excluded_current": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "excluded_reference": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "grids": {
+            "items": {
+              "properties": {
+                "current_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "current_source_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "episodes": {
+                  "items": {
+                    "type": "object"
+                  },
+                  "type": "array"
+                },
+                "fingerprint": {
+                  "type": "string"
+                },
+                "first_hz": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "last_hz": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "quality": {
+                  "type": "string"
+                },
+                "reference_count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "reference_source_ids": {
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "trace": {
+                  "properties": {
+                    "current_dbm": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    },
+                    "current_source": {
+                      "type": "string"
+                    },
+                    "frequency_hz": {
+                      "items": {
+                        "minimum": 0,
+                        "type": "integer"
+                      },
+                      "type": "array"
+                    },
+                    "reference_p95_dbm": {
+                      "items": {
+                        "type": "number"
+                      },
+                      "type": "array"
+                    }
+                  },
+                  "required": [
+                    "frequency_hz",
+                    "reference_p95_dbm",
+                    "current_dbm",
+                    "current_source"
+                  ],
+                  "type": "object"
+                }
+              },
+              "required": [
+                "fingerprint",
+                "first_hz",
+                "last_hz",
+                "current_count",
+                "quality",
+                "episodes"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "level_unit": {
+            "type": "string"
+          },
+          "quality": {
+            "type": "string"
+          },
+          "reference_count": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reference_coverage": {
+            "$ref": "#/components/schemas/RoomVisitCoverage"
+          },
+          "reference_stream": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "device",
+          "level_unit",
+          "current_stream",
+          "reference_stream",
+          "current_count",
+          "reference_count",
+          "coverage",
+          "reference_coverage",
+          "quality",
+          "grids"
+        ],
+        "type": "object"
+      },
+      "RoomComparison": {
+        "properties": {
+          "current": {
+            "$ref": "#/components/schemas/RoomVisitSnapshot"
+          },
+          "method_version": {
+            "type": "string"
+          },
+          "reference": {
+            "$ref": "#/components/schemas/RoomVisitSnapshot"
+          },
+          "replay": {
+            "type": "boolean"
+          },
+          "rf_exposure_seconds": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "schema_version": {
+            "maximum": 1,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "streams": {
+            "items": {
+              "$ref": "#/components/schemas/RoomComparedStream"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "schema_version",
+          "method_version",
+          "replay",
+          "reference",
+          "current",
+          "streams",
+          "rf_exposure_seconds"
+        ],
+        "type": "object"
+      },
+      "RoomVisitCoverage": {
+        "properties": {
+          "first": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gaps_over_30s": {
+            "items": {
+              "properties": {
+                "after": {
+                  "type": "string"
+                },
+                "before": {
+                  "type": "string"
+                },
+                "seconds": {
+                  "type": "number"
+                }
+              },
+              "required": [
+                "after",
+                "before",
+                "seconds"
+              ],
+              "type": "object"
+            },
+            "type": "array"
+          },
+          "last": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "first",
+          "last",
+          "gaps_over_30s"
+        ],
+        "type": "object"
+      },
+      "RoomVisitSnapshot": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "originals": {
+            "items": {
+              "items": {
+                "type": "object"
+              },
+              "type": "array"
+            },
+            "type": "array"
+          },
+          "profile": {
+            "properties": {
+              "receive_path": {
+                "type": "string"
+              },
+              "room": {
+                "type": "string"
+              },
+              "site": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "site",
+              "room",
+              "receive_path"
+            ],
+            "type": "object"
+          },
+          "streams": {
+            "items": {
+              "type": "object"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "profile",
+          "streams",
+          "originals"
+        ],
+        "type": "object"
+      },
       "ScanBand": {
         "additionalProperties": false,
         "properties": {
@@ -3817,6 +4760,11 @@
             "maxItems": 16,
             "minItems": 1,
             "type": "array"
+          },
+          "expected_archive_generation": {
+            "description": "Optional precondition from the recording node. Checked before saving the plan.",
+            "type": "string",
+            "writeOnly": true
           },
           "name": {
             "maxLength": 200,
@@ -14080,6 +15028,7 @@
     },
     "/api/v1/monitoring-projects/{project_id}/storage": {
       "get": {
+        "description": "Read the configured duty forecast and the optional continuous 30-day budget on the archive volume. The budget uses measured UTC windows of each configured source, whole days and exact integer byte counts. An insufficient sample, unavailable volume or unrepresentable requirement produces unknown status.",
         "operationId": "get_api_v1_monitoring_projects_project_id_storage",
         "parameters": [
           {
@@ -14103,7 +15052,7 @@
                     {
                       "properties": {
                         "data": {
-                          "$ref": "#/components/schemas/JSONObject"
+                          "$ref": "#/components/schemas/MonitoringStorageReport"
                         }
                       }
                     }
@@ -14372,6 +15321,146 @@
         "x-ori-feature-requirements": [],
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "compatibility-target"
+      }
+    },
+    "/api/v1/private-backup/status": {
+      "get": {
+        "operationId": "get_api_v1_private_backup_status",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/PrivateBackupStatus"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "private_backup_status"
+        ],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
       }
     },
     "/api/v1/security/browser-session": {
@@ -15708,6 +16797,286 @@
         "x-ori-feature-requirements": [
           "session_archive_export"
         ],
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
+    "/api/v1/sessions/{id}/archive/locations": {
+      "get": {
+        "description": "Find an exact source in the node catalog, including sessions removed from the active archive. Returns at most 16 segment and volume choices, favoring distinct node lineages. The complete set of matching fingerprints determines ambiguous_source even when choices are truncated. External media are unprobed. A registered local restore must have a recognized day file and expected size.",
+        "operationId": "get_api_v1_sessions_id_archive_locations",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sweep",
+                "observation",
+                "artifact"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/ColdSourceLocations"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Find an exact source in the node catalog, including sessions removed from the active archive. Returns at most 16 segment and volume choices, favoring distinct node lineages. The complete set of matching fingerprints determines ambiguous_source even when choices are truncated. External media are unprobed. A registered local restore must have a recognized day file and expected size."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource or measured point not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-backends": [
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "archive_source_locations"
+        ],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
+    "/api/v1/sessions/{id}/archive/original": {
+      "get": {
+        "description": "Read one registered local sweep or observation using the exact session, source kind, source ID and segment SHA-256. When different node lineages have conflicting source fingerprints, an explicit node selection is required. Segment provenance and the requested source fingerprint are verified in a bounded read-only snapshot. The maximum encoded original is 2 MiB.",
+        "operationId": "get_api_v1_sessions_id_archive_original",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "maxLength": 4096,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sweep",
+                "observation"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "segment_sha256",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-f0-9]{64}$",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Explicit catalog node lineage selected by the operator.",
+            "in": "query",
+            "name": "node",
+            "required": false,
+            "schema": {
+              "maxLength": 256,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "oneOf": [
+                            {
+                              "$ref": "#/components/schemas/Sweep"
+                            },
+                            {
+                              "$ref": "#/components/schemas/ReceiverObservation"
+                            }
+                          ]
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Read one registered local sweep or observation using the exact session, source kind, source ID and segment SHA-256. When different node lineages have conflicting source fingerprints, an explicit node selection is required. Segment provenance and the requested source fingerprint are verified in a bounded read-only snapshot. The maximum encoded original is 2 MiB."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource or measured point not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The selected original exceeds the 2 MiB bounded response."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-backends": [
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "archive_source_locations"
+        ],
+        "x-ori-reader-access": true,
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"
       }
@@ -18213,6 +19582,175 @@
         "x-ori-runtime-support": "feature-gated"
       }
     },
+    "/api/v1/sessions/{id}/duty-evidence": {
+      "get": {
+        "description": "Bounded comparison of persisted, source-specific measurements as of a UTC cursor. Optional frequency_hz selects an exact measured bin. Candidates require operator review.",
+        "operationId": "get_api_v1_sessions_id_duty_evidence",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "at",
+            "required": false,
+            "schema": {
+              "format": "date-time",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "frequency_hz",
+            "required": false,
+            "schema": {
+              "maximum": 20000000000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/DutyEvidence"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "duty_evidence"
+        ],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
     "/api/v1/sessions/{id}/dvb-evaluation": {
       "post": {
         "operationId": "post_api_v1_sessions_id_dvb_evaluation",
@@ -19213,14 +20751,17 @@
           }
         },
         "x-ori-backends": [
-          "python-legacy"
+          "python-legacy",
+          "rust-candidate"
         ],
         "x-ori-body-deadline-seconds": 10.0,
         "x-ori-capability-requirements": [],
-        "x-ori-feature-requirements": [],
+        "x-ori-feature-requirements": [
+          "frequency_history"
+        ],
         "x-ori-max-request-bytes": 24576,
         "x-ori-request-feature-requirements": [],
-        "x-ori-runtime-support": "compatibility-target"
+        "x-ori-runtime-support": "feature-gated"
       }
     },
     "/api/v1/sessions/{id}/frequency-rounding": {
@@ -22842,6 +24383,114 @@
         "x-ori-runtime-support": "feature-gated"
       }
     },
+    "/api/v1/sessions/{id}/room-comparison": {
+      "get": {
+        "description": "Compare two short archived visits to one room. Includes the original measurements in stream order for offline review. RF exposure is unknown.",
+        "operationId": "get_api_v1_sessions_id_room_comparison",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "reference",
+            "required": true,
+            "schema": {
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/RoomComparison"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Compare two short archived visits to one room. Includes the original measurements in stream order for offline review. RF exposure is unknown."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource or measured point not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-backends": [
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "room_visit_comparison"
+        ],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
     "/api/v1/sessions/{id}/signal-list/export": {
       "get": {
         "operationId": "get_api_v1_sessions_id_signal_list_export",
@@ -23702,6 +25351,184 @@
         "x-ori-capability-requirements": [],
         "x-ori-feature-requirements": [
           "sessions"
+        ],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
+    "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}": {
+      "get": {
+        "description": "Open a persisted original by session, stream, kind and immutable record ID.",
+        "operationId": "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "stream_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "kind",
+            "required": true,
+            "schema": {
+              "enum": [
+                "sweep",
+                "observation"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "source_id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/JSONObject"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "duty_evidence"
         ],
         "x-ori-reader-access": true,
         "x-ori-request-feature-requirements": [],
@@ -26401,14 +28228,17 @@
           }
         },
         "x-ori-backends": [
-          "python-legacy"
+          "python-legacy",
+          "rust-candidate"
         ],
         "x-ori-body-deadline-seconds": 10.0,
         "x-ori-capability-requirements": [],
-        "x-ori-feature-requirements": [],
+        "x-ori-feature-requirements": [
+          "explicit_stream_recovery"
+        ],
         "x-ori-max-request-bytes": 65536,
         "x-ori-request-feature-requirements": [],
-        "x-ori-runtime-support": "compatibility-target"
+        "x-ori-runtime-support": "feature-gated"
       }
     },
     "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes": {
@@ -31718,7 +33548,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "64f64afc01f110a03b2be26d2d0d5b5db95e5bd5bd4df29994bb7ba089c83c3d",
+  "x-ori-baseline-schema-sha256": "85d6d096b7f1bb72c03d216bdf050ae21556f01b7687652e65bc70e5dbc36bb5",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,

@@ -3,6 +3,7 @@
 use crate::{InstrumentError, IoLimits, OperationInterval, Result, SpectrumKind};
 use chrono::Utc;
 use serde_json::{Value, json};
+use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub(super) const MIN_HZ: u64 = 15_000_000;
@@ -41,6 +42,7 @@ fn signed(field: &str) -> Result<i16> {
 pub(super) struct Detector(u8);
 
 impl Detector {
+    pub(super) const NORMAL: Self = Self(0);
     fn new(code: u64) -> Result<Self> {
         if code <= 5 {
             Ok(Self(code as u8))
@@ -67,7 +69,7 @@ impl Detector {
     }
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Configuration {
     pub(super) start_hz: u64,
     pub(super) step_hz: u64,
@@ -234,6 +236,7 @@ pub(super) enum Frame {
     Detector(Detector),
     Reset,
     Auxiliary,
+    LostBoundary(&'static str),
 }
 
 async fn read_crlf(io: &mut (impl AsyncRead + Unpin)) -> Result<()> {
@@ -277,10 +280,29 @@ async fn read_binary(
             "RF Explorer binary frame exceeds configured limit",
         ));
     }
-    if header[0] == b'S' {
+    let counts = if header[0] == b'S' {
         let mut counts = vec![0; length];
         io.read_exact(&mut counts).await?;
-        read_crlf(io).await?;
+        Some(counts)
+    } else {
+        // Calibration can contain any binary data, including valid-looking headers.
+        let mut discarded = [0; 256];
+        let mut remaining = length;
+        while remaining > 0 {
+            let take = remaining.min(discarded.len());
+            io.read_exact(&mut discarded[..take]).await?;
+            remaining -= take;
+        }
+        None
+    };
+    let mut terminal = [0; 2];
+    io.read_exact(&mut terminal).await?;
+    if terminal != *b"\r\n" {
+        return Ok(Frame::LostBoundary(
+            "missing RF Explorer binary frame terminator",
+        ));
+    }
+    if let Some(counts) = counts {
         // FW 01.34 can abort a partial sweep with the vendor EEOT sequence.
         // A following record can supply the expected length and CRLF by chance.
         const EARLY_END: &[u8] = b"\xff\xfe\xff\xfe\x00";
@@ -288,7 +310,7 @@ async fn read_binary(
             .windows(EARLY_END.len())
             .any(|bytes| bytes == EARLY_END)
         {
-            return Err(protocol("RF Explorer interrupted the sweep"));
+            return Ok(Frame::LostBoundary("RF Explorer interrupted the sweep"));
         }
         let ended_at = Utc::now();
         if ended_at < started_at {
@@ -304,19 +326,25 @@ async fn read_binary(
             },
         ));
     }
-    // Calibration can contain any binary data, including CRLF and valid-looking headers.
-    let mut discarded = [0; 256];
-    let mut remaining = length;
-    while remaining > 0 {
-        let take = remaining.min(discarded.len());
-        io.read_exact(&mut discarded[..take]).await?;
-        remaining -= take;
-    }
-    read_crlf(io).await?;
     Ok(Frame::Auxiliary)
 }
 
-fn text_frame(line: &[u8]) -> Result<Frame> {
+fn standard_status(text: &str) -> bool {
+    let decimal = |field: &str| {
+        !field.is_empty() && field.len() <= 3 && field.bytes().all(|b| b.is_ascii_digit())
+    };
+    matches!(text, "#a0" | "#OK")
+        || ["#CAL:", "#BAT:", "#QA:"]
+            .iter()
+            .any(|prefix| text.strip_prefix(prefix).is_some_and(decimal))
+        || text.strip_prefix("#Sn").is_some_and(|serial| {
+            !serial.is_empty()
+                && serial.len() <= 32
+                && serial.bytes().all(|b| b.is_ascii_alphanumeric())
+        })
+}
+
+fn text_frame(line: &[u8], strict_status: bool) -> Result<Frame> {
     // Only printable ASCII was admitted by the line reader.
     let text = std::str::from_utf8(line).expect("validated ASCII");
     if line == MODEL {
@@ -336,7 +364,12 @@ fn text_frame(line: &[u8]) -> Result<Frame> {
     } else if text.starts_with("(C) Ariel Rocholl ") || text.starts_with("RF Explorer ") {
         Ok(Frame::Reset)
     } else {
-        // Printable banner, serial number, calibration flags and status notifications.
+        if strict_status && !standard_status(text) {
+            return Ok(Frame::LostBoundary(
+                "unrecognized RF Explorer text between fixed Normal sweeps",
+            ));
+        }
+        // Ordered capture keeps its previous handling of printable status lines.
         Ok(Frame::Auxiliary)
     }
 }
@@ -346,12 +379,31 @@ pub(super) async fn next_frame(
     limits: &IoLimits,
 ) -> Result<Frame> {
     let started_at = Utc::now();
-    let mut byte = io.read_u8().await?;
+    let first = io.read_u8().await?;
+    frame_after_first(io, limits, first, started_at, false).await
+}
+
+pub(super) async fn frame_after_first(
+    io: &mut (impl AsyncRead + Unpin),
+    limits: &IoLimits,
+    mut byte: u8,
+    started_at: chrono::DateTime<Utc>,
+    strict_status: bool,
+) -> Result<Frame> {
     if byte == b'$' {
         return read_binary(io, limits.max_binary_bytes, started_at).await;
     }
     let mut line = Vec::new();
     while byte != b'\r' {
+        // The vendor SDK also decodes a single raw calculator code in #C+.
+        // Other text records remain strict printable ASCII.
+        if line == b"#C+" && byte <= 5 {
+            read_crlf(io).await?;
+            return Detector::new(u64::from(byte)).map(Frame::Detector);
+        }
+        if !(0x20..=0x7e).contains(&byte) && !line.starts_with(b"#") {
+            return Ok(Frame::LostBoundary("unframed RF Explorer binary input"));
+        }
         if !(0x20..=0x7e).contains(&byte) || line.len() >= limits.max_text_bytes.min(512) {
             return Err(protocol("non-ASCII or oversized RF Explorer text frame"));
         }
@@ -361,13 +413,55 @@ pub(super) async fn next_frame(
     if io.read_u8().await? != b'\n' {
         return Err(protocol("missing RF Explorer text frame terminator"));
     }
-    text_frame(&line)
+    text_frame(&line, strict_status)
 }
 
 // C0 can arrive while the Standard is already pushing sweeps. Only during
 // startup, retain a bounded prefix so a misleading binary header at open can
 // be checked by its declared length and CRLF without losing a later banner.
 const MAX_STARTUP_BYTES: usize = 8 * 1024;
+
+/// A reopened USB bridge may still deliver bytes from the previous session
+/// after the native input flush. Finish draining before asking for identity.
+/// Bytes received here cannot be a response to this connection's C0.
+pub(super) async fn drain_before_query(
+    io: &mut (impl AsyncRead + Unpin),
+    limits: &IoLimits,
+) -> Result<()> {
+    const MAX_QUEUED_BYTES: usize = 64 * 1024;
+    const STANDARD_SWEEP_BYTES: usize = 3 + 112 + 2;
+    let idle = Duration::from_millis(30).min(limits.text_timeout / 6);
+    let mut buffer = [0; 1024];
+    let mut tail = Vec::with_capacity(STANDARD_SWEEP_BYTES + buffer.len());
+    let mut discarded = 0;
+    let mut wait = idle;
+    while let Ok(read) = tokio::time::timeout(wait, io.read(&mut buffer)).await {
+        let count = read?;
+        if count == 0 {
+            return Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof).into());
+        }
+        discarded += count;
+        if discarded > MAX_QUEUED_BYTES {
+            return Err(protocol(
+                "RF Explorer supplied excessive queued input before C0",
+            ));
+        }
+        tail.extend_from_slice(&buffer[..count]);
+        tail.drain(..tail.len().saturating_sub(STANDARD_SWEEP_BYTES));
+        // A streaming Standard may never go quiet for 30 ms. After a complete
+        // sweep, consume any immediately queued data, then issue our fresh C0.
+        // These bytes are never used to authenticate a model or publish levels.
+        wait = if tail.len() == STANDARD_SWEEP_BYTES
+            && tail.starts_with(&[b'$', b'S', 112])
+            && tail.ends_with(b"\r\n")
+        {
+            Duration::ZERO
+        } else {
+            idle
+        };
+    }
+    Ok(())
+}
 
 struct StartupPrefix<'a, T> {
     io: &'a mut T,
@@ -477,24 +571,34 @@ fn is_startup_banner(line: &[u8]) -> Result<bool> {
 
 pub(super) async fn synchronize(
     io: &mut (impl AsyncRead + Unpin),
+    first_byte: u8,
     limits: &IoLimits,
 ) -> Result<Vec<u8>> {
     let mut prefix = StartupPrefix {
         io,
-        bytes: Vec::new(),
+        bytes: vec![first_byte],
     };
-    let mut start = 0;
+    // The port can open on the second byte of a preceding CRLF.
+    let mut start = usize::from(first_byte == b'\n');
+    let mut stale_sweeps = 0;
     loop {
         prefix.fill(start + 1).await?;
-        if start == 0 && prefix.bytes[0] == b'\n' {
-            // The port can open on the second byte of a preceding CRLF.
-            start = 1;
-            continue;
-        }
         if prefix.bytes[start] == b'$'
             && let Some(end) = prefix.binary_end(start, limits.max_binary_bytes).await?
         {
-            start = end;
+            // A Standard can still be streaming into the bridge when its previous
+            // session closes. A whole 112-bin $S frame, including its terminator,
+            // has a known boundary. Drop only that record; preserve orphan bytes,
+            // any speculative lookahead and the original C0 transaction deadline.
+            if prefix.bytes[start..end].starts_with(&[b'$', b'S', 112]) {
+                if stale_sweeps == super::MAX_INTERVENING_FRAMES {
+                    return Err(super::missing_frame());
+                }
+                stale_sweeps += 1;
+                prefix.bytes.drain(start..end);
+            } else {
+                start = end;
+            }
             continue;
         }
         let end = prefix.line_end(start).await?;

@@ -1,7 +1,7 @@
 name: Native concurrent reference workload
 on:
   push:
-    branches: [main, 'release/0.4.0', 'codex/**']
+    branches: [main, 'release/0.4.0']
     paths: [
       ".gitattributes",
       ".cargo/**",
@@ -14,7 +14,10 @@ on:
       "tools/build_modern_web.py",
       "radioinspector/web/static/**",
       "radioinspector/web/modern/**",
+      "radioinspector/compact_sweep_history.sql",
+      "radioinspector/history_catalog.sql",
       "radioinspector/monitoring/storage_window.sql",
+      "radioinspector/monitoring/observation_storage_window.sql",
       ".github/workflows/windows-load.yml",
       "benchmarks/**",
       "tools/modernization/api_parity.py",

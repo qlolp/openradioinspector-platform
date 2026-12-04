@@ -20,7 +20,7 @@ pub(crate) struct Roots {
     pub snapshots: PathBuf,
     pub maximum: u64,
     pub readers: Mutex<Vec<Weak<crate::export::ReaderInner>>>,
-    _locks: Vec<File>,
+    _locks: Vec<RootLock>,
     cleanup_failed: AtomicBool,
 }
 pub(crate) struct SealedSnapshot {
@@ -127,7 +127,16 @@ fn directory(path: &Path) -> Result<()> {
     }
     checked(path, true)
 }
-fn claim(path: &Path) -> Result<File> {
+struct RootLock(File);
+
+impl Drop for RootLock {
+    fn drop(&mut self) {
+        // A forked worker may still have a duplicate until exec closes it.
+        let _ = FileExt::unlock(&self.0);
+    }
+}
+
+fn claim(path: &Path) -> Result<RootLock> {
     directory(path)?;
     let marker = path.join(".history-owner");
     if !marker.exists() {
@@ -153,8 +162,9 @@ fn claim(path: &Path) -> Result<File> {
         private_file(&lock)?
     };
     file.try_lock_exclusive().map_err(|_| HistoryError::Busy)?;
-    Ok(file)
+    Ok(RootLock(file))
 }
+
 fn usage(path: &Path, count: &mut usize, depth: usize) -> Result<u64> {
     if depth > 6 {
         return Err(HistoryError::ResourceLimit);
@@ -304,5 +314,27 @@ impl Roots {
             return Err(HistoryError::ResourceLimit);
         }
         io(file.sync_all())
+    }
+}
+
+#[cfg(all(test, unix))]
+mod lock_tests {
+    use super::*;
+
+    #[test]
+    fn an_inherited_descriptor_cannot_hold_the_history_root_after_shutdown() {
+        let temp = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        let path = temp.path().join("cache");
+        let owner = claim(&path).unwrap();
+        // dup shares the same open file description as a child between fork and exec.
+        let inherited = owner.0.try_clone().unwrap();
+        assert!(matches!(claim(&path), Err(HistoryError::Busy)));
+
+        drop(owner);
+        let successor = claim(&path).unwrap();
+        drop(inherited);
+        assert!(matches!(claim(&path), Err(HistoryError::Busy)));
+        drop(successor);
+        assert!(claim(&path).is_ok());
     }
 }

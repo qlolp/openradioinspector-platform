@@ -385,9 +385,26 @@ fn runtime_backend_and_request_features_fail_closed() {
         select_operations("python-legacy", &[], &[], &empty)
             .unwrap()
             .len(),
-        143
+        146
     );
     let available = select_operations("rust-candidate", &[], &[], &empty).unwrap();
+    for (feature, operation) in [
+        ("duty_evidence", "get_api_v1_sessions_id_duty_evidence"),
+        (
+            "duty_evidence",
+            "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
+        ),
+        ("private_backup_status", "get_api_v1_private_backup_status"),
+    ] {
+        assert!(!available.iter().any(|op| op.operation_id == operation));
+        assert!(
+            select_operations("rust-candidate", &[feature], &[], &empty)
+                .unwrap()
+                .iter()
+                .any(|op| op.operation_id == operation)
+        );
+    }
+
     assert!(
         available
             .iter()

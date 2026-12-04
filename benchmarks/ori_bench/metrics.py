@@ -10,6 +10,7 @@ import subprocess
 import threading
 import time
 
+from .scheduling import SchedulerSamples
 
 class Histogram:
     """Fixed memory, conservative bucket upper bounds (about 2% resolution)."""
@@ -68,7 +69,10 @@ class Sampler:
             'first_sample_ns':None,'last_sample_ns':None,'max_sample_gap_ns':0} for label,pid in self.roots.items()}
         self.identities={};self.stop_event=threading.Event();self.thread=None
         self.snapshot_errors=0
+        self.scheduler = SchedulerSamples() if sys.platform == 'linux' else None
     def sample(self):
+        if self.scheduler is not None:
+            self.scheduler.sample(time.monotonic_ns())
         try:
             if sys.platform=='darwin':
                 from .mac_acceptance.resources import darwin_processes
@@ -121,6 +125,7 @@ class Sampler:
         return {'status':('failed' if self.snapshot_errors else 'measured') if sys.platform in ('linux','darwin') else 'unmeasured',
             'method':('sampled Darwin ps RSS' if sys.platform=='darwin' else 'sampled /proc RSS')+' sums; shared pages double-counted; short-lived peaks can be missed',
             'snapshot_errors':self.snapshot_errors,
+            'linux_scheduling':self.scheduler.report() if self.scheduler is not None else {'status':'unmeasured'},
             'interval_seconds':self.interval,'process_trees':result,
             'core_process_tree_status':'measured' if any(record['samples'] for label,record in self.result.items()
                                                         if label!='harness') else 'unmeasured'}

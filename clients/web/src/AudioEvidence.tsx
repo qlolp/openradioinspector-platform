@@ -172,6 +172,11 @@ export function AudioEvidence({
           'Exports preserve original samples and include source identity. The original recording stays unchanged.',
         )}
       </p>
+      <p className="muted">
+        {t(
+          'AF listen, clip and export support operator identification. Crypto decryption and unverified digital modes are not claimed.',
+        )}
+      </p>
       {info && (
         <p>
           {info.frame_count} {t('samples')} · {info.sample_rate_hz} Hz ·{' '}

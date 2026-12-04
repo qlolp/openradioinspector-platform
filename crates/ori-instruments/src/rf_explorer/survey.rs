@@ -64,6 +64,10 @@ impl Survey {
         (start, start + WINDOW_SPAN_HZ)
     }
 
+    pub(super) fn is_single_tile(&self) -> bool {
+        self.tiles == 1
+    }
+
     pub(super) fn settings(&self) -> Value {
         json!({"start_hz": self.start_hz, "stop_hz": self.stop_hz, "step_hz": STEP_HZ,
                "pass": self.pass, "tile": self.tile, "tiles": self.tiles})

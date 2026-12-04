@@ -147,6 +147,22 @@ function component() {
   };
 }
 
+it('shows an empty project after switching from another empty project, before the first offer', async () => {
+  const fixture = component();
+  try {
+    for (const epoch of [{}, {}]) {
+      await act(() =>
+        fixture.root.render(createElement(Spectrum, { liveSources: feed(epoch, 0n, []) })),
+      );
+      for (let i = 0; i < 4; i++) await act(tick);
+      expect(fixture.canvas().hidden).toBe(false);
+      expect(fixture.canvas().dataset.sweepId).toBeUndefined();
+    }
+  } finally {
+    await fixture.close();
+  }
+});
+
 it.each([
   { name: 'tied', peaks: [-20, -20, -20] },
   { name: 'rising', peaks: [-30, -20, -10] },

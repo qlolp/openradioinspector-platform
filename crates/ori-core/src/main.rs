@@ -114,7 +114,7 @@ fn options() -> Result<Option<Options>> {
                 "--legacy-library DIR restricts explicit legacy PAN selection. Its scientific worker inherits the configured analysis interpreter and uses the installed radioinspector.legacy_rpc module."
             );
             println!(
-                "ori-core archive-init-compact NEW.sqlite\nori-core archive-materialize [--stopped] SOURCE.sqlite NEW.sqlite"
+                "ori-core archive-init-compact NEW.sqlite\nori-core archive-compact [--stopped] SOURCE-v6.sqlite NEW.sqlite\nori-core archive-materialize [--stopped] SOURCE.sqlite NEW.sqlite"
             );
             return Ok(None);
         }
@@ -353,22 +353,25 @@ async fn execute() -> Result<()> {
             ori_archive::init_compact_archive(Path::new(destination)).await?;
             return Ok(());
         }
-        Some("archive-materialize") => {
-            match args.as_slice() {
-                [_, source, destination] => {
-                    ori_archive::materialize_archive(Path::new(source), Path::new(destination))?;
-                }
+        Some(command @ ("archive-compact" | "archive-materialize")) => {
+            let (stopped, source, destination) = match args.as_slice() {
+                [_, source, destination] => (false, Path::new(source), Path::new(destination)),
                 [_, flag, source, destination] if flag == "--stopped" => {
-                    ori_archive::materialize_stopped_archive(
-                        Path::new(source),
-                        Path::new(destination),
-                    )?;
+                    (true, Path::new(source), Path::new(destination))
                 }
                 _ => {
                     return Err(CoreError::Invalid(
-                        "archive-materialize [--stopped] SOURCE.sqlite NEW.sqlite",
+                        "archive-compact or archive-materialize [--stopped] SOURCE.sqlite NEW.sqlite",
                     ));
                 }
+            };
+            match (command, stopped) {
+                ("archive-compact", false) => ori_archive::compact_archive(source, destination)?,
+                ("archive-compact", true) => {
+                    ori_archive::compact_stopped_archive(source, destination)?
+                }
+                (_, false) => ori_archive::materialize_archive(source, destination)?,
+                (_, true) => ori_archive::materialize_stopped_archive(source, destination)?,
             }
             return Ok(());
         }

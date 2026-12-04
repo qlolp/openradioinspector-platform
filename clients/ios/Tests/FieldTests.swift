@@ -90,7 +90,10 @@ final class FieldTests: XCTestCase {
             try journal.append(page)
         }
         XCTAssertGreaterThan(journal.cursor, saved)
-        XCTAssertTrue(journal.recent.contains { $0.type == "observation.received" })
+        let event = try XCTUnwrap(journal.recent.first { $0.type == "observation.received" })
+        let original = try await resumed.observation(session: XCTUnwrap(event.sessionID), stream: XCTUnwrap(event.streamID),
+                                                     id: XCTUnwrap(event.observationID))
+        XCTAssertEqual(original, observation)
         try await resumed.revoke()
         do { try await first.verify(); XCTFail("Revoked reader remained usable") } catch is PlatformError {}
     }

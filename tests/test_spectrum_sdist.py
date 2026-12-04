@@ -44,6 +44,15 @@ class SpectrumSdistTests(unittest.TestCase):
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_archive_crate_sql_inputs_are_required_by_distribution_gate(self):
+        tree = ast.parse(SCRIPT.read_text())
+        required = next(ast.literal_eval(node.value) for node in tree.body
+                        if isinstance(node, ast.Assign) and node.targets[0].id == "required")
+        for path in ("crates/ori-archive/src/schema_v6.sql",
+                     "crates/ori-archive/src/receiver_panorama/schema.sql",
+                     "radioinspector/sweep_summary_index.sql"):
+            self.assertIn(path, required)
+
     def test_fixture_is_required_by_archive_gate(self):
         tree = ast.parse(SCRIPT.read_text())
         required = next(

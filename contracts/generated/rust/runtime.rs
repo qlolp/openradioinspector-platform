@@ -33,6 +33,45 @@ impl crate::RestoreKeys for BrowserPairingCredential {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColdSourceLocationsKind {
+    #[serde(rename = "sweep")]
+    Sweep,
+    #[serde(rename = "observation")]
+    Observation,
+    #[serde(rename = "artifact")]
+    Artifact,
+}
+impl crate::RestoreKeys for ColdSourceLocationsKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColdSourceLocationsRestoredCopyStatus {
+    #[serde(rename = "registered")]
+    Registered,
+    #[serde(rename = "untracked")]
+    Untracked,
+}
+impl crate::RestoreKeys for ColdSourceLocationsRestoredCopyStatus {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ColdSourceLocationsStatus {
+    #[serde(rename = "located")]
+    Located,
+    #[serde(rename = "not_found")]
+    NotFound,
+    #[serde(rename = "catalog_unavailable")]
+    CatalogUnavailable,
+    #[serde(rename = "ambiguous_source")]
+    AmbiguousSource,
+}
+impl crate::RestoreKeys for ColdSourceLocationsStatus {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DutyNotificationTestRequestChannel {
     #[serde(rename = "telegram")]
     Telegram,
@@ -532,6 +571,47 @@ fn runtime_const_browserpairing_paired<'de, D: serde::Deserializer<'de>>(
         return Err(serde::de::Error::custom("Unsupported runtime value"));
     }
     Ok(value)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColdSourceLocation {
+    pub ended_at: UtcTimestamp,
+    pub node: String,
+    pub restored_registered: bool,
+    pub sha256: String,
+    pub started_at: UtcTimestamp,
+    pub stream_id: String,
+    pub utc_day: String,
+    pub volume_id: String,
+    pub volume_label: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ColdSourceLocation {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ColdSourceLocations {
+    pub kind: ColdSourceLocationsKind,
+    pub locations: Vec<ColdSourceLocation>,
+    pub restored_copy_status: ColdSourceLocationsRestoredCopyStatus,
+    pub session_id: String,
+    pub source_id: String,
+    pub status: ColdSourceLocationsStatus,
+    pub truncated: bool,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ColdSourceLocations {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.locations);
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1218,6 +1298,8 @@ fn runtime_const_nativepairing_paired<'de, D: serde::Deserializer<'de>>(
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NodeArchiveLocation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_generation: Option<String>,
     #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
     pub available_bytes: Option<u64>,
     pub database: String,
@@ -1794,6 +1876,95 @@ impl crate::RestoreKeys for RecognizedGuardEvent {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomComparedStream {
+    pub coverage: RoomVisitCoverage,
+    pub current_count: u64,
+    pub current_stream: String,
+    pub device: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_current: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub excluded_reference: Option<u64>,
+    pub grids: Vec<JSONObject>,
+    pub level_unit: String,
+    pub quality: String,
+    pub reference_count: u64,
+    pub reference_coverage: RoomVisitCoverage,
+    pub reference_stream: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomComparedStream {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.coverage);
+        crate::RestoreKeys::restore_keys(&mut self.grids);
+        crate::RestoreKeys::restore_keys(&mut self.reference_coverage);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomComparison {
+    pub current: RoomVisitSnapshot,
+    pub method_version: String,
+    pub reference: RoomVisitSnapshot,
+    pub replay: bool,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub rf_exposure_seconds: Option<f64>,
+    pub schema_version: u64,
+    pub streams: Vec<RoomComparedStream>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomComparison {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.current);
+        crate::RestoreKeys::restore_keys(&mut self.reference);
+        crate::RestoreKeys::restore_keys(&mut self.streams);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomVisitCoverage {
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub first: Option<String>,
+    pub gaps_over_30s: Vec<JSONObject>,
+    #[serde(deserialize_with = "crate::codec::deserialize_required_nullable")]
+    pub last: Option<String>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomVisitCoverage {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.gaps_over_30s);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RoomVisitSnapshot {
+    pub id: String,
+    pub name: String,
+    pub originals: Vec<Vec<JSONObject>>,
+    pub profile: JSONObject,
+    pub streams: Vec<JSONObject>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for RoomVisitSnapshot {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.profile);
+        crate::RestoreKeys::restore_keys(&mut self.streams);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanBand {
     pub id: String,
     pub max_revisit_seconds: f64,
@@ -1817,6 +1988,8 @@ impl crate::RestoreKeys for ScanBand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanPlanConfig {
     pub bands: Vec<ScanBand>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_archive_generation: Option<String>,
     pub name: String,
     #[serde(default, flatten)]
     pub extra: JSONObject,
@@ -2804,6 +2977,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "get_api_v1_private_backup_status",
+        method: "GET",
+        path: "/api/v1/private-backup/status",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["private_backup_status"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "post_api_v1_security_browser_session",
         method: "POST",
         path: "/api/v1/security/browser-session",
@@ -2943,6 +3128,30 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         features: &["session_archive_export"],
         capabilities: &[],
         query: &["stream_id"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_archive_locations",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/archive/locations",
+        backends: &["rust-candidate"],
+        features: &["archive_source_locations"],
+        capabilities: &[],
+        query: &["source_id", "kind"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_archive_original",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/archive/original",
+        backends: &["rust-candidate"],
+        features: &["archive_source_locations"],
+        capabilities: &[],
+        query: &["source_id", "kind", "segment_sha256", "node"],
         path_parameters: &["id"],
         max_request_bytes: None,
         request_features: &[],
@@ -3140,6 +3349,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_duty_evidence",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/duty-evidence",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["duty_evidence"],
+        capabilities: &[],
+        query: &["at", "frequency_hz"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "post_api_v1_sessions_id_dvb_evaluation",
         method: "POST",
         path: "/api/v1/sessions/{id}/dvb-evaluation",
@@ -3203,8 +3424,8 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         operation_id: "post_api_v1_sessions_id_frequency_history",
         method: "POST",
         path: "/api/v1/sessions/{id}/frequency-history",
-        backends: &["python-legacy"],
-        features: &[],
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["frequency_history"],
         capabilities: &[],
         query: &[],
         path_parameters: &["id"],
@@ -3488,6 +3709,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_room_comparison",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/room-comparison",
+        backends: &["rust-candidate"],
+        features: &["room_visit_comparison"],
+        capabilities: &[],
+        query: &["reference"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "get_api_v1_sessions_id_signal_list_export",
         method: "GET",
         path: "/api/v1/sessions/{id}/signal-list/export",
@@ -3556,6 +3789,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &[],
         path_parameters: &["id", "stream_id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_streams_stream_id_duty_source_kind_source_id",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["duty_evidence"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id", "stream_id", "kind", "source_id"],
         max_request_bytes: None,
         request_features: &[],
     },
@@ -3755,8 +4000,8 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         operation_id: "post_api_v1_sessions_id_streams_stream_id_recover",
         method: "POST",
         path: "/api/v1/sessions/{id}/streams/{stream_id}/recover",
-        backends: &["python-legacy"],
-        features: &[],
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["explicit_stream_recovery"],
         capabilities: &[],
         query: &[],
         path_parameters: &["id", "stream_id"],

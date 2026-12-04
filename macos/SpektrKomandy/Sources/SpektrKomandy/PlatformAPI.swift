@@ -474,6 +474,14 @@ public struct PlatformSession: Decodable, Identifiable, Equatable, Sendable {
     public let name: String
     public let state: String
     public let streams: [PlatformStream]
+    public let metadata: [String: MonitoringValue]?
+
+    public var dutyPlan: String? {
+        let plan = metadata?["duty_plan"]?.text
+        return metadata?["receive_only"]?.bool == true && (plan == "crosscheck" || plan == "coverage_split") ? plan : nil
+    }
+
+    public var isDutyReplay: Bool { dutyPlan != nil && metadata?["replay"]?.bool == true }
 }
 
 public enum PlatformStopMode: String, Encodable, Sendable {
@@ -481,6 +489,19 @@ public enum PlatformStopMode: String, Encodable, Sendable {
 }
 
 public struct PlatformWorker: Decodable, Equatable, Sendable {
+    /// Adapters can publish unrelated settings in current. Read only RF state evidence.
+    public struct Readback: Decodable, Equatable, Sendable {
+        public let closed, profileVerified, settingsReadback, restartRequired: Bool?
+        private enum Keys: CodingKey { case closed, profileVerified, settingsReadback, restartRequired }
+
+        public init(from decoder: Decoder) throws {
+            let values = try? decoder.container(keyedBy: Keys.self)
+            closed = try? values?.decode(Bool.self, forKey: .closed)
+            profileVerified = try? values?.decode(Bool.self, forKey: .profileVerified)
+            settingsReadback = try? values?.decode(Bool.self, forKey: .settingsReadback)
+            restartRequired = try? values?.decode(Bool.self, forKey: .restartRequired)
+        }
+    }
     public let streamId: String
     public let state: String
     public let alive: Bool
@@ -490,7 +511,14 @@ public struct PlatformWorker: Decodable, Equatable, Sendable {
     public let measurements: Int?
     public let consecutiveErrors: Int?
     public let startedAt: String?
+    public let firstMeasurementAt: String?
     public let lastMeasurementAt: String?
+    public let current: Readback?
+
+    /// A single committed measurement on an older core is also the first of this worker run.
+    public var firstCommittedMeasurementAt: String? {
+        firstMeasurementAt ?? (measurements == 1 ? lastMeasurementAt : nil)
+    }
 }
 
 public struct PlatformSweep: Decodable, Identifiable, Equatable, Sendable {
@@ -1498,7 +1526,8 @@ public final class PlatformClient: Sendable {
         method: String, path: String, query: [URLQueryItem], body: Body?, expectedStatuses: [Int]?,
         timeoutInterval: TimeInterval = 5, validateResponse: ((Data) throws -> Void)? = nil
     ) async throws -> Value {
-        let sourceResponse = path.hasSuffix("/sweeps") || path.contains("/sweeps/") || path == "/events/history"
+        let sourceResponse = path.hasSuffix("/sweeps") || path.contains("/sweeps/")
+            || path.contains("/duty-source/sweep/") || path == "/events/history"
         let responseLimit = path.hasPrefix("/security/") ? 4096
             : (method == "GET" && sourceResponse ? 16 * 1024 * 1024 : maximumResponseBytes)
         var request = URLRequest(url: try baseURL.endpoint(path: path, query: query))

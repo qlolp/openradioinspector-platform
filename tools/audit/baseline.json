@@ -1,0 +1,100 @@
+{
+  "findings": [
+    {
+      "count": 1,
+      "fingerprint": "49e05b2e78ca3d37ff609d8c3a84abf977149d925500fb1841db8ec108c8b20d",
+      "path": "radioinspector/device_workers.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "DeviceWorkerManager._start_stream"
+    },
+    {
+      "count": 1,
+      "fingerprint": "980f6e885071289ae4ca3977ac5628a51736bf574503b77a01958646545ef40f",
+      "path": "radioinspector/devices/scpi.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "Vxi11Instrument.disconnect"
+    },
+    {
+      "count": 1,
+      "fingerprint": "68594ff5ea32069e29e707b46b779f721c6f1e2168eaa529c4c16fe4625fcfdf",
+      "path": "radioinspector/devices/soapy.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "SoapyInstrument.disconnect"
+    },
+    {
+      "count": 1,
+      "fingerprint": "cf51c3671425b5e92e00a25ce98fdbd57afd2136ee4cf8d901e30be5d70c47cf",
+      "path": "radioinspector/devices/soapy.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "SoapyInstrument.disconnect"
+    },
+    {
+      "count": 1,
+      "fingerprint": "f17ef536294a0274828e20c50e45c33ced3a4ca1985b4cbcc66e281a195e1da9",
+      "path": "radioinspector/devices/soapy.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "SoapyInstrument.disconnect"
+    },
+    {
+      "count": 1,
+      "fingerprint": "7a0693b486f44b7e64349d9ea2831f9ee79edff7fd5d9aa51ccd56869ba308f0",
+      "path": "radioinspector/launcher.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "installed_main"
+    },
+    {
+      "count": 1,
+      "fingerprint": "22e560fabf6b023114702dbb8742869d129779fcee61c52b35f2b0ef7bf77895",
+      "path": "radioinspector/monitoring/guard.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "GuardOperations._guard_loop"
+    },
+    {
+      "count": 1,
+      "fingerprint": "c94102361875536072000492d694db6b02411d39b31346965497bae94f2cd764",
+      "path": "radioinspector/monitoring/guard.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "GuardOperations._guard_loop"
+    },
+    {
+      "count": 1,
+      "fingerprint": "d5d7ac38bb8167bd857a72c4e1a10f281c869e0227ce9d597809da9ba344833d",
+      "path": "radioinspector/serial_instruments.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "ARDV1SerialAdapter.close"
+    },
+    {
+      "count": 1,
+      "fingerprint": "358d8a74d4faf620c8ea3fa6310d023518ae23a13f4334526a060aa36e4f4c8c",
+      "path": "radioinspector/serial_instruments.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "PosixSerialTransport.__init__"
+    },
+    {
+      "count": 1,
+      "fingerprint": "358d8a74d4faf620c8ea3fa6310d023518ae23a13f4334526a060aa36e4f4c8c",
+      "path": "radioinspector/serial_instruments.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "WindowsSerialTransport.__init__"
+    },
+    {
+      "count": 1,
+      "fingerprint": "358d8a74d4faf620c8ea3fa6310d023518ae23a13f4334526a060aa36e4f4c8c",
+      "path": "radioinspector/task_scheduler.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "TaskScheduler.__del__"
+    },
+    {
+      "count": 1,
+      "fingerprint": "ec81fc26290051e6f348d9b346983bf331d51e59ff3904d72b976b3f6825af5b",
+      "path": "radioinspector/windows/tinysa.py",
+      "rule": "SWALLOW-EXC",
+      "symbol": "InstrumentConnection._release"
+    }
+  ],
+  "scope": {
+    "radioinspector": "directory",
+    "tools/release": "directory"
+  },
+  "version": 1
+}

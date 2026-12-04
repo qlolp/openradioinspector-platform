@@ -86,7 +86,23 @@ fn write(value: &Value, output: &mut String, depth: usize) -> Result<()> {
             if !number.is_finite() {
                 return Err(MonitoringError::Json("nonfinite number".into()));
             }
-            let representation = format!("{number:?}");
+            // serde_json's shortest-roundtrip algorithm resolves ties to even,
+            // matching Python repr. Rust Debug chooses a different last digit
+            // for exact halfway cases such as 1000000000000000.25.
+            let representation = serde_json::to_string(&number)
+                .map_err(|error| MonitoringError::Json(error.to_string()))?;
+            // serde_json uses fixed notation down to exponent -5; Python
+            // switches at -4. Both switch to exponent notation above 15.
+            let magnitude = representation.trim_start_matches('-');
+            if let Some(digits) = magnitude.strip_prefix("0.0000")
+                && !digits.starts_with('0')
+                && !digits.is_empty()
+            {
+                let (first, tail) = digits.split_at(1);
+                let sign = if number.is_sign_negative() { "-" } else { "" };
+                let decimal = if tail.is_empty() { "" } else { "." };
+                return push(output, &format!("{sign}{first}{decimal}{tail}e-05"));
+            }
             if let Some((coefficient, exponent)) = representation.split_once('e') {
                 let exponent: i32 = exponent
                     .parse()

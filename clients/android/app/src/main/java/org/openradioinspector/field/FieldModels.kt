@@ -74,6 +74,8 @@ data class FieldState(
     val waterfall: List<List<Double>> = emptyList(),
     val sequence: Long = 0,
     val receiverSamples: List<FieldSample> = emptyList(),
+    val firstCommittedAt: String? = null,
+    val lastCommittedAt: String? = null,
 )
 
 internal fun fixApplies(fixUtcMs: Long, sampleUtcMs: Long, fixElapsedMs: Long, nowElapsedMs: Long): Boolean =

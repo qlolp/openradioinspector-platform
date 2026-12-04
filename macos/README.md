@@ -30,7 +30,15 @@ uses its own serial port for a cyclic FM plan. Enter its spacing in kHz. The def
 The RF Explorer baseline requires a confirmed Normal sweep from its active board
 and input.
 
-The archive panel shows the receiving node’s database and free space. To
+Before the trial, the preview shows the selected port, frequency step and
+number of analyzer windows or sequential AR-DV1 readings. A pass duration
+appears when the selected profile has timing measurements. The archive panel
+shows the receiving node’s database and free space. On a verified personal
+Mac, it also shows the local directory confirmed by its supervisor. Expand **Расчёт по
+измерениям** to see the measured bytes per day for each source, the WAL, backup
+and restore reserves, and how many days fit. A shortfall is shown in bytes.
+The 30-day estimate stays unknown until the node has measured every selected
+source and reported its capacity. To
 change the local Mac archive, stop the service in **Подключение**, choose
 **Папка архива…**, then start the service again. For a remote node, select
 the directory on that node. Confirm the antenna and location, start the
@@ -50,6 +58,24 @@ RX reading. A single receiver keeps scanning after an event. An explicit
 frequency hold pauses broad coverage until the receiver returns to the plan.
 The separate one-pass instrument action still uses its 1,000-point limit.
 
+## Three-source evidence
+
+Select a receive-only crosscheck or coverage-split session in the workbench.
+Open **Три источника** or press **⌘3** to see the archive evidence at an exact
+UTC timestamp and integer frequency in Hz. A recorded session opens at its
+last archived source time. Enter a UTC timestamp to review an earlier point.
+
+Each instrument shows the core's coverage and quality, original unit and
+source ID. Analyzer rows expose the baseline and detector input IDs. AR-DV1
+retains its S-meter counts. **Открыть исходник** loads the archived sweep or
+receiver observation for that exact session and stream. The result remains
+an operator review cue. The workbench can use a Python replay node or a Rust
+receiving node that advertises duty evidence.
+
+If the receiving node defers analysis to protect acquisition, the current
+view labels the analysis as deferred and shows each instrument's latest
+committed measurement with its original unit and age.
+
 ## RF Explorer 3G Combo
 
 With the bundled Rust development core, first open **Подключение → Локальное
@@ -68,7 +94,13 @@ Select **RF Explorer 3G Combo** to configure an automatic survey with 10 kHz bet
 3. Enter the RF Explorer port on the computer running the core. For a local core,
    **Выбрать порт → Обновить список** refreshes the Mac's port list after plugging
    in the analyzer. Multiple USB serial names can refer to the same device.
-4. Click **Начать автообзор 10 кГц**. Each window is recorded as a separate sweep.
+4. Click **Начать автообзор 10 кГц**. **Порт открыт** confirms that the USB port
+   opened. **Прибор ответил** confirms the instrument readback. While the first
+   sweep is pending, the worker shows **Ожидаем первый свип**. **Идёт запись**
+   requires a recent sweep committed by this worker. Its first and latest saved
+   sweeps show the UTC end of acquisition, and the latest shows its age. An
+   older core can omit the first timestamp. If reception fails, the status
+   gives a recovery action. Expand **Причина ошибки** for the core diagnostic.
    The core repeats the survey until you click **Завершить приём**.
 
 **Текущее окно** shows the individual source sweep, its detector and recorded RBW.
@@ -106,7 +138,14 @@ also require `features.rf_explorer_10khz_survey`.
 
 **Наблюдение** shows the spectrum and waterfall in dBm. **Завершить приём**
 stops this stream. Open **Архив** in the same session to find and reopen
-its recorded sweeps.
+its recorded sweeps. From a monitoring event, select the event and open its
+original measurement to inspect the exact saved sweep or receiver observation.
+If the working database no longer holds it, a node with an archive catalog
+can read a verified, registered restore. Otherwise the event shows which
+volume to connect, the UTC day and the segment SHA-256. Restore and register
+that day on the node, then reopen the same source. If independent nodes used
+the same measurement ID for different originals, the event lists the candidate
+nodes and volumes for checking against its provenance. [Day archive and local recovery](../docs/archive-history.md)
 
 Side-by-side development app bundles can set the Info.plist string
 `ORIDevelopmentArchiveNamespace` for their bundled Rust core. For example,

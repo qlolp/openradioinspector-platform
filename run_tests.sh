@@ -5,6 +5,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT_DIR"
 
+# macOS reports its temporary directory through /var, a system symlink to
+# /private/var. Archive ownership checks and toolchain fixtures use physical paths.
+if [[ "$(uname -s)" == Darwin ]]; then
+    TMPDIR="$(cd -P -- "${TMPDIR:-/tmp}" && pwd -P)"
+    export TMPDIR
+fi
+
 PYTHON=""
 if [[ -n "${VIRTUAL_ENV:-}" && -x "$VIRTUAL_ENV/bin/python" ]]; then
     PYTHON="$VIRTUAL_ENV/bin/python"

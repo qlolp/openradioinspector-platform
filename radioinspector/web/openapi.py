@@ -55,6 +55,81 @@ def array(items):
     return {'type': 'array', 'items': items}
 
 
+def duty_evidence_schemas():
+    text = {'type': 'string'}
+    maybe_text = {'type': ['string', 'null']}
+    maybe_integer = {'type': ['integer', 'null'], 'format': 'uint64'}
+    maybe_number = {'type': ['number', 'null']}
+    flag = {'type': 'boolean'}
+    source = {
+        'stream_id': text, 'device': text, 'role': text, 'level_unit': text,
+        'source_kind': {'type': 'string', 'enum': ['sweep', 'observation']},
+        'source_id': maybe_text, 'source_href': maybe_text,
+        'interval': {'anyOf': [ref('TimeInterval'), {'type': 'null'}]},
+        'frequency_hz': maybe_integer, 'level': maybe_number, 'age_seconds': maybe_number,
+        'bin_index': maybe_integer, 'rbw_hz': maybe_integer, 'step_hz': maybe_integer,
+        'coverage': {'type': 'string', 'enum': ['measured', 'unmeasured', 'missing']},
+        'quality': text, 'candidate': flag, 'smaller_is_stronger': flag,
+        'simulated': {'type': ['boolean', 'null']}, 'baseline_source_ids': array(text),
+        'window_source_ids': array(text), 'region_kind': maybe_text, 'threshold_db': maybe_number,
+        'detector_version': maybe_text, 'settings_source': maybe_text,
+        'settings_readback': {'type': ['boolean', 'null']}, 'rbw_applied_state': maybe_text,
+        'baseline_p95_dbm': maybe_number, 'mad_db': maybe_number, 'excess_db': maybe_number,
+    }
+    view = {
+        'schema_version': {'type': 'integer', 'const': 1},
+        'session_id': text, 'plan': maybe_text,
+        'as_of': {'type': 'string', 'format': 'date-time'}, 'frequency_hz': maybe_integer,
+        'classification': {'type': 'string', 'enum': [
+            'insufficient_evidence', 'observed', 'candidate', 'corroborated_candidate']},
+        'alert': flag, 'sources': {**array(ref('DutyEvidenceSource')), 'maxItems': 3},
+    }
+    required = list(view)
+    view['evidence_source'] = {'type': 'string', 'description': 'live_committed_heads identifies the latest committed original held per native worker.'}
+    view['analysis_state'] = {
+        'type': 'string',
+        'description': (
+            'deferred_acquisition_pressure reserves resources for measurement. '
+            'deferred_analysis_busy means another analysis holds the reader. '
+            'Both return only committed originals and defer baseline analysis.'
+        ),
+    }
+    return {'DutyEvidenceSource': obj(source, source), 'DutyEvidence': obj(view, required)}
+
+
+def monitoring_storage_schemas():
+    integer = {'type': 'integer', 'format': 'uint64'}
+    nullable_integer = {**integer, 'type': ['integer', 'null']}
+    timestamp = {'type': ['string', 'null'], 'format': 'date-time'}
+    source = {
+        'kind': {'type': 'string', 'enum': ['analyzer', 'ardv1']},
+        'stream_id': {'type': 'string'}, 'level_unit': {'type': 'string'},
+        'sample_count': {**integer, 'maximum': 128},
+        'sampled_bytes': {**integer, 'description': 'Measured variable-width source column bytes in the bounded sample.'},
+        'started_at': timestamp, 'ended_at': timestamp, 'bytes_per_day': nullable_integer,
+    }
+    budget = {
+        'session_id': {'type': 'string'}, 'target_days': {**integer, 'const': 30},
+        'sources': {**array(ref('MonitoringStorageSource')), 'maxItems': 2},
+        'status': {'type': 'string', 'enum': ['sufficient', 'shortfall', 'unknown']},
+        'wal_reserve_basis': {'type': 'string', 'enum': ['allocated_bytes', 'file_length', 'unknown']},
+        'minimum_free_bytes': integer,
+        **{key: nullable_integer for key in ('bytes_per_day', 'observed_archive_bytes_per_day',
+            'wal_peak_bytes', 'wal_peak_allocated_bytes', 'wal_reserve_bytes', 'backup_reserve_bytes', 'restore_reserve_bytes',
+            'required_free_bytes', 'filesystem_shortfall_bytes', 'quota_shortfall_bytes', 'shortfall_bytes',
+            'available_days')},
+    }
+    return {
+        'MonitoringStorageSource': obj(source, source),
+        'MonitoringStorageBudget': obj(budget, budget),
+        'MonitoringStorageReport': obj({
+            'capacity': ref('JSONObject'), 'filesystem_free_bytes': nullable_integer,
+            'minimum_free_bytes': integer, 'wal_bytes': nullable_integer,
+            'budget_30d': ref('MonitoringStorageBudget'),
+        }, ('capacity', 'filesystem_free_bytes', 'minimum_free_bytes')),
+    }
+
+
 def frequency_history_schemas():
     hz = {'type':'integer','minimum':0,'maximum':9007199254740991,'format':'int64'}
     text = {'type':'string'}
@@ -233,6 +308,19 @@ def schemas():
         **field_strength_schemas(),
         **sweep_research_schemas(),
         **frequency_history_schemas(),
+        **monitoring_storage_schemas(),
+        **duty_evidence_schemas(),
+        'PrivateBackupStatus': {
+            'type': 'object', 'additionalProperties': False,
+            'required': ['configured', 'pending', 'last_uploaded_utc', 'last_restored_utc', 'last_error'],
+            'properties': {
+                'configured': {'type': 'boolean'},
+                'pending': {'type': 'integer', 'minimum': 0, 'maximum': 2**53 - 1},
+                'last_uploaded_utc': {'type': ['string', 'null'], 'format': 'date-time'},
+                'last_restored_utc': {'type': ['string', 'null'], 'format': 'date-time'},
+                'last_error': {'type': ['string', 'null'],
+                               'pattern': '^(authorization|quota|network|source|encryption|integrity|storage|unavailable)$'},
+            }},
         'Envelope': obj({'contract': {'type': 'string', 'const': CONTRACT_NAME},
             'contract_version': {'type': 'integer', 'const': CONTRACT_VERSION}, 'data': {}},
             ('contract', 'contract_version', 'data')),
@@ -277,6 +365,7 @@ def document():
     for route in ('health', 'capabilities', 'archive/capacity', 'task-scheduler'):
         add('/'+route, response=ref('CoreCapabilities') if route == 'capabilities' else None)
     add('/openapi.json')
+    add('/private-backup/status', response=ref('PrivateBackupStatus'))
     paths['/api/v1/openapi.json']['get']['responses']['200']['content']['application/json']['schema'] = \
         obj({'openapi': {'type': 'string'}, 'info': obj(), 'paths': obj()}, ('openapi', 'info', 'paths'))
     add('/measurement-catalog')
@@ -286,6 +375,16 @@ def document():
     add('/task-scheduler/tasks/{name}/cancel', 'post')
     add('/sessions', response=array(ref('Session')))
     add('/sessions', 'post', ref('Session'), body=ref('NewSession'), status=201)
+    add('/sessions/{id}/duty-evidence', response=ref('DutyEvidence'), queries=('at', 'frequency_hz'))
+    evidence = paths['/api/v1/sessions/{id}/duty-evidence']['get']
+    evidence['description'] = ('Bounded comparison of persisted, source-specific measurements as of a UTC cursor. '
+                               'Optional frequency_hz selects an exact measured bin. Candidates require operator review.')
+    evidence['parameters'][-2]['schema'] = {'type': 'string', 'format': 'date-time'}
+    evidence['parameters'][-1]['schema'] = {'type': 'integer', 'minimum': 1, 'maximum': 20_000_000_000}
+    add('/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}')
+    original = paths['/api/v1/sessions/{id}/streams/{stream_id}/duty-source/{kind}/{source_id}']['get']
+    original['description'] = 'Open a persisted original by session, stream, kind and immutable record ID.'
+    original['parameters'][-2]['schema']['enum'] = ['sweep', 'observation']
     add('/sessions/{id}/sweep-summaries', response=ref('SweepSummaryPage'),
         queries=('stream_id','limit','after','start','end','min_hz','max_hz'))
     paths['/api/v1/sessions/{id}/sweep-summaries']['get']['description'] = \
@@ -406,7 +505,12 @@ def document():
     add(project+'/audio-inputs')
     project += '/{project_id}'
     add(project, response=ref('MonitoringProject'))
-    for part in ('preflight', 'status', 'settings', 'storage', 'alerts', 'baselines', 'allowed', 'events'):
+    add(project+'/storage', response=ref('MonitoringStorageReport'))
+    paths['/api/v1'+project+'/storage']['get']['description'] = (
+        'Read the configured duty forecast and the optional continuous 30-day budget on the archive volume. '
+        'The budget uses measured UTC windows of each configured source, whole days and exact integer byte counts. '
+        'An insufficient sample, unavailable volume or unrepresentable requirement produces unknown status.')
+    for part in ('preflight', 'status', 'settings', 'alerts', 'baselines', 'allowed', 'events'):
         add(project+'/'+part, queries=('limit', 'after') if part in ('alerts', 'baselines', 'allowed', 'events') else ())
     for action in ('arm', 'disarm', 'configure', 'analyze', 'settings', 'preparation',
                    'preparation/start', 'preparation/stop', 'manual/acquire', 'manual/renew',

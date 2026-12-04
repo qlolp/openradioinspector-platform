@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import queue
@@ -30,6 +31,9 @@ from .contracts import (
 )
 from .session_service import SessionService
 from .serial_ports import serial_port_identity
+
+
+_logger = logging.getLogger(__name__)
 
 
 class WorkerError(RuntimeError):
@@ -386,6 +390,7 @@ class DeviceWorker:
         self._consecutive_errors = 0
         self._last_error: Optional[str] = None
         self._last_measurement_id: Optional[str] = None
+        self._first_measurement_at: Optional[str] = None
         self._last_measurement_at: Optional[str] = None
         self._started_at: Optional[str] = None
         self._ended_at: Optional[str] = None
@@ -484,6 +489,7 @@ class DeviceWorker:
                 "consecutive_errors": self._consecutive_errors,
                 "last_error": self._last_error,
                 "last_measurement_id": self._last_measurement_id,
+                "first_measurement_at": self._first_measurement_at,
                 "last_measurement_at": self._last_measurement_at,
                 "started_at": self._started_at,
                 "ended_at": self._ended_at,
@@ -497,7 +503,19 @@ class DeviceWorker:
             self._state = state
         self.sessions.set_stream_state(self.session_id, self.stream_id, state)
 
+    def _log_secondary_failure(self, operation: str, error: Exception) -> None:
+        exception_type = type(error).__name__
+        _logger.warning(
+            "Device worker secondary failure during %s (%s)", operation, exception_type,
+            extra={
+                "operation": operation,
+                "diagnostic_type": "secondary_failure",
+                "exception_type": exception_type,
+            },
+        )
+
     def _run(self) -> None:
+        terminal_error: Optional[Exception] = None
         try:
             self._set_state(DeviceState.RUNNING)
             while not self._stop_event.is_set():
@@ -517,9 +535,21 @@ class DeviceWorker:
                         break
                     from .tinysa.artifacts import InstrumentSample
                     if isinstance(measurement, InstrumentSample):
-                        self.sessions.save_instrument_artifact(self.session_id,self.stream_id,measurement.artifact)
+                        artifact = self.sessions.save_instrument_artifact(self.session_id, self.stream_id, measurement.artifact)
+                        archived_id = artifact["id"]
                     elif isinstance(measurement, Sweep):
                         self.sessions.ingest_sweep(measurement)
+                        archived_id = measurement.id
+                    else:
+                        self.sessions.ingest_observation(measurement)
+                        archived_id = measurement.id
+                    with self._lock:
+                        self._measurements += 1
+                        self._last_measurement_id = archived_id
+                        self._last_measurement_at = format_time(measurement.interval.ended_at)
+                        if self._measurements == 1:
+                            self._first_measurement_at = self._last_measurement_at
+                    if isinstance(measurement, Sweep):
                         after_commit = getattr(self.adapter, "after_committed_sweep", None)
                         if after_commit is not None:
                             try:
@@ -527,32 +557,36 @@ class DeviceWorker:
                                     self.sessions.save_instrument_artifact(self.session_id, self.stream_id, artifact)
                             except Exception as exc:
                                 raise CommittedAnalysisError(f"Наблюдение остановлено: анализ/журнал исходного свипа {measurement.id}: {exc}") from exc
-                    else:
-                        self.sessions.ingest_observation(measurement)
                 except Exception as exc:  # ошибка одного прибора изолирована от остальных
                     if isinstance(exc, WorkerCancelled) and self._stop_event.is_set():
                         break
-                    self._consecutive_errors += 1
-                    self._last_error = str(exc)
-                    self._set_state(DeviceState.DEGRADED)
-                    self.sessions.publish(
-                        "device.error",
-                        session_id=self.session_id,
-                        payload={
-                            "stream_id": self.stream_id,
-                            "adapter": self.adapter.adapter_name,
-                            "error": str(exc),
-                            "consecutive_errors": self._consecutive_errors,
-                        },
-                    )
+                    with self._lock:
+                        self._consecutive_errors += 1
+                        self._last_error = str(exc)
+                    operation = "set_degraded_state"
+                    try:
+                        self._set_state(DeviceState.DEGRADED)
+                        operation = "publish_device_error"
+                        self.sessions.publish(
+                            "device.error",
+                            session_id=self.session_id,
+                            payload={
+                                "stream_id": self.stream_id,
+                                "adapter": self.adapter.adapter_name,
+                                "error": self._last_error,
+                                "consecutive_errors": self._consecutive_errors,
+                            },
+                        )
+                    except Exception as reporting_error:
+                        terminal_error = exc
+                        self._log_secondary_failure(operation, reporting_error)
+                        break
                     if isinstance(exc, CommittedAnalysisError) or self._consecutive_errors >= self.adapter.max_consecutive_errors:
-                        self._terminal_state = DeviceState.ERROR
+                        terminal_error = exc
                         break
                 else:
-                    self._consecutive_errors = 0
-                    self._measurements += 1
-                    self._last_measurement_id = measurement.id
-                    self._last_measurement_at = format_time(measurement.interval.ended_at)
+                    with self._lock:
+                        self._consecutive_errors = 0
                     if self._state is not DeviceState.RUNNING:
                         self._set_state(DeviceState.RUNNING)
                 try:
@@ -561,8 +595,9 @@ class DeviceWorker:
                     continue
                 self._execute_command(request)
         except Exception as exc:  # защитная граница потока
-            self._last_error = str(exc)
-            self._terminal_state = DeviceState.ERROR
+            terminal_error = exc
+            with self._lock:
+                self._last_error = str(exc)
             try:
                 self.sessions.publish(
                     "device.error",
@@ -574,10 +609,10 @@ class DeviceWorker:
                         "fatal": True,
                     },
                 )
-            except Exception:
-                pass
+            except Exception as reporting_error:
+                self._log_secondary_failure("publish_device_error", reporting_error)
         finally:
-            self._finish()
+            self._finish(terminal_error)
 
     def _finish(self, error: Optional[Exception] = None) -> None:
         """Освобождает адаптер ровно один раз, в том числе до старта потока ОС."""
@@ -593,18 +628,19 @@ class DeviceWorker:
         try:
             self.adapter.close()
         except Exception as exc:
-            with self._lock:
-                self._last_error = (
-                    f"{self._last_error}; {exc}" if self._last_error else str(exc)
-                )
-                self._terminal_state = DeviceState.ERROR
+            if error is None:
+                with self._lock:
+                    self._last_error = str(exc)
+                    self._terminal_state = DeviceState.ERROR
+            else:
+                self._log_secondary_failure("close_adapter", exc)
         finally:
-            self._ended_at = format_time(self._clock())
+            with self._lock:
+                self._ended_at = format_time(self._clock())
             try:
                 self._set_state(self._terminal_state)
-            except Exception:
-                # Служба может уже закрываться; локальное состояние всё равно сохранено.
-                pass
+            except Exception as exc:
+                self._log_secondary_failure("set_terminal_state", exc)
 
     def _drain_commands(self) -> None:
         while not self._stop_event.is_set():
@@ -770,6 +806,13 @@ class DeviceWorkerManager:
         return self._start_stream(key, lifecycle, generation)
 
     @staticmethod
+    def _validate_duty_worker(session: MonitoringSession) -> None:
+        if "duty_plan" in session.metadata:
+            if session.metadata.get("replay") is True:
+                raise WorkerError("Duty replay sessions do not open device workers")
+            raise UnsupportedAdapterError("Physical three-source duty requires RF Explorer 3G serial support")
+
+    @staticmethod
     def _serial_identity(stream: DeviceStream) -> Optional[str]:
         if stream.settings.get("adapter") not in ("tinysa-serial", "ardv1-serial"):
             return None
@@ -780,7 +823,9 @@ class DeviceWorkerManager:
 
     @contextmanager
     def _serial_port_guard(self, key: tuple[str, str]) -> Iterator[None]:
-        stream = self._stream(self.sessions.get_session(key[0]), key[1])
+        session = self.sessions.get_session(key[0])
+        self._validate_duty_worker(session)
+        stream = self._stream(session, key[1])
         port = self._serial_identity(stream)
         if port is None:
             yield
@@ -853,6 +898,7 @@ class DeviceWorkerManager:
 
     def start_session(self, session_id: str) -> list[dict[str, Any]]:
         session = self.sessions.get_session(session_id)
+        self._validate_duty_worker(session)
         if session.state.value != "running":
             raise WorkerError("Сначала запустите сеанс мониторинга")
         # Весь пакет получает tickets до первого I/O. Иначе stop_session между
@@ -1032,6 +1078,7 @@ class DeviceWorkerManager:
             "consecutive_errors": 0,
             "last_error": None,
             "last_measurement_id": None,
+            "first_measurement_at": None,
             "last_measurement_at": None,
             "started_at": None,
             "ended_at": None,

@@ -1,16 +1,6 @@
 # Установка, данные и откат
 
-Новая поставка пока не опубликовала установщики. Если у вас есть инженерный комплект, сверьте имя файла, платформу, исходную ревизию и SHA-256 с его ведомостью. На рабочей машине сохраните закрытую резервную копию и прежний установщик перед обновлением. [Состояние выпуска](status.md)
-
-| Что устанавливаете | Инструкция |
-|---|---|
-| macOS Apple Silicon, персональный DMG | [Приложение и локальная служба](../macos-personal-rc.md) |
-| Windows 11 x64, NSIS с WebView2 | [Локальный или сопряжённый узел](../windows-standalone-rc.md) |
-| Raspberry Pi 5 ARM64, служба и WebUI | [Установка DEB на SSD](../pi-rc1.md) |
-| Debian 12 или 13 amd64, служба и WebUI | [Установка и проверка amd64 DEB](../debian-amd64.md) |
-| Android Field, просмотр на iPhone | [Android и USB OTG](../../clients/android/README.md) · [iPhone и файл выезда](../../clients/ios/README.md) |
-
-Инструкцию по первому дежурству можно открыть с диска. В дереве исходников скопируйте весь каталог `docs/operator-guide` и откройте `index.html`. [Открытие узла по платформам](../operator-guide/index.html#install) · [Выбор источника и порта](../operator-guide/index.html#first-duty)
+Инженерные пакеты 0.4.0 содержат службу и клиент для выбранной платформы. [Raspberry Pi](../pi-rc1.md) · [Windows](../windows-standalone-rc.md) · [macOS](../macos-personal-rc.md) · [Проверенные сборки](status.md)
 
 ## Откат ядра после переноса архива
 

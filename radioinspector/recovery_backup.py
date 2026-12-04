@@ -14,6 +14,7 @@ from pathlib import Path
 import shutil
 import sqlite3
 import tempfile
+import sys
 
 CHUNK_BYTES = 1024 * 1024
 FILES = ('archive.sqlite', 'artifacts.ndjson', 'manifest.json')
@@ -240,8 +241,13 @@ def restore_backup(directory, destination):
 
 
 def main(argv=None):
+    arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == 'drive':
+        from .private_backup import main as private_main
+        return private_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('drive', help='Owner-operated encrypted My Drive recovery')
     create = commands.add_parser('create')
     create.add_argument('--source', required=True)
     create.add_argument('--output', required=True)
@@ -250,7 +256,7 @@ def main(argv=None):
     restore = commands.add_parser('restore')
     restore.add_argument('--backup', required=True)
     restore.add_argument('--output', required=True)
-    args = parser.parse_args(argv)
+    args = parser.parse_args(arguments)
     if args.command == 'create':
         result = create_backup(args.source, args.output)
     elif args.command == 'verify':
@@ -261,4 +267,4 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    raise SystemExit(main())
