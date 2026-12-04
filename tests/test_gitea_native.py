@@ -20,7 +20,11 @@ class GiteaNativeTests(unittest.TestCase):
                 "ReleaseCheckError: python-node-tk: command left an active owned descendant; private details"}))
             (run / "python-results.json").write_text(json.dumps({"tests_run": 50, "successful": True,
                 "unexpected_skips": [["tests.test_x.C.test_y", "private reason"], ["private/path", "why"]]}))
-            self.assertEqual(gitea_native.release_diagnostics(root), {"summary_available": True,
+            (run / "python-node-tk.windows-job.json").write_text(json.dumps({"members": [
+                {"membership": "confirmed", "wait": "not_signaled", "image": r"C:\private\git.exe"},
+                {"membership": "confirmed", "wait": "signaled", "image": r"C:\private\python.exe"},
+                {"membership": "confirmed", "wait": "not_signaled", "image": r"C:\private\confidential.exe"}]}))
+            self.assertEqual(gitea_native.release_diagnostics(root), {"summary_available": True, "active_job_images": ["git.exe", "other"],
                 "exception": "ReleaseCheckError", "phase": "python-node-tk", "reason": "active_owned_descendant",
                 "tests_run": 50, "suite_successful": True, "unexpected_skips": ["tests.test_x.C.test_y"]})
 
