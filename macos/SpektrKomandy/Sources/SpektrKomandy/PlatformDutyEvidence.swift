@@ -59,6 +59,9 @@ public struct PlatformDutyEvidenceSource: Decodable, Identifiable, Sendable {
     public let binIndex: Int?
     public let baselineP95Dbm: Double?
     public let madDb: Double?
+    public let localExcessDb: Double?
+    public let neighborBins: Int?
+    public let flatSweep: Bool?
     public let excessDb: Double?
     public let thresholdDb: Double?
     public let regionKind: String?
@@ -134,6 +137,57 @@ extension PlatformClient {
               try PlatformTimestamp(raw["interval"]["started_at"].text) == PlatformTimestamp(interval.startedAt),
               try PlatformTimestamp(raw["interval"]["ended_at"].text) == PlatformTimestamp(interval.endedAt) else {
             throw PlatformError.invalidResponse("Узел вернул другой исходник или изменил исходные единицы")
+        }
+        return raw
+    }
+}
+
+public struct PlatformPeakCheck: Decodable, Sendable {
+    public struct Source: Decodable, Sendable {
+        public let role, phase, sessionId, streamId, sourceId, kind, levelUnit: String
+        public let level, localExcessDb: Double?
+        public let flatSweep: Bool?
+        public let interval: PlatformInterval
+    }
+    public struct Issue: Decodable, Sendable { public let role, message: String }
+    public struct Detail: Decodable, Sendable {
+        public struct Artifact: Decodable, Sendable { public let id: String }
+        public let sessionId, streamId: String
+        public let artifact: Artifact
+    }
+    public let id, sessionId, state: String
+    public let frequencyHz: Int64
+    public let sources: [Source]
+    public let errors: [Issue]
+    public let changed: [String]
+    public let rfRestored, wideRestored, receiverRestored: Bool?
+    public let detail: Detail?
+}
+
+extension PlatformClient {
+    public func verifyPeak(sessionID: String, frequencyHz: Int64, at: String) async throws -> PlatformPeakCheck {
+        struct Body: Encodable { let frequency_hz: Int64; let at: String }
+        let result: PlatformPeakCheck = try await post("/sessions/\(encodePathSegment(sessionID))/peak-checks",
+            body: Body(frequency_hz: frequencyHz, at: at), expectedStatuses: [202], timeoutInterval: 30)
+        guard PlatformExactID.same(result.sessionId, sessionID), result.frequencyHz == frequencyHz else {
+            throw PlatformError.invalidResponse("Ответ относится к другой частоте или сеансу")
+        }
+        return result
+    }
+    public func peakCheck(sessionID: String, id: String) async throws -> PlatformPeakCheck {
+        let result: PlatformPeakCheck = try await get("/sessions/\(encodePathSegment(sessionID))/peak-checks/\(encodePathSegment(id))")
+        guard PlatformExactID.same(result.id, id), PlatformExactID.same(result.sessionId, sessionID) else {
+            throw PlatformError.invalidResponse("Ответ относится к другой проверке")
+        }
+        return result
+    }
+    public func peakOriginal(_ source: PlatformPeakCheck.Source) async throws -> MonitoringValue {
+        guard ["sweep", "observation"].contains(source.kind) else { throw PlatformError.invalidResponse("Неизвестный тип измерения") }
+        let route = "/sessions/\(encodePathSegment(source.sessionId))/streams/\(encodePathSegment(source.streamId))/duty-source/\(source.kind)/\(encodePathSegment(source.sourceId))"
+        let raw: MonitoringValue = try await get(route)
+        guard PlatformExactID.same(raw["id"].text, source.sourceId), PlatformExactID.same(raw["session_id"].text, source.sessionId),
+              PlatformExactID.same(raw["stream_id"].text, source.streamId), raw["level_unit"].text == source.levelUnit else {
+            throw PlatformError.invalidResponse("Узел вернул другое измерение")
         }
         return raw
     }

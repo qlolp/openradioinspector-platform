@@ -150,6 +150,9 @@ export interface DutyReading extends DutyReference {
   baseline_p95_dbm: number | null;
   mad_db: number | null;
   excess_db: number | null;
+  local_excess_db?: number;
+  neighbor_bins?: number;
+  flat_sweep?: boolean;
   rbw_hz: number | null;
   step_hz: number | null;
   candidate: boolean;

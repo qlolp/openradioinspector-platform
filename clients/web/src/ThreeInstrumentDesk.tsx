@@ -19,6 +19,7 @@ import { ThreeInstrumentSetup, planLabel } from './ThreeInstrumentSetup';
 import type { Observation, Session, Sweep, WorkerStatus } from './types';
 import { remember, save, message, type Desk } from './useDesk';
 import { encodePathSegment, normalizeUTC, originalJSON, originalObservationJSON } from './wire';
+import { PeakCheck } from './PeakCheck';
 import './ThreeInstrumentDesk.css';
 
 const labels: Record<string, string> = {
@@ -429,6 +430,9 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
             t('Awaiting archive measurements')
           )}
         </p>
+        {!readOnly && !replay && desk.capabilities?.features.peak_checks === true && (
+          <PeakCheck key={session.id} api={desk.api} session={session.id} evidence={report} />
+        )}
         {lastArchived && report?.frequency_hz != null && (
           <button
             onClick={() => setCursor({ at: lastArchived, frequency_hz: report.frequency_hz! })}
@@ -559,6 +563,11 @@ function Study({ desk, session, readOnly }: { desk: Desk; session: Session; read
                           </>
                         )}{' '}
                         · {t('Bin spacing')} {hz(r.step_hz)}
+                      </small>
+                      <small>
+                        {t('Above neighbours')} {r.local_excess_db?.toFixed(1) ?? '—'} dB ·{' '}
+                        {t('Neighbour bins')} {r.neighbor_bins ?? '—'} · {t('Flat sweep')}{' '}
+                        {r.flat_sweep == null ? '—' : r.flat_sweep ? '✓' : '0'}
                       </small>
                       {!deferred && (
                         <small>

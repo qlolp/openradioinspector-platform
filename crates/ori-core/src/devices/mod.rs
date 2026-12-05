@@ -865,9 +865,22 @@ impl DeviceManager {
             gate.check(None)?;
             let (transport, released) = transport::OwnedTransport::new(transport);
             let native = match profile {
-                Profile::RfExplorer(plan) => Native::RfExplorer(Arc::new(
-                    rf_explorer::Connection::new(transport, plan, self.options.io_limits.clone())?,
-                )),
+                Profile::RfExplorer(plan) => {
+                    let usb = factory.usb_identity(&stream);
+                    if let Some(expected) = settings.get("expected_usb_identity")
+                        && (expected.as_str().is_none() || expected.as_str() != usb.as_deref())
+                    {
+                        return Err(DeviceError::Invalid(
+                            "RF Explorer differs at expected_usb_identity".into(),
+                        ));
+                    }
+                    Native::RfExplorer(Arc::new(rf_explorer::Connection::new(
+                        transport,
+                        plan,
+                        self.options.io_limits.clone(),
+                        usb,
+                    )?))
+                }
                 Profile::Analyzer(config) => Native::Analyzer(TinySaActor::spawn(
                     if let Some(plan) = scan_plan.as_ref().filter(|p| p.uses_grid()) {
                         TinySa::new_for_grid(
@@ -1192,7 +1205,9 @@ impl DeviceManager {
         // flooding the bounded archive reader pool with one lookup per target.
         let mut result = Ok(());
         for target in targets {
-            let stopped = self.stop_stream(&target.session_id, &target.stream_id).await;
+            let stopped = self
+                .stop_stream(&target.session_id, &target.stream_id)
+                .await;
             result = result.and(stopped.map(|_| ()));
         }
         result

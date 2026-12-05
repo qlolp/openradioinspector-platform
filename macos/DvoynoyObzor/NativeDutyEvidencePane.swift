@@ -19,6 +19,10 @@ struct NativeDutyEvidencePane: View {
     @State private var loadID = UUID()
     @State private var message = ""
     @State private var loading = false
+    @State private var supportsPeak = false
+    @State private var check: PlatformPeakCheck?
+    @State private var checking = false
+    @State private var checkTask: Task<Void, Never>?
 
     private var session: PlatformSession? {
         guard let session = model.session, PlatformExactID.same(session.id, model.selectedSessionID),
@@ -36,7 +40,15 @@ struct NativeDutyEvidencePane: View {
             VStack(alignment: .leading, spacing: 14) {
                 if let session {
                     filters(session)
-                    if let evidence { summary(evidence) }
+                    if let evidence {
+                        summary(evidence)
+                        if supportsPeak, !session.isDutyReplay, session.dutyPlan == "crosscheck", model.operatorClient != nil {
+                            Button("Проверить пик") { verify(evidence) }
+                                .disabled(checking || evidence.frequencyHz == nil)
+                                .accessibilityIdentifier("duty.verifyPeak")
+                        }
+                    }
+                    if let check { peakResult(check) }
                     if loading { ProgressView().controlSize(.small).accessibilityLabel("Чтение архива") }
                     if !message.isEmpty {
                         Text(message).foregroundStyle(.secondary).textSelection(.enabled)
@@ -56,13 +68,80 @@ struct NativeDutyEvidencePane: View {
         .accessibilityIdentifier("duty.evidence")
         .task(id: scope + [PlatformExactID(loadID.uuidString)]) { await fetch() }
         .onChange(of: scope) { _, _ in
+            checkTask?.cancel(); checking = false; check = nil; supportsPeak = false
             pinnedUTC = ""; pinnedHz = ""; original = nil
             openTask?.cancel(); opening = nil
         }
         .onDisappear {
+            checkTask?.cancel(); checking = false
             openTask?.cancel(); openTask = nil; opening = nil; original = nil
         }
         .sheet(item: $original) { NativeDutyOriginalPane(raw: $0.raw, kind: $0.kind) }
+    }
+
+    private func verify(_ evidence: PlatformDutyEvidence) {
+        guard !checking, let client = model.operatorClient, let hz = evidence.frequencyHz else { return }
+        let capturedScope = scope
+        checking = true; message = ""; check = nil
+        checkTask = Task { @MainActor in
+            defer { if scope == capturedScope { checking = false } }
+            do {
+                var result = try await client.verifyPeak(sessionID: evidence.sessionId, frequencyHz: hz, at: evidence.asOf)
+                while !Task.isCancelled && scope == capturedScope {
+                    check = result
+                    if result.state != "running" { return }
+                    try await Task.sleep(for: .seconds(1))
+                    result = try await client.peakCheck(sessionID: evidence.sessionId, id: result.id)
+                }
+            } catch {
+                if !Task.isCancelled && scope == capturedScope { message = error.localizedDescription }
+            }
+        }
+    }
+
+    private func peakResult(_ check: PlatformPeakCheck) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Проверка · \(check.frequencyHz) Гц · " + (check.state == "running" ? "идёт" : check.state == "complete" ? "завершена" : "частичный результат")).bold()
+            Text((check.changed.isEmpty ? "Исходное окно" : "Окно смещено") + " · время отдельного бина неизвестно")
+            ForEach(Array(check.sources.enumerated()), id: \.offset) { _, row in
+                HStack {
+                    Text([row.role, ["before":"до проверки", "held":"удержание", "during":"во время проверки", "returned":"после возврата"][row.phase] ?? row.phase,
+                          row.level.map { String(format: "%.1f", $0) } ?? "—", row.levelUnit, row.interval.startedAt, row.interval.endedAt].joined(separator: " · "))
+                    if let excess = row.localExcessDb { Text("Над соседями \(excess, specifier: "%.1f") дБ") }
+                    if row.flatSweep == true { Text("Плоский свип") }
+                    Button("Исходник") {
+                        openPeak(kind: row.kind == "sweep" ? .sweep : .observation) { client in try await client.peakOriginal(row) }
+                    }
+                }
+            }
+            if let d = check.detail {
+                Button("Открыть узкий свип") {
+                    openPeak(kind: .sweep) { client in
+                        try await client.tinySAArtifactJSON(sessionID: d.sessionId, streamID: d.streamId, id: d.artifact.id)
+                    }
+                }
+            }
+            ForEach(Array(check.errors.enumerated()), id: \.offset) { _, error in Text(error.role + " · " + error.message) }
+            if check.state != "running" {
+                Text("Возврат подтверждён · tinySA " + (check.wideRestored == true ? "✓" : "—")
+                     + " · RF Explorer " + (check.rfRestored == true ? "✓" : "—") + " · AR-DV1 " + (check.receiverRestored == true ? "✓" : "—"))
+            }
+        }.font(.caption).textSelection(.enabled)
+    }
+
+    private func openPeak(kind: PlatformDutyEvidenceSource.SourceKind,
+                          read: @escaping (PlatformClient) async throws -> MonitoringValue) {
+        guard let client = model.client else { return }
+        let capturedScope = scope
+        openTask?.cancel()
+        openTask = Task { @MainActor in
+            do {
+                let raw = try await read(client)
+                if !Task.isCancelled && scope == capturedScope { original = Original(kind: kind, raw: raw) }
+            } catch {
+                if !Task.isCancelled && scope == capturedScope { message = error.localizedDescription }
+            }
+        }
     }
 
     private func filters(_ session: PlatformSession) -> some View {
@@ -160,6 +239,12 @@ struct NativeDutyEvidencePane: View {
                     Text(source).font(.system(.caption, design: .monospaced)).textSelection(.enabled)
                         .accessibilityIdentifier("duty.source.id." + row.streamId)
                 }
+                if row.sourceKind == .sweep {
+                    Text("Превышение над соседями · " + (row.localExcessDb.map { String(format: "%.1f дБ", $0) } ?? "—")
+                         + " · бинов " + (row.neighborBins.map(String.init) ?? "—")
+                         + " · плоский свип " + (row.flatSweep.map { $0 ? "да" : "нет" } ?? "—"))
+                        .font(.caption)
+                }
                 if let baseline = row.baselineP95Dbm, let excess = row.excessDb {
                     DisclosureGroup("Эталон и превышение") {
                         VStack(alignment: .leading, spacing: 4) {
@@ -207,6 +292,7 @@ struct NativeDutyEvidencePane: View {
             let utc = pinnedUTC.trimmingCharacters(in: .whitespacesAndNewlines)
             let features = try await client.workbenchFeatures()
             guard current() else { return }
+            supportsPeak = features.contains("peak_checks")
             guard features.contains("duty_evidence") else {
                 message = "Узел не предоставляет сравнение трёх источников"
                 return
