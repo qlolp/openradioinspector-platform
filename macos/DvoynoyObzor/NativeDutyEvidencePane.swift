@@ -101,13 +101,29 @@ struct NativeDutyEvidencePane: View {
 
     private func peakResult(_ check: PlatformPeakCheck) -> some View {
         VStack(alignment: .leading, spacing: 5) {
-            Text("Проверка · \(check.frequencyHz) Гц · " + (check.state == "running" ? "идёт" : check.state == "complete" ? "завершена" : "частичный результат")).bold()
+            Text("Проверка · \(check.frequencyHz) Гц · " + (check.state == "running" ? "идёт" : check.state == "complete" ? "завершена" : check.state == "cancelled" ? "отменена" : "частичный результат")).bold()
             Text((check.changed.isEmpty ? "Исходное окно" : "Окно смещено") + " · время отдельного бина неизвестно")
+            if check.state == "running" {
+                Button("Отменить проверку") {
+                    let capturedScope = scope
+                    Task { @MainActor in
+                        do {
+                            if let reply = try await model.operatorClient?.cancelPeakCheck(sessionID: check.sessionId, id: check.id),
+                               scope == capturedScope { self.check = reply }
+                        } catch { if scope == capturedScope { message = error.localizedDescription } }
+                    }
+                }.disabled(check.cancelRequested == true)
+            }
+            if check.rfContinued == true { Text("Обзор RF Explorer продолжался") }
+            if let timing = check.acquisitionTiming {
+                Text("Зазор интервалов \(Double(timing.gapUs)/1000, specifier: "%.3f") мс · разброс середин \(Double(timing.midpointSpreadUs)/1000, specifier: "%.3f") мс")
+            }
             ForEach(Array(check.sources.enumerated()), id: \.offset) { _, row in
                 HStack {
                     Text([row.role, ["before":"до проверки", "held":"удержание", "during":"во время проверки", "returned":"после возврата"][row.phase] ?? row.phase,
                           row.level.map { String(format: "%.1f", $0) } ?? "—", row.levelUnit, row.interval.startedAt, row.interval.endedAt].joined(separator: " · "))
                     if let excess = row.localExcessDb { Text("Над соседями \(excess, specifier: "%.1f") дБ") }
+                    if let counts = row.sampleCounts { Text("Свипов \(counts.sweeps) · плоских \(counts.flat)") }
                     if row.flatSweep == true { Text("Плоский свип") }
                     Button("Исходник") {
                         openPeak(kind: row.kind == "sweep" ? .sweep : .observation) { client in try await client.peakOriginal(row) }

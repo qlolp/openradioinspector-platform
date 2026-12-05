@@ -16,6 +16,7 @@ type PeakSource = {
   source_id: string;
   level?: number;
   level_unit: string;
+  sample_counts?: { sweeps: number; flat: number } | null;
   local_excess_db?: number;
   flat_sweep?: boolean;
   interval: { started_at: string; ended_at: string };
@@ -30,6 +31,9 @@ type Check = {
   changed: string[];
   wide_restored?: boolean;
   rf_restored?: boolean;
+  rf_continued?: boolean;
+  cancel_requested?: boolean;
+  acquisition_timing?: { gap_us: number; midpoint_spread_us: number } | null;
   receiver_restored?: boolean;
   detail?: { session_id: string; stream_id: string; artifact: { id: string } };
 };
@@ -101,6 +105,24 @@ export function PeakCheck({
       >
         {t('Verify peak')}
       </button>
+      {check?.state === 'running' && (
+        <button
+          disabled={check.cancel_requested}
+          onClick={async () => {
+            try {
+              const next = await api.post<Check>(
+                path + '/' + encodePathSegment(check.id) + '/cancel',
+                {},
+              );
+              setCheck(next);
+            } catch (e) {
+              setError(message(e));
+            }
+          }}
+        >
+          {t('Cancel check')}
+        </button>
+      )}
       {error && <p role="alert">{error}</p>}
       {check && (
         <section aria-live="polite">
@@ -111,13 +133,24 @@ export function PeakCheck({
                 ? 'Checking receivers'
                 : check.state === 'complete'
                   ? 'Check complete'
-                  : 'Partial check',
+                  : check.state === 'cancelled'
+                    ? 'Check cancelled'
+                    : 'Partial check',
             )}
           </strong>
           <p>
             {t(check.changed.length ? 'Window position changed' : 'Same window')} ·{' '}
             {t('Per-bin time unknown')}
           </p>
+          {check.acquisition_timing && (
+            <p>
+              {t('Gap between acquisition intervals')}{' '}
+              {(check.acquisition_timing.gap_us / 1000).toFixed(3)} {t('ms')} ·{' '}
+              {t('Spread of interval midpoints')}{' '}
+              {(check.acquisition_timing.midpoint_spread_us / 1000).toFixed(3)} {t('ms')}
+            </p>
+          )}
+          {check.rf_continued && <p>{t('RF survey continued')}</p>}
           {check.sources.map((s) => (
             <div key={s.phase + s.source_id}>
               {s.role} · {t(s.phase)} · {utc(s.interval.started_at)} – {utc(s.interval.ended_at)} ·{' '}
@@ -126,6 +159,13 @@ export function PeakCheck({
                 <>
                   {' '}
                   · {t('Above neighbours')} {s.local_excess_db.toFixed(1)} dB
+                </>
+              )}
+              {s.sample_counts && (
+                <>
+                  {' '}
+                  · {t('Sweeps')} {s.sample_counts.sweeps} · {t('Flat sweeps')}{' '}
+                  {s.sample_counts.flat}
                 </>
               )}
               {s.flat_sweep === true && <> · {t('Flat sweep')}</>}{' '}

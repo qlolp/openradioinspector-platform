@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import shutil
+import signal
 from contextlib import contextmanager
 import json
 import os
@@ -272,6 +273,19 @@ def acquire(args, node, plan, ports):
             time.sleep(1.2)
 
 
+@contextmanager
+def cancellation():
+    # SIGINT already raises KeyboardInterrupt. SIGTERM must take the same
+    # finally path so an operator stop still attempts the saved RF profile.
+    def stop(_signal, _frame):
+        raise KeyboardInterrupt('Receiver check cancelled')
+    previous = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--node', required=True)
@@ -291,17 +305,17 @@ def main():
     node = Node(args.node)
     ports = [args.tiny_port, args.rf_port, args.ar_port]
     args.output.mkdir(mode=0o700, parents=True, exist_ok=args.resume or args.restore_only)
-    with run_lock(args.output):
+    with run_lock(args.output), cancellation():
         from tools.receiver_grid_restore import guarded, restore
-        if args.restore_only:
-            restore(node, args.rf_port, args.output / 'rf-profile.json')
-            return
-        if args.resume:
+        if args.resume or args.restore_only:
             # Release interrupted sessions before opening the restore worker.
             for folder in args.output.glob('[0-9][0-9][0-9][0-9]'):
                 previous = folder / 'session.json'
                 if previous.exists() and not (folder / 'capture.json').exists():
                     close_interrupted(node, folder, json.loads(previous.read_bytes()))
+        if args.restore_only:
+            restore(node, args.rf_port, args.output / 'rf-profile.json')
+            return
         with guarded(node, args.rf_port, args.output) as args.rf_identity:
             acquire(args, node, plan, ports)
 

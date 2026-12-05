@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from radioinspector.contracts import Sweep
 from radioinspector.three_source_duty import verified_rf_explorer_receive, verified_tinysa_receive
-from tools.receiver_grid import HIGH, LOW, STEP, Node, run_lock, save, session
+from tools.receiver_grid import HIGH, LOW, STEP, Node, cancellation, run_lock, save, session
 from tools.receiver_grid_compare import frequency_sample
 from tools.receiver_grid_report import check
 from tools.release.hardware_runs import receiver_identity, utc
@@ -241,4 +241,5 @@ if __name__ == '__main__':
     else:
         if args.run is None or args.frequency_hz is None:
             parser.error('provide the grid directory and a measured frequency')
-        print(focus(Node(args.node), args.run, args.output, args.frequency_hz))
+        with cancellation():
+            print(focus(Node(args.node), args.run, args.output, args.frequency_hz))
