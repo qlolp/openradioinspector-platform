@@ -4,6 +4,7 @@ mod audio;
 mod backend;
 mod http;
 mod numeric;
+pub(crate) mod peak;
 mod science;
 mod setup;
 #[cfg(test)]

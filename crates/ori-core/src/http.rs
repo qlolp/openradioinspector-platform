@@ -393,6 +393,22 @@ async fn dispatch(
             .await?
             .ok_or_else(|| ApiError::missing("not_found"));
     }
+    if let [api, version, sessions, id, checks] = parts.as_slice()
+        && api == "api"
+        && version == "v1"
+        && sessions == "sessions"
+        && checks == "peak-checks"
+    {
+        let id = id.clone();
+        return crate::instrument_control::peak::begin(
+            core,
+            &id,
+            payload,
+            authentication.receipt(),
+            admitted,
+        )
+        .await;
+    }
     if crate::manual_requests::handles(&parts) {
         return crate::manual_requests::post(
             core,
@@ -636,6 +652,7 @@ async fn get(
         ["api", "v1", "sessions", id, "room-comparison"] => {
             crate::room_visits::read(&core, id, &query).await?
         }
+        ["api", "v1", "sessions", id, "peak-checks", job] => core.peak_checks.get(id, job)?,
         ["api", "v1", "sessions", id, "duty-evidence"] => {
             crate::duty_evidence::read(&core, id, &query).await?
         }
@@ -1044,6 +1061,7 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["runtime_owner_scoped_requests"] =
         Value::Bool(core.config.identity.is_some());
     value["features"]["explicit_stream_recovery"] = Value::Bool(instrument_control);
+    value["features"]["peak_checks"] = Value::Bool(rf_explorer && instrument_control);
     value["features"]["hardware_control"] = Value::Bool(instrument_control);
     value["features"]["tinysa_ultra_instrument_control"] = Value::Bool(instrument_control);
     value["features"]["tinysa_ultra_async_operations"] = Value::Bool(instrument_control);
@@ -1420,7 +1438,7 @@ fn required(value: &Value, key: &str) -> ApiResult<String> {
         .map(str::to_owned)
         .ok_or_else(|| ApiError::invalid(format!("Требуется поле {key}")))
 }
-fn new_session(payload: Value) -> ApiResult<Value> {
+pub(crate) fn new_session(payload: Value) -> ApiResult<Value> {
     if payload.get("state").is_some_and(|s| s != "draft") {
         return Err(ApiError::invalid(
             "Новый сеанс должен иметь состояние draft",

@@ -16,6 +16,33 @@ pub fn available_port_names() -> std::io::Result<Vec<String>> {
         .collect())
 }
 
+/// Match the OS-enumerated connector, including its USB serial, without opening it.
+pub fn usb_identity(path: &str) -> Option<String> {
+    let ports = serialport::available_ports().ok()?;
+    fn key(path: &str) -> &str {
+        #[cfg(target_os = "macos")]
+        if let Some(name) = path
+            .strip_prefix("/dev/cu.")
+            .or_else(|| path.strip_prefix("/dev/tty."))
+        {
+            return name;
+        }
+        path
+    }
+    let mut ids = ports
+        .into_iter()
+        .filter(|p| key(&p.port_name) == key(path))
+        .filter_map(|p| match p.port_type {
+            serialport::SerialPortType::UsbPort(usb) => {
+                let serial = usb.serial_number.filter(|s| !s.trim().is_empty())?;
+                Some(format!("{:04x}:{:04x}:{}", usb.vid, usb.pid, serial))
+            }
+            _ => None,
+        });
+    let first = ids.next()?;
+    ids.all(|id| id == first).then_some(first)
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SerialOptions {
