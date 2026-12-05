@@ -43,6 +43,15 @@ pub(super) struct Detector(u8);
 
 impl Detector {
     pub(super) const NORMAL: Self = Self(0);
+    pub(super) const MAX_HOLD: Self = Self(4);
+    pub(super) fn command(self) -> Result<[u8; 5]> {
+        if self != Self::NORMAL && self != Self::MAX_HOLD {
+            return Err(InstrumentError::UnsupportedProfile(
+                "RF Explorer calculator has no verified selection command".into(),
+            ));
+        }
+        Ok([b'#', 5, b'C', b'+', self.0])
+    }
     fn new(code: u64) -> Result<Self> {
         if code <= 5 {
             Ok(Self(code as u8))
@@ -238,7 +247,6 @@ impl Configuration {
             "board_max_span_hz",
             "points",
             "offset_db",
-            "detector_code",
         ] {
             if expected[field] != actual[field] {
                 return Err(InstrumentError::Rejected(format!(
@@ -255,6 +263,7 @@ impl Configuration {
         let expected = self.settings();
         let observed = actual.settings();
         for field in [
+            "detector_code",
             "start_hz",
             "step_hz",
             "rbw_hz",

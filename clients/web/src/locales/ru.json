@@ -1,4 +1,9 @@
 {
+  "Cancel check": "Отменить проверку",
+  "Check cancelled": "Проверка отменена",
+  "RF survey continued": "Обзор RF Explorer продолжался",
+  "Flat sweeps": "Плоских свипов",
+  "Sweeps": "Свипов",
   "Verify peak": "Проверить пик",
   "Unexpected peak check": "Ответ относится к другой проверке",
   "Checking receivers": "Идёт проверка приёмников",

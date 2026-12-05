@@ -5,7 +5,7 @@ from pathlib import Path
 import time
 from types import SimpleNamespace
 
-from tools.receiver_grid import Node, acquire, run_lock, save, windows
+from tools.receiver_grid import Node, acquire, cancellation, run_lock, save, windows
 from tools.receiver_grid_compare import compare
 from tools.receiver_grid_restore import guarded
 
@@ -58,5 +58,5 @@ if __name__ == '__main__':
     parser.add_argument('--output', type=Path, required=True)
     args = parser.parse_args()
     args.output.mkdir(mode=0o700, parents=True)
-    with run_lock(args.output):
+    with run_lock(args.output), cancellation():
         run(args)

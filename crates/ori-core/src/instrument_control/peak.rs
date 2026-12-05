@@ -44,6 +44,24 @@ impl Checks {
             .cloned()
             .ok_or_else(|| ApiError::missing("peak_check_not_found"))
     }
+    pub(crate) fn cancel(&self, session: &str, id: &str) -> ApiResult<Value> {
+        let mut jobs = self.0.lock().expect("peak checks");
+        let slot = jobs
+            .iter_mut()
+            .find(|j| j["id"] == id && j["session_id"] == session)
+            .ok_or_else(|| ApiError::missing("peak_check_not_found"))?;
+        if slot["state"] == "running" {
+            slot["cancel_requested"] = json!(true);
+        }
+        Ok(slot.clone())
+    }
+    fn is_cancelled(&self, job: &Value) -> bool {
+        self.0
+            .lock()
+            .expect("peak checks")
+            .iter()
+            .any(|j| j["id"] == job["id"] && j["cancel_requested"] == true)
+    }
     fn publish(&self, job: &Value) {
         if let Some(slot) = self
             .0
@@ -52,7 +70,14 @@ impl Checks {
             .iter_mut()
             .find(|j| j["id"] == job["id"])
         {
+            let cancelled = slot["cancel_requested"] == true;
             *slot = job.clone();
+            if cancelled {
+                slot["cancel_requested"] = json!(true);
+                if slot["state"] != "running" {
+                    slot["state"] = json!("cancelled");
+                }
+            }
         }
     }
 }
@@ -130,6 +155,7 @@ struct Stream<'a> {
     auth: &'a AuthReceipt,
     target: Target,
     definition: Value,
+    borrowed: Option<crate::devices::RetainedWorkerHandle>,
 }
 
 impl<'a> Stream<'a> {
@@ -162,14 +188,86 @@ impl<'a> Stream<'a> {
                 stream_id,
             },
             definition: stream,
+            borrowed: None,
         })
     }
+    fn connected(
+        core: &'a Arc<Core>,
+        auth: &'a AuthReceipt,
+        parent: &Value,
+        stream: &Value,
+        workers: &[crate::devices::WorkerStatus],
+    ) -> ApiResult<Option<Self>> {
+        let Some(status) = workers
+            .iter()
+            .find(|w| w.alive && stream["id"] == w.stream_id)
+        else {
+            return Ok(None);
+        };
+        let target = Target {
+            session_id: parent["id"].as_str().unwrap_or_default().into(),
+            stream_id: status.stream_id.clone(),
+        };
+        let grant = core
+            .domain()?
+            .guard
+            .capture_instrument_control(
+                &ori_guard::ControlTarget {
+                    session_id: target.session_id.clone(),
+                    stream_id: target.stream_id.clone(),
+                },
+                None,
+            )
+            .map_err(|_| http::api(super::ControlError::Denied))?;
+        let manager = core
+            .devices
+            .as_ref()
+            .ok_or_else(|| ApiError::unavailable("instrument_owner"))?;
+        let owner = manager.capture_worker(
+            &crate::devices::Target::new(&target.session_id, &target.stream_id),
+            super::gate(auth.clone(), grant, status.worker_instance.clone()),
+        )?;
+        Ok(Some(Self {
+            core,
+            auth,
+            target,
+            definition: stream.clone(),
+            borrowed: Some(owner),
+        }))
+    }
     async fn command(&self, op: &str, args: Value) -> ApiResult<()> {
+        if let Some(owner) = &self.borrowed {
+            owner.check()?;
+            if op == "start" {
+                return Ok(());
+            }
+            if op == "tune" {
+                self.core
+                    .devices
+                    .as_ref()
+                    .ok_or_else(|| ApiError::unavailable("instrument_owner"))?
+                    .tune(
+                        owner.target().clone(),
+                        args["frequency_hz"]
+                            .as_u64()
+                            .ok_or_else(|| ApiError::invalid("frequency_hz"))?,
+                        args["mode"].as_str().map(str::to_owned),
+                        owner.execution_gate(),
+                    )
+                    .await?;
+                return Ok(());
+            }
+            return Err(ApiError::invalid(
+                "Команда недоступна для действующего исполнителя",
+            ));
+        }
         http::connect(self.core, &self.target, op, self.auth.clone(), args).await?;
         Ok(())
     }
     async fn close(&self) -> ApiResult<()> {
-        self.core.transition(&self.target.session_id, false).await?;
+        if self.borrowed.is_none() {
+            self.core.transition(&self.target.session_id, false).await?;
+        }
         Ok(())
     }
     async fn original(&self, after: &str, hz: Option<u64>) -> ApiResult<Value> {
@@ -177,6 +275,9 @@ impl<'a> Stream<'a> {
         let archive = self.core.archive()?;
         let ar = self.definition["role"] == "receiver";
         loop {
+            if let Some(owner) = &self.borrowed {
+                owner.check()?;
+            }
             let rows = if ar {
                 archive
                     .list_observations(&self.target.session_id, Some(&self.target.stream_id), 8)
@@ -204,7 +305,34 @@ impl<'a> Stream<'a> {
                     crate::duty_evidence::prepared(&self.definition, row, false).is_some()
                 };
                 if qualified {
-                    return Ok(row.clone());
+                    if let Some(owner) = &self.borrowed {
+                        owner.check()?;
+                    }
+                    let mut sample = row.clone();
+                    if !ar {
+                        let mut sweeps = 0;
+                        let mut flat = 0;
+                        for candidate in &rows {
+                            if candidate["interval"]["started_at"]
+                                .as_str()
+                                .is_none_or(|t| t < after)
+                                || candidate["settings"] != row["settings"]
+                                || candidate["frequencies_hz"] != row["frequencies_hz"]
+                            {
+                                continue;
+                            }
+                            if let Some(levels) =
+                                candidate["levels"].as_array().filter(|v| !v.is_empty())
+                            {
+                                sweeps += 1;
+                                if levels.iter().all(|x| x == &levels[0]) {
+                                    flat += 1;
+                                }
+                            }
+                        }
+                        sample["peak_sample_counts"] = json!({"sweeps":sweeps,"flat":flat});
+                    }
+                    return Ok(sample);
                 }
             }
             if Instant::now() >= until {
@@ -220,6 +348,7 @@ fn source(job: &mut Value, role: &str, phase: &str, row: &Value) {
     let kind = if role == "ar" { "observation" } else { "sweep" };
     let mut record = json!({"role":role,"phase":phase,"session_id":row["session_id"],"stream_id":row["stream_id"],
         "source_id":row["id"],"kind":kind,"interval":row["interval"],"level_unit":row["level_unit"]});
+    record["sample_counts"] = row["peak_sample_counts"].clone();
     if kind == "observation" {
         record["frequency_hz"] = row["frequency_hz"].clone();
         record["level"] = row["level"].clone();
@@ -266,10 +395,10 @@ async fn rf_profile(
     let s = &row["settings"];
     if s["usb_identity"].as_str().is_none()
         || s["configuration_readback"].as_str().is_none()
-        || s["detector"] != "normal"
+        || !matches!(s["detector"].as_str(), Some("normal" | "max_hold"))
     {
         return Err(ApiError::invalid(
-            "Нужны подтверждённые USB-порт, профиль C0 и детектор Normal",
+            "Нужны подтверждённые USB-порт, профиль C0 и детектор Normal или Max Hold",
         ));
     }
     Ok(
@@ -277,26 +406,80 @@ async fn rf_profile(
     )
 }
 
-async fn narrow(stream: &Stream<'_>, hz: u64) -> ApiResult<Value> {
-    let service = stream
-        .core
-        .instrument_control
-        .get()
-        .ok_or_else(|| ApiError::unavailable("instrument_unavailable"))?;
+async fn narrow(stream: &Stream<'_>, hz: u64, job: &Value) -> ApiResult<Value> {
     let lo = hz.saturating_sub(50_000).clamp(15_000_000, 799_900_000);
     let params = if hz == 800_000_000 {
         json!({"operation":"acquire.zero","parameters":{"start_hz":hz,"points":100}})
     } else {
         json!({"operation":"acquire.raw","parameters":{"start_hz":lo,"stop_hz":lo+100_000,"points":100}})
     };
+    let artifact = operation(stream, params, Some(job)).await?;
+    let id = artifact["id"]
+        .as_str()
+        .ok_or_else(|| ApiError::unavailable("missing_detail_artifact"))?;
+    let item = stream
+        .core
+        .archive()?
+        .get_artifact(&stream.target.session_id, &stream.target.stream_id, id)
+        .await?
+        .ok_or_else(|| ApiError::missing("peak_detail_not_found"))?;
+    use sha2::{Digest, Sha256};
+    if artifact["sha256"] != item.sha256
+        || Sha256::digest(&item.payload)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+            != item.sha256
+    {
+        return Err(ApiError::invalid(
+            "Контрольная сумма узкого свипа отличается",
+        ));
+    }
+    let raw = crate::http::instrument_artifact_json(&item)?;
+    let bins = raw["frequencies_hz"]
+        .as_array()
+        .filter(|bins| bins.len() == 100)
+        .ok_or_else(|| ApiError::invalid("Нет сетки узкого свипа"))?;
+    let i = bins
+        .iter()
+        .enumerate()
+        .filter_map(|(i, b)| Some((i, b.as_u64()?.abs_diff(hz))))
+        .min_by_key(|(_, d)| *d)
+        .ok_or_else(|| ApiError::invalid("Нет измеренной частоты"))?
+        .0;
+    if raw["level_unit"] != "dBm" || raw["levels"].as_array().map(Vec::len) != Some(bins.len()) {
+        return Err(ApiError::invalid(
+            "Неизвестная шкала или неполный узкий свип",
+        ));
+    }
+    Ok(
+        json!({"session_id":stream.target.session_id,"stream_id":stream.target.stream_id,"artifact":artifact,
+        "closest_hz":bins[i],"level":raw["levels"][i],"interval":{"started_at":raw["started_at"],"ended_at":raw["ended_at"]}}),
+    )
+}
+
+async fn operation(
+    stream: &Stream<'_>,
+    params: Value,
+    cancel_if: Option<&Value>,
+) -> ApiResult<Value> {
+    let service = stream
+        .core
+        .instrument_control
+        .get()
+        .ok_or_else(|| ApiError::unavailable("instrument_unavailable"))?;
     let client = crate::new_id();
     let initial = service
-        .submit(
+        .submit_owned(
             &stream.target,
             &serde_json::to_vec(&params).expect("fixed raw parameters"),
             Some(&client),
             stream.auth.clone(),
             None,
+            stream
+                .borrowed
+                .as_ref()
+                .map(|handle| handle.worker_instance()),
         )
         .await
         .map_err(http::api)?;
@@ -314,7 +497,9 @@ async fn narrow(stream: &Stream<'_>, hz: u64) -> ApiResult<Value> {
             Some("queued" | "running") => {}
             _ => return Err(ApiError::invalid(format!("tinySA: {}", value["error"]))),
         }
-        if Instant::now() >= until {
+        if cancel_if.is_some_and(|job| stream.core.peak_checks.is_cancelled(job))
+            || Instant::now() >= until
+        {
             service
                 .coordinator
                 .cancel(&stream.target, id)
@@ -376,8 +561,29 @@ async fn perform(
     a.remove("fast_scan");
     a.insert("period_s".into(), json!(0.15));
     a.insert("monitoring_rx_readback".into(), json!(true));
-    let t = Stream::create(core, auth, parent, job, tiny, ts).await?;
-    let a = match Stream::create(core, auth, parent, job, ar, ars).await {
+    if core.peak_checks.is_cancelled(job) {
+        return Ok(());
+    }
+    let manager = core
+        .devices
+        .as_ref()
+        .ok_or_else(|| ApiError::unavailable("instrument_owner"))?;
+    let workers = manager
+        .list(Some(parent["id"].as_str().unwrap_or_default()))
+        .await?;
+    // Capture all existing owners before creating temporary sessions. Never adopt a replacement.
+    let active_tiny = Stream::connected(core, auth, parent, tiny, &workers)?;
+    let active_ar = Stream::connected(core, auth, parent, ar, &workers)?;
+    let active_rf = Stream::connected(core, auth, parent, rf, &workers)?;
+    let t = match active_tiny {
+        Some(t) => t,
+        None => Stream::create(core, auth, parent, job, tiny, ts).await?,
+    };
+    let a = match if let Some(a) = active_ar {
+        Ok(a)
+    } else {
+        Stream::create(core, auth, parent, job, ar, ars).await
+    } {
         Ok(a) => a,
         Err(e) => {
             t.close().await?;
@@ -386,27 +592,37 @@ async fn perform(
     };
     let mut survey = None;
     let mut profile = None;
-    let saved = rf_profile(core, auth, parent, job, rf, None).await;
-    match saved {
-        Err(error) => issue(job, "rf", error),
-        Ok(saved) => {
-            let settings = json!({"adapter":"rf-explorer-3g-serial","baud":500000,"detector":"normal","period_s":0.1,
+    if let Some(r) = active_rf {
+        match start_and_read(&r, None).await {
+            Ok(row) => source(job, "rf", "before", &row),
+            Err(e) => issue(job, "rf", e),
+        }
+        survey = Some(r);
+    } else {
+        let saved = rf_profile(core, auth, parent, job, rf, None).await;
+        match saved {
+            Err(error) => issue(job, "rf", error),
+            Ok(saved) => {
+                let settings = json!({"adapter":"rf-explorer-3g-serial","baud":500000,"detector":"normal","period_s":0.1,
                 "survey_step_hz":10000,"start_hz":lo,"stop_hz":hi,"expected_usb_identity":saved["usb_identity"]});
-            match Stream::create(core, auth, parent, job, rf, settings).await {
-                Err(error) => issue(job, "rf", error),
-                Ok(r) => {
-                    profile = Some(saved);
-                    match start_and_read(&r, None).await {
-                        Ok(row) => source(job, "rf", "before", &row),
-                        Err(e) => issue(job, "rf", e),
+                match Stream::create(core, auth, parent, job, rf, settings).await {
+                    Err(error) => issue(job, "rf", error),
+                    Ok(r) => {
+                        profile = Some(saved);
+                        match start_and_read(&r, None).await {
+                            Ok(row) => source(job, "rf", "before", &row),
+                            Err(e) => issue(job, "rf", e),
+                        }
+                        survey = Some(r);
                     }
-                    survey = Some(r);
                 }
             }
         }
     }
-    let (tiny_before, ar_before) =
-        tokio::join!(start_and_read(&t, None), start_and_read(&a, Some(anchor)));
+    let (tiny_before, ar_before) = tokio::join!(
+        start_and_read(&t, None),
+        start_and_read(&a, a.borrowed.is_none().then_some(anchor))
+    );
     let grid_before = tiny_before
         .as_ref()
         .ok()
@@ -421,8 +637,30 @@ async fn perform(
             false
         }
     };
+    let anchor = ar_before
+        .as_ref()
+        .ok()
+        .and_then(|row| row["frequency_hz"].as_u64())
+        .unwrap_or(anchor);
+    let mode = ar_before
+        .as_ref()
+        .ok()
+        .and_then(|row| row["mode"].as_str())
+        .unwrap_or("FM")
+        .to_owned();
     let mut return_receiver = false;
     match ar_before {
+        Ok(row) if a.borrowed.is_some() && !ar["settings"]["fast_scan"].is_null() => {
+            source(job, "ar", "before", &row);
+            issue(
+                job,
+                "ar",
+                ApiError::invalid(
+                    "AR-DV1 выполняет активное сканирование. Удержание доступно после его завершения.",
+                ),
+            );
+        }
+        Ok(row) if core.peak_checks.is_cancelled(job) => source(job, "ar", "before", &row),
         Ok(row) => {
             source(job, "ar", "before", &row);
             let start = crate::utc_now();
@@ -442,17 +680,22 @@ async fn perform(
     }
     core.peak_checks.publish(job);
     let during = crate::utc_now();
-    if tready {
-        match narrow(&t, hz).await {
-            Ok(artifact) => {
-                job["detail"] = json!({"session_id":t.target.session_id,"stream_id":t.target.stream_id,"artifact":artifact})
-            }
+    if tready && !core.peak_checks.is_cancelled(job) {
+        match narrow(&t, hz, job).await {
+            Ok(artifact) => job["detail"] = artifact,
             Err(e) => issue(job, "tiny", e),
         }
     }
-    if let Some(r) = &survey {
+    if let Some(r) = &survey
+        && !core.peak_checks.is_cancelled(job)
+    {
         match r.original(&during, None).await {
-            Ok(row) => source(job, "rf", "during", &row),
+            Ok(row) => {
+                source(job, "rf", "during", &row);
+                if r.borrowed.is_some() {
+                    job["rf_continued"] = json!(true);
+                }
+            }
             Err(e) => issue(job, "rf", e),
         }
     }
@@ -463,11 +706,8 @@ async fn perform(
         }
         let start = crate::utc_now();
         let result = async {
-            a.command(
-                "tune",
-                json!({"frequency_hz":anchor,"mode":ar["settings"]["mode"]}),
-            )
-            .await?;
+            a.command("tune", json!({"frequency_hz":anchor,"mode":mode}))
+                .await?;
             a.original(&start, Some(anchor)).await
         }
         .await;
@@ -481,8 +721,18 @@ async fn perform(
     }
     if tready {
         let result = async {
-            t.command("stop", json!({"mode":"graceful"})).await?;
-            start_and_read(&t, None).await
+            if t.borrowed.is_some() {
+                operation(
+                    &t,
+                    json!({"operation":"monitor.resume","parameters":{}}),
+                    None,
+                )
+                .await?;
+                t.original(&crate::utc_now(), None).await
+            } else {
+                t.command("stop", json!({"mode":"graceful"})).await?;
+                start_and_read(&t, None).await
+            }
         }
         .await;
         match result {
@@ -503,6 +753,19 @@ async fn perform(
             issue(job, "cleanup", e);
         }
     }
+    let mut timing = Vec::new();
+    if job["detail"]["closest_hz"] == hz {
+        timing.push(json!({"coverage":"measured","interval":job["detail"]["interval"]}));
+    }
+    if let Some(rows) = job["sources"].as_array() {
+        for row in rows
+            .iter()
+            .filter(|r| r["phase"] == "during" && r["frequency_hz"] == hz)
+        {
+            timing.push(json!({"coverage":"measured","interval":row["interval"]}));
+        }
+    }
+    job["acquisition_timing"] = crate::duty_evidence::acquisition_timing(&timing);
     if let Some(saved) = profile {
         match rf_profile(core, auth, parent, job, rf, Some(&saved)).await {
             Ok(actual) if actual == saved => job["rf_restored"] = json!(true),
@@ -527,9 +790,13 @@ mod tests {
         assert!(history.admit("a", 102_000_000).is_err());
         let id = first["id"].as_str().unwrap().to_owned();
         assert!(history.get("other", &id).is_err());
+        assert!(history.cancel("other", &id).is_err());
+        history.cancel("a", &id).unwrap();
+        history.publish(&first);
+        assert!(history.is_cancelled(&first));
         first["state"] = json!("partial");
         history.publish(&first);
-        assert_eq!(history.get("a", &id).unwrap()["state"], "partial");
+        assert_eq!(history.get("a", &id).unwrap()["state"], "cancelled");
         for _ in 0..16 {
             let mut job = history.admit("a", 102_000_000).unwrap();
             job["state"] = json!("complete");

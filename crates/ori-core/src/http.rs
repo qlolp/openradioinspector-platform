@@ -1249,6 +1249,9 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
         return crate::analysis::response(core, id, method, payload).await;
     }
     match route.as_slice() {
+        ["api", "v1", "sessions", id, "peak-checks", job, "cancel"] => {
+            Ok(envelope(StatusCode::OK, core.peak_checks.cancel(id, job)?))
+        }
         ["api", "v1", "sessions", id, "frequency-history"] => Ok(envelope(
             StatusCode::OK,
             crate::history::frequency_history(core, id, payload).await?,

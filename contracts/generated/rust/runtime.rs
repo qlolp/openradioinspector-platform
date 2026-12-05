@@ -331,6 +331,21 @@ impl crate::RestoreKeys for PairingInputRequiredScope {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PeakCheckState {
+    #[serde(rename = "running")]
+    Running,
+    #[serde(rename = "complete")]
+    Complete,
+    #[serde(rename = "partial")]
+    Partial,
+    #[serde(rename = "cancelled")]
+    Cancelled,
+}
+impl crate::RestoreKeys for PeakCheckState {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ReceiverPanoramaLevelUnit {
     #[serde(rename = "s_meter_count")]
     SMeterCount,
@@ -1471,6 +1486,43 @@ pub struct PairingInput {
 }
 
 impl crate::RestoreKeys for PairingInput {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeakCheck {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cancel_requested: Option<bool>,
+    pub changed: Vec<String>,
+    pub errors: Vec<JSONObject>,
+    pub frequency_hz: u64,
+    pub id: String,
+    pub session_id: String,
+    pub sources: Vec<JSONObject>,
+    pub state: PeakCheckState,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for PeakCheck {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.errors);
+        crate::RestoreKeys::restore_keys(&mut self.sources);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PeakCheckInput {
+    pub at: UtcTimestamp,
+    pub frequency_hz: u64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for PeakCheckInput {
     fn restore_keys(&mut self) {
         crate::RestoreKeys::restore_keys(&mut self.extra);
     }
@@ -3633,6 +3685,42 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &[],
         path_parameters: &["id", "observation_id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_peak_checks",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/peak-checks",
+        backends: &["rust-candidate"],
+        features: &["peak_checks"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_peak_checks_check_id",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/peak-checks/{check_id}",
+        backends: &["rust-candidate"],
+        features: &["peak_checks"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id", "check_id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_peak_checks_check_id_cancel",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/peak-checks/{check_id}/cancel",
+        backends: &["rust-candidate"],
+        features: &["peak_checks"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id", "check_id"],
         max_request_bytes: None,
         request_features: &[],
     },

@@ -32,8 +32,8 @@ def read_profile(node, port, saved=None):
                         or data.get('simulated') is not False or not data.get('usb_identity')
                         or not data.get('configuration_readback')):
                     raise ValueError('The core did not identify the USB connector and return a physical C0 readback')
-                if data.get('detector') != 'normal':
-                    raise ValueError('The original RF Explorer detector must be Normal for this grid')
+                if data.get('detector') not in ('normal', 'max_hold'):
+                    raise ValueError('Unsupported original RF Explorer detector: ' + str(data.get('detector')))
                 return dict(session_id=sid, source_id=row['id'], interval=row['interval'],
                             profile={k: data[k] for k in ('configuration_readback', 'usb_identity')})
             failures = [w['last_error'] for w in node.request(path + '/workers') if w.get('last_error')]
@@ -71,6 +71,8 @@ def guarded(node, port, folder):
         if not prior['restored']:
             restore(node, port, path)
     before = read_profile(node, port)
+    if path.exists() and before['profile']['usb_identity'] != prior['before']['profile']['usb_identity']:
+        raise ValueError('RF Explorer USB identity changed since the saved run')
     save(path, dict(port=port, before=before, restored=False))
     try:
         yield before['profile']['usb_identity']

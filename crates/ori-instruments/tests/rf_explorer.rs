@@ -921,3 +921,34 @@ async fn broad_restore_requires_an_independent_full_profile_and_preserves_fracti
         device.await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn restore_original_max_hold_uses_binary_selector_and_fresh_model_and_settings() {
+    let (wire, mut peer) = duplex(8192);
+    let saved = format!("{},004", BROAD_FIELDS.rsplit_once(',').unwrap().0);
+    let broad = format!("#C2-F:{saved}\r\n");
+    let mut driver = RfExplorer::new_restore(wire, &saved, IoLimits::default()).unwrap();
+    let device = tokio::spawn(async move {
+        expect_bytes(&mut peer, QUERY).await;
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(CONFIG.replace(",004\r\n", ",000\r\n").as_bytes())
+            .await
+            .unwrap();
+        expect_bytes(&mut peer, b"#\x05C+\x04").await;
+        expect_bytes(&mut peer, QUERY).await;
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        expect_bytes(&mut peer, b"#\x20C2-F:0015000,0615000,0000,-118").await;
+        peer.write_all(broad.as_bytes()).await.unwrap();
+        expect_bytes(&mut peer, QUERY).await;
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(broad.as_bytes()).await.unwrap();
+    });
+    driver.prepare().await.unwrap();
+    assert_eq!(driver.status()["detector"], "max_hold");
+    assert_eq!(driver.status()["configuration_readback"], saved);
+    device.await.unwrap();
+}

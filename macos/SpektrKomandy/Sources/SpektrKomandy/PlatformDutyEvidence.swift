@@ -144,6 +144,8 @@ extension PlatformClient {
 
 public struct PlatformPeakCheck: Decodable, Sendable {
     public struct Source: Decodable, Sendable {
+        public struct Counts: Decodable, Sendable { public let sweeps, flat: Int }
+        public let sampleCounts: Counts?
         public let role, phase, sessionId, streamId, sourceId, kind, levelUnit: String
         public let level, localExcessDb: Double?
         public let flatSweep: Bool?
@@ -160,6 +162,8 @@ public struct PlatformPeakCheck: Decodable, Sendable {
     public let sources: [Source]
     public let errors: [Issue]
     public let changed: [String]
+    public let acquisitionTiming: PlatformDutyEvidence.AcquisitionTiming?
+    public let rfContinued, cancelRequested: Bool?
     public let rfRestored, wideRestored, receiverRestored: Bool?
     public let detail: Detail?
 }
@@ -180,6 +184,9 @@ extension PlatformClient {
             throw PlatformError.invalidResponse("Ответ относится к другой проверке")
         }
         return result
+    }
+    public func cancelPeakCheck(sessionID: String, id: String) async throws -> PlatformPeakCheck {
+        try await post("/sessions/\(encodePathSegment(sessionID))/peak-checks/\(encodePathSegment(id))/cancel", body: [String:String]())
     }
     public func peakOriginal(_ source: PlatformPeakCheck.Source) async throws -> MonitoringValue {
         guard ["sweep", "observation"].contains(source.kind) else { throw PlatformError.invalidResponse("Неизвестный тип измерения") }

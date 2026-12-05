@@ -277,6 +277,18 @@ public enum PairingInputRequiredScope: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum PeakCheckState: String, Sendable, Codable, CaseIterable {
+    case running = "running"
+    case complete = "complete"
+    case partial = "partial"
+    case cancelled = "cancelled"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum ReceiverPanoramaLevelUnit: String, Sendable, Codable, CaseIterable {
     case s_meter_count = "s_meter_count"
     public init(json: JSONValue) throws {
@@ -2045,6 +2057,85 @@ public struct PairingInput: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct PeakCheck: ContractModel, Equatable, Sendable {
+    public var cancel_requested: Bool?
+    public var changed: [String]
+    public var errors: [JSONObject]
+    public var frequency_hz: UInt64
+    public var id: String
+    public var session_id: String
+    public var sources: [JSONObject]
+    public var state: PeakCheckState
+    public var extra: JSONObject
+    public init(cancel_requested: Bool? = nil, changed: [String], errors: [JSONObject], frequency_hz: UInt64, id: String, session_id: String, sources: [JSONObject], state: PeakCheckState, extra: JSONObject = [:]) {
+        self.cancel_requested = cancel_requested
+        self.changed = changed
+        self.errors = errors
+        self.frequency_hz = frequency_hz
+        self.id = id
+        self.session_id = session_id
+        self.sources = sources
+        self.state = state
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        if let value = object.removeValue(forKey: "cancel_requested"), value != .null { cancel_requested = try value.requireBool() } else { cancel_requested = nil }
+        guard let changedValue = object.removeValue(forKey: "changed") else { throw ContractError.invalid("Missing changed") }
+        changed = try changedValue.requireArray().map { try $0.requireString() }
+        guard let errorsValue = object.removeValue(forKey: "errors") else { throw ContractError.invalid("Missing errors") }
+        errors = try errorsValue.requireArray().map { try $0.requireObject() }
+        guard let frequency_hzValue = object.removeValue(forKey: "frequency_hz") else { throw ContractError.invalid("Missing frequency_hz") }
+        frequency_hz = try frequency_hzValue.requireUInt64()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let sourcesValue = object.removeValue(forKey: "sources") else { throw ContractError.invalid("Missing sources") }
+        sources = try sourcesValue.requireArray().map { try $0.requireObject() }
+        guard let stateValue = object.removeValue(forKey: "state") else { throw ContractError.invalid("Missing state") }
+        state = try PeakCheckState(json: stateValue)
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = cancel_requested { object["cancel_requested"] = .bool(value) }
+        object["changed"] = .array(changed.map { .string($0) })
+        object["errors"] = .array(errors.map { .object($0) })
+        object["frequency_hz"] = .integer(String(frequency_hz))
+        object["id"] = .string(id)
+        object["session_id"] = .string(session_id)
+        object["sources"] = .array(sources.map { .object($0) })
+        object["state"] = state.json
+        return .object(object)
+    }
+}
+
+public struct PeakCheckInput: ContractModel, Equatable, Sendable {
+    public var at: UtcTimestamp
+    public var frequency_hz: UInt64
+    public var extra: JSONObject
+    public init(at: UtcTimestamp, frequency_hz: UInt64, extra: JSONObject = [:]) {
+        self.at = at
+        self.frequency_hz = frequency_hz
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let atValue = object.removeValue(forKey: "at") else { throw ContractError.invalid("Missing at") }
+        at = try UtcTimestamp(json: atValue)
+        guard let frequency_hzValue = object.removeValue(forKey: "frequency_hz") else { throw ContractError.invalid("Missing frequency_hz") }
+        frequency_hz = try frequency_hzValue.requireUInt64()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["at"] = at.json
+        object["frequency_hz"] = .integer(String(frequency_hz))
+        return .object(object)
+    }
+}
+
 public struct RFExplorerCoverage: ContractModel, Equatable, Sendable {
     public var start_hz: UInt64
     public var stop_hz: UInt64
@@ -3158,6 +3249,9 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_observations",me
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_observations",method: "POST",path: "/api/v1/sessions/{id}/observations",backends: ["python-legacy", "rust-candidate"],features: ["measurement_ingest"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 16777216),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_observations_batch",method: "POST",path: "/api/v1/sessions/{id}/observations/batch",backends: ["python-legacy", "rust-candidate"],features: ["measurement_ingest"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 16777216),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_observations_observation_id",method: "GET",path: "/api/v1/sessions/{id}/observations/{observation_id}",backends: ["rust-candidate"],features: ["measurement_archive"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "observation_id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_peak_checks",method: "POST",path: "/api/v1/sessions/{id}/peak-checks",backends: ["rust-candidate"],features: ["peak_checks"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_peak_checks_check_id",method: "GET",path: "/api/v1/sessions/{id}/peak-checks/{check_id}",backends: ["rust-candidate"],features: ["peak_checks"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "check_id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_peak_checks_check_id_cancel",method: "POST",path: "/api/v1/sessions/{id}/peak-checks/{check_id}/cancel",backends: ["rust-candidate"],features: ["peak_checks"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "check_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_phonogram_frames",method: "POST",path: "/api/v1/sessions/{id}/phonogram/frames",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 16777216),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_phonogram_start",method: "POST",path: "/api/v1/sessions/{id}/phonogram/start",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_phonogram_status",method: "GET",path: "/api/v1/sessions/{id}/phonogram/status",backends: ["python-legacy"],features: [],capabilities: [], requestFeatures: [], query: ["stream_id"], pathParameters: ["id"], maxRequestBytes: nil),
