@@ -256,6 +256,16 @@ class PilotScoringTests(unittest.TestCase):
         self.assertEqual(entry["detecting_sweeps"], {"min": 1, "median": 1, "max": 1})
         self.assertIn("попавшие в один свип, не различаются", render_pilot(scored([*PILOT_ROWS, neighbour])))
 
+    def test_the_median_of_two_latencies_is_taken_in_whole_microseconds(self):
+        # Two packets seen by one sweep 2.0–2.35 s: the upper bounds of their latency are 0.1 s and 0.05 s.
+        # The mean of the two floats is not 0.075, the mean of the microseconds is.
+        rows = [transmission("B", "short_packet", (2, 100), (2, 200), 100_200_000),
+                transmission("B2", "short_packet", (2, 300), (2, 350), 100_200_000)]
+        result = scored(rows, specs=[((2, 0), (2, 350))], levels=[[-90.0, -90.0, -70.0]])
+        self.assertEqual(result["classes"]["short_packet"]["latency_max_seconds"],
+                         {"min": 0.05, "median": 0.075, "max": 0.1})
+        self.assertIn("задержка от 0 до 0.075 с (медианы), наибольшая возможная 0.1 с", render_pilot(result))
+
     def test_a_rate_per_day_needs_an_hour_of_recording(self):
         long_specs = [((0, 0), (0, 100)), ((3600, 0), (3600, 100))]
         result = scored([transmission("E", "packet", (0, 0), (0, 50), 100_000_000)],
