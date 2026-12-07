@@ -698,7 +698,7 @@ class OwnedProducerTests(unittest.TestCase):
             self.assertTrue(report.is_file(), result)
             value = json.loads(report.read_text())
             self.assertTrue(value['producer_sanity']['successful'], value)
-            self.assertEqual(value['producer_sanity']['compared_cases'], 24)
+            self.assertEqual(value['producer_sanity']['compared_cases'], 28)
             self.assertEqual(value['candidate']['state'], 'unavailable')
             self.assertFalse(value['successful'])
             self.assertEqual(result['exit_code'], 1)

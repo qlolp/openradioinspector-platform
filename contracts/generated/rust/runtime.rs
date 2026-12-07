@@ -4183,7 +4183,7 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         backends: &["python-legacy", "rust-candidate"],
         features: &["named_sweep_references"],
         capabilities: &[],
-        query: &["limit", "offset"],
+        query: &["stream_id"],
         path_parameters: &["id"],
         max_request_bytes: None,
         request_features: &[],

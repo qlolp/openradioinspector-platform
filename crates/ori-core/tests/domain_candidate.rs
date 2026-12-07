@@ -390,6 +390,48 @@ async fn cold_monitoring_ui_serves_truthful_preflight_and_scoped_crud_without_op
             "{path}: {specification}"
         );
     }
+    let sweep_ref_query: Vec<&str> =
+        specification["paths"]["/api/v1/sessions/{id}/sweep-references"]["get"]["parameters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|param| param["in"] == "query")
+            .filter_map(|param| param["name"].as_str())
+            .collect();
+    assert_eq!(sweep_ref_query, vec!["stream_id"]);
+    let (status, unfiltered_refs) = server
+        .request("GET", "/api/v1/sessions/domain/sweep-references", None)
+        .await;
+    assert_eq!(status, 200, "{unfiltered_refs}");
+    assert_eq!(unfiltered_refs["data"]["stream_id"], Value::Null);
+    assert_eq!(unfiltered_refs["data"]["items"], json!([]));
+    let (status, filtered_refs) = server
+        .request(
+            "GET",
+            "/api/v1/sessions/domain/sweep-references?stream_id=spectrum",
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{filtered_refs}");
+    assert_eq!(filtered_refs["data"]["stream_id"], "spectrum");
+    assert_eq!(filtered_refs["data"]["items"], json!([]));
+    for bad_query in [
+        "?limit=10",
+        "?offset=0",
+        "?stream_id=spectrum&stream_id=spectrum",
+        "?stream_id=",
+        "?stream_id=unknown",
+    ] {
+        let (status, rejected) = server
+            .request(
+                "GET",
+                &format!("/api/v1/sessions/domain/sweep-references{bad_query}"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 400, "{bad_query}: {rejected}");
+        assert_eq!(rejected["error"]["code"], "invalid_request");
+    }
     let id = project(&server).await;
     let (status, project) = server
         .request("GET", &format!("/api/v1/monitoring-projects/{id}"), None)

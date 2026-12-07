@@ -129,7 +129,7 @@ public let operations: [String: OperationDescriptor] = [
     "post_api_v1_sessions_id_sweep_mask_analysis": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-mask-analysis", query: [], maxRequestBytes: 524288),
     "post_api_v1_sessions_id_sweep_occupancy": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-occupancy", query: [], maxRequestBytes: 8192),
     "post_api_v1_sessions_id_sweep_quality": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-quality", query: [], maxRequestBytes: 8192),
-    "get_api_v1_sessions_id_sweep_references": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/sweep-references", query: ["limit", "offset"], maxRequestBytes: nil),
+    "get_api_v1_sessions_id_sweep_references": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/sweep-references", query: ["stream_id"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_sweep_references": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-references", query: [], maxRequestBytes: 65536),
     "get_api_v1_sessions_id_sweep_summaries": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/sweep-summaries", query: ["stream_id", "limit", "after", "start", "end", "min_hz", "max_hz"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_sweep_three_thresholds": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-three-thresholds", query: [], maxRequestBytes: 8192),
