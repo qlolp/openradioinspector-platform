@@ -409,8 +409,9 @@ class ExactWireTests(unittest.TestCase):
 
         from tools.modernization.owned_process import ManagedProcess
         wait=ManagedProcess.wait
+        startup_budget = 30 if sys.platform == "win32" else 10
         def after_output_ready(process,timeout):
-            deadline=time.monotonic()+10
+            deadline=time.monotonic()+startup_budget
             while not process.output_exceeded:
                 if time.monotonic()>=deadline:raise AssertionError("controlled output never reached its budget")
                 time.sleep(.005)
@@ -420,6 +421,46 @@ class ExactWireTests(unittest.TestCase):
         self.assertFalse(result["successful"])
         self.assertEqual(result["error"],"output_budget")
         self.assertLessEqual(len(result["stdout"]),256*1024)
+
+    def test_cli_probes_use_windows_startup_budget_without_relaxing_posix_default(self):
+        from unittest.mock import Mock, patch
+        from tools.modernization import api_parity
+
+        for platform, expected_wait, expected_cleanup in (("win32", 30.0, 10.0), ("linux", 5.0, 2.0)):
+            with self.subTest(platform=platform):
+                managed = Mock()
+                managed.closed = True
+                managed.output_exceeded = False
+                managed.returncode = 0
+                managed.pending_phase = None
+                managed.outputs.return_value = (b"ok\n", b"")
+                managed.observed_ms.return_value = {}
+                with patch.object(api_parity.sys, "platform", platform), \
+                        patch("tools.modernization.owned_process.ManagedProcess", return_value=managed):
+                    result = probe_cli([sys.executable, "--version"])
+                self.assertTrue(result["successful"], result)
+                managed.wait.assert_called_once_with(expected_wait)
+                managed.finish.assert_called_once_with(expected_cleanup)
+
+        root = Path(__file__).resolve().parents[1]
+        for platform, expected_timeout in (("win32", 30.0), ("darwin", 5.0)):
+            for kind in ("python", "core"):
+                with self.subTest(platform=platform, kind=kind):
+                    node = OwnedNode(NodeSpec(kind, Path(sys.executable), root), root)
+                    node.url = "http://127.0.0.1:49152"
+                    node.environment = {}
+                    recorded = []
+
+                    def fake_probe(argv, *, timeout=None, environment=None, cwd=None):
+                        recorded.append((argv, timeout))
+                        return {"state": "pass", "successful": True, "exit_code": 0}
+
+                    with patch.object(api_parity.sys, "platform", platform), \
+                            patch.object(api_parity, "_snapshot", return_value={}), \
+                            patch.object(api_parity, "probe_cli", side_effect=fake_probe):
+                        probes = node.readonly_cli()
+                    self.assertTrue(probes["successful"])
+                    self.assertEqual([timeout for _argv, timeout in recorded], [expected_timeout] * 3)
 
     def test_cli_deadline_owns_inherited_descendant_pipes_after_parent_exit(self):
         from tests.test_api_process_ownership import inherited_pipe_scenario
@@ -651,7 +692,8 @@ class OwnedProducerTests(unittest.TestCase):
                                 str(root/'tools/modernization/api_parity.py'),
                                 '--source-root', str(root), '--profile', 'sources',
                                 '--artifacts', str(artifacts)],
-                               timeout=60, environment=environment, cwd=workspace)
+                               timeout=180 if sys.platform == 'win32' else 60,
+                               environment=environment, cwd=workspace)
             report = artifacts/'report.json'
             self.assertTrue(report.is_file(), result)
             value = json.loads(report.read_text())
