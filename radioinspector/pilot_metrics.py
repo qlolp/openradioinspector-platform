@@ -187,7 +187,7 @@ def protocol_durations(protocol: dict) -> list[float]:
     return durations
 
 
-def _wilson(detected: int, total: int) -> list[float]:
+def wilson_interval(detected: int, total: int) -> list[float]:
     """The 95 % Wilson interval of a share: it stays wide with a few trials, as it should."""
     ratio = detected / total
     scale = 1 + Z95 * Z95 / total
@@ -307,7 +307,7 @@ def _completeness(mine: list) -> dict:
         'transmitted': len(mine),
         'detected': len(found),
         'pd': len(found) / len(mine),
-        'wilson_95': _wilson(len(found), len(mine)),
+        'wilson_95': wilson_interval(len(found), len(mine)),
         'missed': [entry['id'] for entry in mine if not entry['detected']],
         'detecting_sweeps': _spread([entry['detecting_sweeps'] for entry in found]),
         'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found], microseconds=True),
@@ -534,12 +534,13 @@ def _number(share: float) -> str:
     return f'{share * 100:.1f}'.rstrip('0').rstrip('.')
 
 
-def _measured_percent(share: float) -> str:
+def measured_percent(share: float) -> str:
+    """A measured share in percent with one fractional digit: an estimate, not a bound."""
     return _number(share) + ' %'
 
 
-def _bound_number(share: float, rounding: str) -> str:
-    """A bound of the timing estimate in percent, rounded outwards, without the sign."""
+def bound_percent(share: float, rounding: str) -> str:
+    """A bound in percent, rounded outwards, with the sign and without the unit."""
     return percent_text(share, rounding).removesuffix(' %')
 
 
@@ -547,11 +548,11 @@ def _class_text(name: str, entry: dict) -> str:
     lower, upper = entry['wilson_95']
     parts = [
         f"- {plain_text(name)}: обнаружено {entry['detected']} из {entry['transmitted']} "
-        f"({_measured_percent(entry['pd'])}, интервал 95 %: {_number(lower)}–{_number(upper)} %)",
+        f"({measured_percent(entry['pd'])}, интервал 95 %: {_number(lower)}–{_number(upper)} %)",
     ]
     least, most = entry['timing_at_least_median'], entry['timing_at_most_median']
     parts.append('расчёт по времени не оценивается' if least is None else
-                 f"расчёт по времени {_bound_number(least, ROUND_FLOOR)}–{_bound_number(most, ROUND_CEILING)} %")
+                 f"расчёт по времени {bound_percent(least, ROUND_FLOOR)}–{bound_percent(most, ROUND_CEILING)} %")
     if entry['missed']:
         listed = ', '.join(shown(identifier) for identifier in entry['missed'][:MAX_EXAMPLES])
         parts.append('пропущены: ' + listed
