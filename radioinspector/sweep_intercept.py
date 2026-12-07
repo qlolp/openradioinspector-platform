@@ -114,7 +114,8 @@ def summarize_intercept(context: dict, durations_seconds: list[float]) -> dict:
     and rounded to floats once, at the end.
     """
     items = context["items"]
-    first = parse_time(items[0]["interval"]["started_at"])
+    # An empty window has no cycles, like a single sweep: there is no first start to relate to.
+    first = parse_time(items[0]["interval"]["started_at"]) if items else None
     starts = [(parse_time(item["interval"]["started_at"]) - first) // MICROSECOND for item in items]
     ends = [(parse_time(item["interval"]["ended_at"]) - first) // MICROSECOND for item in items]
     revisits = [later - earlier for earlier, later in zip(starts, starts[1:])]
@@ -136,7 +137,7 @@ def summarize_intercept(context: dict, durations_seconds: list[float]) -> dict:
     # The same delay in every sweep keeps the sample inside every sweep up to the length of the
     # shortest one. That longest delay sees least, so it is the delay the estimate stands for.
     delay = min(lengths, default=0)
-    window = (starts[0] - delay, starts[-1] - delay)
+    window = (starts[0] - delay, starts[-1] - delay) if starts else (0, 0)
     durations_seconds = sorted(float(value) for value in durations_seconds)
 
     def estimates(duration: float) -> dict[str, Any]:
@@ -159,17 +160,18 @@ def summarize_intercept(context: dict, durations_seconds: list[float]) -> dict:
         "durations_seconds": durations_seconds,
         "cycle_count": len(revisits),
         "cycle_time_seconds": _seconds(cycle_time) if revisits else 0,
-        "sweep_time_seconds": _seconds(sum(heard)) if revisits else 0,
-        "sweep_time_fraction": _share(sum(heard), cycle_time) if resolved else None,
+        "covered_time_seconds": _seconds(sum(heard)) if revisits else 0,
+        "covered_fraction": _share(sum(heard), cycle_time) if resolved else None,
         "revisit_seconds": _spread(revisits),
-        # Sweep time of the cycles, not the lengths of the sweeps: the name belongs to the artifact.
-        "sweep_duration_seconds": _spread(heard),
+        # Time under a sweep inside each cycle, not the length of the sweeps.
+        "covered_cycle_seconds": _spread(heard),
         "blind_seconds": _spread(blind),
         # Shortest transmission seen from every start moment of every cycle under the assumption of each model.
+        # A cycle of zero length has no start moment to hide and is left out of the lower guarantee.
         # sequential: the start moments before the first sample need the transmission to span the
         # delay, those between two samples the revisit in between.
         "guaranteed_seconds": {
-            "lower": _seconds(max(revisit + margin for revisit, margin in zip(revisits, slack)))
+            "lower": _seconds(max(revisit + margin for revisit, margin in zip(revisits, slack) if revisit > 0))
             if resolved else None,
             "sequential": _seconds(max([delay, *revisits])) if resolved else None,
             "upper": _seconds(max(blind)) if resolved else None,

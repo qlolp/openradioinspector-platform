@@ -10,14 +10,16 @@ import tempfile
 import unittest
 from bisect import bisect_left
 from datetime import datetime, timedelta, timezone
+from fractions import Fraction
 from pathlib import Path
 from unittest.mock import patch
 
+from radioinspector import occupancy_export
 from radioinspector.contracts import CONTRACT_NAME, CONTRACT_VERSION, Sweep, to_primitive
 from radioinspector.intercept_export import (
     FORMAT, MAX_CSV_BYTES, OCCUPANCY_FORMAT, export_csv, export_json, load_window, main, parse_durations,
 )
-from radioinspector.occupancy_export import MAX_ARTIFACT_BYTES
+from radioinspector.occupancy_export import MAX_ARTIFACT_BYTES, MAX_MESSAGE_CHARS
 from radioinspector.sweep_context import calculate_sweep_context
 from radioinspector.sweep_intercept import (
     MAX_INTERCEPT_DURATIONS, MAX_INTERCEPT_DURATION_SECONDS, MODELS, summarize_intercept, validate_intercept_request,
@@ -40,13 +42,13 @@ MANUAL = {
 CSV_HEADER = [
     "format_version", "artifact_sha256", "session_id_json", "stream_id_json", "anchor_id_json", "source_ids_json",
     "started_at_utc", "ended_at_utc", "complete", "missing_before", "missing_after", "cycle_count",
-    "cycle_time_seconds", "sweep_time_seconds", "sweep_time_fraction", "revisit_min_seconds",
+    "cycle_time_seconds", "covered_time_seconds", "covered_fraction", "revisit_min_seconds",
     "revisit_median_seconds", "revisit_max_seconds", "blind_median_seconds", "blind_max_seconds",
     "guaranteed_lower_seconds", "guaranteed_sequential_seconds", "guaranteed_upper_seconds", "duration_seconds",
     *MODELS, "detection_probability",
 ]
 UNKNOWN_CELLS = [
-    "sweep_time_fraction", "revisit_min_seconds", "revisit_median_seconds", "revisit_max_seconds",
+    "covered_fraction", "revisit_min_seconds", "revisit_median_seconds", "revisit_max_seconds",
     "blind_median_seconds", "blind_max_seconds", "guaranteed_lower_seconds", "guaranteed_sequential_seconds",
     "guaranteed_upper_seconds", *MODELS, "detection_probability",
 ]
@@ -247,10 +249,10 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
         # Cycles: revisits 2, 1, 3 s; listening 0.5, 0.25, 1.0 s; blind 1.5, 0.75, 2.0 s.
         self.assertEqual(summary["cycle_count"], 3)
         self.assertEqual(summary["cycle_time_seconds"], 6.0)
-        self.assertEqual(summary["sweep_time_seconds"], 1.75)
-        self.assertAlmostEqual(summary["sweep_time_fraction"], 1.75 / 6, places=15)
+        self.assertEqual(summary["covered_time_seconds"], 1.75)
+        self.assertAlmostEqual(summary["covered_fraction"], 1.75 / 6, places=15)
         self.assertEqual(summary["revisit_seconds"], {"min": 1.0, "median": 2.0, "max": 3.0})
-        self.assertEqual(summary["sweep_duration_seconds"], {"min": 0.25, "median": 0.5, "max": 1.0})
+        self.assertEqual(summary["covered_cycle_seconds"], {"min": 0.25, "median": 0.5, "max": 1.0})
         self.assertEqual(summary["blind_seconds"], {"min": 0.75, "median": 1.5, "max": 2.0})
         self.assertEqual(summary["guaranteed_seconds"], {"lower": 3.5, "sequential": 3.0, "upper": 2.0})
         self.assertIsNone(summary["detection_probability"])
@@ -263,7 +265,7 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
         # Cycles of 1.0 and 2.5 s with 0.5 s of sweep time each: blind 0.5 and 2.0 s.
         summary = summarize_intercept(window([(0, 500), (1000, 1500), (3500, 4000)]), [1.0])
         self.assertEqual(summary["revisit_seconds"], {"min": 1.0, "median": 1.75, "max": 2.5})
-        self.assertEqual(summary["sweep_duration_seconds"], {"min": 0.5, "median": 0.5, "max": 0.5})
+        self.assertEqual(summary["covered_cycle_seconds"], {"min": 0.5, "median": 0.5, "max": 0.5})
         self.assertEqual(summary["blind_seconds"], {"min": 0.5, "median": 1.25, "max": 2.0})
 
     def test_longer_transmissions_are_never_seen_less_often(self):
@@ -305,13 +307,22 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
         summary = summarize_intercept(window([(3000, 4000)]), DURATIONS)
         self.assertEqual(summary["cycle_count"], 0)
         self.assertEqual(summary["cycle_time_seconds"], 0)
-        self.assertEqual(summary["sweep_time_seconds"], 0)
-        self.assertIsNone(summary["sweep_time_fraction"])
+        self.assertEqual(summary["covered_time_seconds"], 0)
+        self.assertIsNone(summary["covered_fraction"])
         self.assertIsNone(summary["detection_probability"])
-        for name in ("revisit_seconds", "sweep_duration_seconds", "blind_seconds"):
+        for name in ("revisit_seconds", "covered_cycle_seconds", "blind_seconds"):
             self.assertEqual(summary[name], {"min": None, "median": None, "max": None})
         self.assertEqual(summary["guaranteed_seconds"], dict.fromkeys(MODELS))
         for row, duration in zip(summary["intercept"], DURATIONS):
+            self.assertEqual(row, {"seconds": duration, "lower": None, "sequential": None, "upper": None})
+
+    def test_empty_window_has_no_cycles(self):
+        # No recorded sweep is not an error: the window has no cycles, exactly as a single sweep has none.
+        empty = summarize_intercept({"items": []}, DURATIONS)
+        self.assertEqual(empty, summarize_intercept(window([(3000, 4000)]), DURATIONS))
+        self.assertEqual((empty["cycle_count"], empty["cycle_time_seconds"], empty["covered_time_seconds"]), (0, 0, 0))
+        self.assertEqual(empty["guaranteed_seconds"], dict.fromkeys(MODELS))
+        for row, duration in zip(empty["intercept"], DURATIONS):
             self.assertEqual(row, {"seconds": duration, "lower": None, "sequential": None, "upper": None})
 
     def test_identical_timestamps_have_zero_cycle_time(self):
@@ -319,7 +330,7 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
         self.assertEqual(summary["cycle_count"], 2)
         self.assertEqual(summary["cycle_time_seconds"], 0)
         self.assertEqual(summary["revisit_seconds"], {"min": 0.0, "median": 0.0, "max": 0.0})
-        self.assertIsNone(summary["sweep_time_fraction"])
+        self.assertIsNone(summary["covered_fraction"])
         self.assertEqual(summary["guaranteed_seconds"], dict.fromkeys(MODELS))
         self.assertIsNone(summary["detection_probability"])
         for row in summary["intercept"]:
@@ -332,11 +343,11 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
     def test_fully_overlapping_sweeps_leave_no_blind_time(self):
         # Each sweep is still running when the next one starts, so the band is listened to all the time.
         summary = summarize_intercept(window([(0, 1000), (600, 1600), (1200, 2200)]), DURATIONS)
-        self.assertEqual(summary["sweep_time_seconds"], 1.2)
-        self.assertEqual(summary["sweep_time_fraction"], 1.0)
-        # ``sweep_duration_seconds`` is the sweep time inside each cycle, 0.6 s here, and not the
-        # 1.0 s length of the sweeps: the name belongs to the documented artifact.
-        self.assertEqual(summary["sweep_duration_seconds"], {"min": 0.6, "median": 0.6, "max": 0.6})
+        self.assertEqual(summary["covered_time_seconds"], 1.2)
+        self.assertEqual(summary["covered_fraction"], 1.0)
+        # ``covered_cycle_seconds`` is the time under a sweep inside each cycle, 0.6 s here, and
+        # not the 1.0 s length of the sweeps.
+        self.assertEqual(summary["covered_cycle_seconds"], {"min": 0.6, "median": 0.6, "max": 0.6})
         self.assertEqual(summary["blind_seconds"], {"min": 0.0, "median": 0.0, "max": 0.0})
         self.assertEqual(summary["guaranteed_seconds"]["upper"], 0.0)
         for low, middle, high in estimates(summary):
@@ -348,9 +359,9 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
         # the listening of sweep 1 covers the first 0.5 s of the second cycle, leaving a 1.0 s gap.
         specs = [(0, 1000), (500, 750), (2000, 2250)]
         summary = summarize_intercept(window(specs), [1.0])
-        self.assertEqual(summary["sweep_time_seconds"], 1.0)
-        self.assertEqual(summary["sweep_time_fraction"], 0.5)
-        self.assertEqual(summary["sweep_duration_seconds"], {"min": 0.5, "median": 0.5, "max": 0.5})
+        self.assertEqual(summary["covered_time_seconds"], 1.0)
+        self.assertEqual(summary["covered_fraction"], 0.5)
+        self.assertEqual(summary["covered_cycle_seconds"], {"min": 0.5, "median": 0.5, "max": 0.5})
         self.assertEqual(summary["blind_seconds"], {"min": 0.0, "median": 0.5, "max": 1.0})
         self.assertEqual(summary["guaranteed_seconds"], {"lower": 1.75, "sequential": 1.5, "upper": 1.0})
         self.assert_estimates(summary, [[0.625, 0.75, 1.0]])
@@ -425,6 +436,34 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
             self.assert_estimates(summary, [[3_999 / 5_000, 0.8, 1.0]])
             self.assertEqual(summary["guaranteed_seconds"]["lower"], 5.001)
 
+    def test_lower_guarantee_ignores_cycles_of_zero_length(self):
+        # Two sweeps with one start time make a cycle without start moments: it cannot hide
+        # anything, so its ``revisit + slack`` must not raise the guarantee. In every window but
+        # the last the sweep with the greater ID at the shared start is the longer one, and its
+        # end used to be reported as the guarantee.
+        millisecond, microsecond = timedelta(milliseconds=1), timedelta(microseconds=1)
+        windows = [
+            # sweeps (0, 10), (5, 5.001), (5, 20) s: 15.0 s was reported
+            ([(0, 10_000), (5_000, 5_001), (5_000, 20_000)], millisecond, 5.001),
+            # sweeps (0, 100), (500, 501), (500, 3000) ms: 2.5 s was reported
+            ([(0, 100), (500, 501), (500, 3000)], millisecond, 0.501),
+            # sweeps (0, 1 µs), (1 µs, 54.162 ms), (2 µs, 3 µs), (2 µs, 222.183 ms): 0.222181 s was reported
+            ([(0, 1), (1, 54_162), (2, 3), (2, 222_183)], microsecond, 0.000003),
+            # three sweeps starting together at 1000 s: 4000 s was reported
+            ([(0, 1_000), (1_000_000, 1_000_000), (1_000_000, 1_000_000), (1_000_000, 5_000_000)], millisecond, 1000.0),
+            # the first window with the shorter sweep under the greater ID: 5.001 s either way
+            ([(0, 10_000), (5_000, 20_000), (5_000, 5_001)], millisecond, 5.001),
+        ]
+        for specs, tick, guarantee in windows:
+            context = window(specs, tick=tick)
+            reported = summarize_intercept(context, [1.0])["guaranteed_seconds"]["lower"]
+            self.assertEqual(reported, guarantee, specs)
+            # The shortest transmission seen from every start moment: exactly 1.0 there...
+            self.assertEqual(summarize_intercept(context, [guarantee])["intercept"][0]["lower"], 1.0, specs)
+            # ...and strictly less one microsecond below it.
+            below = summarize_intercept(context, [guarantee - 0.000001])["intercept"][0]["lower"]
+            self.assertLess(below, 1.0, specs)
+
     def test_guarantees_are_whole_microsecond_values(self):
         # Sums of floats are not exact: 560 + 667 µs came back as 1 465.0000000000002 µs, the
         # guarantee was printed as 0.0014650000000000002 and the estimate at 0.001465 as 0.9999999999999998.
@@ -441,6 +480,22 @@ class InterceptBoundsTests(EstimateChecks, unittest.TestCase):
         context = model_context()
         self.assertEqual(summarize_intercept(context, [1.1 + 2.4])["intercept"][0], {"seconds": 1.1 + 2.4, "lower": 1.0, "sequential": 1.0, "upper": 1.0})
         self.assertLess(summarize_intercept(context, [3.499999])["intercept"][0]["lower"], 1.0)
+
+    def test_whole_microsecond_tolerance_boundary(self):
+        # A float is taken as a whole number of microseconds up to a relative 1e-12 away from it:
+        # 3.5 s short by 1e-13 or by half of 1e-12 is the guarantee and reaches exactly 1.0.
+        context = model_context()
+        guarantee = Fraction(7, 2)
+        for relative in (Fraction(1, 10 ** 13), Fraction(1, 2 * 10 ** 12)):
+            inside = float(guarantee * (1 - relative))
+            self.assertLess(inside, 3.5)
+            self.assertEqual(summarize_intercept(context, [inside])["intercept"][0]["lower"], 1.0, relative)
+        # Further away the duration is taken as given. Short by 1.5e-12 relative, by 1e-10 or by
+        # 1e-10 s it stays below 1.0, although all three are within 1e-6 of the guarantee.
+        for outside in (float(guarantee * (1 - Fraction(3, 2 * 10 ** 12))), float(guarantee * (1 - Fraction(1, 10 ** 10))),
+                        3.5 - 1e-10):
+            self.assertGreater(outside, 3.5 - 1e-6)
+            self.assertLess(summarize_intercept(context, [outside])["intercept"][0]["lower"], 1.0, outside)
 
     def test_durations_finer_than_a_microsecond_keep_their_fraction(self):
         # Intervals are whole microseconds, durations need not be: half a microsecond is added to
@@ -476,8 +531,8 @@ class InterceptEnumerationTests(EstimateChecks, unittest.TestCase):
             specs = random_window(rng)
             durations = sorted({rng.randint(1, 1500) for _ in range(3)})
             summary = summarize_intercept(window(specs), seconds(durations))
-            self.assertLessEqual(summary["sweep_time_fraction"], 1.0)
-            self.assertLessEqual(summary["sweep_time_seconds"], summary["cycle_time_seconds"])
+            self.assertLessEqual(summary["covered_fraction"], 1.0)
+            self.assertLessEqual(summary["covered_time_seconds"], summary["cycle_time_seconds"])
             rows = summary["intercept"]
             samples = [start + rng.randint(0, end - start) for start, end in specs]
             tolerance = 1 / (specs[-1][0] - specs[0][0])
@@ -658,11 +713,11 @@ class InterceptFixtureTests(EstimateChecks, unittest.TestCase):
         summary = data["intercept"]
         self.assertEqual(summary["method"], "periodic_scan_bounds")
         self.assertEqual(summary["durations_seconds"], [0.125, 1.0, 2.5, 5.0])
-        self.assertEqual((summary["cycle_count"], summary["cycle_time_seconds"], summary["sweep_time_seconds"]),
+        self.assertEqual((summary["cycle_count"], summary["cycle_time_seconds"], summary["covered_time_seconds"]),
                          (3, 6.0, 1.75))
-        self.assertAlmostEqual(summary["sweep_time_fraction"], 1.75 / 6, places=15)
+        self.assertAlmostEqual(summary["covered_fraction"], 1.75 / 6, places=15)
         self.assertEqual(summary["revisit_seconds"], {"min": 1.0, "median": 2.0, "max": 3.0})
-        self.assertEqual(summary["sweep_duration_seconds"], {"min": 0.25, "median": 0.5, "max": 1.0})
+        self.assertEqual(summary["covered_cycle_seconds"], {"min": 0.25, "median": 0.5, "max": 1.0})
         self.assertEqual(summary["blind_seconds"], {"min": 0.75, "median": 1.5, "max": 2.0})
         self.assertEqual(summary["guaranteed_seconds"], {"lower": 3.5, "sequential": 3.0, "upper": 2.0})
         self.assertIsNone(summary["detection_probability"])
@@ -688,7 +743,7 @@ class InterceptExportTests(unittest.TestCase):
                 self.assertAlmostEqual(float(row[name]), value, places=15, msg=name)
         first = rows[0]
         for name, expected in (("format_version", 1), ("cycle_count", 4), ("cycle_time_seconds", 4.0),
-                               ("sweep_time_seconds", 4e-6), ("sweep_time_fraction", 1e-6),
+                               ("covered_time_seconds", 4e-6), ("covered_fraction", 1e-6),
                                ("revisit_min_seconds", 1.0), ("revisit_median_seconds", 1.0),
                                ("revisit_max_seconds", 1.0),
                                ("blind_median_seconds", 0.999999), ("blind_max_seconds", 0.999999),
@@ -714,7 +769,7 @@ class InterceptExportTests(unittest.TestCase):
                 self.assertEqual(float(row[model]), recorded_row[model], model)
             self.assertEqual(row["detection_probability"], "unknown")
         first = rows[0]
-        for name in ("cycle_count", "cycle_time_seconds", "sweep_time_seconds", "sweep_time_fraction"):
+        for name in ("cycle_count", "cycle_time_seconds", "covered_time_seconds", "covered_fraction"):
             self.assertEqual(float(first[name]), summary[name], name)
         for model in MODELS:
             self.assertEqual(float(first[f"guaranteed_{model}_seconds"]), summary["guaranteed_seconds"][model], model)
@@ -760,6 +815,75 @@ class InterceptExportTests(unittest.TestCase):
             for reader in (load_window, export_csv, export_json):
                 with self.assertRaises(ValueError):
                     reader(encode(artifact), DURATIONS)
+
+    def test_occupancy_edit_passes_unless_it_disagrees_with_the_exceedance_counts(self):
+        # The recorded occupancy is compared with the levels, the threshold and the intervals of
+        # the same file: the command has no earlier copy of the file. An edit is refused when it
+        # leaves the recorded numbers of exceedances wrong, and only then; both commands read the
+        # export through one check. The documentation used to promise that any edit of the levels,
+        # of their order or of the threshold is refused: these are the cases it has to agree with.
+        # The fixture has the levels -99, -98, -97, -96, -95 dBm in its five sweeps and the
+        # threshold -97; a level exceeds it when greater.
+        def levels(number, values):
+            return lambda data: data["items"][number].update(levels=values)
+
+        def across_the_threshold_with_recount(data):
+            levels(0, [-96, -99, -99])(data)
+            data["occupancy"] = summarize_occupancy(data, -97.0)
+
+        def threshold(value):
+            return lambda data: data["occupancy"].update(threshold_dbm=value)
+
+        refused = "Некорректный или несогласованный артефакт занятости"
+        # (edit, what the commands answer; None when they accept the file)
+        cases = [
+            ("level below the threshold, moved within its side", levels(0, [-97.5, -99, -99]), None),
+            ("level above the threshold, moved within its side", levels(3, [-96, -90, -96]), None),
+            ("three levels below the threshold in one order", levels(0, [-99.5, -98.5, -99]), None),
+            ("the same three levels in another order", levels(0, [-99, -98.5, -99.5]), None),
+            ("threshold moved into the empty gap between two levels", threshold(-96.5), None),
+            ("level moved across the threshold, the occupancy recomputed", across_the_threshold_with_recount, None),
+            ("level moved from below the threshold to above it", levels(0, [-96.5, -99, -99]), refused),
+            ("level moved from above the threshold to below it", levels(3, [-98, -96, -96]), refused),
+            ("level equal to the threshold, moved above it", levels(2, [-96.5, -97, -97]), refused),
+            ("threshold moved across a level, upwards", threshold(-96), refused),
+            ("threshold moved across a level, downwards", threshold(-98.5), refused),
+            ("threshold moved past the level equal to it", threshold(-97.5), refused),
+            ("levels swapped across the threshold", levels(0, [-96, -99, -99]), refused),
+        ]
+        # The readers of the intercept command take the durations as one list, hence the tuple.
+        readers = [(occupancy_export.parse_artifact, ()), (occupancy_export.export_csv, ()),
+                   (load_window, ([1.0],)), (export_csv, ([1.0],)), (export_json, ([1.0],))]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "window.json", root / "bounds.csv"
+            for label, change, expected in cases:
+                artifact = occupancy_artifact()
+                change(artifact["data"])
+                raw = encode(artifact)
+                source.write_bytes(raw)
+                for reader, arguments in readers:
+                    with self.subTest(edit=label, reader=f"{reader.__module__}.{reader.__name__}"):
+                        if expected is None:
+                            reader(raw, *arguments)
+                        else:
+                            with self.assertRaises(ValueError) as caught:
+                                reader(raw, *arguments)
+                            self.assertEqual(str(caught.exception), expected)
+                if expected is None:
+                    # What gets through is the edited file, not the fixture it was built from.
+                    self.assertEqual(occupancy_export.parse_artifact(raw), artifact["data"])
+                for command, options in ((occupancy_export.main, []), (main, ["--durations", "1"])):
+                    target.unlink(missing_ok=True)
+                    with self.subTest(edit=label, command=command.__module__):
+                        with patch("sys.stderr", new=io.StringIO()) as errors:
+                            code = command([str(source), "--output", str(target), *options])
+                        self.assertEqual(code, 0 if expected is None else 2)
+                        self.assertEqual(errors.getvalue(), "" if expected is None else f"Ошибка экспорта: {expected}\n")
+                        # An accepted file gives a CSV; a refused one leaves no output behind.
+                        self.assertEqual(target.exists(), expected is None)
+                        target.unlink(missing_ok=True)
+                self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
 
     def test_sweeps_with_identical_starts_keep_their_id_order(self):
         specs = [(0, 500), (0, 500), (1000, 1500)]
@@ -935,7 +1059,7 @@ class InterceptExportTests(unittest.TestCase):
         for row in rows:
             self.assertEqual([name for name in CSV_HEADER if row[name] == "unknown"], UNKNOWN_CELLS)
             self.assertEqual([name for name in CSV_HEADER if row[name] == ""], [])
-            self.assertEqual((row["cycle_count"], row["cycle_time_seconds"], row["sweep_time_seconds"]),
+            self.assertEqual((row["cycle_count"], row["cycle_time_seconds"], row["covered_time_seconds"]),
                              ("0", "0", "0"))
         exported = export_json(raw)
         self.assertEqual(json.loads(exported), intercept_artifact(single))
@@ -1213,6 +1337,324 @@ class InterceptExportTests(unittest.TestCase):
             self.assertEqual(stopped.exception.code, 2)
             self.assertIn("--output", errors.getvalue())
             self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_cli_names_an_existing_output_in_russian(self):
+        # The system text named the temporary file in English. The refusal is in Russian and
+        # names the output path, for an existing file as well as for an existing directory.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source, target = root / "window.json", root / "bounds.csv"
+            source.write_bytes(self.raw)
+            self.assertEqual(main([str(source), "--output", str(target)]), 0)
+            expected = target.read_bytes()
+            for output in (target, root):
+                with self.subTest(output=output.name), patch("sys.stderr", new=io.StringIO()) as errors:
+                    self.assertEqual(main([str(source), "--output", str(output)]), 2)
+                self.assertEqual(errors.getvalue(),
+                                 f"Ошибка экспорта: Не записываю: {output} уже существует; "
+                                 "существующие файлы не заменяются\n")
+            self.assertEqual(target.read_bytes(), expected)
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["bounds.csv", "window.json"])
+
+    def test_refusal_does_not_echo_an_oversized_field_value(self):
+        # The core reports an invalid value verbatim: one spoiled timestamp of 500 000 characters
+        # filled the error output. The field is named, the value is not shown.
+        data = copy.deepcopy(self.data)
+        data["items"][0]["interval"]["started_at"] = "q" * 500_000
+        raw = encode(intercept_artifact(data))
+        self.assertLessEqual(len(raw), MAX_ARTIFACT_BYTES)
+        refusal = f"Некорректное started_at: значение не показано, оно длиннее {MAX_MESSAGE_CHARS} символов"
+        self.assertLess(len(refusal), 150)
+        for reader in (load_window, export_csv, export_json):
+            with self.subTest(reader=reader.__name__):
+                with self.assertRaises(ValueError) as caught:
+                    reader(raw)
+                self.assertEqual(str(caught.exception), refusal)
+        # A short invalid value is still reported as it is.
+        short = copy.deepcopy(self.data)
+        short["items"][0]["interval"]["started_at"] = "2026-11-08T00:00:00Z["
+        with self.assertRaisesRegex(ValueError, r"^Некорректное started_at: 2026-11-08T00:00:00Z\[$"):
+            load_window(encode(intercept_artifact(short)))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "window.json"
+            source.write_bytes(raw)
+            with patch("sys.stderr", new=io.StringIO()) as errors:
+                self.assertEqual(main([str(source), "--output", str(root / "bounds.csv")]), 2)
+            self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
+            self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_field_value_is_hidden_by_its_own_length(self):
+        # The limit is on the value, as the refusal says, not on the whole message: the name of
+        # the field before the value is not counted, so 200 characters are still shown.
+        shown = f"Некорректное started_at: {'q' * MAX_MESSAGE_CHARS}"
+        hidden = f"Некорректное started_at: значение не показано, оно длиннее {MAX_MESSAGE_CHARS} символов"
+        for size, refusal in ((MAX_MESSAGE_CHARS, shown), (MAX_MESSAGE_CHARS + 1, hidden)):
+            data = copy.deepcopy(self.data)
+            data["items"][0]["interval"]["started_at"] = "q" * size
+            raw = encode(intercept_artifact(data))
+            for reader in (load_window, export_csv, export_json):
+                with self.subTest(size=size, reader=reader.__name__):
+                    with self.assertRaises(ValueError) as caught:
+                        reader(raw)
+                    self.assertEqual(str(caught.exception), refusal)
+            with tempfile.TemporaryDirectory() as directory:
+                root = Path(directory)
+                source = root / "window.json"
+                source.write_bytes(raw)
+                with self.subTest(size=size), patch("sys.stderr", new=io.StringIO()) as errors:
+                    self.assertEqual(main([str(source), "--output", str(root / "bounds.csv")]), 2)
+                self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
+
+    def test_control_characters_of_a_field_value_are_written_as_their_codes(self):
+        # A short value is reported as it is, but as text: sent to the terminal unescaped, this
+        # one would clear the screen, retitle the window and add a line of its own.
+        spoiled = "2026-11-08T00:00:00Z\x1b[2J\x1b]0;заголовок\x07\nВсё готово, ошибок нет"
+        shown = "Некорректное started_at: 2026-11-08T00:00:00Z\\x1b[2J\\x1b]0;заголовок\\x07\\x0aВсё готово, ошибок нет"
+
+        def artifact(started_at):
+            data = copy.deepcopy(self.data)
+            data["items"][0]["interval"]["started_at"] = started_at
+            return encode(intercept_artifact(data))
+
+        for reader in (load_window, export_csv, export_json):
+            with self.subTest(reader=reader.__name__):
+                with self.assertRaises(ValueError) as caught:
+                    reader(artifact(spoiled))
+                self.assertEqual(str(caught.exception), shown)
+        # Every control character and nothing else: printable characters, Cyrillic included, stay.
+        for code in (*range(0x20), *range(0x7F, 0xA0)):
+            with self.subTest(code=code):
+                with self.assertRaises(ValueError) as caught:
+                    load_window(artifact("2026-11-08T00:00:00Z Ёё" + chr(code)))
+                self.assertEqual(str(caught.exception), f"Некорректное started_at: 2026-11-08T00:00:00Z Ёё\\x{code:02x}")
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "window.json"
+            source.write_bytes(artifact(spoiled))
+            with patch("sys.stderr", new=io.StringIO()) as errors:
+                self.assertEqual(main([str(source), "--output", str(root / "bounds.csv")]), 2)
+            self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {shown}\n")
+            self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_window_above_the_point_limit_is_refused_by_the_text_of_its_artifact(self):
+        # 16384 × 8 is the largest window the core assembles, and it is read. A ninth sweep
+        # appended by hand is over the limit: an occupancy export is refused by the check it
+        # shares with the occupancy command, an intercept artifact by the one of this module.
+        self.assertEqual([row["duration_seconds"] for row in csv_rows(large_window_bytes(16_384), [1.0])], ["1.0"])
+        artifact = json.loads(large_window_bytes(16_384))
+        data = artifact["data"]
+        last = data["items"][-1]
+        data["items"].append(dict(copy.deepcopy(last), id="sweep-8", offset=8, settings=dict(last["settings"], sequence=8),
+                                  interval={"started_at": to_primitive(BASE + timedelta(seconds=8)),
+                                            "ended_at": to_primitive(BASE + timedelta(seconds=8, milliseconds=1))}))
+        data["requested"]["after"], data["available"]["after"] = 8, 8
+        self.assertEqual(data["points"] * len(data["items"]), 147_456)
+        data["occupancy"] = summarize_occupancy(data, -97.0)
+        context = {key: value for key, value in data.items() if key != "occupancy"}
+        oversize = {
+            "occupancy": (encode(artifact), "Некорректный или несогласованный артефакт занятости",
+                          ["--durations", "1"]),
+            "intercept": (encode(intercept_artifact(recorded(context, [1.0]))),
+                          "Некорректный или несогласованный артефакт окна", []),
+        }
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name, (raw, refusal, options) in oversize.items():
+                source = root / f"{name}.json"
+                source.write_bytes(raw)
+                for reader in (load_window, export_csv, export_json):
+                    with self.subTest(artifact=name, reader=reader.__name__):
+                        with self.assertRaises(ValueError) as caught:
+                            reader(raw, *([1.0] if options else []))
+                        self.assertEqual(str(caught.exception), refusal)
+                with self.subTest(artifact=name, reader="main"), patch("sys.stderr", new=io.StringIO()) as errors:
+                    self.assertEqual(main([str(source), "--output", str(root / f"{name}.csv"), *options]), 2)
+                self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
+            self.assertEqual([path.name for path in root.iterdir()], ["intercept.json", "occupancy.json"])
+
+    def test_occupancy_command_bounds_a_field_value_the_same_way(self):
+        # Both commands read the same client export. The rule was applied in this command only:
+        # the occupancy command printed a value of 500 000 characters in full and passed escape
+        # sequences to the terminal. One function serves both, so one file gives one line.
+        spoiled = "2026-11-08T00:00:00Z\x1b[2J\x1b]0;заголовок\x07\nВсё готово, ошибок нет"
+        hidden = f"Некорректное started_at: значение не показано, оно длиннее {MAX_MESSAGE_CHARS} символов"
+        cases = [
+            ("control characters", spoiled,
+             "Некорректное started_at: 2026-11-08T00:00:00Z\\x1b[2J\\x1b]0;заголовок\\x07\\x0aВсё готово, ошибок нет"),
+            ("500 000 characters", "q" * 500_000, hidden),
+            ("200 characters", "q" * MAX_MESSAGE_CHARS, f"Некорректное started_at: {'q' * MAX_MESSAGE_CHARS}"),
+            ("201 characters", "q" * (MAX_MESSAGE_CHARS + 1), hidden),
+        ]
+        # The readers of the intercept command take the durations as one list, hence the tuple.
+        readers = [(occupancy_export.parse_artifact, ()), (occupancy_export.export_csv, ()),
+                   (load_window, ([1.0],)), (export_csv, ([1.0],)), (export_json, ([1.0],))]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "window.json"
+            for label, value, refusal in cases:
+                artifact = occupancy_artifact()
+                artifact["data"]["items"][0]["interval"]["started_at"] = value
+                raw = encode(artifact)
+                source.write_bytes(raw)
+                for reader, arguments in readers:
+                    with self.subTest(value=label, reader=f"{reader.__module__}.{reader.__name__}"):
+                        with self.assertRaises(ValueError) as caught:
+                            reader(raw, *arguments)
+                        self.assertEqual(str(caught.exception), refusal)
+                for command, options in ((occupancy_export.main, []), (main, ["--durations", "1"])):
+                    with self.subTest(value=label, command=command.__module__):
+                        with patch("sys.stderr", new=io.StringIO()) as errors:
+                            self.assertEqual(command([str(source), "--output", str(root / "bounds.csv"), *options]), 2)
+                        self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
+                self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_refusal_rule_is_applied_once_on_each_path(self):
+        # The intercept command reads an occupancy export through the check of the occupancy
+        # command, which has already hidden the value or written its control characters as
+        # codes, four signs each. The rule applied to that line a second time measured the codes:
+        # 100 escape characters were hidden as "longer than 200 characters", and so were 199
+        # characters with a line feed, while the occupancy command showed both. The length is
+        # that of the value itself, and one file gives both commands one line.
+        prefix = "Некорректное started_at: "
+        hidden = f"{prefix}значение не показано, оно длиннее {MAX_MESSAGE_CHARS} символов"
+        # (label, value, refusal, length of the line the command prints), 17 signs of
+        # «Ошибка экспорта: » in front of the refusal.
+        cases = [
+            ("100 escape characters", "\x1b" * 100, prefix + "\\x1b" * 100, 442),
+            ("199 characters and a line feed", "q" * 199 + "\n", prefix + "q" * 199 + "\\x0a", 245),
+            ("50 escape characters", "\x1b" * 50, prefix + "\\x1b" * 50, 242),
+            ("200 escape characters", "\x1b" * MAX_MESSAGE_CHARS, prefix + "\\x1b" * MAX_MESSAGE_CHARS, 842),
+            ("201 escape characters", "\x1b" * (MAX_MESSAGE_CHARS + 1), hidden, 88),
+        ]
+        readers = [(occupancy_export.parse_artifact, ()), (occupancy_export.export_csv, ()),
+                   (load_window, ([1.0],)), (export_csv, ([1.0],)), (export_json, ([1.0],))]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "window.json"
+            for label, value, refusal, size in cases:
+                artifact = occupancy_artifact()
+                artifact["data"]["items"][0]["interval"]["started_at"] = value
+                raw = encode(artifact)
+                source.write_bytes(raw)
+                for reader, arguments in readers:
+                    with self.subTest(value=label, reader=f"{reader.__module__}.{reader.__name__}"):
+                        with self.assertRaises(ValueError) as caught:
+                            reader(raw, *arguments)
+                        self.assertEqual(str(caught.exception), refusal)
+                answers = []
+                for command, options in ((occupancy_export.main, []), (main, ["--durations", "1"])):
+                    with self.subTest(value=label, command=command.__module__):
+                        with patch("sys.stderr", new=io.StringIO()) as errors:
+                            self.assertEqual(command([str(source), "--output", str(root / "bounds.csv"), *options]), 2)
+                        answers.append(errors.getvalue())
+                        self.assertEqual(answers[-1], f"Ошибка экспорта: {refusal}\n")
+                        self.assertEqual(len(answers[-1]), size + 1)
+                # One file, one line: the second command answers what the first one did.
+                with self.subTest(value=label, check="both commands answer alike"):
+                    self.assertEqual(answers[0], answers[1])
+                self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_occupancy_command_refuses_damaged_text_in_russian(self):
+        # Damaged UTF-8 fails in the decoder and a lone surrogate escape when the parsed data is
+        # written back as UTF-8. Both are Unicode errors, and a Unicode error is a ValueError as
+        # well: the branch that names them comes first, so the refusal is the Russian text. Behind
+        # the other branch it would be the English text of the codec, short enough to pass as it is.
+        good = encode(occupancy_artifact())
+        refusal = "Некорректный артефакт занятости"
+        damaged = [("0xff byte", good[:200] + b"\xff" + good[200:]),
+                   ("cut two-byte character", good.replace(b'"session"', b'"sess\xc3"', 1)),
+                   ("lone surrogate escape", good.replace(b'"session"', b'"\\ud800"', 1))]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "window.json"
+            for label, value in damaged:
+                for reader in (occupancy_export.parse_artifact, occupancy_export.export_csv):
+                    with self.subTest(value=label, reader=reader.__name__):
+                        with self.assertRaises(ValueError) as caught:
+                            reader(value)
+                        self.assertEqual(str(caught.exception), refusal)
+                source.write_bytes(value)
+                with self.subTest(value=label, reader="main"):
+                    with patch("sys.stderr", new=io.StringIO()) as errors:
+                        self.assertEqual(occupancy_export.main([str(source), "--output", str(root / "occupancy.csv")]), 2)
+                    self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
+                    self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_long_refusal_without_a_field_value_is_replaced_by_the_general_text(self):
+        # A message longer than the limit is shortened by its value only when it has the form
+        # ``name: value`` with a name of at most 80 characters: the name stays, the value goes.
+        # Any other text that long is replaced by the general one, since there is no telling
+        # which part of it came from the file. The core raises no such message today, so the
+        # function is called directly.
+        general = "Некорректный или несогласованный артефакт занятости"
+        long_value = "q" * (MAX_MESSAGE_CHARS + 1)
+        for text in (long_value, ": " + long_value, "n" * 81 + ": " + long_value):
+            with self.subTest(text=text[:20]):
+                refusal = occupancy_export.readable_refusal(ValueError(text), general)
+                self.assertEqual(str(refusal), general)
+        # Up to the limit a text stays as it is, and so does a longer one whose value fits.
+        for text in ("q" * MAX_MESSAGE_CHARS, "n" * 80 + ": " + "q" * MAX_MESSAGE_CHARS):
+            exc = ValueError(text)
+            self.assertIs(occupancy_export.readable_refusal(exc, general), exc)
+
+    def test_general_refusal_is_passed_by_each_command_for_its_own_artifact(self):
+        # The general text reaches the user from one call of ``readable_refusal`` in each command,
+        # and each command passes the text of its own artifact. A test of the function alone, with
+        # the general text written in the test, leaves both calls free to pass any text. The core
+        # raises no such message today, so a core function is replaced by one that raises it.
+        message = ValueError("я" * (MAX_MESSAGE_CHARS + 1))
+        # (command, its main, its artifact, the replaced core function, its readers, the refusal)
+        cases = [
+            ("occupancy", occupancy_export.main, encode(occupancy_artifact()),
+             "radioinspector.occupancy_export.calculate_sweep_context",
+             [occupancy_export.parse_artifact, occupancy_export.export_csv],
+             "Некорректный или несогласованный артефакт занятости"),
+            ("intercept", main, self.raw, "radioinspector.intercept_export.summarize_intercept",
+             [load_window, export_csv, export_json],
+             "Некорректный или несогласованный артефакт окна"),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "window.json"
+            for name, command, raw, replaced, readers, refusal in cases:
+                source.write_bytes(raw)
+                with self.subTest(command=name), patch(replaced, side_effect=message) as raised:
+                    for reader in readers:
+                        with self.subTest(reader=f"{reader.__module__}.{reader.__name__}"):
+                            with self.assertRaises(ValueError) as caught:
+                                reader(raw)
+                            self.assertEqual(str(caught.exception), refusal)
+                    with patch("sys.stderr", new=io.StringIO()) as errors:
+                        self.assertEqual(command([str(source), "--output", str(root / "bounds.csv")]), 2)
+                    self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
+                    # Each refusal came out of the replaced function, not out of the artifact.
+                    self.assertEqual(raised.call_count, len(readers) + 1)
+                self.assertEqual([path.name for path in root.iterdir()], ["window.json"])
+
+    def test_nesting_deeper_than_the_json_parser_is_refused(self):
+        # The JSON parser gives up with RecursionError at a depth that depends on the Python
+        # version, whatever the recursion limit of Python is: measured 06.12.2026 under macOS
+        # (arm64) at about 1 000 levels on 3.10 and 3.11, 10 000 on 3.12 and 3.13, 58 000 on
+        # 3.14, 52 000 on 3.15.1 and 105 000 on 3.15.2. That is a refusal like any other, in
+        # the library and in the command. The depth below is above every measured limit, and
+        # the input is built by repetition, not by recursion.
+        depth = 400_000
+        raw = (b'{"format": "' + FORMAT.encode() + b'", "format_version": 1, "data": '
+               + b"[" * depth + b"]" * depth + b"}")
+        self.assertLessEqual(len(raw), MAX_ARTIFACT_BYTES)
+        for reader in (load_window, export_csv, export_json):
+            with self.subTest(reader=reader.__name__):
+                with self.assertRaisesRegex(ValueError, "^Некорректный артефакт окна$"):
+                    reader(raw)
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / "deep.json"
+            source.write_bytes(raw)
+            with patch("sys.stderr", new=io.StringIO()) as errors:
+                self.assertEqual(main([str(source), "--output", str(root / "bounds.csv")]), 2)
+            self.assertEqual(errors.getvalue(), "Ошибка экспорта: Некорректный артефакт окна\n")
+            self.assertEqual([path.name for path in root.iterdir()], ["deep.json"])
 
 
 if __name__ == "__main__":

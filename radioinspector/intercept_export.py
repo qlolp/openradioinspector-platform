@@ -14,7 +14,7 @@ import sys
 import tempfile
 
 from .contracts import Sweep, parse_time
-from .occupancy_export import MAX_ARTIFACT_BYTES
+from .occupancy_export import MAX_ARTIFACT_BYTES, readable_refusal
 from .occupancy_export import parse_artifact as parse_occupancy_artifact
 from .sweep_context import calculate_sweep_context, sweep_order_key, validate_context_request
 from .sweep_intercept import MODELS, summarize_intercept, validate_intercept_request
@@ -116,6 +116,21 @@ def _rebuild_context(data: dict) -> dict:
     return expected
 
 
+def _refusal(exc: ValueError) -> ValueError:
+    """Return the refusal the user reads: in Russian and without an oversized field value.
+
+    The shared core raises its own messages in Russian but passes system texts verbatim: the
+    recursion guard, a float conversion. A field value is bounded and cleared of control
+    characters by ``occupancy_export.readable_refusal``, for this command and for the occupancy
+    one alike. A refusal of the occupancy check of an export arrives here already processed,
+    and the function leaves it as it is: the rule is applied once on each path, so one file
+    gives both commands one line.
+    """
+    if not _RUSSIAN_TEXT.search(str(exc)):
+        return ValueError('Некорректный или несогласованный артефакт окна')
+    return readable_refusal(exc, 'Некорректный или несогласованный артефакт окна')
+
+
 def load_window(raw: bytes, durations_seconds=None) -> dict:
     """Return the validated window with durations and recomputed intercept estimates.
 
@@ -127,10 +142,9 @@ def load_window(raw: bytes, durations_seconds=None) -> dict:
     try:
         return _load(raw, durations_seconds)
     except ValueError as exc:
-        # Every refusal shown to the user is in Russian. The shared core raises its own messages
-        # in Russian but passes system texts verbatim: the recursion guard, a float conversion.
-        if not _RUSSIAN_TEXT.search(str(exc)):
-            raise ValueError('Некорректный или несогласованный артефакт окна') from exc
+        refusal = _refusal(exc)
+        if refusal is not exc:
+            raise refusal from exc
         raise
     except (KeyError, TypeError, OverflowError, RecursionError) as exc:
         raise ValueError('Некорректный артефакт окна') from exc
@@ -174,7 +188,7 @@ def export_csv(raw: bytes, durations_seconds=None) -> str:
     # IDs are JSON strings/arrays, so spreadsheet cells never begin with a formula.
     writer.writerow(['format_version', 'artifact_sha256', 'session_id_json', 'stream_id_json', 'anchor_id_json',
                      'source_ids_json', 'started_at_utc', 'ended_at_utc', 'complete', 'missing_before', 'missing_after',
-                     'cycle_count', 'cycle_time_seconds', 'sweep_time_seconds', 'sweep_time_fraction',
+                     'cycle_count', 'cycle_time_seconds', 'covered_time_seconds', 'covered_fraction',
                      'revisit_min_seconds', 'revisit_median_seconds', 'revisit_max_seconds',
                      'blind_median_seconds', 'blind_max_seconds',
                      'guaranteed_lower_seconds', 'guaranteed_sequential_seconds', 'guaranteed_upper_seconds',
@@ -185,8 +199,8 @@ def export_csv(raw: bytes, durations_seconds=None) -> str:
               min((item['interval']['started_at'] for item in data['items']), key=parse_time),
               max((item['interval']['ended_at'] for item in data['items']), key=parse_time),
               str(data['complete']).lower(), data['missing']['before'], data['missing']['after'],
-              summary['cycle_count'], summary['cycle_time_seconds'], summary['sweep_time_seconds'],
-              _text(summary['sweep_time_fraction']),
+              summary['cycle_count'], summary['cycle_time_seconds'], summary['covered_time_seconds'],
+              _text(summary['covered_fraction']),
               *(_text(summary['revisit_seconds'][name]) for name in ('min', 'median', 'max')),
               _text(summary['blind_seconds']['median']), _text(summary['blind_seconds']['max']),
               *(_text(summary['guaranteed_seconds'][model]) for model in MODELS)]
@@ -228,7 +242,11 @@ def main(argv=None) -> int:
         with tempfile.NamedTemporaryFile(dir=args.output.parent, prefix='.intercept-', delete=False) as target:
             temporary = target.name
             target.write(payload); target.flush(); os.fsync(target.fileno())
-        os.link(temporary, args.output)
+        try:
+            os.link(temporary, args.output)
+        except FileExistsError as exc:
+            # The system text names the temporary file; the user needs the output path.
+            raise ValueError(f'Не записываю: {args.output} уже существует; существующие файлы не заменяются') from exc
     except (OSError, ValueError) as exc:
         print(f'Ошибка экспорта: {exc}', file=sys.stderr)
         return 2
