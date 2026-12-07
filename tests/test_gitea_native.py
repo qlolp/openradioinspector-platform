@@ -138,7 +138,7 @@ class DocsOnlyFastPathTests(unittest.TestCase):
             path.write_bytes(b"docs/a.md\0README.md\0")
             self.assertEqual(gitea_native.read_changed_files(path), ["docs/a.md", "README.md"])
 
-    def _run_with_fake_commands(self, root, changed_files, executed):
+    def _run_with_fake_commands(self, root, changed_files, executed, environments=None, lane="linux-x64"):
         baseline = {"raw_preserved": True,
                     "workload": {"synthetic": True, "sweeps": 128, "bins": 290},
                     "sources": {"offered": 128, "persisted": 128, "verified": 128}}
@@ -146,6 +146,8 @@ class DocsOnlyFastPathTests(unittest.TestCase):
 
         def fake_run(command, **kwargs):
             executed.append(list(command))
+            if environments is not None:
+                environments.append(kwargs.get("env"))
             if "tests.modernization_baseline" in command:
                 destination = reports / "baseline"
                 destination.mkdir(parents=True, exist_ok=True)
@@ -157,7 +159,7 @@ class DocsOnlyFastPathTests(unittest.TestCase):
                 patch.object(gitea_native.subprocess, "run", side_effect=fake_run), \
                 patch.object(gitea_native.subprocess, "check_output", return_value="v26.13.0\n"), \
                 patch.object(gitea_native.sys, "version_info", (3, 12, 0, "final", 0)):
-            gitea_native.run("linux-x64", root, "a" * 40, reports, changed_files)
+            gitea_native.run(lane, root, "a" * 40, reports, changed_files)
         return json.loads((reports / "receipt.json").read_text())
 
     def test_docs_only_pr_runs_the_baseline_gate_and_records_step_timings(self):
@@ -189,6 +191,30 @@ class DocsOnlyFastPathTests(unittest.TestCase):
                 self.assertTrue(receipt["passed"])
                 self.assertEqual(len(executed), 2)
                 self.assertEqual([entry["step"] for entry in receipt["step_timings"]], [1, 2])
+
+    def test_lane_jobs_and_per_lane_cache_root_reach_the_release_environment(self):
+        for lane, expected in (("linux-arm64", "2"), ("linux-x64", "8")):
+            with self.subTest(lane=lane), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cache = root / "cache"
+                changed = root / "changed.z"
+                changed.write_bytes(b"docs/roadmap.md\0")
+                executed, environments = [], []
+                with patch.dict(os.environ, {"ORI_PILOT_CACHE_ROOT": str(cache)}), \
+                        patch.object(gitea_native.os, "cpu_count", return_value=16):
+                    receipt = self._run_with_fake_commands(root, changed, executed, environments, lane)
+                self.assertEqual(receipt["jobs"], expected)
+                self.assertEqual(environments[0]["ORI_CI_JOBS"], expected)
+                self.assertEqual(environments[0]["ORI_PILOT_CACHE_ROOT"], str(cache / lane))
+
+    def test_explicit_jobs_override_wins_over_the_lane_default(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            changed = root / "changed.z"
+            changed.write_bytes(b"docs/roadmap.md\0")
+            with patch.dict(os.environ, {"ORI_CI_JOBS": "3"}):
+                receipt = self._run_with_fake_commands(root, changed, [])
+            self.assertEqual(receipt["jobs"], "3")
 
     def test_workflow_adds_concurrency_schedule_and_pr_change_list(self):
         workflow = (Path(__file__).resolve().parents[1] / ".gitea/workflows/native-pilot.yaml").read_text()

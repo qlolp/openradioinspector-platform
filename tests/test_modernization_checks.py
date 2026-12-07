@@ -335,5 +335,69 @@ class ModernizationChecksTests(unittest.TestCase):
                 self.assertEqual(result['tests_run'],result['discovered_tests'])
 
 
+class ParallelismAndCacheTests(unittest.TestCase):
+    def test_parallelism_defaults_to_two_and_validates_override(self):
+        from tools.modernization import checks
+        self.assertEqual(checks.parallelism({}), '2')
+        self.assertEqual(checks.parallelism({'ORI_CI_JOBS': '8'}), '8')
+        for value in ('0', '65', '-1', 'x', '', '2.5'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                checks.parallelism({'ORI_CI_JOBS': value})
+
+    def test_plan_uses_lane_parallelism_for_compilers_and_vitest(self):
+        from tools.modernization import checks
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            with patch.object(checks, 'tool', side_effect=lambda name, env: '/prepared/' + name), \
+                    patch.object(checks, 'npm_command', return_value=['/prepared/node', '/prepared/npm-cli.js']):
+                plan = checks.commands(release.ROOT, directory, {'ORI_CI_JOBS': '4'},
+                                       research_python=sys.executable, swift=True)
+            by_name = {check.name: check.command for check in plan}
+            for name in ('modern-rust-clippy', 'modern-rust-tests', 'modern-swift-contracts', 'modern-swift-protobuf'):
+                command = by_name[name]
+                self.assertEqual(command[command.index('-j') + 1], '4', name)
+            self.assertIn('--maxWorkers=4', by_name['modern-web-tests'])
+
+    def test_cache_directory_defaults_to_run_temporary_and_validates_provisioning(self):
+        from tools.modernization import checks
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "run"
+            directory.mkdir()
+            self.assertEqual(checks.cache_directory({}, directory, 'rust', release.ROOT), directory / 'rust')
+            cache = Path(folder) / "cache"
+            target = checks.cache_directory({'ORI_PILOT_CACHE_ROOT': str(cache)}, directory, 'rust', release.ROOT)
+            self.assertEqual(target, cache.resolve() / 'rust')
+            self.assertTrue(target.is_dir())
+            if os.name == 'posix':
+                self.assertEqual(stat.S_IMODE(cache.stat().st_mode), 0o700)
+            for bad in ('relative/path', str(release.ROOT / 'docs')):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    checks.cache_directory({'ORI_PILOT_CACHE_ROOT': bad}, directory, 'rust', release.ROOT)
+            if os.name == 'posix':
+                link = Path(folder) / 'link'
+                link.symlink_to(cache, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    checks.cache_directory({'ORI_PILOT_CACHE_ROOT': str(link)}, directory, 'rust', release.ROOT)
+
+    def test_modern_environment_uses_cache_root_and_lane_jobs(self):
+        captured = []
+
+        def check(directory, environment, **kwargs):
+            captured.append(environment)
+
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'cache'
+            with patch.object(release, 'run_modern_checks', side_effect=check), \
+                    patch.dict(os.environ, {'ORI_PILOT_CACHE_ROOT': str(cache), 'ORI_CI_JOBS': '6'}), \
+                    redirect_stdout(io.StringIO()):
+                release.release_checks(modern=True, research_python=sys.executable)
+            environment = captured[0]
+            self.assertEqual(environment['CARGO_BUILD_JOBS'], '6')
+            self.assertEqual(environment['RUST_TEST_THREADS'], '6')
+            self.assertEqual(environment['RAYON_NUM_THREADS'], '2')
+            self.assertEqual(environment['GOMAXPROCS'], '2')
+            self.assertEqual(Path(environment['CARGO_TARGET_DIR']), cache.resolve() / 'modern-rust-target')
+
+
 if __name__ == '__main__':
     unittest.main()
