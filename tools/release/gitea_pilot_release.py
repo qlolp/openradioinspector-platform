@@ -151,8 +151,18 @@ def verify_local_inventory(
             raise GiteaReleaseError("--require-signing is only defined for macos targets")
         if require_signing not in SIGNING_MODES:
             raise GiteaReleaseError(f"unsupported signing mode: {require_signing}")
+    declared = None
+    manifest_path = directory / "pilot.json"
+    if manifest_path.is_file() and not manifest_path.is_symlink():
+        try:
+            declared = json.loads(manifest_path.read_text(encoding="utf-8")).get("signing")
+        except (OSError, UnicodeError, ValueError):
+            declared = None
     try:
-        manifest = pilot_packages.verify(directory, revision, target)
+        if declared == "developer-id" and target == "macos":
+            manifest = pilot_packages.verify(directory, revision, target, signing="developer-id")
+        else:
+            manifest = pilot_packages.verify(directory, revision, target)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
         raise GiteaReleaseError(f"local pilot package verification failed: {error}") from error
 
@@ -534,8 +544,9 @@ def verify_remote_release(
     if manifest_raw is None or manifest_sha != expected_digests["pilot.json"] or manifest_size != assets_by_name["pilot.json"].get("size"):
         raise GiteaReleaseError("remote pilot.json digest differs from SHA256SUMS")
     manifest = json.loads(manifest_raw.decode("utf-8"))
+    expected_channel = "developer-id-pilot" if manifest.get("signing") == "developer-id" else "engineering-pilot"
     if (manifest.get("source_sha") != revision or manifest.get("platform") != target
-            or manifest.get("channel") != "engineering-pilot"):
+            or manifest.get("channel") != expected_channel):
         raise GiteaReleaseError("remote pilot.json identity mismatch")
 
     signing = manifest.get("signing")
