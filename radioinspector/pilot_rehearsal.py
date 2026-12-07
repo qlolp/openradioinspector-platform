@@ -33,7 +33,7 @@ from .intercept_export import OCCUPANCY_FORMAT, read_envelope
 from .occupancy_export import MAX_ARTIFACT_BYTES
 from .observation_conclusion import threshold_value
 from .pilot_export import PROTOCOL_FORMAT, export_text
-from .pilot_metrics import MAX_TRANSMISSIONS, validate_protocol
+from .pilot_metrics import MAX_TRANSMISSIONS, OPTIONAL_KEYS, conditions_of, validate_protocol
 from .report_text import shown
 from .session_service import SessionService
 from .session_store import SQLiteSessionStore
@@ -48,6 +48,8 @@ MAX_SECONDS = 86_400.0
 MICROSECOND = 1_000_000
 ROW_KEYS = ('id', 'class', 'started_at', 'ended_at', 'frequency_hz', 'emitting')
 RF_KEYS = ('bandwidth_hz', 'level_dbm')
+# What a transmission passes to its object of the protocol as it is.
+PASS_KEYS = ('position', 'group')
 RECEIVER_KEYS = ('start_hz', 'stop_hz', 'points', 'noise_dbm', 'noise_sigma_db', 'seed', 'sweeps',
                  'sweep_seconds', 'pause_seconds', 'origin')
 # Fixed, so that one scenario records to the same bytes every time.
@@ -133,22 +135,30 @@ def _receiver(value: Any) -> dict:
 
 
 def _sources(rows: Any, grid: tuple, first, last) -> list[dict]:
-    """The transmissions of the scenario: the protocol rows with the RF of those that emit."""
+    """The transmissions of the scenario: the protocol rows with the RF of those that emit.
+
+    The level a source radiates with is the level its object of the protocol
+    was transmitted with: the rehearsal needs no second number.
+    """
     _require(isinstance(rows, list) and 1 <= len(rows) <= MAX_TRANSMISSIONS,
              f'transmissions должен быть списком из 1–{MAX_TRANSMISSIONS} передач')
     for row in rows:
         _require(isinstance(row, dict), 'Каждая передача должна быть объектом')
         _require(set(ROW_KEYS) <= set(row), 'Каждая передача содержит id, class, started_at, ended_at, '
                  'frequency_hz и emitting')
-    checked = validate_protocol({'transmissions': [{key: row[key] for key in ROW_KEYS} for row in rows]})
+    projection = ROW_KEYS + PASS_KEYS
+    checked = validate_protocol({'transmissions': [{key: row[key] for key in projection if key in row}
+                                                   for row in rows]})
     sources = []
     for row, item in zip(rows, checked):
         if item['emitting']:
-            _require(set(row) == set(ROW_KEYS + RF_KEYS), 'Излучающая передача содержит ещё bandwidth_hz и level_dbm')
+            _require(set(RF_KEYS) <= set(row) <= set(ROW_KEYS + RF_KEYS + PASS_KEYS),
+                     'Излучающая передача содержит ещё bandwidth_hz и level_dbm и может содержать position и group')
             bandwidth_hz = _integer(row['bandwidth_hz'], 'bandwidth_hz', 1, MAX_HZ)
             level_dbm = _number(row['level_dbm'], 'level_dbm')
         else:
-            _require(set(row) == set(ROW_KEYS), 'Неизлучающая передача не задаёт bandwidth_hz и level_dbm')
+            _require(set(row) <= set(ROW_KEYS + PASS_KEYS),
+                     'Неизлучающая передача не задаёт bandwidth_hz и level_dbm')
             bandwidth_hz = level_dbm = None
         _require(item['start'] >= first and item['end'] <= last,
                  f'Передача {shown(row["id"])} выходит за период съёмки сценария: с {to_primitive(first)} по '
@@ -161,11 +171,13 @@ def _sources(rows: Any, grid: tuple, first, last) -> list[dict]:
 
 
 def _scenario(data: Any) -> dict:
-    _require(isinstance(data, dict) and set(data) == {'receiver', 'transmissions'},
-             'Сценарий должен содержать только receiver и transmissions')
+    _require(isinstance(data, dict) and {'receiver', 'transmissions'} <= set(data)
+             and not set(data) - {'receiver', 'transmissions', 'conditions'},
+             'Сценарий должен содержать receiver и transmissions и может содержать ещё conditions')
     receiver = _receiver(data['receiver'])
     return {'receiver': receiver,
-            'transmissions': _sources(data['transmissions'], receiver['grid'], receiver['first'], receiver['last'])}
+            'transmissions': _sources(data['transmissions'], receiver['grid'], receiver['first'], receiver['last']),
+            'conditions': conditions_of(data)}
 
 
 def load_scenario(raw: bytes) -> dict:
@@ -173,7 +185,8 @@ def load_scenario(raw: bytes) -> dict:
 
     Its transmissions are the objects of a pilot protocol, each one lying
     inside the recorded period and on a frequency of the receiver's grid; an
-    emitting one also says its bandwidth and level.
+    emitting one also says its bandwidth and level. The conditions of the
+    protocol are passed to the report as they are.
     """
     try:
         artifact = read_envelope(raw, 'Некорректный артефакт сценария')
@@ -184,8 +197,22 @@ def load_scenario(raw: bytes) -> dict:
 
 
 def protocol_of(scenario: dict) -> dict:
-    """The ground truth of the rehearsal: the protocol artifact data of its transmissions."""
-    return {'transmissions': [{key: source[key] for key in ROW_KEYS} for source in scenario['transmissions']]}
+    """The ground truth of the rehearsal: the protocol artifact data of its transmissions.
+
+    An emitting transmission brings the level of its source as the level it was
+    transmitted with, and any transmission its position and its group of hops.
+    """
+    rows = []
+    for source in scenario['transmissions']:
+        row = {key: source[key] for key in ROW_KEYS}
+        for key in OPTIONAL_KEYS:
+            if source[key] is not None:
+                row[key] = source[key]
+        rows.append(row)
+    protocol = {'transmissions': rows}
+    if scenario['conditions'] is not None:
+        protocol['conditions'] = scenario['conditions']
+    return protocol
 
 
 def _file(fmt: str, data: dict) -> bytes:

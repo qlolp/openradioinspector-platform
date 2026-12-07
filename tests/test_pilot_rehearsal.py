@@ -21,7 +21,7 @@ from radioinspector.pilot_export import main as pilot_main
 from radioinspector.pilot_rehearsal import (
     FILES, FORMAT, ROW_KEYS, SESSION_ID, STREAM_ID, load_scenario, main, protocol_of, rehearse,
 )
-from radioinspector.pilot_metrics import LIMITS
+from radioinspector.pilot_metrics import LIMITS, NO_CONDITIONS_TEXT, conditions_of
 
 BASE = datetime(2026, 12, 7, 10, 0, 0, tzinfo=timezone.utc)
 ORIGIN = to_primitive(BASE)
@@ -81,6 +81,15 @@ def rehearsed(rows=None, head=None, threshold=THRESHOLD):
     return rehearse(scenario(rows, head), threshold)
 
 
+def refused_by(raw, refusal):
+    """Whether the scenario module refuses ``raw`` with exactly ``refusal``."""
+    try:
+        load_scenario(raw)
+    except ValueError as exc:
+        return str(exc) == refusal
+    return False
+
+
 def scored(rows=None, head=None):
     """The pilot metrics of a rehearsal, read back the way the pilot command reads them."""
     done = rehearsed(rows, head)
@@ -96,15 +105,19 @@ def levels(done):
 # sweeps. A packet of 0.02 s on the last bin is seen when the end of a sweep falls inside it: the
 # sweep ending at 10:00:01.25 misses the packet of 10:00:01.10–10:00:01.12, and the one ending at
 # 10:00:03.25 sees the packet of 10:00:03.24–10:00:03.26. Nothing is transmitted on the middle bin.
+# The carrier is transmitted at -60 dBm and the packets at -70 dBm: the report breaks the
+# completeness down by both levels.
 ROWS = [
     transmission("A", "continuous", 0, 6.2, 100_000_000),
-    transmission("B", "short_packet", 1.1, 1.12, 100_200_000),
-    transmission("C", "short_packet", 3.24, 3.26, 100_200_000),
+    transmission("B", "short_packet", 1.1, 1.12, 100_200_000, level_dbm=-70.0),
+    transmission("C", "short_packet", 3.24, 3.26, 100_200_000, level_dbm=-70.0),
     transmission("N", "control", 2, 4, 100_100_000, emitting=False),
 ]
-LEVELS = [[-60.0, -100.0, -100.0]] * 3 + [[-60.0, -100.0, -60.0]] + [[-60.0, -100.0, -100.0]] * 3
-# The protocol of the scenario: the same transmissions without the RF of those that emit.
-PROTOCOL_ROWS = [{key: row[key] for key in ROW_KEYS} for row in ROWS]
+LEVELS = [[-60.0, -100.0, -100.0]] * 3 + [[-60.0, -100.0, -70.0]] + [[-60.0, -100.0, -100.0]] * 3
+# The protocol of the scenario: the same transmissions, with the level of those that emit kept as
+# the level they were transmitted with and without the bandwidth.
+PROTOCOL_ROWS = [dict({key: row[key] for key in ROW_KEYS},
+                      **({"level_dbm": row["level_dbm"]} if row["emitting"] else {})) for row in ROWS]
 REPORT = "\n".join([
     "Метрики пилота по контрольным передачам",
     "",
@@ -121,6 +134,12 @@ REPORT = "\n".join([
     "- short_packet: обнаружено 1 из 2 (50 %, интервал 95 %: 9.5–90.5 %); расчёт по времени 0–27 %; пропущены: "
     '"B"; увидели 1 свип; задержка от 0 до 0.01 с (медианы), наибольшая возможная 0.01 с.',
     "",
+    "Полнота обнаружения по уровням.",
+    "- уровень -70 dBm: обнаружено 1 из 2 (50 %, интервал 95 %: 9.5–90.5 %); расчёт по времени 0–27 %; пропущены: "
+    '"B"; увидели 1 свип; задержка от 0 до 0.01 с (медианы), наибольшая возможная 0.01 с.',
+    "- уровень -60 dBm: обнаружено 1 из 1 (100 %, интервал 95 %: 20.7–100 %); расчёт по времени 100–100 %; увидели "
+    "7 свипов; задержка от 0 до 0.25 с (медианы), наибольшая возможная 0.25 с.",
+    "",
     "Ложные тревоги. Отсчётов выше порога 8: протокол объясняет 8, без объяснения 0.",
     "",
     "Отрицательный контроль. Неизлучающих 1 объект; отсчётов выше порога на них без объяснения протоколом — "
@@ -128,6 +147,7 @@ REPORT = "\n".join([
     "",
     "Что этим не доказано.",
     *(f"- {text}" for _, text in LIMITS),
+    "- " + NO_CONDITIONS_TEXT,
     "",
 ])
 
@@ -209,6 +229,42 @@ class RehearsalTests(unittest.TestCase):
         expected = [-100.0 + generator.gauss(0.0, 3.0) for _ in range(6)]
         self.assertEqual(levels(first)[1][1:], expected[4:])
         self.assertNotEqual(levels(rehearsed(head=receiver(noise_sigma_db=3.0, seed=12)))[1], levels(first)[1])
+
+    def test_the_conditions_of_the_scenario_reach_the_report(self):
+        # Conditions are passed to the protocol as they are and printed by the pilot report; without
+        # them the report says that they are not recorded.
+        conditions = {"receiver": "симулятор", "antenna": "виртуальная\n", "site": "репетиция"}
+        done = rehearse(rewritten(lambda value: value["data"].update(conditions=conditions)), THRESHOLD)
+        self.assertEqual(load_protocol(done["protocol"]), {"transmissions": PROTOCOL_ROWS, "conditions": conditions})
+        result = load_pilot(done["window"], done["protocol"])["result"]
+        self.assertEqual(result["conditions"], conditions)
+        self.assertIn("Условия пилота.\n- Приёмник: симулятор\n- Антенна: виртуальная\\x0a\n- Площадка: репетиция\n\n",
+                      done["report"])
+        self.assertNotIn("no_conditions", [entry["code"] for entry in result["not_established"]])
+        # The line feed of the antenna name does not become a line of the report.
+        self.assertNotIn("виртуальная\n", done["report"])
+        self.assertTrue(refused_by(rewritten(lambda value: value["data"].update(conditions={"site": " "})),
+                                   "Условие site должно быть непустой строкой не длиннее 120 символов"))
+
+    def test_a_transmitter_that_hops_is_counted_hop_by_hop(self):
+        # By hand. The first hop of T1 ends before the end of the sweep that covers it and is missed;
+        # the second one covers that end at 10:00:03.25 and is caught. It starts 2.14 s after the
+        # first hop and is seen within 0.01 s: the first hop caught comes 2.14–2.15 s after the start.
+        rows = [transmission("h1", "hop", 1.1, 1.12, 100_200_000, group="T1", position="окно"),
+                transmission("h2", "hop", 3.24, 3.26, 100_200_000, group="T1", position="окно")]
+        done = rehearsed(rows)
+        self.assertEqual(load_protocol(done["protocol"])["transmissions"][0],
+                         {"id": "h1", "class": "hop", "started_at": at(1.1), "ended_at": at(1.12),
+                          "frequency_hz": 100_200_000, "emitting": True, "level_dbm": -60.0, "position": "окно",
+                          "group": "T1"})
+        result = load_pilot(done["window"], done["protocol"])["result"]
+        self.assertEqual(result["groups"], {
+            "T1": {"hops": 2, "caught": 1, "share": 0.5, "missed": ["h1"],
+                   "first_hop_latency_min_seconds": 2.14, "first_hop_latency_max_seconds": 2.15}})
+        self.assertIn('- "T1": поймано 1 из 2 скачков; пропущены: "h1"; первый пойман через 2.14–2.15 с после '
+                      "начала первого.", done["report"])
+        self.assertIn("Полнота обнаружения по положениям.\n- положение окно: обнаружено 1 из 2", done["report"])
+        self.assertIn("hop_share", [entry["code"] for entry in result["not_established"]])
 
     def test_the_anchor_holds_every_sweep_and_the_window_is_complete(self):
         rows = [transmission("A", "carrier", 0, 0.2, 100_000_000)]
@@ -309,7 +365,7 @@ class ScenarioTests(unittest.TestCase):
         self.assertEqual(protocol_of(loaded), {"transmissions": PROTOCOL_ROWS})
 
     def test_the_protocol_is_canonical_however_the_scenario_writes_it(self):
-        row = {"emitting": True, "level_dbm": -60, "bandwidth_hz": 20000, "ended_at": "2026-12-07T12:00:01.12+02:00",
+        row = {"emitting": True, "level_dbm": -70, "bandwidth_hz": 20000, "ended_at": "2026-12-07T12:00:01.12+02:00",
                "started_at": "2026-12-07T10:00:01.1Z", "frequency_hz": 100200000, "class": "short_packet", "id": "B"}
         self.assertEqual(protocol_of(load_scenario(scenario([row]))), {"transmissions": [PROTOCOL_ROWS[1]]})
 
@@ -322,9 +378,9 @@ class ScenarioTests(unittest.TestCase):
             (encode({"format": FORMAT, "format_version": 1, "data": []}), "Некорректный артефакт сценария"),
             (encode({"format": PROTOCOL_FORMAT, "format_version": 1, "data": {}}), "Нужен артефакт сценария пилота"),
             (rewritten(lambda value: value["data"].pop("receiver")),
-             "Сценарий должен содержать только receiver и transmissions"),
-            (rewritten(lambda value: value["data"].update(note="лишнее")),
-             "Сценарий должен содержать только receiver и transmissions"),
+             "Сценарий должен содержать receiver и transmissions и может содержать ещё conditions"),
+            (rewritten(lambda value: value["data"].update(note="лишшее")),
+             "Сценарий должен содержать receiver и transmissions и может содержать ещё conditions"),
             (b" " * (MAX_ARTIFACT_BYTES + 1), "Файл превышает 2 100 000 байт"),
         ]
         self.assert_refused(cases)
@@ -377,8 +433,9 @@ class ScenarioTests(unittest.TestCase):
              "Каждая передача содержит id, class, started_at, ended_at, frequency_hz и emitting"),
             (scenario([ROWS[1], ROWS[1]]), "id объектов протокола должны быть различными"),
             (scenario([transmission("X", "c", 1, 1, 100_000_000)]), "ended_at объекта протокола должен быть позже started_at"),
-            (scenario([narrow]), "Излучающая передача содержит ещё bandwidth_hz и level_dbm"),
-            (scenario([dict(ROWS[0], note="лишнее")]), "Излучающая передача содержит ещё bandwidth_hz и level_dbm"),
+            (scenario([narrow]), "Излучающая передача содержит ещё bandwidth_hz и level_dbm и может содержать position и group"),
+            (scenario([dict(ROWS[0], note="лишшее")]),
+             "Излучающая передача содержит ещё bandwidth_hz и level_dbm и может содержать position и group"),
             (scenario([dict(silent, bandwidth_hz=20_000, level_dbm=-60.0, emitting=False)]),
              "Неизлучающая передача не задаёт bandwidth_hz и level_dbm"),
             (scenario([transmission("X", "c", 0, 1, 100_000_000, bandwidth_hz=0)]),

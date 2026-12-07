@@ -17,8 +17,8 @@ from radioinspector.pilot_export import (
     FORMAT, PROTOCOL_FORMAT, export_json, export_text, load_pilot, load_protocol, main,
 )
 from radioinspector.pilot_metrics import (
-    LIMITS, MAX_EXAMPLES, MAX_TRANSMISSIONS, METHOD, NO_RATE_TEXT, protocol_durations, render_pilot, score_pilot,
-    validate_protocol,
+    HOP_TEXT, LIMITS, MAX_EXAMPLES, MAX_TRANSMISSIONS, METHOD, NO_CONDITIONS_TEXT, NO_RATE_TEXT, protocol_durations,
+    render_pilot, score_pilot, validate_protocol,
 )
 from radioinspector.sweep_context import calculate_sweep_context
 from radioinspector.sweep_intercept import summarize_intercept
@@ -59,9 +59,14 @@ PILOT_TEXT = "\n".join([
     "",
     "Что этим не доказано.",
     *(f"- {text}" for _, text in LIMITS),
+    "- " + NO_CONDITIONS_TEXT,
     "- " + NO_RATE_TEXT,
     "",
 ])
+KEYS_TEXT = ("Каждый объект протокола содержит id, class, started_at, ended_at, frequency_hz и emitting "
+             "и может содержать ещё level_dbm, position и group")
+CONDITIONS_TEXT = ("conditions должен быть объектом с ключами receiver, serial_number, firmware, gain, antenna, "
+                   "site, time_source, software и notes")
 # By hand, in whole microseconds over the cycles of 2, 1 and 3 s: the same window as the intercept estimates.
 UPPER_B = float(Fraction(2_050_000, 6_000_000))
 UPPER_C = float(Fraction(3_550_000, 6_000_000))
@@ -89,9 +94,10 @@ def recording(specs=PILOT_SPECS, levels=PILOT_LEVELS, grid=GRID, durations=(0.12
     return encode({"format": INTERCEPT_FORMAT, "format_version": 1, "data": data}), data
 
 
-def transmission(name, category, start, end, hz, emitting=True):
+def transmission(name, category, start, end, hz, emitting=True, **extra):
+    """An object of the protocol so many (seconds, milliseconds) after BASE, with what else it may say."""
     return {"id": name, "class": category, "started_at": at(*start), "ended_at": at(*end), "frequency_hz": hz,
-            "emitting": emitting}
+            "emitting": emitting, **extra}
 
 
 PILOT_ROWS = [
@@ -268,6 +274,94 @@ class PilotScoringTests(unittest.TestCase):
         self.assertEqual(result["classes"]["packet"]["timing_at_least_median"], None)
         self.assertIn("расчёт по времени не оценивается", render_pilot(result))
 
+    def test_completeness_is_broken_down_by_level_and_by_position(self):
+        # By hand on the recording of the pilot: A, B and D are seen, C is missed. The level and the
+        # position cut the same transmissions each in its own way; nothing is averaged into one share.
+        rows = [dict(row, level_dbm=level, position=place) for row, level, place in (
+            (PILOT_ROWS[0], -40.0, "дверь"), (PILOT_ROWS[1], -90, "окно"), (PILOT_ROWS[2], -90, "окно"),
+            (PILOT_ROWS[3], -90, "стена"))]
+        result = scored(rows)
+        counted = lambda groups: [(name, entry["transmitted"], entry["detected"], entry["missed"])
+                                  for name, entry in groups.items()]
+        self.assertEqual(counted(result["levels"]), [("-90", 3, 2, ["C"]), ("-40", 1, 1, [])])
+        self.assertEqual(counted(result["positions"]), [("дверь", 1, 1, []), ("окно", 2, 1, ["C"]), ("стена", 1, 1, [])])
+        text = render_pilot(result)
+        self.assertIn("\n\nПолнота обнаружения по уровням.\n- уровень -90 dBm: обнаружено 2 из 3 (66.7 %, интервал 95 %: "
+                      "20.8–93.9 %)", text)
+        self.assertIn("\n- уровень -40 dBm: обнаружено 1 из 1 (100 %, интервал 95 %: 20.7–100 %)", text)
+        self.assertIn("\n\nПолнота обнаружения по положениям.\n- положение дверь: обнаружено 1 из 1", text)
+        self.assertIn("\n- положение окно: обнаружено 1 из 2 (50 %, интервал 95 %: 9.5–90.5 %)", text)
+        self.assertIn("\n- положение стена: обнаружено 1 из 1", text)
+
+    def test_nothing_is_broken_down_where_nothing_is_said(self):
+        result = scored()
+        self.assertEqual((result["levels"], result["positions"], result["groups"]), (None, None, None))
+        text = render_pilot(result)
+        for phrase in ("по уровням", "по положениям", "Скачки частоты"):
+            self.assertNotIn(phrase, text)
+        self.assertNotIn("hop_share", codes(result))
+
+    def test_hops_are_counted_by_transmitter(self):
+        # T1 hops from B (2.1–2.2 s, seen by the sweep 2.0–2.25 s) to C (2.3–2.9 s, between the
+        # sweeps). T2 is the burst D alone (2.8–3.05 s, seen by the sweep 3.0–4.0 s). The first hop
+        # caught is placed from the first hop of its transmitter: 0–0.1 s for T1 and 0.2–0.25 s for T2.
+        rows = [PILOT_ROWS[0], dict(PILOT_ROWS[1], group="T1"), dict(PILOT_ROWS[2], group="T1"),
+                dict(PILOT_ROWS[3], group="T2")]
+        result = scored(rows)
+        self.assertEqual(result["groups"], {
+            "T1": {"hops": 2, "caught": 1, "share": 0.5, "missed": ["C"],
+                   "first_hop_latency_min_seconds": 0.0, "first_hop_latency_max_seconds": 0.1},
+            "T2": {"hops": 1, "caught": 1, "share": 1.0, "missed": [],
+                   "first_hop_latency_min_seconds": 0.2, "first_hop_latency_max_seconds": 0.25},
+        })
+        text = render_pilot(result)
+        self.assertIn('\n\nСкачки частоты.\n- "T1": поймано 1 из 2 скачков; пропущены: "C"; первый пойман через 0–0.1 с '
+                      "после начала первого.", text)
+        self.assertIn('\n- "T2": поймано 1 из 1 скачка; первый пойман через 0.2–0.25 с после начала первого.', text)
+        self.assertIn("hop_share", codes(result))
+        self.assertIn("- " + HOP_TEXT, text)
+
+    def test_the_first_hop_caught_is_placed_from_the_first_hop_and_may_be_none(self):
+        # T3 starts with the missed C (2.3–2.9 s) and goes on with a packet of 3.3–3.6 s, seen by the
+        # sweep 3.0–4.0 s: a second later. T4 is two packets between the sweeps: nothing is caught.
+        later = transmission("E", "burst", (3, 300), (3, 600), 100_200_000, group="T3")
+        result = scored([dict(PILOT_ROWS[2], group="T3"), later])
+        self.assertEqual((result["groups"]["T3"]["caught"], result["groups"]["T3"]["missed"]), (1, ["C"]))
+        self.assertEqual((result["groups"]["T3"]["first_hop_latency_min_seconds"],
+                          result["groups"]["T3"]["first_hop_latency_max_seconds"]), (1.0, 1.3))
+        second = transmission("C2", "short_packet", (2, 950), (2, 990), 100_200_000, group="T4")
+        result = scored([dict(PILOT_ROWS[2], group="T4"), second])
+        self.assertEqual((result["groups"]["T4"]["caught"], result["groups"]["T4"]["missed"]), (0, ["C", "C2"]))
+        self.assertIsNone(result["groups"]["T4"]["first_hop_latency_min_seconds"])
+        self.assertIn('- "T4": поймано 0 из 2 скачков; пропущены: "C", "C2"; ни один скачок не пойман.',
+                      render_pilot(result))
+
+    def test_the_hops_of_one_transmitter_do_not_overlap(self):
+        # C ends at 2.9 s and D starts at 2.8 s: one transmitter cannot hop both at a time.
+        rows = [dict(PILOT_ROWS[2], group="T"), dict(PILOT_ROWS[3], group="T")]
+        with self.assertRaises(ValueError) as caught:
+            scored(rows)
+        self.assertEqual(str(caught.exception), "Скачки одной группы не должны пересекаться по времени")
+
+    def test_conditions_are_reported_and_their_absence_is_a_limit(self):
+        conditions = {"antenna": "штырь\n", "receiver": "tinySA Ultra", "serial_number": "SIM-000007", "gain": "auto"}
+        protocol = {"transmissions": PILOT_ROWS, "conditions": conditions}
+        result = score_pilot(recording()[1], protocol, PILOT_THRESHOLD)
+        # In the order of the report, whatever the order of the keys in the file.
+        self.assertEqual(result["conditions"], {"receiver": "tinySA Ultra", "serial_number": "SIM-000007",
+                                                "gain": "auto", "antenna": "штырь\n"})
+        text = render_pilot(result)
+        self.assertIn("Условия пилота.\n- Приёмник: tinySA Ultra\n- Серийный номер: SIM-000007\n- Усиление: auto\n"
+                      "- Антенна: штырь\\x0a\n\nПолнота обнаружения по классам.", text)
+        # The line feed of the antenna name does not become a line of the report.
+        self.assertNotIn("штырь\n", text)
+        self.assertNotIn("no_conditions", codes(result))
+        self.assertIn("no_conditions", codes(scored()))
+        self.assertIn(NO_CONDITIONS_TEXT, PILOT_TEXT)
+        empty = score_pilot(recording()[1], {"transmissions": PILOT_ROWS, "conditions": {}}, PILOT_THRESHOLD)
+        self.assertIsNone(empty["conditions"])
+        self.assertIn("no_conditions", codes(empty))
+
     def test_an_object_the_recording_could_not_see_is_refused(self):
         early = transmission("E", "packet", (-1, 0), (0, 100), 100_000_000)
         late = transmission("L", "packet", (6, 400), (7, 0), 100_000_000)
@@ -313,9 +407,15 @@ class PilotProtocolTests(unittest.TestCase):
 
     def test_the_envelope_of_the_protocol_is_checked(self):
         for data, refusal in (
-            ([], "Протокол должен содержать только transmissions"),
-            ({}, "Протокол должен содержать только transmissions"),
-            ({"transmissions": [], "note": "x"}, "Протокол должен содержать только transmissions"),
+            ([], "Протокол должен содержать transmissions и может содержать ещё conditions"),
+            ({}, "Протокол должен содержать transmissions и может содержать ещё conditions"),
+            ({"transmissions": [], "note": "x"}, "Протокол должен содержать transmissions и может содержать ещё conditions"),
+            ({"transmissions": [], "conditions": 7}, CONDITIONS_TEXT),
+            ({"transmissions": [], "conditions": {"notes": "x", "extra": 1}}, CONDITIONS_TEXT),
+            ({"transmissions": [], "conditions": {"gain": " "}}, "Условие gain должно быть непустой строкой не длиннее 120 символов"),
+            ({"transmissions": [], "conditions": {"antenna": "x" * 121}},
+             "Условие antenna должно быть непустой строкой не длиннее 120 символов"),
+            ({"transmissions": [], "conditions": {"site": 7}}, "Условие site должно быть непустой строкой не длиннее 120 символов"),
             ({"transmissions": []}, f"transmissions должен быть списком из 1–{MAX_TRANSMISSIONS} объектов протокола"),
             ({"transmissions": [PILOT_ROWS[0]] * (MAX_TRANSMISSIONS + 1)},
              f"transmissions должен быть списком из 1–{MAX_TRANSMISSIONS} объектов протокола"),
@@ -327,12 +427,19 @@ class PilotProtocolTests(unittest.TestCase):
     def test_every_field_of_an_object_is_checked(self):
         valid = PILOT_ROWS[0]
         cases = [
-            ("not an object", ["A"], "Каждый объект протокола содержит только id, class, started_at, ended_at, "
-                                        "frequency_hz и emitting"),
-            ("extra field", dict(valid, note="x"), "Каждый объект протокола содержит только id, class, started_at, "
-                                                   "ended_at, frequency_hz и emitting"),
-            ("no field", {key: value for key, value in valid.items() if key != "class"},
-             "Каждый объект протокола содержит только id, class, started_at, ended_at, frequency_hz и emitting"),
+            ("not an object", ["A"], KEYS_TEXT),
+            ("extra field", dict(valid, note="x"), KEYS_TEXT),
+            ("no field", {key: value for key, value in valid.items() if key != "class"}, KEYS_TEXT),
+            ("level not a number", dict(valid, level_dbm="громко"), "level_dbm должен быть конечным числом dBm"),
+            ("boolean level", dict(valid, level_dbm=True), "level_dbm должен быть конечным числом dBm"),
+            ("level of a silent object", dict(PILOT_ROWS[4], level_dbm=-90.0),
+             "Неизлучающий объект протокола не задаёт level_dbm и group"),
+            ("group of a silent object", dict(PILOT_ROWS[4], group="T1"),
+             "Неизлучающий объект протокола не задаёт level_dbm и group"),
+            ("empty position", dict(valid, position=" "), "position должен быть непустой строкой не длиннее 64 символов"),
+            ("long group", dict(valid, group="x" * 65), "group должен быть непустой строкой не длиннее 64 символов"),
+            ("position of another type", dict(valid, position=1),
+             "position должен быть непустой строкой не длиннее 64 символов"),
             ("empty id", dict(valid, id=" "), "id должен быть непустой строкой не длиннее 128 символов"),
             ("long id", dict(valid, id="x" * 129), "id должен быть непустой строкой не длиннее 128 символов"),
             ("id of another type", dict(valid, id=1), "id должен быть непустой строкой не длиннее 128 символов"),
@@ -509,6 +616,18 @@ class PilotLoadTests(unittest.TestCase):
         self.assertIs(type(json.loads(artifact)["data"]["window"]["items"][0]["levels"][0]), float)
         self.assertEqual(export_json(artifact), artifact)
         self.assertEqual(load_pilot(artifact)["result"], json.loads(artifact)["data"]["result"])
+
+    def test_conditions_travel_with_the_result_artifact(self):
+        data = {"transmissions": PILOT_ROWS, "conditions": {"site": "комната 12", "notes": "ночь"}}
+        source = encode({"format": PROTOCOL_FORMAT, "format_version": 1, "data": data})
+        artifact = export_json(self.recording, source, None, -80)
+        loaded = load_pilot(artifact)
+        self.assertEqual((loaded["result"]["conditions"], loaded["protocol"]), (data["conditions"], data))
+        self.assertEqual(export_json(artifact), artifact)
+        self.assertIn("Условия пилота.\n- Площадка: комната 12\n- Заметка: ночь", export_text(artifact))
+        changed = rewritten(artifact, lambda value: value["data"]["result"]["conditions"].update(site="комната 13"))
+        with self.assertRaisesRegex(ValueError, "Записанный результат не совпадает с пересчитанным"):
+            load_pilot(changed)
 
     def test_options_are_refused_when_the_artifact_carries_them(self):
         artifact = export_json(self.recording, self.protocol, None, -80)
