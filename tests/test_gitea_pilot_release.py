@@ -26,6 +26,9 @@ def _make_staged_macos(root: Path, *, filename: str = "OpenRadioInspector-0.4.0-
     pkg = src / filename
     pkg.write_bytes(b"synthetic-dmg-bytes-0123456789")
     staged = root / "staged"
+    if signing == "developer-id":
+        pilot_packages.stage([pkg], staged, REV, "macos", signing="developer-id")
+        return staged
     pilot_packages.stage([pkg], staged, REV, "macos")
     if signing is not None:
         manifest_path = staged / "pilot.json"
