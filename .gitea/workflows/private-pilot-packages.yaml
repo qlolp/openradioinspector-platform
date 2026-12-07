@@ -8,6 +8,10 @@ on:
       source_sha:
         description: Current protected main commit (40 lowercase hex characters)
         required: true
+      signing:
+        description: engineering (default ad-hoc/unsigned) or developer-id (signed & notarized macos only)
+        required: false
+        default: engineering
 permissions:
   contents: read
 
@@ -25,17 +29,29 @@ jobs:
           BUILD_SHA: ${{ github.event.inputs.source_sha }}
           CONTROL_SHA: ${{ github.sha }}
           TARGET: ${{ github.event.inputs.platform }}
+          SIGNING: ${{ github.event.inputs.signing || 'engineering' }}
           ORI_PILOT_TEMPORARY_RUST: "1"
           ORI_PILOT_TEMPORARY_NODE: "1"
           CHECKOUT_TOKEN: ${{ github.token }}
+          ORI_MAC_CERT_SHA1: ${{ vars.MAC_CERTIFICATE_SHA1 }}
+          ORI_MAC_TEAM_ID: ${{ vars.MAC_TEAM_ID }}
+          ORI_NOTARY_PROFILE: ${{ vars.NOTARY_KEYCHAIN_PROFILE }}
+          ORI_NOTARY_KEY_ID: ${{ vars.NOTARY_KEY_ID }}
+          ORI_NOTARY_ISSUER: ${{ vars.NOTARY_ISSUER }}
+          ORI_MAC_P12: ${{ secrets.MAC_CERTIFICATE_P12_B64 }}
+          ORI_MAC_P12_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          ORI_NOTARY_P8: ${{ secrets.NOTARY_PRIVATE_KEY_B64 }}
         run: |
           import base64, os, re, subprocess, sys, tempfile
           from pathlib import Path
           rev = os.environ["BUILD_SHA"]
           target = os.environ["TARGET"]
+          signing = os.environ.get("SIGNING") or "engineering"
           if (not re.fullmatch(r"[0-9a-f]{40}", rev) or rev != os.environ["CONTROL_SHA"]
-                  or target not in ("macos", "windows", "pi", "linux-amd64", "android", "ios")):
-              raise SystemExit("Select a supported platform and the current main SHA")
+                  or target not in ("macos", "windows", "pi", "linux-amd64", "android", "ios")
+                  or signing not in ("engineering", "developer-id")
+                  or (signing == "developer-id" and target != "macos")):
+              raise SystemExit("Select a supported platform, signing mode and the current main SHA")
           server = os.environ["SERVER"].rstrip("/")
           repo = os.environ["REPOSITORY"]
           if server != "https://gitea.example.invalid/git" or repo != "evgeny/openradioinspector-migration-pilot":
@@ -47,7 +63,8 @@ jobs:
           if not private.is_absolute() or not private.is_dir():
               raise SystemExit("Provision the native runner private output directory")
           os.umask(0o077)
-          destination = private / "pilot-packages" / rev / target
+          dest_name = "macos-developer-id" if signing == "developer-id" else target
+          destination = private / "pilot-packages" / rev / dest_name
           token = os.environ.pop("CHECKOUT_TOKEN")
           auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
           with tempfile.TemporaryDirectory() as scratch:
@@ -63,7 +80,12 @@ jobs:
               if actual != rev:
                   raise SystemExit("main advanced; dispatch the new revision")
               subprocess.run(["git", "checkout", "--quiet", "--detach", rev], cwd=checkout, check=True)
+              signing_keys = {"ORI_MAC_CERT_SHA1", "ORI_MAC_TEAM_ID", "ORI_NOTARY_PROFILE",
+                              "ORI_NOTARY_KEY_ID", "ORI_NOTARY_ISSUER", "ORI_MAC_P12",
+                              "ORI_MAC_P12_PASSWORD", "ORI_NOTARY_P8"}
               build_env = {key: value for key, value in os.environ.items()
-                           if key not in {"GITHUB_TOKEN", "GITEA_TOKEN", "ACTIONS_RUNTIME_TOKEN"}}
+                           if key not in {"GITHUB_TOKEN", "GITEA_TOKEN", "ACTIONS_RUNTIME_TOKEN"}
+                           and (signing == "developer-id" or key not in signing_keys)}
               subprocess.run([sys.executable, "-B", "-m", "tools.release.pilot_packages",
-                              "build", target, rev, str(destination)], cwd=checkout, env=build_env, check=True)
+                              "build", target, rev, str(destination), "--signing", signing],
+                             cwd=checkout, env=build_env, check=True)
