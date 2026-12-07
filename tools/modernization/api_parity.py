@@ -444,9 +444,12 @@ def compare_http(reference: HTTPResult, candidate: HTTPResult, *, volatile_paths
         return Outcome("error", [str(error)])
 
 
-def probe_cli(argv, *, timeout=5.0, environment=None, cwd=None):
+def probe_cli(argv, *, timeout=None, environment=None, cwd=None):
     """Run caller-selected safe CLI commands under retained tree authority."""
     from tools.modernization.owned_process import ManagedError, ManagedProcess
+    if timeout is None:
+        timeout = 30.0 if sys.platform == "win32" else 5.0
+    cleanup_timeout = 10.0 if sys.platform == "win32" else 2.0
     if not argv or not (Path(argv[0]).is_file() or shutil.which(str(argv[0]),path=None if environment is None else environment.get("PATH"))):
         return {"state":"unavailable","successful":False,"error":"FileNotFoundError"}
     started = time.monotonic_ns()
@@ -462,7 +465,7 @@ def probe_cli(argv, *, timeout=5.0, environment=None, cwd=None):
         process.wait(timeout)
         events["release_started"] = time.monotonic_ns()
         phase = "release"
-        process.finish(2)
+        process.finish(cleanup_timeout)
         events["closed"] = time.monotonic_ns()
     except (subprocess.TimeoutExpired, TimeoutError):
         failure = phase + "_deadline"
@@ -471,7 +474,7 @@ def probe_cli(argv, *, timeout=5.0, environment=None, cwd=None):
     except Exception as error:  # noqa: BLE001 - tool failures remain explicit in the parity report
         failure = type(error).__name__ + ": " + str(error)
     except BaseException:
-        process.stop(2)
+        process.stop(cleanup_timeout)
         process.dispose()
         raise
     if failure is not None:
@@ -480,7 +483,7 @@ def probe_cli(argv, *, timeout=5.0, environment=None, cwd=None):
     if not process.closed:
         events["cleanup_started"] = time.monotonic_ns()
         try:
-            process.stop(2)
+            process.stop(cleanup_timeout)
         except subprocess.TimeoutExpired:
             cleanup_error = "TimeoutExpired: owned cleanup deadline"
         except BaseException as error:  # noqa: BLE001 - retain failure and original authority
@@ -577,7 +580,7 @@ class OwnedNode:
         from tools.modernization.owned_process import ManagedProcess
         self.process=ManagedProcess(argv,environment=environment,cwd=self.spec.source_root,
                                     limit=MAX_OUTPUT_BYTES,merge=True,stdin_pipe=True)
-        deadline=time.monotonic()+15
+        deadline=time.monotonic()+(45 if sys.platform=="win32" else 15)
         try:
             self.process.start()
             while time.monotonic()<deadline:
@@ -678,11 +681,11 @@ class OwnedNode:
             if self.process.stdin is not None and not self.process.stdin.closed:
                 self.process.stdin.close()
             try:
-                self.process.wait(timeout=10)
-                self.process.finish(2)
+                self.process.wait(timeout=30 if sys.platform=="win32" else 10)
+                self.process.finish(10 if sys.platform=="win32" else 2)
             except BaseException as error:  # noqa: BLE001 - interruption also requires owned cleanup
                 failure=error
-                try:self.process.stop(5)
+                try:self.process.stop(15 if sys.platform=="win32" else 5)
                 except BaseException as cleanup:
                     raise ProtocolError("Node cleanup unconfirmed; retain archive/logs; recovery: "+self.process.recovery) from cleanup
             self.joined=self.process.closed
@@ -706,11 +709,12 @@ class OwnedNode:
             public += ["-m","radioinspector"]
             readiness += ["-m","radioinspector.launcher"]
         readiness += ["--data-dir",str(self.directory/"data"),"--host","127.0.0.1","--port",str(urlsplit(self.url).port),"--check-ready"]
-        # A cold Windows Python starts a new interpreter for each metadata query.
-        metadata_timeout = 30.0 if self.spec.kind == "python" and sys.platform == "win32" else 5.0
-        commands = [("help", public + ["--help"], metadata_timeout),
-                    ("version", public + ["--version"], metadata_timeout),
-                    ("readiness", readiness, 5.0)]
+        # Every probe runs under the Python ownership adapter, and cold Windows
+        # interpreters need a startup budget for help, version and readiness.
+        probe_timeout = 30.0 if sys.platform == "win32" else 5.0
+        commands = [("help", public + ["--help"], probe_timeout),
+                    ("version", public + ["--version"], probe_timeout),
+                    ("readiness", readiness, probe_timeout)]
         results = {name: probe_cli(argv, timeout=timeout, environment=self.environment, cwd=self.spec.source_root)
                    for name, argv, timeout in commands}
         successful=all(item["successful"] for item in results.values())
