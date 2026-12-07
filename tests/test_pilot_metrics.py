@@ -10,14 +10,15 @@ import unittest
 from unittest.mock import patch
 
 from radioinspector import pilot_export
-from radioinspector.contracts import Sweep, to_primitive
+from radioinspector.contracts import Sweep, parse_time, to_primitive
 from radioinspector.intercept_export import FORMAT as INTERCEPT_FORMAT, OCCUPANCY_FORMAT, load_window
 from radioinspector.occupancy_export import MAX_ARTIFACT_BYTES, MAX_MESSAGE_CHARS
 from radioinspector.pilot_export import (
     FORMAT, PROTOCOL_FORMAT, export_json, export_text, load_pilot, load_protocol, main,
 )
 from radioinspector.pilot_metrics import (
-    LIMITS, MAX_EXAMPLES, MAX_TRANSMISSIONS, METHOD, NO_RATE_TEXT, render_pilot, score_pilot, validate_protocol,
+    LIMITS, MAX_EXAMPLES, MAX_TRANSMISSIONS, METHOD, NO_RATE_TEXT, protocol_durations, render_pilot, score_pilot,
+    validate_protocol,
 )
 from radioinspector.sweep_context import calculate_sweep_context
 from radioinspector.sweep_intercept import summarize_intercept
@@ -510,14 +511,50 @@ class PilotLoadTests(unittest.TestCase):
             (self.recording, self.protocol, None, None, "Для метрик пилота нужен порог dBm"),
             (occupancy, protocol(fixture_carrier(data)), [1.0], -80,
              "Выгрузка занятости уже содержит порог, повторно его задавать не нужно"),
-            (occupancy, protocol(fixture_carrier(data)), None, None,
-             "Для экспорта занятости укажите длительности передачи"),
         ]
         for raw, source, durations, threshold, refusal in cases:
             with self.subTest(durations=durations, threshold=threshold, protocol=source is not None):
                 with self.assertRaises(ValueError) as caught:
                     load_pilot(raw, source, durations, threshold)
                 self.assertEqual(str(caught.exception), refusal)
+
+    def test_an_occupancy_export_takes_the_durations_of_the_protocol(self):
+        data = fixture_envelope("sweep-occupancy-v1.json")
+        occupancy = encode({"format": OCCUPANCY_FORMAT, "format_version": 1, "data": data})
+        carrier = fixture_carrier(data)
+        source = protocol(carrier)
+        duration = (parse_time(carrier["ended_at"]) - parse_time(carrier["started_at"])).total_seconds()
+        self.assertEqual(protocol_durations({"transmissions": [carrier]}), [duration])
+        loaded = load_pilot(occupancy, source)
+        self.assertEqual(loaded["durations_seconds"], [duration])
+        self.assertEqual(loaded["result"]["protocol"], {"objects": 1, "emitting": 1})
+        # Durations named by the reader are still honoured, and the report is the same either way.
+        self.assertEqual(export_text(occupancy, source), export_text(occupancy, source, [duration]))
+        again = load_pilot(export_json(occupancy, source))
+        self.assertEqual(again["result"], loaded["result"])
+
+    def test_protocol_durations_are_distinct_and_shortest_first(self):
+        rows = [transmission("A", "burst", (0, 0), (2, 0), 100_000_000),
+                transmission("B", "packet", (3, 0), (3, 250), 100_000_000),
+                transmission("C", "burst", (4, 0), (6, 0), 100_000_000),
+                transmission("N", "control", (1, 0), (1, 500), 100_000_000, emitting=False)]
+        self.assertEqual(protocol_durations({"transmissions": rows}), [0.25, 0.5, 2.0])
+
+    def test_durations_the_core_cannot_take_point_to_the_option(self):
+        many = [transmission(f"T{number}", "packet", (0, 0), (number + 1, 0), 100_000_000) for number in range(17)]
+        long = [transmission("L", "carrier", (0, 0), (90_000, 0), 100_000_000)]
+        refusal = ("Из длительностей передач протокола не вышел список для записи: задайте длительности "
+                   "ключом --durations")
+        data = fixture_envelope("sweep-occupancy-v1.json")
+        occupancy = encode({"format": OCCUPANCY_FORMAT, "format_version": 1, "data": data})
+        for rows in (many, long):
+            with self.subTest(rows=len(rows)):
+                with self.assertRaises(ValueError) as caught:
+                    load_pilot(occupancy, protocol(*rows))
+                self.assertEqual(str(caught.exception), refusal)
+        # A spoiled protocol is refused as a protocol, before any duration is taken from it.
+        with self.assertRaisesRegex(ValueError, "transmissions должен быть списком"):
+            protocol_durations({"transmissions": []})
 
     def test_the_protocol_artifact_is_checked(self):
         self.assertEqual(load_protocol(self.protocol), {"transmissions": PILOT_ROWS})
@@ -594,6 +631,18 @@ class PilotCommandTests(unittest.TestCase):
         self.assertEqual((code, error), (0, ""))
         self.assertEqual(check.read_text(encoding="utf-8").splitlines()[:-1],
                          target.read_text(encoding="utf-8").splitlines()[:-1])
+
+    def test_an_occupancy_export_needs_no_durations(self):
+        data = fixture_envelope("sweep-occupancy-v1.json")
+        recording_bytes = encode({"format": OCCUPANCY_FORMAT, "format_version": 1, "data": data})
+        source = protocol(fixture_carrier(data))
+        (self.root / "occupancy.json").write_bytes(recording_bytes)
+        (self.root / "carrier.json").write_bytes(source)
+        target = self.root / "pilot.txt"
+        code, error = self.run_command("--protocol", str(self.root / "carrier.json"), "--output", str(target),
+                                       source="occupancy.json")
+        self.assertEqual((code, error), (0, ""))
+        self.assertEqual(target.read_bytes(), export_text(recording_bytes, source).encode("utf-8"))
 
     def test_a_recording_without_a_protocol_is_refused(self):
         target = self.root / "pilot.txt"

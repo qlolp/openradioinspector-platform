@@ -25,7 +25,7 @@ from .report_text import (
     BINS, EVENTS, OBJECTS, SWEEPS, decimal_text, frequency_text, percent_text, plain_text, plural, shown,
 )
 from .sweep_context import MAX_CONTEXT_ID_LENGTH, MAX_FREQUENCY_HZ
-from .sweep_intercept import summarize_intercept
+from .sweep_intercept import summarize_intercept, validate_intercept_request
 
 METHOD = 'controlled_transmission_metrics'
 MAX_TRANSMISSIONS = 2000
@@ -103,6 +103,26 @@ def validate_protocol(data: Any) -> list[dict]:
         raise ValueError(f'transmissions должен быть списком из 1–{MAX_TRANSMISSIONS} объектов протокола')
     seen = set()
     return [_transmission(row, seen) for row in rows]
+
+
+def protocol_durations(protocol: dict) -> list[float]:
+    """The distinct durations of the objects of a protocol, shortest first.
+
+    A window read from an occupancy export needs durations to carry its timing
+    estimates. For a pilot the objects of the protocol are the natural ones.
+    What the core cannot take as durations is refused here, so that the reader
+    is told to name them instead of receiving a complaint about a list it never
+    passed.
+    """
+    durations = sorted({_seconds(row['end'] - row['start']) for row in validate_protocol(protocol)})
+    try:
+        validate_intercept_request(
+            {'sweep_id': 'durations', 'before': 0, 'after': 0, 'durations_seconds': durations}
+        )
+    except ValueError as exc:
+        raise ValueError('Из длительностей передач протокола не вышел список для записи: задайте длительности '
+                         'ключом --durations') from exc
+    return durations
 
 
 def _wilson(detected: int, total: int) -> list[float]:

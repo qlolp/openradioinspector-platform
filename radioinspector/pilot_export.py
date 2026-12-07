@@ -15,7 +15,7 @@ from .intercept_export import (
     rebuilt_window,
 )
 from .observation_conclusion import threshold_value
-from .pilot_metrics import render_pilot, score_pilot, validate_protocol
+from .pilot_metrics import protocol_durations, render_pilot, score_pilot, validate_protocol
 from .occupancy_export import MAX_ARTIFACT_BYTES
 from .sweep_settings import same_json
 
@@ -62,12 +62,16 @@ def _read(raw: bytes, protocol_raw, durations_seconds, threshold_dbm) -> dict:
         _require(protocol_raw is not None, 'Для метрик пилота нужен протокол контрольных передач (--protocol)')
         if source == OCCUPANCY_FORMAT:
             _require(threshold_dbm is None, 'Выгрузка занятости уже содержит порог, повторно его задавать не нужно')
-        window = load_window(raw, durations_seconds)
-        if source == OCCUPANCY_FORMAT:
-            window = rebuilt_window(window)
-        protocol = load_protocol(protocol_raw)
-        threshold = (threshold_value(data['occupancy']['threshold_dbm']) if source == OCCUPANCY_FORMAT
-                     else threshold_value(threshold_dbm))
+            protocol = load_protocol(protocol_raw)
+            # An occupancy export carries no durations: the objects of the protocol are the natural ones.
+            if durations_seconds is None:
+                durations_seconds = protocol_durations(protocol)
+            window = rebuilt_window(load_window(raw, durations_seconds))
+            threshold = threshold_value(data['occupancy']['threshold_dbm'])
+        else:
+            window = load_window(raw, durations_seconds)
+            protocol = load_protocol(protocol_raw)
+            threshold = threshold_value(threshold_dbm)
         result = score_pilot(window, protocol, threshold)
     else:
         raise ValueError('Нужна запись: выгрузка занятости, артефакт границ перехвата или артефакт результата')
@@ -90,11 +94,12 @@ def _checked(raw: bytes, protocol_raw, durations_seconds, threshold_dbm) -> dict
 def load_pilot(raw: bytes, protocol_raw: bytes = None, durations_seconds=None, threshold_dbm=None) -> dict:
     """Return the validated window with the protocol, the threshold and the metrics recomputed.
 
-    The recording is an occupancy export (its recorded threshold, needs
-    ``durations_seconds``) or an intercept artifact (its durations, the
-    ``threshold_dbm``). Both need the protocol artifact ``protocol_raw``. A
-    result artifact carries everything, takes no options and is rejected when
-    the recorded result disagrees with the recomputed one.
+    The recording is an occupancy export (its recorded threshold; without
+    ``durations_seconds`` the durations of the protocol's objects are taken) or
+    an intercept artifact (its durations, the ``threshold_dbm``). Both need the
+    protocol artifact ``protocol_raw``. A result artifact carries everything,
+    takes no options and is rejected when the recorded result disagrees with the
+    recomputed one.
     """
     loaded = _checked(raw, protocol_raw, durations_seconds, threshold_dbm)
     return dict(loaded['window'], protocol=loaded['protocol'], threshold_dbm=loaded['threshold_dbm'],
@@ -135,7 +140,7 @@ def main(argv=None) -> int:
                         'не нужен для артефакта результата')
     parser.add_argument('--output', type=Path, required=True, help='новый файл; существующие файлы не заменяются')
     parser.add_argument('--durations', help='длительности передачи в секундах через запятую, 1–16 различных значений; '
-                        'нужны для выгрузки занятости')
+                        'для выгрузки занятости по умолчанию берутся длительности передач протокола')
     parser.add_argument('--threshold', metavar='DBM', help='порог в dBm для артефакта границ перехвата; выгрузка '
                         'занятости содержит свой порог')
     parser.add_argument('--json', action='store_true', help='сохранить переносимый JSON вместо текста')
