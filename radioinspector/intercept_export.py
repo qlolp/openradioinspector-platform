@@ -150,12 +150,22 @@ def load_window(raw: bytes, durations_seconds=None) -> dict:
         raise ValueError('Некорректный артефакт окна') from exc
 
 
-def _load(raw: bytes, durations_seconds) -> dict:
+def read_envelope(raw: bytes) -> dict:
+    """Return the strictly parsed artifact envelope: ``format``, version 1 and an object of ``data``.
+
+    Read by the commands that take an exported window and by the one that takes
+    a conclusion about it.
+    """
     artifact = _strict_json(raw)
     _require(isinstance(artifact, dict) and set(artifact) == {'format', 'format_version', 'data'})
     _require(type(artifact['format_version']) is int and artifact['format_version'] == 1)
+    _require(isinstance(artifact['data'], dict))
+    return artifact
+
+
+def _load(raw: bytes, durations_seconds) -> dict:
+    artifact = read_envelope(raw)
     data = artifact['data']
-    _require(isinstance(data, dict))
     request = dict(sweep_id=data['anchor_id'], **data['requested'])
     if artifact['format'] == OCCUPANCY_FORMAT:
         data = parse_occupancy_artifact(raw)

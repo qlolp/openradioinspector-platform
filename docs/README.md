@@ -58,7 +58,7 @@
 <details>
 <summary>Спектр, сравнение измерений и работа с архивом</summary>
 
-- Показ и исследование. [Представление спектра](spectrum-presentation.md) · [Инспектор](spectrum-inspection.md) · [История частоты](frequency-history.md) · [Качество свипа](sweep-quality.md) · [Спектральная маска](spectral-mask-analysis.md) · [Границы перехвата](sweep-intercept.md)
+- Показ и исследование. [Представление спектра](spectrum-presentation.md) · [Инспектор](spectrum-inspection.md) · [История частоты](frequency-history.md) · [Качество свипа](sweep-quality.md) · [Спектральная маска](spectral-mask-analysis.md) · [Границы перехвата](sweep-intercept.md) · [Заключение по окну](observation-conclusion.md)
 - Порог и эталон. [Адаптивный порог](adaptive-sweep-threshold.md) · [Три свипа](three-sweep-thresholds.md) · [Усреднённый эталон](averaged-sweep-reference.md) · [Обнаружение изменений](sweep-change-detection.md) · [Сравнение свипов](sweep-comparison.md) · [Экспорт усреднения](sweep-average-export.md)
 - Перенос источников. [Пакетный ввод](archive-ingest.md) · [Потоковый ввод](archive-stream.md) · [Потоковый экспорт](archive-export-stream.md) · [Поток аудио](audio-stream.md) · [Целостность SigMF](sigmf-integrity.md)
 
