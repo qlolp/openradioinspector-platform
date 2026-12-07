@@ -1,0 +1,59 @@
+# Публикация закрытого пилота в Gitea Releases
+
+Утилита `tools/release/gitea_pilot_release.py` публикует уже собранный и проверенный каталог `pilot-packages/<SHA>/<цель>` (с `pilot.json`, созданным `tools/release/pilot_packages.py`) в **приватный релиз Gitea** — без обращения к GitHub и без перезаписи существующих тегов.
+
+## Ограничения и проверки (fail-closed)
+
+- Принимается только HTTPS-адрес Gitea (адреса `github.com`, `http://`, встроенные учётные данные в URL и HTTP-редиректы отклоняются).
+- Токен читается только из переменной окружения `ORI_GITEA_TOKEN` или приватного файла `--token-file` (на POSIX строго `chmod 600`), не из аргументов командной строки.
+- Перед созданием релиза проверяется, что репозиторий в Gitea имеет `private=true`, коммит `<SHA>` присутствует в этом репозитории, а тег ещё не существует.
+- Релиз сначала создаётся как **черновик (`draft=true`)**. Загружаются файлы пакета, `pilot.json`, опциональный JSON-протокол приёмки `--acceptance-receipt` и вычисленный `SHA256SUMS`.
+- Каждый загруженный файл скачивается обратно с того же origin и сверяется по размеру и SHA-256. Перевод из `draft` в опубликованный prerelease выполняется только после 100% совпадения контрольных сумм; при любом несовпадении релиз остаётся черновиком.
+- Для подписанного macOS-пилота флаг `--require-signing developer-id` отклоняет отсутствие `signing: "developer-id"` в `pilot.json` и любые `*-adhoc.dmg`.
+
+## Команды
+
+1. Локальный план и проверка каталога без сети:
+
+```sh
+python -m tools.release.gitea_pilot_release plan \
+  --server https://pi5-ai-2.tailc3b1bc.ts.net/git \
+  --repo evgeny/openradioinspector-migration-pilot \
+  --tag v0.4.0-pilot.1 \
+  --platform macos \
+  --revision "$SOURCE_SHA" \
+  --require-signing developer-id \
+  "$PRIVATE_PACKAGE_DIR"
+```
+
+2. Публикация (по умолчанию `prerelease=true`; с `--draft` релиз остаётся черновиком):
+
+```sh
+python -m tools.release.gitea_pilot_release publish \
+  --server https://pi5-ai-2.tailc3b1bc.ts.net/git \
+  --repo evgeny/openradioinspector-migration-pilot \
+  --tag v0.4.0-pilot.1 \
+  --platform macos \
+  --revision "$SOURCE_SHA" \
+  --require-signing developer-id \
+  --token-file ~/.config/ori/gitea-token \
+  "$PRIVATE_PACKAGE_DIR"
+```
+
+3. Независимая проверка уже опубликованного релиза в Gitea:
+
+```sh
+python -m tools.release.gitea_pilot_release verify-remote \
+  --server https://pi5-ai-2.tailc3b1bc.ts.net/git \
+  --repo evgeny/openradioinspector-migration-pilot \
+  --tag v0.4.0-pilot.1 \
+  --platform macos \
+  --revision "$SOURCE_SHA" \
+  --require-signing developer-id \
+  --token-file ~/.config/ori/gitea-token
+```
+
+## Статус проверки
+
+- **Реализовано и проверено на синтетических тестах:** `tests/test_gitea_pilot_release.py` (локальный эфемерный HTTP-сервер Gitea API, проверка round-trip SHA-256, отказ при повреждённом скачивании, отказ на публичном репозитории, редиректах, дубликате тега, ad-hoc DMG при `--require-signing developer-id` и небезопасных правах файла токена).
+- **Не проверено в этой сессии:** живая публикация боевого подписанного `Developer ID` DMG и аппаратная приёмка на MacBook Air.
