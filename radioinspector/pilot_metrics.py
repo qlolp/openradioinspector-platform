@@ -196,11 +196,17 @@ def _wilson(detected: int, total: int) -> list[float]:
     return [max(0.0, center - radius), min(1.0, center + radius)]
 
 
-def _spread(values: list) -> dict:
-    """The least, the median and the largest of the values; all None without values."""
+def _spread(values: list, microseconds: bool = False) -> dict:
+    """The least, the median and the largest of the values; all None without values.
+
+    Latencies are mediated in whole microseconds: the mean of two floats is
+    not the mean of the numbers they stand for, and it printed 0.075 s as
+    0.07500000000000001.
+    """
     if not values:
         return {'min': None, 'median': None, 'max': None}
-    return {'min': min(values), 'median': statistics.median(values), 'max': max(values)}
+    middle = statistics.median([round(value * 1_000_000) for value in values]) if microseconds else statistics.median(values)
+    return {'min': min(values), 'median': middle / 1_000_000 if microseconds else middle, 'max': max(values)}
 
 
 def _seconds(span: timedelta) -> float:
@@ -304,8 +310,8 @@ def _completeness(mine: list) -> dict:
         'wilson_95': _wilson(len(found), len(mine)),
         'missed': [entry['id'] for entry in mine if not entry['detected']],
         'detecting_sweeps': _spread([entry['detecting_sweeps'] for entry in found]),
-        'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found]),
-        'latency_max_seconds': _spread([entry['latency_max_seconds'] for entry in found]),
+        'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found], microseconds=True),
+        'latency_max_seconds': _spread([entry['latency_max_seconds'] for entry in found], microseconds=True),
         # None without cycles of review: there is nothing to compare the share with.
         'timing_at_least_median': statistics.median(lowers) if None not in lowers else None,
         'timing_at_most_median': statistics.median(uppers) if None not in uppers else None,
