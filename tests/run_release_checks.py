@@ -927,8 +927,9 @@ class Fixture:
                 raise ReleaseCheckError(f"{self.module}: startup failed or timed out\n{self.diagnostics()}")
             time.sleep(0.05)
 
-    def close(self, timeout: float) -> None:
+    def close(self, timeout: float, *, stop_timeout: float | None = None) -> None:
         forced = False
+        reap_timeout = timeout if stop_timeout is None else stop_timeout
         try:
             # Closing only our pipe is the portable graceful shutdown protocol.
             if self.process.stdin is not None:
@@ -940,11 +941,11 @@ class Fixture:
                 self.process.wait(timeout=timeout)
             except subprocess.TimeoutExpired:
                 forced = True
-                _stop_command(self.process, timeout, self.job)
+                _stop_command(self.process, reap_timeout, self.job)
             if ((self.job is not None and _job_still_active(self.job,timeout)) or
                     (self.job is None and _signal_group(self.process, 0))):
                 forced = True
-                _stop_command(self.process, timeout, self.job)
+                _stop_command(self.process, reap_timeout, self.job)
             output = _read(self.path)
             try:
                 final = json.loads(output.splitlines()[-1])

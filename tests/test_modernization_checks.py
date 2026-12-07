@@ -240,15 +240,44 @@ class ModernizationChecksTests(unittest.TestCase):
                 self.assertFalse(any(destination.glob('*.sqlite')))
 
     def test_timeout_uses_owned_cleanup_and_preserves_partial_modern_output(self):
+        import time
         from tools.modernization.checks import Check
-        command = [sys.executable, '-u', '-c', 'import time; print("modern child started", flush=True); time.sleep(60)']
-        with tempfile.TemporaryDirectory() as folder, patch.object(release, 'modern_commands', return_value=[Check('modern-timeout',command,'node')]), redirect_stdout(io.StringIO()):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                release.release_checks(modern=True, research_python=sys.executable, command_timeout=2, shutdown_timeout=3, report_dir=Path(folder))
-            destination = next(Path(folder).glob('run-*'))
-            self.assertIn('modern child started', (destination / 'modern-timeout.log').read_text())
-            self.assertFalse(json.loads((destination / 'summary.json').read_text())['successful'])
-            self.assertFalse(json.loads((destination / 'modern-results.json').read_text())['successful'])
+        startup_budget = 30 if sys.platform == 'win32' else 10
+        shutdown_budget = 15 if sys.platform == 'win32' else 3
+        with tempfile.TemporaryDirectory() as folder:
+            ready = Path(folder) / 'modern-started'
+            command = [
+                sys.executable, '-u', '-c',
+                f'from pathlib import Path; import time; print("modern child started", flush=True); '
+                f'Path({str(ready)!r}).write_text("ready"); time.sleep(60)',
+            ]
+            wait_target = release.process_ownership.OwnedCommand if os.name == 'posix' else subprocess.Popen
+            original_wait = wait_target.wait
+
+            def wait_after_child_start(process, timeout=None):
+                if timeout == startup_budget:
+                    deadline = time.monotonic() + startup_budget
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(ready.exists(), 'modern child did not become ready')
+                    return original_wait(process, timeout=0.2)
+                return original_wait(process, timeout=timeout)
+
+            with patch.object(release, 'modern_commands', return_value=[Check('modern-timeout', command, 'node')]), \
+                    patch.object(wait_target, 'wait', wait_after_child_start), \
+                    redirect_stdout(io.StringIO()):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    release.release_checks(
+                        modern=True,
+                        research_python=sys.executable,
+                        command_timeout=startup_budget,
+                        shutdown_timeout=shutdown_budget,
+                        report_dir=Path(folder),
+                    )
+                destination = next(Path(folder).glob('run-*'))
+                self.assertIn('modern child started', (destination / 'modern-timeout.log').read_text())
+                self.assertFalse(json.loads((destination / 'summary.json').read_text())['successful'])
+                self.assertFalse(json.loads((destination / 'modern-results.json').read_text())['successful'])
 
     def test_framework_counts_reject_ignored_filtered_empty_and_skipped_suites(self):
         from tools.modernization.checks import count_tests

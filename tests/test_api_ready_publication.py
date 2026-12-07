@@ -102,10 +102,11 @@ class ReadyPublicationTests(unittest.TestCase):
 
     def test_actual_fixture_never_exposes_an_unwritten_ready_file(self):
         root = Path(__file__).resolve().parents[1]
+        startup_timeout = 45 if sys.platform == "win32" else 15
         with tempfile.TemporaryDirectory(prefix="ori-ready-publication-") as temporary, socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
-            listener.settimeout(15)
+            listener.settimeout(startup_timeout)
             port = listener.getsockname()[1]
 
             class BarrierNode(api_parity.OwnedNode):
@@ -126,8 +127,8 @@ class ReadyPublicationTests(unittest.TestCase):
                             while frame is not None and frame.f_code.co_name!='fixture_node':frame=frame.f_back
                             if frame is not None and 'core' in frame.f_locals:
                                 paused=True
-                                with socket.create_connection(('127.0.0.1',{port}),timeout=10) as control:
-                                    control.settimeout(15)
+                                with socket.create_connection(('127.0.0.1',{port}),timeout={startup_timeout}) as control:
+                                    control.settimeout({startup_timeout})
                                     control.sendall(json.dumps(dict(url=frame.f_locals['core'].url)).encode()+bytes([10]))
                                     assert control.recv(1)==b'g'
                             return output
@@ -164,13 +165,13 @@ class ReadyPublicationTests(unittest.TestCase):
                 thread.start()
                 try:
                     connection, _ = listener.accept()
-                    connection.settimeout(15)
+                    connection.settimeout(startup_timeout)
                     with connection.makefile("rb") as stream:
                         actual = json.loads(stream.readline())
                     exposed = node.ready.exists()
                     raw_at_barrier = node.ready.read_bytes().hex() if exposed else None
                     connection.sendall(b"g")
-                    thread.join(20)
+                    thread.join(startup_timeout + 5)
                     self.assertFalse(thread.is_alive(), "original owned reader did not finish")
                     evidence = dict(exposed_before_write=exposed, raw_ready_hex_at_barrier=raw_at_barrier,
                                     strict_reader_values=strict_reads, actual_bound_url=actual["url"],
@@ -187,7 +188,7 @@ class ReadyPublicationTests(unittest.TestCase):
                         except OSError:
                             pass
                         connection.close()
-                    thread.join(20)
+                    thread.join(startup_timeout + 5)
                     if not thread.is_alive():
                         node.close()
             self.assertTrue(node.joined)
