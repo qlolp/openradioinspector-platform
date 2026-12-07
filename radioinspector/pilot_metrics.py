@@ -396,6 +396,63 @@ def _alerts(items: list, grid: list, above: list, explained: list, starts: list,
     }
 
 
+def list_events(window: dict, protocol: dict | None = None, threshold_dbm: Any = None) -> dict:
+    """Every sample of a window strictly above a threshold, with what explains it.
+
+    An event is one sample: its sweep, its bin, the frequency and the level.
+    Its time is the interval of the sweep, for the instant of the sample inside
+    it is not recorded. With a protocol every event names the emitting objects
+    that explain it and the objects that do not emit while it covers: a sample
+    is explained by every object at its frequency that overlaps its sweep, as in
+    ``score_pilot``. Without a protocol nothing is explained and nothing is a
+    false alarm: the protocol was not given.
+    """
+    threshold = threshold_value(threshold_dbm)
+    if threshold is None:
+        raise ValueError('Для событий по порогу нужен порог dBm')
+    items, starts, ends = _window_times(window)
+    grid = window['frequencies_hz']
+    with_protocol = protocol is not None
+    explained: list[dict] = [{} for _ in items]
+    controlled: list[dict] = [{} for _ in items]
+    if with_protocol:
+        # The protocol is checked the way the pilot checks it: one protocol, one verdict.
+        rows = validate_protocol(protocol)
+        _, _, bins_of = _check_observed(rows, items, starts, ends, grid)
+        _check_hops(rows)
+        for row in rows:
+            marks = explained if row['emitting'] else controlled
+            for s in range(len(items)):
+                if max(starts[s], row['start']) <= min(ends[s], row['end']):
+                    for index in bins_of[row['frequency_hz']]:
+                        marks[s].setdefault(index, []).append(row['id'])
+    events = []
+    for s, item in enumerate(items):
+        for index, level in enumerate(item['levels']):
+            if level > threshold:
+                event = {'sweep_id': item['id'], 'offset': item['offset'], 'interval': dict(item['interval']),
+                         'bin_index': index, 'frequency_hz': grid[index], 'level_dbm': level}
+                if with_protocol:
+                    event['explained_by'] = explained[s].get(index, [])
+                    event['control_of'] = controlled[s].get(index, [])
+                events.append(event)
+    explained_count = sum(1 for event in events if event['explained_by']) if with_protocol else None
+    return {
+        'events': events,
+        'summary': {
+            'events': len(events),
+            'samples': len(items) * len(grid),
+            'above_fraction': len(events) / (len(items) * len(grid)),
+            'sweeps_with_events': len({event['sweep_id'] for event in events}),
+            # None without a protocol: there is nothing to explain with, and no false alarm either.
+            'explained': explained_count,
+            'unexplained': len(events) - explained_count if with_protocol else None,
+            'on_controls': sum(1 for event in events if event['control_of'] and not event['explained_by'])
+            if with_protocol else None,
+        },
+    }
+
+
 def score_pilot(window: dict, protocol: dict, threshold_dbm: Any = None) -> dict:
     """Score the objects of a pilot protocol against a validated window.
 
