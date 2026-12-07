@@ -238,6 +238,18 @@ class PilotScoringTests(unittest.TestCase):
         self.assertEqual((alerts["above_threshold"], alerts["explained"], alerts["false"]), (7, 7, 0))
         self.assertNotIn("no_rate", codes(scored([*PILOT_ROWS, legitimate])))
 
+    def test_two_packets_inside_one_sweep_are_credited_together(self):
+        # The sweep 2.0–2.25 s holds the sample of the packet B. The packet that follows it inside
+        # the same sweep is credited by that sample too: the pilot cannot tell them apart. A packet
+        # between two sweeps stays unseen, next to B or without it.
+        neighbour = transmission("B2", "short_packet", (2, 210), (2, 240), 100_200_000)
+        apart = transmission("B3", "short_packet", (2, 300), (2, 330), 100_200_000)
+        self.assertEqual(scored([neighbour, apart])["classes"]["short_packet"]["missed"], ["B3"])
+        entry = scored([*PILOT_ROWS, neighbour, apart])["classes"]["short_packet"]
+        self.assertEqual((entry["detected"], entry["transmitted"], entry["missed"]), (2, 4, ["C", "B3"]))
+        self.assertEqual(entry["detecting_sweeps"], {"min": 1, "median": 1, "max": 1})
+        self.assertIn("попавшие в один свип, не различаются", render_pilot(scored([*PILOT_ROWS, neighbour])))
+
     def test_a_rate_per_day_needs_an_hour_of_recording(self):
         long_specs = [((0, 0), (0, 100)), ((3600, 0), (3600, 100))]
         result = scored([transmission("E", "packet", (0, 0), (0, 50), 100_000_000)],
