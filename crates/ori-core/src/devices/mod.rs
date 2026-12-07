@@ -47,6 +47,8 @@ enum WorkerStop {
     Cancel,
 }
 
+pub(crate) const WORKER_SUMMARY_SESSION_LIMIT: usize = 1000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
     #[error("{0}")]
@@ -59,6 +61,10 @@ pub enum DeviceError {
     Denied,
     #[error("Device command queue is full")]
     QueueFull,
+    #[error(
+        "Worker summary exceeds the {limit}-session bound; request /api/v1/sessions/{{id}}/workers for a specific session"
+    )]
+    SummaryLimitExceeded { limit: usize },
     #[error("Worker start was cancelled by stop")]
     Cancelled,
     #[error("Device manager is closed")]
@@ -1109,9 +1115,14 @@ impl DeviceManager {
         let sessions = if let Some(id) = session {
             vec![self.session(id).await?]
         } else {
-            let page = self.archive.list_sessions(1000, None).await?;
+            let page = self
+                .archive
+                .list_sessions(WORKER_SUMMARY_SESSION_LIMIT, None)
+                .await?;
             if page.next_cursor.is_some() {
-                return Err(DeviceError::QueueFull);
+                return Err(DeviceError::SummaryLimitExceeded {
+                    limit: WORKER_SUMMARY_SESSION_LIMIT,
+                });
             }
             page.items
                 .iter()
@@ -1192,7 +1203,9 @@ impl DeviceManager {
         // flooding the bounded archive reader pool with one lookup per target.
         let mut result = Ok(());
         for target in targets {
-            let stopped = self.stop_stream(&target.session_id, &target.stream_id).await;
+            let stopped = self
+                .stop_stream(&target.session_id, &target.stream_id)
+                .await;
             result = result.and(stopped.map(|_| ()));
         }
         result
