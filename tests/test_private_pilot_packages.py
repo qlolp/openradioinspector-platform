@@ -1,4 +1,5 @@
 import io
+import json
 import os
 import tarfile
 import tempfile
@@ -108,3 +109,101 @@ class PilotPackageTests(unittest.TestCase):
             (dest / "unexpected").touch()
             with self.assertRaisesRegex(ValueError, "inventory"):
                 pilot.verify(dest, "c" * 40, "android")
+
+    def test_developer_id_signing_is_macos_only_and_rejects_adhoc_artifacts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            adhoc = root / "OpenRadioInspector-0.4.0-macos.rc.1-macos-arm64-adhoc.dmg"
+            signed = root / "OpenRadioInspector-0.4.0-macos.rc.1-macos-arm64.dmg"
+            adhoc.write_bytes(b"adhoc dmg")
+            signed.write_bytes(b"signed dmg")
+            sha = "d" * 40
+
+            with self.assertRaisesRegex(ValueError, "only supported for macos"):
+                pilot.stage([signed], root / "win", sha, "windows", signing="developer-id")
+
+            with self.assertRaisesRegex(ValueError, "ad-hoc DMG"):
+                pilot.stage([adhoc], root / "bad", sha, "macos", signing="developer-id")
+
+            dest = root / "signed-macos"
+            manifest = pilot.stage([signed], dest, sha, "macos", signing="developer-id")
+            self.assertEqual(manifest["channel"], "developer-id-pilot")
+            self.assertEqual(manifest["signing"], "developer-id")
+            self.assertEqual(
+                pilot.verify(dest, sha, "macos", signing="developer-id"), manifest
+            )
+            with self.assertRaisesRegex(ValueError, "identity"):
+                pilot.verify(dest, sha, "macos", signing="engineering")
+
+    def test_developer_id_build_fails_closed_without_credentials(self):
+        sha = "e" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "out"
+            with patch.object(pilot.subprocess, "check_output", side_effect=[sha, ""]), \
+                    patch.object(pilot.platform, "system", return_value="Darwin"), \
+                    patch.object(pilot.platform, "machine", return_value="arm64"), \
+                    patch.dict(os.environ, {}, clear=True), \
+                    patch.object(pilot.subprocess, "run") as run_mock:
+                with self.assertRaisesRegex(ValueError, "ORI_MAC_CERT_SHA1"):
+                    pilot.build("macos", sha, dest, signing="developer-id")
+                run_mock.assert_not_called()
+
+    def test_developer_id_build_provisions_and_cleans_ephemeral_keychain_and_verifies_frozen_manifest(self):
+        sha = "f" * 40
+        env = {
+            "ORI_MAC_CERT_SHA1": "1" * 40,
+            "ORI_MAC_TEAM_ID": "TEAM123456",
+            "ORI_MAC_P12": "ZmFrZQ==",
+            "ORI_MAC_P12_PASSWORD": "secret",
+            "ORI_NOTARY_P8": "ZmFrZQ==",
+            "ORI_NOTARY_KEY_ID": "KEY123",
+            "ORI_NOTARY_ISSUER": "issuer-uuid",
+        }
+        for fail_build in (False, True):
+            with self.subTest(fail_build=fail_build), tempfile.TemporaryDirectory() as tmp:
+                dest = Path(tmp) / "dest"
+                calls = []
+
+                def fake_run(cmd, cwd=None, env=None, check=False):
+                    calls.append((list(cmd), dict(env or {})))
+                    if "signing_keychain.py" in cmd[1] and cmd[2] == "prepare":
+                        Path(env["GITHUB_ENV"]).write_text(
+                            "ORI_NOTARY_KEYCHAIN=/tmp/kc\nORI_HOSTED_NOTARY_PROFILE=ori-release\n",
+                            encoding="utf-8",
+                        )
+                    elif "build_personal_rc.py" in cmd[1]:
+                        self.assertIn("--developer-id", cmd)
+                        self.assertEqual(env.get("ORI_HOSTED_NOTARY_PROFILE"), "ori-release")
+                        if fail_build:
+                            raise RuntimeError("simulated notarization failure")
+                        out_dir = Path(cmd[cmd.index("--output-dir") + 1])
+                        (out_dir / "packages").mkdir(parents=True)
+                        (out_dir / "packages" / "OpenRadioInspector-0.4.0-macos-arm64.dmg").write_bytes(b"signed-notarized")
+                        (out_dir / "frozen").mkdir(parents=True)
+                        (out_dir / "frozen" / "macos-manifest.json").write_text(
+                            json.dumps({
+                                "signing": {
+                                    "kind": "developer-id",
+                                    "hardened_runtime": True,
+                                    "timestamp": True,
+                                    "stapled": True,
+                                }
+                            }),
+                            encoding="utf-8",
+                        )
+
+                with patch.object(pilot.subprocess, "check_output", side_effect=[sha, ""]), \
+                        patch.object(pilot.platform, "system", return_value="Darwin"), \
+                        patch.object(pilot.platform, "machine", return_value="arm64"), \
+                        patch.dict(os.environ, env, clear=True), \
+                        patch.object(pilot.subprocess, "run", side_effect=fake_run):
+                    if fail_build:
+                        with self.assertRaisesRegex(RuntimeError, "notarization"):
+                            pilot.build("macos", sha, dest, signing="developer-id")
+                        self.assertFalse(dest.exists())
+                    else:
+                        result = pilot.build("macos", sha, dest, signing="developer-id")
+                        self.assertEqual(result["channel"], "developer-id-pilot")
+                        self.assertEqual(result["signing"], "developer-id")
+                actions = [c[0][2] for c in calls if "signing_keychain.py" in c[0][1]]
+                self.assertEqual(actions, ["prepare", "cleanup"])

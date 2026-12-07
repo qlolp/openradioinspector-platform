@@ -825,6 +825,12 @@ def source_cases():
     add("list-source-sweeps","GET",base+"/sweeps?limit=100")
     add("list-source-observations","GET",base+"/observations?limit=100")
     add("sweep-summaries","GET",base+"/sweep-summaries?limit=100")
+    add("sweep-references-unfiltered","GET",base+"/sweep-references")
+    add("sweep-references-stream-filter","GET",base+"/sweep-references?stream_id="+quote(spectrum,safe=""))
+    add("sweep-references-unknown-query","GET",base+"/sweep-references?limit=100",status=400,unchanged=True)
+    add("sweep-references-duplicate-query","GET",
+        base+"/sweep-references?stream_id="+quote(spectrum,safe="")+"&stream_id="+quote(spectrum,safe=""),
+        status=400,unchanged=True)
     add("create-candidate","POST",base+"/candidates",{"id":"candidate-é","source_stream_id":spectrum,
         "interval":interval,"center_frequency_hz":100000003,"bandwidth_hz":1,"peak_level":-0.0,"score":-1.0000000000000002,
         "level_unit":"dBm","observation_ids":["é"]},status=201)

@@ -170,3 +170,30 @@ class OpenAPIContractTests(unittest.TestCase):
         self.assertEqual((response['data']['source']['session_id'], response['data']['source']['stream_id']),
                          (session_id, stream_id))
         self.validate_response(self.contract(), path, 'post', status, response)
+
+    def test_sweep_references_query_contract_matches_live_requests(self):
+        spec = self.contract()
+        template = '/api/v1/sessions/{id}/sweep-references'
+        operation = spec['paths'][template]['get']
+        query_params = [p for p in operation.get('parameters', []) if p['in'] == 'query']
+        self.assertEqual([p['name'] for p in query_params], ['stream_id'])
+        self.assertFalse(query_params[0].get('required', False))
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        session = created['data']
+        stream_id = session['streams'][0]['id']
+        base = template.replace('{id}', session['id'])
+        status, unfiltered = self.request('GET', base)
+        self.assertEqual(status, 200, unfiltered)
+        self.assertIsNone(unfiltered['data']['stream_id'])
+        self.assertEqual(unfiltered['data']['items'], [])
+        self.validate_response(spec, template, 'get', status, unfiltered)
+        status, filtered = self.request('GET', f'{base}?stream_id={stream_id}')
+        self.assertEqual(status, 200, filtered)
+        self.assertEqual(filtered['data']['stream_id'], stream_id)
+        self.assertEqual(filtered['data']['items'], [])
+        self.validate_response(spec, template, 'get', status, filtered)
+        for bad_query in ('?limit=10', '?offset=0', f'?stream_id={stream_id}&stream_id={stream_id}'):
+            with self.subTest(query=bad_query):
+                status, rejected = self.request('GET', base + bad_query)
+                self.assertEqual(status, 400, rejected)
+                self.assertEqual(rejected['error']['code'], 'invalid_request')
