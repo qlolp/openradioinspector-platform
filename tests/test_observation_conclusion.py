@@ -16,8 +16,9 @@ from radioinspector.conclusion_export import FORMAT, export_json, export_text, l
 from radioinspector.contracts import Sweep, to_primitive
 from radioinspector.intercept_export import FORMAT as INTERCEPT_FORMAT, OCCUPANCY_FORMAT, load_window
 from radioinspector.observation_conclusion import (
-    IDENTIFICATION_TEXT, LIMITS, MAX_SHOWN_ID_CHARS, MAX_TOP_BINS, METHOD, build_conclusion, render_conclusion,
+    IDENTIFICATION_TEXT, LIMITS, MAX_TOP_BINS, METHOD, build_conclusion, render_conclusion,
 )
+from radioinspector.report_text import MAX_SHOWN_ID_CHARS, decimal_text, frequency_text, percent_text
 from radioinspector.occupancy_export import MAX_ARTIFACT_BYTES, MAX_MESSAGE_CHARS
 from radioinspector.sweep_context import calculate_sweep_context
 from radioinspector.sweep_intercept import summarize_intercept
@@ -328,30 +329,28 @@ class ConclusionTextTests(unittest.TestCase):
             self.assertNotRegex(text, r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
     def test_bounds_are_rounded_outwards_and_never_shown_as_zero(self):
-        from radioinspector.observation_conclusion import _decimal, _percent
         # 20.836666… % is shown as 20.83 % below and would be 20.84 % when rounded to nearest.
-        self.assertEqual(_percent(0.20836666666666667, ROUND_FLOOR), "20.83 %")
-        self.assertEqual(_percent(0.20833333333333334, ROUND_FLOOR), "20.83 %")
-        self.assertEqual(_percent(0.9166666666666666, ROUND_CEILING), "91.67 %")
-        self.assertEqual(_percent(1.0, ROUND_CEILING), "100 %")
-        self.assertEqual(_percent(0.0, ROUND_FLOOR), "0 %")
-        self.assertEqual(_percent(1e-9, ROUND_CEILING), "0.000001 %")
-        self.assertEqual(_percent(1e-9, ROUND_FLOOR), "0 %")
-        self.assertEqual(_percent(1 / 3), "33.33 %")
+        self.assertEqual(percent_text(0.20836666666666667, ROUND_FLOOR), "20.83 %")
+        self.assertEqual(percent_text(0.20833333333333334, ROUND_FLOOR), "20.83 %")
+        self.assertEqual(percent_text(0.9166666666666666, ROUND_CEILING), "91.67 %")
+        self.assertEqual(percent_text(1.0, ROUND_CEILING), "100 %")
+        self.assertEqual(percent_text(0.0, ROUND_FLOOR), "0 %")
+        self.assertEqual(percent_text(1e-9, ROUND_CEILING), "0.000001 %")
+        self.assertEqual(percent_text(1e-9, ROUND_FLOOR), "0 %")
+        self.assertEqual(percent_text(1 / 3), "33.33 %")
         for value, text in ((6.5, "6.5"), (0.125, "0.125"), (100.0, "100"), (-71.0, "-71"), (-72.25, "-72.25"),
                             (-71.1234567, "-71.1234567"), (1e-9, "1e-09"), (3.4999999996, "3.4999999996"),
                             (0.1 + 0.2, "0.30000000000000004"), (0.0, "0")):
             with self.subTest(value=value):
-                self.assertEqual(_decimal(value), text)
-                self.assertEqual(float(_decimal(value)), value)
+                self.assertEqual(decimal_text(value), text)
+                self.assertEqual(float(decimal_text(value)), value)
 
     def test_a_frequency_takes_the_unit_of_its_order(self):
-        from radioinspector.observation_conclusion import _frequency
         for hz, text in ((0, "0 Гц"), (100, "100 Гц"), (999, "999 Гц"), (1_000, "1 кГц"), (12_500, "12.5 кГц"),
                          (999_999, "999.999 кГц"), (1_000_000, "1 МГц"), (100_100_000, "100.1 МГц"),
                          (2_400_000_000, "2.4 ГГц"), (9007199254740991, "9007199.254740991 ГГц")):
             with self.subTest(hz=hz):
-                self.assertEqual(_frequency(hz), text)
+                self.assertEqual(frequency_text(hz), text)
 
     def test_a_short_transmission_is_not_shown_as_certain(self):
         # One cycle of 1 s closed by a sweep of 0.1 s: a transmission of 1 µs is seen from at most 0.100001 s.
