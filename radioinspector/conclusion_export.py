@@ -12,10 +12,12 @@ import sys
 import tempfile
 
 from .intercept_export import (
-    FORMAT as INTERCEPT_FORMAT, OCCUPANCY_FORMAT, load_window, parse_durations, read_envelope,
+    FORMAT as INTERCEPT_FORMAT, OCCUPANCY_FORMAT, envelope, load_window, parse_durations, read_envelope,
+    rebuilt_window,
 )
 from .observation_conclusion import build_conclusion, render_conclusion, threshold_value
 from .occupancy_export import MAX_ARTIFACT_BYTES
+from .sweep_settings import same_json
 
 FORMAT = 'openradioinspector-observation-conclusion'
 THRESHOLD_TEXT = re.compile(r'-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
@@ -24,18 +26,6 @@ THRESHOLD_TEXT = re.compile(r'-?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?')
 def _require(condition, message='Некорректный или несогласованный артефакт заключения'):
     if not condition:
         raise ValueError(message)
-
-
-def _same(recorded, recomputed) -> bool:
-    """Equality of two JSON values: the order of object keys does not matter, the type of a number does."""
-    def canonical(value):
-        return json.dumps(value, ensure_ascii=False, allow_nan=False, sort_keys=True)
-    return canonical(recorded) == canonical(recomputed)
-
-
-def _envelope(data) -> bytes:
-    return json.dumps({'format': INTERCEPT_FORMAT, 'format_version': 1, 'data': data},
-                      ensure_ascii=False, allow_nan=False).encode('utf-8')
 
 
 def _read(raw: bytes, durations_seconds, threshold_dbm) -> dict:
@@ -48,14 +38,16 @@ def _read(raw: bytes, durations_seconds, threshold_dbm) -> dict:
                  'Артефакт заключения уже содержит длительности и порог, повторно их задавать не нужно')
         _require(set(data) == {'window', 'threshold_dbm', 'conclusion'})
         # The window is an intercept artifact: it is checked the way that artifact is.
-        window = load_window(_envelope(data['window']))
+        window = load_window(envelope(data['window'], INTERCEPT_FORMAT))
         threshold = threshold_value(data['threshold_dbm'])
         conclusion = build_conclusion(window, threshold)
-        _require(_same(data['conclusion'], conclusion), 'Записанное заключение не совпадает с пересчитанным')
+        _require(same_json(data['conclusion'], conclusion), 'Записанное заключение не совпадает с пересчитанным')
     elif source in (OCCUPANCY_FORMAT, INTERCEPT_FORMAT):
         if source == OCCUPANCY_FORMAT:
             _require(threshold_dbm is None, 'Выгрузка занятости уже содержит порог, повторно его задавать не нужно')
         window = load_window(raw, durations_seconds)
+        if source == OCCUPANCY_FORMAT:
+            window = rebuilt_window(window)
         threshold = (threshold_value(data['occupancy']['threshold_dbm']) if source == OCCUPANCY_FORMAT
                      else threshold_value(threshold_dbm))
         conclusion = build_conclusion(window, threshold)
