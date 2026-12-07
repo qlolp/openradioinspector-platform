@@ -22,7 +22,7 @@ from typing import Any
 from .contracts import parse_time
 from .observation_conclusion import threshold_value
 from .report_text import (
-    BINS, EVENTS, OBJECTS, SWEEPS, decimal_text, frequency_text, percent_text, plain_text, plural, shown,
+    BINS, EVENTS, HOPS, OBJECTS, SWEEPS, decimal_text, frequency_text, percent_text, plain_text, plural, shown,
 )
 from .sweep_context import MAX_CONTEXT_ID_LENGTH, MAX_FREQUENCY_HZ
 from .sweep_intercept import summarize_intercept, validate_intercept_request
@@ -37,6 +37,17 @@ MIN_RATE_SECONDS = 3600
 MAX_EXAMPLES = 5
 MICROSECOND = timedelta(microseconds=1)
 ROW_KEYS = {'id', 'class', 'started_at', 'ended_at', 'frequency_hz', 'emitting'}
+# What an object of the protocol may say in addition: the level it was transmitted with, where it
+# stood, and the transmitter whose hops it is one of.
+OPTIONAL_KEYS = ('level_dbm', 'position', 'group')
+MAX_LABEL_CHARS = 64
+# The conditions a pilot is compared under, with their names in the report.
+CONDITION_LABELS = (
+    ('receiver', 'Приёмник'), ('serial_number', 'Серийный номер'), ('firmware', 'Прошивка'),
+    ('gain', 'Усиление'), ('antenna', 'Антенна'), ('site', 'Площадка'), ('time_source', 'Источник времени'),
+    ('software', 'ПО'), ('notes', 'Заметка'),
+)
+MAX_CONDITION_CHARS = 120
 
 # What the metrics of one pilot run do not establish.
 LIMITS = (
@@ -45,8 +56,7 @@ LIMITS = (
     ('latency_bracket',
      'Задержка дана интервалом: момент отсчёта внутри свипа в записи не сохранён.'),
     ('one_frequency',
-     'Каждый объект протокола — на одной частоте сетки записи; скачки частоты и сигналы шире шага сетки '
-     'не оценивались.'),
+     'Каждый объект протокола — на одной частоте сетки записи; сигналы шире шага сетки не оценивались.'),
     ('close_transmissions',
      'Передачи на одной частоте, попавшие в один свип, не различаются: свип, увидевший одну из них, '
      'засчитывается каждой.'),
@@ -62,12 +72,17 @@ LIMITS = (
      'не внесённый в протокол, тоже попадает в это число.'),
 )
 NO_RATE_TEXT = 'Запись короче часа: ложные тревоги в сутки не пересчитывались.'
+NO_CONDITIONS_TEXT = ('Условия пилота в протоколе не записаны: к какому приёмнику, антенне и площадке '
+                      'относится полнота, неизвестно.')
+HOP_TEXT = ('Доля пойманных скачков — счёт по записи, а не вероятность: число пойманных зависит от моментов '
+            'отсчётов внутри свипов.')
 
 
 def _transmission(row: Any, seen: set) -> dict:
-    if not isinstance(row, dict) or set(row) != ROW_KEYS:
-        raise ValueError('Каждый объект протокола содержит только id, class, started_at, ended_at, '
-                         'frequency_hz и emitting')
+    if (not isinstance(row, dict) or not ROW_KEYS <= set(row)
+            or set(row) - ROW_KEYS - set(OPTIONAL_KEYS)):
+        raise ValueError('Каждый объект протокола содержит id, class, started_at, ended_at, frequency_hz и '
+                         'emitting и может содержать ещё level_dbm, position и group')
     for key, limit in (('id', MAX_CONTEXT_ID_LENGTH), ('class', MAX_CLASS_CHARS)):
         value = row[key]
         if not isinstance(value, str) or not value.strip() or len(value) > limit:
@@ -87,20 +102,64 @@ def _transmission(row: Any, seen: set) -> dict:
         raise ValueError('Время объекта протокола должно быть ISO-строкой UTC с началом и окончанием') from exc
     if end <= start:
         raise ValueError('ended_at объекта протокола должен быть позже started_at')
+    extra = {key: None for key in OPTIONAL_KEYS}
+    if 'level_dbm' in row:
+        try:
+            valid = type(row['level_dbm']) in (int, float) and math.isfinite(row['level_dbm'])
+        except OverflowError:
+            valid = False
+        if not valid:
+            raise ValueError('level_dbm должен быть конечным числом dBm')
+        extra['level_dbm'] = float(row['level_dbm'])
+    for key in ('position', 'group'):
+        value = row.get(key)
+        if value is not None and (not isinstance(value, str) or not value.strip() or len(value) > MAX_LABEL_CHARS):
+            raise ValueError(f'{key} должен быть непустой строкой не длиннее {MAX_LABEL_CHARS} символов')
+        extra[key] = value
+    # An object that does not emit transmits at no level and hops nowhere.
+    if not row['emitting'] and (extra['level_dbm'] is not None or extra['group'] is not None):
+        raise ValueError('Неизлучающий объект протокола не задаёт level_dbm и group')
     return {'id': row['id'], 'class': row['class'], 'start': start, 'end': end,
-            'frequency_hz': hz, 'emitting': row['emitting']}
+            'frequency_hz': hz, 'emitting': row['emitting'], **extra}
+
+
+def conditions_of(protocol: dict) -> dict | None:
+    """The conditions recorded in a protocol, validated; None when the protocol records none.
+
+    Every condition is a short text: the receiver, its serial number and firmware,
+    the gain, the antenna, the site, the source of time, the software and a note.
+    """
+    value = protocol.get('conditions')
+    if value is None:
+        return None
+    if not isinstance(value, dict) or set(value) - {key for key, _ in CONDITION_LABELS}:
+        raise ValueError('conditions должен быть объектом с ключами receiver, serial_number, firmware, gain, '
+                         'antenna, site, time_source, software и notes')
+    recorded = {}
+    for key, _ in CONDITION_LABELS:
+        if key not in value:
+            continue
+        text = value[key]
+        if not isinstance(text, str) or not text.strip() or len(text) > MAX_CONDITION_CHARS:
+            raise ValueError(f'Условие {key} должно быть непустой строкой не длиннее {MAX_CONDITION_CHARS} символов')
+        recorded[key] = text
+    return recorded or None
 
 
 def validate_protocol(data: Any) -> list[dict]:
     """Return the objects of a pilot protocol, validated.
 
     Each object is a continuous transmission on one frequency, or an object
-    that does not emit at all: the negative control of the pilot. Whether the
-    recording can see an object at all is checked against the recording, by
-    ``score_pilot``.
+    that does not emit at all: the negative control of the pilot. An emitting
+    object may also say the level it was transmitted with, where it stood and
+    the transmitter whose hops it is one of. Whether the recording can see an
+    object at all is checked against the recording, by ``score_pilot``.
     """
-    if not isinstance(data, dict) or set(data) != {'transmissions'}:
-        raise ValueError('Протокол должен содержать только transmissions')
+    if (not isinstance(data, dict) or not {'transmissions'} <= set(data)
+            or set(data) - {'transmissions', 'conditions'}):
+        raise ValueError('Протокол должен содержать transmissions и может содержать ещё conditions')
+    # The conditions are checked before the list: they belong to the envelope, not to one object.
+    conditions_of(data)
     rows = data['transmissions']
     if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_TRANSMISSIONS:
         raise ValueError(f'transmissions должен быть списком из 1–{MAX_TRANSMISSIONS} объектов протокола')
@@ -180,6 +239,18 @@ def _check_observed(rows: list, items: list, starts: list, ends: list, grid: lis
     return first, last, bins_of
 
 
+def _check_hops(rows: list) -> None:
+    """A transmitter hops one frequency at a time: the hops of one group do not overlap in time."""
+    groups = {}
+    for row in rows:
+        if row['group'] is not None:
+            groups.setdefault(row['group'], []).append(row)
+    for hops in groups.values():
+        ordered = sorted(hops, key=lambda row: (row['start'], row['id']))
+        if any(later['start'] < earlier['end'] for earlier, later in zip(ordered, ordered[1:])):
+            raise ValueError('Скачки одной группы не должны пересекаться по времени')
+
+
 def _detect(row: dict, items: list, starts: list, ends: list, above: list, bins: list) -> list:
     """The sweeps that hold a sample above the threshold at the frequency of the object.
 
@@ -208,6 +279,9 @@ def _measured(row: dict, hits: list, items: list, starts: list, ends: list, wind
         'id': row['id'],
         'class': row['class'],
         'frequency_hz': row['frequency_hz'],
+        'level_dbm': row['level_dbm'],
+        'position': row['position'],
+        'group': row['group'],
         'duration_seconds': _seconds(length),
         'detected': bool(detected),
         'detecting_sweeps': len(detected),
@@ -218,28 +292,78 @@ def _measured(row: dict, hits: list, items: list, starts: list, ends: list, wind
     }
 
 
-def _by_class(transmissions: list) -> dict:
-    """Detection completeness of every class, with what a few trials leave uncertain."""
-    classes = {}
-    for name in sorted({entry['class'] for entry in transmissions}):
-        mine = [entry for entry in transmissions if entry['class'] == name]
-        found = [entry for entry in mine if entry['detected']]
-        lowers = [entry['timing']['at_least'] for entry in mine]
-        uppers = [entry['timing']['at_most'] for entry in mine]
-        classes[name] = {
-            'transmitted': len(mine),
-            'detected': len(found),
-            'pd': len(found) / len(mine),
-            'wilson_95': _wilson(len(found), len(mine)),
-            'missed': [entry['id'] for entry in mine if not entry['detected']],
-            'detecting_sweeps': _spread([entry['detecting_sweeps'] for entry in found]),
-            'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found]),
-            'latency_max_seconds': _spread([entry['latency_max_seconds'] for entry in found]),
-            # None without cycles of review: there is nothing to compare the share with.
-            'timing_at_least_median': statistics.median(lowers) if None not in lowers else None,
-            'timing_at_most_median': statistics.median(uppers) if None not in uppers else None,
+def _completeness(mine: list) -> dict:
+    """Detection completeness of a group of transmissions, with what a few trials leave uncertain."""
+    found = [entry for entry in mine if entry['detected']]
+    lowers = [entry['timing']['at_least'] for entry in mine]
+    uppers = [entry['timing']['at_most'] for entry in mine]
+    return {
+        'transmitted': len(mine),
+        'detected': len(found),
+        'pd': len(found) / len(mine),
+        'wilson_95': _wilson(len(found), len(mine)),
+        'missed': [entry['id'] for entry in mine if not entry['detected']],
+        'detecting_sweeps': _spread([entry['detecting_sweeps'] for entry in found]),
+        'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found]),
+        'latency_max_seconds': _spread([entry['latency_max_seconds'] for entry in found]),
+        # None without cycles of review: there is nothing to compare the share with.
+        'timing_at_least_median': statistics.median(lowers) if None not in lowers else None,
+        'timing_at_most_median': statistics.median(uppers) if None not in uppers else None,
+    }
+
+
+def _breakdowns(transmissions: list) -> dict:
+    """Completeness by class, always, and by level and by position where the protocol says them.
+
+    Easy and hard cases are not averaged into one number: a class, a level and a
+    position are counted each on its own.
+    """
+    classes, levels, positions = {}, {}, {}
+    for entry in transmissions:
+        classes.setdefault(entry['class'], []).append(entry)
+        if entry['level_dbm'] is not None:
+            levels.setdefault(entry['level_dbm'], []).append(entry)
+        if entry['position'] is not None:
+            positions.setdefault(entry['position'], []).append(entry)
+    return {
+        'classes': {name: _completeness(classes[name]) for name in sorted(classes)},
+        # None when no transmission says its level or its position: there is nothing to break down.
+        'levels': {decimal_text(level): _completeness(levels[level]) for level in sorted(levels)} or None,
+        'positions': {name: _completeness(positions[name]) for name in sorted(positions)} or None,
+    }
+
+
+def _by_group(rows: list, measured: list) -> dict | None:
+    """The hops of every transmitter, caught and missed; None where the protocol has no groups.
+
+    ``rows`` are the emitting objects of the protocol and ``measured`` their
+    results, in the same order. The hops of one transmitter are counted, not
+    turned into a probability: they are not independent trials. The first hop
+    caught is placed by a bracket counted from the first hop of the transmitter.
+    """
+    groups = {}
+    for row, entry in zip(rows, measured):
+        if row['group'] is not None:
+            groups.setdefault(row['group'], []).append((row, entry))
+    if not groups:
+        return None
+    result = {}
+    for name in sorted(groups):
+        # The hops in time, then by id: one transmitter hops one frequency at a time.
+        hops = sorted(groups[name], key=lambda pair: (pair[0]['start'], pair[0]['id']))
+        found = [pair for pair in hops if pair[1]['detected']]
+        lower = upper = None
+        if found:
+            # Whole microseconds, so that the bracket is summed without the noise of floats.
+            shift = (found[0][0]['start'] - hops[0][0]['start']) // MICROSECOND
+            lower = (round(found[0][1]['latency_min_seconds'] * 1_000_000) + shift) / 1_000_000
+            upper = (round(found[0][1]['latency_max_seconds'] * 1_000_000) + shift) / 1_000_000
+        result[name] = {
+            'hops': len(hops), 'caught': len(found), 'share': len(found) / len(hops),
+            'missed': [entry['id'] for _, entry in hops if not entry['detected']],
+            'first_hop_latency_min_seconds': lower, 'first_hop_latency_max_seconds': upper,
         }
-    return classes
+    return result
 
 
 def _alerts(items: list, grid: list, above: list, explained: list, starts: list, observation: float) -> dict:
@@ -288,21 +412,29 @@ def score_pilot(window: dict, protocol: dict, threshold_dbm: Any = None) -> dict
     grid = window['frequencies_hz']
     rows = validate_protocol(protocol)
     first, last, bins_of = _check_observed(rows, items, starts, ends, grid)
+    _check_hops(rows)
     above = [{index for index, level in enumerate(item['levels']) if level > threshold} for item in items]
     explained = [set() for _ in items]
     controlled = [set() for _ in items]
     estimates: dict[int, dict] = {}
-    transmissions = []
+    emitting, transmissions = [], []
     for row in rows:
         hits = _detect(row, items, starts, ends, above, bins_of[row['frequency_hz']])
         marks = explained if row['emitting'] else controlled
         for s, seen_here in hits:
             marks[s].update(seen_here)
         if row['emitting']:
+            emitting.append(row)
             transmissions.append(_measured(row, hits, items, starts, ends, window, estimates))
     observation = _seconds(ends[last] - starts[first])
     alerts = _alerts(items, grid, above, explained, starts, observation)
+    conditions = conditions_of(protocol)
+    groups = _by_group(emitting, transmissions)
     limits = [{'code': code, 'text': text} for code, text in LIMITS]
+    if conditions is None:
+        limits.append({'code': 'no_conditions', 'text': NO_CONDITIONS_TEXT})
+    if groups is not None:
+        limits.append({'code': 'hop_share', 'text': HOP_TEXT})
     if alerts['false'] and observation < MIN_RATE_SECONDS:
         limits.append({'code': 'no_rate', 'text': NO_RATE_TEXT})
     return {
@@ -320,7 +452,9 @@ def score_pilot(window: dict, protocol: dict, threshold_dbm: Any = None) -> dict
             'level_unit': window['level_unit'],
         },
         'protocol': {'objects': len(rows), 'emitting': len(transmissions)},
-        'classes': _by_class(transmissions),
+        'conditions': conditions,
+        **_breakdowns(transmissions),
+        'groups': groups,
         # An alert on an object that does not emit is not explained: the negative control counts them.
         'negative_controls': {
             'objects': len(rows) - len(transmissions),
@@ -407,6 +541,36 @@ def _negative_text(controls: dict) -> str:
             f"порога на них без объяснения протоколом — {plural(controls['events'], *EVENTS)}.")
 
 
+def _group_text(name: str, entry: dict) -> str:
+    parts = [f"- {shown(name)}: поймано {entry['caught']} из {plural(entry['hops'], *HOPS)}"]
+    if entry['missed']:
+        listed = ', '.join(shown(identifier) for identifier in entry['missed'][:MAX_EXAMPLES])
+        parts[0] += '; пропущены: ' + listed
+        if len(entry['missed']) > MAX_EXAMPLES:
+            parts[0] += f' и ещё {len(entry["missed"]) - MAX_EXAMPLES}'
+    if entry['first_hop_latency_min_seconds'] is None:
+        parts.append('ни один скачок не пойман')
+    else:
+        parts.append(f"первый пойман через {decimal_text(entry['first_hop_latency_min_seconds'])}–"
+                     f"{decimal_text(entry['first_hop_latency_max_seconds'])} с после начала первого")
+    return '; '.join(parts) + '.'
+
+
+def _breakdown_text(title: str, groups: dict | None, named) -> list[str]:
+    if not groups:
+        return []
+    # Every breakdown is a paragraph of its own.
+    return ['', title, *(_class_text(named(name), entry) for name, entry in groups.items())]
+
+
+def _conditions_text(conditions: dict | None) -> list[str]:
+    if conditions is None:
+        return []
+    return ['Условия пилота.',
+            *(f"- {label}: {plain_text(conditions[key])}" for key, label in CONDITION_LABELS if key in conditions),
+            '']
+
+
 def render_pilot(result: dict) -> str:
     """Return the metrics as Russian text for a report of the pilot.
 
@@ -415,6 +579,7 @@ def render_pilot(result: dict) -> str:
     bracket. Identifiers come out as JSON strings, so a file cannot add a line
     of its own.
     """
+    emitting = bool(result['classes'])
     return '\n'.join([
         'Метрики пилота по контрольным передачам',
         '',
@@ -423,10 +588,14 @@ def render_pilot(result: dict) -> str:
         '',
         _recording_text(result),
         '',
+        *_conditions_text(result['conditions']),
         'Полнота обнаружения по классам.',
         *(_class_text(name, entry) for name, entry in result['classes'].items()),
-        *(('Излучающих передач в протоколе нет: полнота не оценивается.',)
-          if not result['classes'] else ()),
+        *(('Излучающих передач в протоколе нет: полнота не оценивается.',) if not emitting else ()),
+        *_breakdown_text('Полнота обнаружения по уровням.', result['levels'], lambda level: f'уровень {level} dBm'),
+        *_breakdown_text('Полнота обнаружения по положениям.', result['positions'], lambda name: f'положение {name}'),
+        *(('', 'Скачки частоты.', *(_group_text(name, entry) for name, entry in result['groups'].items()))
+          if result['groups'] is not None else ()),
         '',
         *_alerts_text(result['alerts']),
         _negative_text(result['negative_controls']),
