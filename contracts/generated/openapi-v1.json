@@ -21317,20 +21317,10 @@
           },
           {
             "in": "query",
-            "name": "limit",
+            "name": "stream_id",
             "required": false,
             "schema": {
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "minimum": 0,
-              "type": "integer"
+              "type": "string"
             }
           }
         ],

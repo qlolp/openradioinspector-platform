@@ -7506,8 +7506,7 @@ export const runtimeOperations = [
       "id"
     ],
     "query": [
-      "limit",
-      "offset"
+      "stream_id"
     ],
     "request_features": []
   },
