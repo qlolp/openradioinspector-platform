@@ -98,6 +98,11 @@ def verify(directory, revision, target, *, signing="engineering"):
     if signing == "developer-id":
         if data.get("signing") != "developer-id":
             raise ValueError("pilot signing mismatch")
+    elif data.get("signing") == "adhoc" and target == "macos":
+        # Legacy ad-hoc macOS pilot convention: a self-signed DMG published as
+        # an engineering package. Reading is allowed, but the publisher applies
+        # its own require-signing policy on top of this manifest.
+        pass
     elif data.get("signing") not in (None, "engineering"):
         raise ValueError("pilot signing mismatch")
     entries = data["files"]
