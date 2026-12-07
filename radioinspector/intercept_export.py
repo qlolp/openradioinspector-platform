@@ -150,17 +150,33 @@ def load_window(raw: bytes, durations_seconds=None) -> dict:
         raise ValueError('Некорректный артефакт окна') from exc
 
 
-def read_envelope(raw: bytes) -> dict:
+def read_envelope(raw: bytes, generic: str = 'Некорректный или несогласованный артефакт окна') -> dict:
     """Return the strictly parsed artifact envelope: ``format``, version 1 and an object of ``data``.
 
-    Read by the commands that take an exported window and by the one that takes
-    a conclusion about it.
+    Read by the commands that take an exported window and by those that nest
+    a window inside another artifact. A spoiled shape is reported with ``generic``.
     """
     artifact = _strict_json(raw)
-    _require(isinstance(artifact, dict) and set(artifact) == {'format', 'format_version', 'data'})
-    _require(type(artifact['format_version']) is int and artifact['format_version'] == 1)
-    _require(isinstance(artifact['data'], dict))
+    _require(isinstance(artifact, dict) and set(artifact) == {'format', 'format_version', 'data'}, generic)
+    _require(type(artifact['format_version']) is int and artifact['format_version'] == 1, generic)
+    _require(isinstance(artifact['data'], dict), generic)
     return artifact
+
+
+def envelope(data, fmt: str) -> bytes:
+    """The envelope of format ``fmt`` around ``data``, to be checked by the command that reads it."""
+    return json.dumps({'format': fmt, 'format_version': 1, 'data': data},
+                      ensure_ascii=False, allow_nan=False).encode('utf-8')
+
+
+def rebuilt_window(window: dict) -> dict:
+    """The window the way an intercept artifact carries it: rebuilt by the core.
+
+    An occupancy export keeps its recorded levels as written, whole numbers
+    included. The artifacts built from a window carry the one the core rebuilds,
+    so that an export of any origin reads back to the same bytes.
+    """
+    return load_window(envelope(window, FORMAT))
 
 
 def _load(raw: bytes, durations_seconds) -> dict:

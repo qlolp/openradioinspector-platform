@@ -465,6 +465,28 @@ class ConclusionLoadTests(unittest.TestCase):
         self.assertIsNone(json.loads(artifact)["data"]["threshold_dbm"])
         self.assertEqual(export_json(artifact), artifact)
 
+    def test_an_artifact_from_an_occupancy_export_round_trips(self):
+        # The fixture records its levels as whole numbers, and the peak of the conclusion is one of them.
+        # The window of the artifact is the one the core rebuilds: an export of any origin reads back
+        # to the same bytes, and a whole number and a float of one value are one value.
+        raw = occupancy_export()
+        artifact = export_json(raw, [0.125, 1])
+        loaded = load_conclusion(artifact)
+        self.assertEqual(loaded["threshold_dbm"], -97.0)
+        self.assertIs(type(json.loads(artifact)["data"]["window"]["items"][0]["levels"][0]), float)
+        self.assertEqual(json.loads(artifact)["data"]["conclusion"]["peak"]["level"], -95.0)
+        self.assertEqual(export_json(artifact), artifact)
+        self.assertEqual(export_text(artifact).splitlines()[:-1],
+                         export_text(raw, [0.125, 1]).splitlines()[:-1])
+        # The recorded peak written as a whole number is the same value.
+        as_written = rewritten(artifact, lambda value: value["data"]["conclusion"]["peak"].__setitem__("level", -95))
+        self.assertEqual(load_conclusion(as_written)["conclusion"]["peak"]["level"], -95.0)
+        # A different value is not.
+        moved = rewritten(artifact, lambda value: value["data"]["conclusion"]["peak"].__setitem__("level", -95.5))
+        with self.assertRaises(ValueError) as caught:
+            load_conclusion(moved)
+        self.assertEqual(str(caught.exception), "Записанное заключение не совпадает с пересчитанным")
+
     def test_recorded_conclusion_is_verified_by_recomputation(self):
         artifact = export_json(intercept_artifact(), None, -97)
 
