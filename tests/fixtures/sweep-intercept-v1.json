@@ -116,14 +116,14 @@
       ],
       "cycle_count": 3,
       "cycle_time_seconds": 6.0,
-      "sweep_time_seconds": 1.75,
-      "sweep_time_fraction": 0.2916666666666667,
+      "covered_time_seconds": 1.75,
+      "covered_fraction": 0.2916666666666667,
       "revisit_seconds": {
         "min": 1.0,
         "median": 2.0,
         "max": 3.0
       },
-      "sweep_duration_seconds": {
+      "covered_cycle_seconds": {
         "min": 0.25,
         "median": 0.5,
         "max": 1.0
