@@ -872,7 +872,7 @@
     "revision": "2d4f7bd7549445a8df9f01a5b895192826bab60c",
     "source_sha256": {
       "radioinspector/web/server.py": "4bedc386f521314fe1dff2ffa2e813adfe32bd261d4001da72794b40766204cd",
-      "radioinspector/web/openapi.py": "5ee3dadb7e8bcc6fb7e4f4eb4feeaad7e3a09ecdb48f203f9cc936e98aa3d8fe",
+      "radioinspector/web/openapi.py": "01c3c70eb8108be1657606753212e1b1ce5961d5b347ad9fd7759ca1888bec62",
       "radioinspector/monitoring/api.py": "ed2798a715ee1677b65b013ae02712a5459d3a716e0d21f03915af6b6656b88d",
       "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
       "radioinspector/cli.py": "2fa2464bf720d18c72458474e8932e0a9176f9c3b78fee0dfb605f328598d953",
