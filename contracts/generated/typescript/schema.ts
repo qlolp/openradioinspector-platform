@@ -2621,8 +2621,7 @@ export const operations = {
     "method": "GET",
     "path": "/api/v1/sessions/{id}/sweep-references",
     "query": [
-      "limit",
-      "offset"
+      "stream_id"
     ]
   },
   "get_api_v1_sessions_id_sweep_summaries": {

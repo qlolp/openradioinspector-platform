@@ -472,7 +472,7 @@ def document():
     add(base+'/field-strength-rms-v2', 'post', ref('FieldStrengthResult'), body=ref('FieldStrengthRequest'))
     add(base+'/sweep-comparison', queries=('reference_id', 'target_id'))
     add(base+'/sweep-threshold', queries=('sweep_id', 'window_points', 'margin_db'))
-    add(base+'/sweep-references', queries=('limit', 'offset'))
+    add(base+'/sweep-references', queries=('stream_id',))
     add(base+'/sweep-references', 'post', body=ref('JSONObject'), status=201)
     add(base+'/measurement-results', queries=('limit', 'methodology'))
     add(base+'/measurement-results', 'post', body=ref('JSONObject'), status=201)
