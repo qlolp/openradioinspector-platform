@@ -910,7 +910,7 @@ pub const OPERATIONS: &[Operation] = &[
         operation_id: "get_api_v1_sessions_id_sweep_references",
         method: "GET",
         path: "/api/v1/sessions/{id}/sweep-references",
-        query: &["limit", "offset"],
+        query: &["stream_id"],
         max_request_bytes: None,
     },
     Operation {
