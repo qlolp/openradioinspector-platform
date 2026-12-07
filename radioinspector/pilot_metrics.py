@@ -193,7 +193,11 @@ def wilson_interval(detected: int, total: int) -> list[float]:
     scale = 1 + Z95 * Z95 / total
     center = (ratio + Z95 * Z95 / (2 * total)) / scale
     radius = Z95 * math.sqrt((ratio * (1 - ratio) + Z95 * Z95 / (4 * total)) / total) / scale
-    return [max(0.0, center - radius), min(1.0, center + radius)]
+    # The closed forms at the edges: without a success the lower bound is 0, with all of them the upper
+    # bound is 1. The formula in floats may miss them by a digit: 20 of 20 gave 0.9999999999999999.
+    lower = 0.0 if not detected else center - radius
+    upper = 1.0 if detected == total else center + radius
+    return [max(0.0, lower), min(1.0, upper)]
 
 
 def _spread(values: list, microseconds: bool = False) -> dict:
