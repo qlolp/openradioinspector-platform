@@ -33,7 +33,7 @@ API предназначен для Raspberry Pi WebUI, Windows GUI, macOS и д
 | `POST` | `/api/v1/sessions/{id}/workers/start` | Запуск поддерживаемых симуляторов всех потоков |
 | `POST` | `/api/v1/sessions/{id}/workers/stop` | Остановка исполнителей без изменения жизненного цикла сеанса |
 | `GET` | `/api/v1/sessions/{id}/workers` | Состояние исполнителей сеанса |
-| `GET` | `/api/v1/workers` | Состояние исполнителей всех сеансов |
+| `GET` | `/api/v1/workers` | Ограниченная общая сводка исполнителей (до 1000 сеансов; при превышении HTTP 413 `worker_summary_limit_exceeded`, для конкретного сеанса используйте `/api/v1/sessions/{id}/workers`) |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/start` | Запуск одного исполнителя |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/stop` | Остановка одного исполнителя |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/tune` | Команда перестройки приёмника через его очередь |

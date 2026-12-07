@@ -110,6 +110,13 @@ impl From<crate::devices::DeviceError> for ApiError {
                 "Control ownership changed; command was not executed",
             ),
             QueueFull => Self::unavailable("device_queue_full"),
+            SummaryLimitExceeded { limit } => Self::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "worker_summary_limit_exceeded",
+                format!(
+                    "Общая сводка исполнителей ограничена {limit} сеансами; запросите /api/v1/sessions/{{id}}/workers для нужного сеанса"
+                ),
+            ),
             error => Self::new(StatusCode::BAD_REQUEST, "worker_error", error.to_string()),
         }
     }
