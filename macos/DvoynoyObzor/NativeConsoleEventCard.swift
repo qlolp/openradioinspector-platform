@@ -45,6 +45,21 @@ struct NativeConsoleEventCard: View {
                          NativeGuardSignal.frequency(signal.value["end_frequency_hz"]) + " МГц")
                     Text("Пик · " + signal.peakReading)
                     Text("Превышение фона · " + signal.excessReading)
+                    let confirmedMode = signal.value["recognition"]["observed_features"]["confirmed_receiver_mode"].text
+                    if !confirmedMode.isEmpty {
+                        Text("Подтверждённый режим приёмника · " + confirmedMode)
+                    } else {
+                        Text("Режим не подтверждён обратным чтением приёмника").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let centerHz = signal.value["center_frequency_hz"].integer {
+                        let wifiHits = NativeWifiInventory.matchingChannels(frequencyHz: centerHz)
+                        if !wifiHits.isEmpty {
+                            let summary = wifiHits.prefix(4).map { "ch \($0.channel)" }.joined(separator: ", ")
+                            Text("Каналы Wi-Fi 2,4/5 ГГц · \(summary) (отдельно от Guard dBm)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Text(remote?.receiver == nil && remote != nil ? "Дополнительный AR-DV1 не подключён" : signal.receiver)
                     if let reason = signal.receiverReason { Text(reason).foregroundStyle(.secondary) }
                     let analysis = signal.value["analysis"]
