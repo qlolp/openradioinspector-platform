@@ -1471,7 +1471,8 @@ class InterceptExportTests(unittest.TestCase):
                 with self.subTest(artifact=name, reader="main"), patch("sys.stderr", new=io.StringIO()) as errors:
                     self.assertEqual(main([str(source), "--output", str(root / f"{name}.csv"), *options]), 2)
                 self.assertEqual(errors.getvalue(), f"Ошибка экспорта: {refusal}\n")
-            self.assertEqual([path.name for path in root.iterdir()], ["intercept.json", "occupancy.json"])
+            # A directory lists its entries in the order of the file system, not of creation.
+            self.assertEqual(sorted(path.name for path in root.iterdir()), ["intercept.json", "occupancy.json"])
 
     def test_occupancy_command_bounds_a_field_value_the_same_way(self):
         # Both commands read the same client export. The rule was applied in this command only:
