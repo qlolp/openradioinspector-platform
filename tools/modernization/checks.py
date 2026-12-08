@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import sys
 
 from tools.modernization.swift_version import is_pinned_swift_output
@@ -37,10 +38,44 @@ def npm_command(node, environment):
     raise ValueError('Cannot find npm-cli.js beside npm; install Node/npm before running checks')
 
 
+def parallelism(environment):
+    """Build/test parallelism; the conservative default of 2 fits the Pi lane."""
+    value = environment.get('ORI_CI_JOBS', '2')
+    if not re.fullmatch(r'[1-9][0-9]*', value) or int(value) > 64:
+        raise ValueError('ORI_CI_JOBS must be an integer between 1 and 64')
+    return value
+
+
+def cache_directory(environment, directory, name, source_root):
+    """Runner-provisioned persistent build cache, or the hermetic per-run default.
+
+    ORI_PILOT_CACHE_ROOT must be an absolute, runner-owned directory outside the
+    source checkout; invalid values raise instead of silently downgrading.
+    """
+    value = environment.get('ORI_PILOT_CACHE_ROOT')
+    if not value:
+        return directory / name
+    root = Path(value)
+    if not root.is_absolute() or root.is_symlink():
+        raise ValueError('ORI_PILOT_CACHE_ROOT must be an absolute non-symlink directory')
+    root.mkdir(mode=0o700, parents=True, exist_ok=True)
+    resolved = root.resolve()
+    if resolved.is_relative_to(Path(source_root).resolve()):
+        raise ValueError('ORI_PILOT_CACHE_ROOT must live outside the source checkout')
+    if os.name == 'posix':
+        if resolved.lstat().st_uid != os.getuid():
+            raise ValueError('ORI_PILOT_CACHE_ROOT must be owned by the runner user')
+        resolved.chmod(0o700)
+    target = resolved / name
+    target.mkdir(mode=0o700, exist_ok=True)
+    return target
+
+
 def commands(root, directory, environment, *, research_python, swift):
     node, cargo, rustc = (tool(name,environment) for name in ('node','cargo','rustc'))
     research = tool(research_python,environment)
     npm = npm_command(node,environment)
+    jobs = parallelism(environment)
     helper = str(root/'tools/modernization/python_suite.py')
     def suite(name, *, start=None, module=None, interpreter=sys.executable, extra=(), env=None):
         report=directory/(name+'.json')
@@ -58,8 +93,8 @@ def commands(root, directory, environment, *, research_python, swift):
         suite('modern-openapi',module='tests.test_openapi_contract'),
         suite('modern-python-contracts',start='contracts/tests'),
         Check('modern-rust-format',[cargo,'fmt','--all','--','--check']),
-        Check('modern-rust-clippy',[cargo,'clippy','--workspace','--all-features','--all-targets','--locked','--offline','-j','2','--','-D','warnings']),
-        Check('modern-rust-tests',[cargo,'test','--workspace','--all-features','--locked','--offline','-j','2'],'rust',
+        Check('modern-rust-clippy',[cargo,'clippy','--workspace','--all-features','--all-targets','--locked','--offline','-j',jobs,'--','-D','warnings']),
+        Check('modern-rust-tests',[cargo,'test','--workspace','--all-features','--locked','--offline','-j',jobs],'rust',
               environment={'ORI_RESEARCH_PYTHON':research,'ORI_TASKS_TEST_PYTHON':sys.executable,
                            'ORI_TEST_PYTHON':sys.executable}),
         suite('modern-scientific-http',start='crates/ori-core/tests',
@@ -75,15 +110,15 @@ def commands(root, directory, environment, *, research_python, swift):
               extra=['--research','--core-prefix',sys.prefix]),
     ]
     report=directory/'modern-web-tests.json'
-    result += [Check('modern-web-tests',npm+['--prefix',str(root/'clients/web'),'test','--','--reporter=json','--outputFile',str(report)],'vitest',report),
+    result += [Check('modern-web-tests',npm+['--prefix',str(root/'clients/web'),'test','--','--reporter=json','--outputFile',str(report),f'--maxWorkers={jobs}'],'vitest',report),
                Check('modern-web-build',npm+['--prefix',str(root/'clients/web'),'run','build','--','--outDir',str(directory/'modern-web-build'),'--emptyOutDir'])]
     if swift:
         executable=tool('swift',environment)
         result += [Check('modern-swift-version',[executable,'--version'],'swift-version'),
                    Check('modern-swift-contracts',[executable,'test','--package-path',str(root/'contracts/tests/swift-goldens'),
-                         '--scratch-path',str(directory/'modern-swift-build'),'-j','2'],'swift'),
+                         '--scratch-path',str(cache_directory(environment,directory,'modern-swift-build',root)),'-j',jobs],'swift'),
                    Check('modern-swift-protobuf',[executable,'test','--package-path',str(root/'contracts/protobuf/swift-stream'),
-                         '--scratch-path',str(directory/'modern-swift-protobuf-build'),'-j','2'],'swift')]
+                         '--scratch-path',str(cache_directory(environment,directory,'modern-swift-protobuf-build',root)),'-j',jobs],'swift')]
     report=directory/'modern-core-client-interop.json'
     candidate=Path(environment.get('CARGO_TARGET_DIR',root/'target'))/'debug'/('ori-core.exe' if os.name=='nt' else 'ori-core')
     command=[sys.executable,str(root/'tools/modernization/client_interop.py'),

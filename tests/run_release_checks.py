@@ -1210,7 +1210,12 @@ def release_checks(*, swift: bool = False, modern: bool = False, research_python
                 # Keep toolchain stores explicit before private HOME takes effect.
                 for key,default in (("CARGO_HOME",Path.home()/".cargo"),("RUSTUP_HOME",Path.home()/".rustup")):
                     environment.setdefault(key,str(default))
-                environment.update(CARGO_BUILD_JOBS="2",RUST_TEST_THREADS="2",GOMAXPROCS="2",RAYON_NUM_THREADS="2",UV_THREADPOOL_SIZE="2",CARGO_TARGET_DIR=str(directory/"modern-rust-target"),
+                from tools.modernization.checks import cache_directory, parallelism
+                jobs = parallelism(environment)
+                # GOMAXPROCS/RAYON stay at 2: load and benchmark comparability must
+                # not depend on the runner core count.
+                environment.update(CARGO_BUILD_JOBS=jobs,RUST_TEST_THREADS=jobs,GOMAXPROCS="2",RAYON_NUM_THREADS="2",UV_THREADPOOL_SIZE=jobs,
+                                   CARGO_TARGET_DIR=str(cache_directory(environment,directory,"modern-rust-target",ROOT)),
                                    OPENBLAS_NUM_THREADS="1",OMP_NUM_THREADS="1",MKL_NUM_THREADS="1",VECLIB_MAXIMUM_THREADS="1")
                 run_modern_checks(directory,environment,research_python=research_python,swift=swift,
                                   command_timeout=command_timeout,shutdown_timeout=shutdown_timeout,
@@ -1260,9 +1265,10 @@ def release_checks(*, swift: bool = False, modern: bool = False, research_python
                         and endurance.get('comparison',{}).get('comparable_weak_recall')):
                     raise ReleaseCheckError('Seven-day synthetic monitoring acceptance did not pass')
                 if swift:
+                    from tools.modernization.checks import cache_directory
                     for name, package in (("swift-sdk", "macos/SpektrKomandy"), ("swift-native", "macos")):
                         command = ["swift", "test", "--package-path", package,
-                                   "--scratch-path", str(directory / (name + "-build"))]
+                                   "--scratch-path", str(cache_directory(environment, directory, name + "-build", ROOT))]
                         command_environment = environment
                         if name == "swift-native":
                             # This explicit hardware probe belongs to bench acceptance;
@@ -1281,7 +1287,7 @@ def release_checks(*, swift: bool = False, modern: bool = False, research_python
                         validate_swift_output(output, name)
                     run_command(["xcodebuild", "-project", "macos/DvoynoyObzor.xcodeproj", "-scheme", "DvoynoyObzor",
                                  "-configuration", "Debug", "-destination", "platform=macOS",
-                                 "-derivedDataPath", str(directory / "DerivedData"),
+                                 "-derivedDataPath", str(cache_directory(environment, directory, "DerivedData", ROOT)),
                                  "CODE_SIGNING_ALLOWED=NO", "build"], name="xcode-unsigned", environment=environment,
                                 directory=directory, timeout=command_timeout, shutdown_timeout=shutdown_timeout)
                 else:
