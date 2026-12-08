@@ -35,7 +35,8 @@ public struct Exceedance: Equatable, Hashable, Identifiable, Sendable {
 public enum ExceedanceList {
     public static func update(existing: [Exceedance], bins: [LevelBin], threshold: Double) -> [Exceedance] {
         var rows = existing
-        var next = (existing.map(\.sequence).max() ?? 0) + 1
+        var next = 1
+        for row in existing where row.sequence >= next { next = row.sequence + 1 }
         let ordered = bins.sorted { $0.frequency < $1.frequency }
         var index = 0
         while index < ordered.count {
@@ -64,6 +65,74 @@ public enum ExceedanceList {
             index = end + 1
         }
         return rows
+    }
+
+    /// Zero-allocation fast path when `frequenciesHz` is already non-decreasing
+    /// (matching Swift's stable `sorted { $0.frequency < $1.frequency }` order).
+    public static func update(
+        existing: [Exceedance],
+        frequenciesHz: [Int64],
+        levels: [Double],
+        threshold: Double
+    ) -> [Exceedance] {
+        guard frequenciesHz.count == levels.count else {
+            return update(existing: existing, bins: zip(frequenciesHz, levels).map(LevelBin.init), threshold: threshold)
+        }
+        guard !frequenciesHz.isEmpty else { return existing }
+        let isNonDecreasing = frequenciesHz.withUnsafeBufferPointer { freqPtr -> Bool in
+            for i in 1..<freqPtr.count where freqPtr[i - 1] > freqPtr[i] { return false }
+            return true
+        }
+        guard isNonDecreasing else {
+            return update(existing: existing, bins: zip(frequenciesHz, levels).map(LevelBin.init), threshold: threshold)
+        }
+        var rows = existing
+        var next = 1
+        for row in existing where row.sequence >= next { next = row.sequence + 1 }
+        frequenciesHz.withUnsafeBufferPointer { freqPtr in
+            levels.withUnsafeBufferPointer { levelPtr in
+                let count = freqPtr.count
+                var index = 0
+                while index < count {
+                    if levelPtr[index] < threshold {
+                        index += 1
+                        continue
+                    }
+                    let start = index
+                    var end = index
+                    while end + 1 < count && levelPtr[end + 1] >= threshold {
+                        end += 1
+                    }
+                    let low = freqPtr[start]
+                    let high = freqPtr[end]
+                    let span = high - low
+                    let width = span > 0 ? span : neighborSpacing(freqPtr, start: start, end: end)
+                    let center = low + (high - low) / 2
+                    if let match = rows.firstIndex(where: { row in
+                        center >= row.low && center <= row.high && width <= row.width * 5
+                    }) {
+                        rows[match].hits += 1
+                    } else {
+                        rows.append(Exceedance(sequence: next, low: low, high: high, width: width, hits: 1))
+                        next += 1
+                    }
+                    index = end + 1
+                }
+            }
+        }
+        return rows
+    }
+
+    private static func neighborSpacing(_ frequencies: UnsafeBufferPointer<Int64>, start: Int, end: Int) -> Int64 {
+        if start > 0 {
+            let gap = frequencies[start] - frequencies[start - 1]
+            if gap > 0 { return gap }
+        }
+        if end + 1 < frequencies.count {
+            let gap = frequencies[end + 1] - frequencies[end]
+            if gap > 0 { return gap }
+        }
+        return 0
     }
 
     private static func neighborSpacing(_ bins: [LevelBin], start: Int, end: Int) -> Int64 {
