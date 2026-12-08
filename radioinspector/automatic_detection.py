@@ -147,7 +147,7 @@ class AutomaticCandidateDetector:
         self._clock = clock
         self._monotonic = monotonic
         self._start_background = start_background
-        self._history_limit = _integer(history_limit, "history_limit", 100, 100_000)
+        self._history_limit = max(1000, _integer(history_limit, "history_limit", 100, 100_000))
         self._policies: dict[str, dict[str, Any]] = {}
         self._runtime: dict[str, dict[str, Any]] = {}
         self._next_run: dict[str, float] = {}
@@ -335,7 +335,6 @@ class AutomaticCandidateDetector:
                 session_id, after=after, stream_id=policy["stream_id"], limit=1000,
             )
             created: list[Candidate] = []
-            existing: Optional[list[Candidate]] = None
             duplicates = 0
             processed = 0
             last_sweep_id = None
@@ -358,51 +357,45 @@ class AutomaticCandidateDetector:
                     ):
                         completed = True
                         continue
-                    regions = [
-                        item
-                        for item in detect_regions(
-                            sweep,
-                            threshold_dbm=policy["threshold_dbm"],
-                            maximum=policy["max_candidates_per_sweep"],
+                    regions = detect_regions(
+                        sweep,
+                        threshold_dbm=policy["threshold_dbm"],
+                        maximum=policy["max_candidates_per_sweep"],
+                    )
+                    existing = self.sessions.list_candidates(session_id)
+                    for region in regions:
+                        if self._duplicate(
+                            session_id, sweep.stream_id, region, existing, policy
+                        ):
+                            duplicates += 1
+                            continue
+                        candidate = self.sessions.create_candidate(
+                            session_id,
+                            {
+                                "source_stream_id": sweep.stream_id,
+                                "interval": {
+                                    "started_at": format_time(sweep.interval.started_at),
+                                    "ended_at": format_time(sweep.interval.ended_at),
+                                },
+                                **region,
+                                "level_unit": "dBm",
+                            },
                         )
-                        if item["center_frequency_hz"] > 0
-                    ]
-                    if regions:
-                        if existing is None:
-                            existing = self.sessions.list_candidates(session_id)
-                        for region in regions:
-                            if self._duplicate(
-                                session_id, sweep.stream_id, region, existing, policy
-                            ):
-                                duplicates += 1
-                                continue
-                            candidate = self.sessions.create_candidate(
-                                session_id,
-                                {
-                                    "source_stream_id": sweep.stream_id,
-                                    "interval": {
-                                        "started_at": format_time(sweep.interval.started_at),
-                                        "ended_at": format_time(sweep.interval.ended_at),
-                                    },
-                                    **region,
-                                    "level_unit": "dBm",
-                                },
-                            )
-                            created.append(candidate)
-                            existing.append(candidate)
-                            self._remember(session_id, sweep.stream_id, candidate, policy)
-                            self.sessions.publish(
-                                "automatic_detection.candidate_created",
-                                session_id=session_id,
-                                payload={
-                                    "candidate_id": candidate.id,
-                                    "sweep_id": sweep.id,
-                                    "source_stream_id": sweep.stream_id,
-                                    "center_frequency_hz": candidate.center_frequency_hz,
-                                    "peak_level": candidate.peak_level,
-                                    "level_unit": candidate.level_unit,
-                                },
-                            )
+                        created.append(candidate)
+                        existing.append(candidate)
+                        self._remember(session_id, sweep.stream_id, candidate, policy)
+                        self.sessions.publish(
+                            "automatic_detection.candidate_created",
+                            session_id=session_id,
+                            payload={
+                                "candidate_id": candidate.id,
+                                "sweep_id": sweep.id,
+                                "source_stream_id": sweep.stream_id,
+                                "center_frequency_hz": candidate.center_frequency_hz,
+                                "peak_level": candidate.peak_level,
+                                "level_unit": candidate.level_unit,
+                            },
+                        )
                     processed += 1
                     completed = True
                 finally:
@@ -457,21 +450,15 @@ class AutomaticCandidateDetector:
         candidate: Candidate,
         policy: dict[str, Any],
     ) -> None:
-        now = self._monotonic()
         with self._lock:
-            recent = self._recent.setdefault(session_id, [])
-            if len(recent) >= self._history_limit:
-                recent[:] = [item for item in recent if item["expires_at"] > now]
-            recent.append(
+            self._recent.setdefault(session_id, []).append(
                 {
                     "stream_id": stream_id,
                     "frequency_hz": candidate.center_frequency_hz,
                     "bandwidth_hz": candidate.bandwidth_hz or 1,
-                    "expires_at": now + policy["cooldown_seconds"],
+                    "expires_at": self._monotonic() + policy["cooldown_seconds"],
                 }
             )
-            if len(recent) > self._history_limit:
-                del recent[:-self._history_limit]
 
     def _dispatch_session(self, session_id: str) -> None:
         try:
