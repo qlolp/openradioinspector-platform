@@ -1147,6 +1147,26 @@ impl DeviceManager {
             })
             .collect())
     }
+    /// Bounded aggregate for the global summary: live registry counts plus the
+    /// archive session total, without enumerating sessions or streams. Stays
+    /// available beyond the 1000-session bound of `list(None)`.
+    pub async fn summary_counts(&self) -> DeviceResult<Value> {
+        let sessions = self.archive.registry_counts().await?["sessions"]
+            .as_i64()
+            .ok_or_else(|| DeviceError::Worker("Registry counts missing sessions".into()))?;
+        let registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
+        let mut alive = 0i64;
+        let mut states = serde_json::Map::new();
+        for worker in registry.workers.values() {
+            let snapshot = worker.snapshot();
+            if snapshot.alive {
+                alive += 1;
+            }
+            let count = states.entry(snapshot.state).or_insert_with(|| json!(0));
+            *count = json!(count.as_i64().unwrap_or(0) + 1);
+        }
+        Ok(json!({"sessions": sessions, "workers": registry.workers.len(), "alive": alive, "states": states}))
+    }
     pub async fn tune(
         self: &Arc<Self>,
         target: Target,
