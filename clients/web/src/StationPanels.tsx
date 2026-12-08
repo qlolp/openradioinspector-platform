@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Api } from './api';
 import { ArchiveBudget30d } from './DutyPolicy';
+import { NodeWorkerStatus } from './NodeWorkerStatus';
 import { useArchiveRead } from './RfExplorerOriginals';
 import { encodePathSegment, originalObservationJSON } from './wire';
 import { Panel, hz, titleCase, utc } from './components';
@@ -318,6 +319,7 @@ export function StationStatus({ desk, analyzer }: { desk: Desk; analyzer?: Worke
           {t('Refresh storage')}
         </button>
       </details>
+      <NodeWorkerStatus api={desk.api} />
     </Panel>
   );
 }

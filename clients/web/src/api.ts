@@ -1,7 +1,7 @@
-import { encodePathSegment } from './wire';
+import { decodeWorkerCounts, encodePathSegment } from './wire';
 import { rfExplorerSession } from './rf-explorer';
 import { gridPointCount } from './scan-plan';
-import type { Stream } from './types';
+import type { NodeWorkerSummary, Stream, WorkerCounts, WorkerStatus } from './types';
 export interface Transport {
   request(path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
 }
@@ -50,6 +50,22 @@ export class Api {
   ): Promise<T> {
     const route = '/monitoring-projects/' + encodePathSegment(id) + (path ? '/' + path : '');
     return body === undefined ? this.get<T>(route, signal) : this.post<T>(route, body, signal);
+  }
+}
+export async function readNodeWorkers(api: Api, signal?: AbortSignal): Promise<NodeWorkerSummary> {
+  try {
+    const workers = await api.get<WorkerStatus[]>('/workers', signal);
+    if (!Array.isArray(workers)) throw Error('Expected an API array');
+    return { kind: 'workers', workers };
+  } catch (error) {
+    if (
+      signal?.aborted ||
+      !(error instanceof ApiError) ||
+      error.code !== 'worker_summary_limit_exceeded'
+    )
+      throw error;
+    const raw = await api.get<WorkerCounts>('/workers/counts', signal);
+    return { kind: 'counts', counts: decodeWorkerCounts(raw) };
   }
 }
 export class ResourceScope {
