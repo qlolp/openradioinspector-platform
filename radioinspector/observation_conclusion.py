@@ -71,6 +71,48 @@ def _peak(items: list[dict]) -> tuple[Any, int, str]:
     return best
 
 
+def registered_summary(threshold_dbm: float, comparison: str, counts: list, grid: list, samples: int) -> dict:
+    """What was registered against the threshold: every count per bin and the most exceeded bins first.
+
+    ``counts`` is one count per bin, ``samples`` the sweeps every bin was
+    measured in. The conclusion of a window, of a shift and of a period all
+    report it in one shape.
+    """
+    ranked = sorted((index for index, count in enumerate(counts) if count), key=lambda index: (-counts[index], index))
+    return {
+        'threshold_dbm': threshold_dbm,
+        'comparison': comparison,
+        'exceeding_samples': sum(counts),
+        'sample_count': samples,
+        'bins_with_exceedance': len(ranked),
+        'bins': len(counts),
+        'exceedance_counts': counts,
+        'top_bins': [
+            {'offset': index, 'frequency_hz': grid[index], 'exceeding': counts[index], 'samples': samples}
+            for index in ranked[:MAX_TOP_BINS]
+        ],
+    }
+
+
+def timing_block(summary: dict) -> dict:
+    """The timing estimates of a conclusion, from the summary of ``sweep_intercept``.
+
+    The bounds for the durations, the shortest transmission seen from every
+    start moment and the blind time of the cycles.
+    """
+    return {
+        'cycle_count': summary['cycle_count'],
+        'bounds': [
+            {'seconds': row['seconds'], 'at_least': row['lower'], 'sequential': row['sequential'],
+             'at_most': row['upper']}
+            for row in summary['intercept']
+        ],
+        'shortest_covering_seconds': summary['guaranteed_seconds']['lower'],
+        'blind_median_seconds': summary['blind_seconds']['median'],
+        'blind_max_seconds': summary['blind_seconds']['max'],
+    }
+
+
 def build_conclusion(window: dict, threshold_dbm: Any = None) -> dict:
     """Consume a validated window, as ``intercept_export.load_window`` returns it.
 
@@ -99,23 +141,8 @@ def build_conclusion(window: dict, threshold_dbm: Any = None) -> dict:
     registered = None
     if threshold_dbm is not None:
         occupancy = summarize_occupancy(window, threshold_dbm)
-        counts = occupancy['exceedance_counts']
-        # The most exceeded bins first; among equals the lower frequency.
-        ranked = sorted((index for index, count in enumerate(counts) if count),
-                        key=lambda index: (-counts[index], index))
-        registered = {
-            'threshold_dbm': threshold_dbm,
-            'comparison': occupancy['comparison'],
-            'exceeding_samples': sum(counts),
-            'sample_count': occupancy['sample_count'],
-            'bins_with_exceedance': len(ranked),
-            'bins': len(counts),
-            'exceedance_counts': counts,
-            'top_bins': [
-                {'offset': index, 'frequency_hz': grid[index], 'exceeding': counts[index], 'samples': len(items)}
-                for index in ranked[:MAX_TOP_BINS]
-            ],
-        }
+        registered = registered_summary(threshold_dbm, occupancy['comparison'], occupancy['exceedance_counts'],
+                                        grid, len(items))
     level, offset, sweep_id = _peak(items)
     limits = [{'code': code, 'text': text} for code, text in LIMITS]
     if registered and registered['exceeding_samples']:
@@ -150,18 +177,8 @@ def build_conclusion(window: dict, threshold_dbm: Any = None) -> dict:
         },
         'peak': {'level': level, 'frequency_hz': grid[offset], 'offset': offset, 'sweep_id': sweep_id},
         'registered': registered,
-        'timing': {
-            'cycle_count': summary['cycle_count'],
-            'bounds': [
-                {'seconds': row['seconds'], 'at_least': row['lower'], 'sequential': row['sequential'],
-                 'at_most': row['upper']}
-                for row in summary['intercept']
-            ],
-            # Under the lower model: the shortest transmission that meets a sample from every start moment.
-            'shortest_covering_seconds': summary['guaranteed_seconds']['lower'],
-            'blind_median_seconds': summary['blind_seconds']['median'],
-            'blind_max_seconds': summary['blind_seconds']['max'],
-        },
+        # Under the lower model: the shortest transmission that meets a sample from every start moment.
+        'timing': timing_block(summary),
         'detection_probability': None,
         'not_established': limits,
     }
@@ -216,18 +233,25 @@ def _registered_text(peak: dict, registered: dict | None, unit: str) -> str:
     return ' '.join(lines)
 
 
-def timing_text(timing: dict) -> str:
+def timing_text(timing: dict, scope: tuple = ('окне', 'окна'), explain: bool = True) -> str:
+    """The timing estimates as text.
+
+    ``scope`` names the place of the sweeps in the prepositional and in the
+    genitive: a window, or a run of one grid inside a period. ``explain``
+    prints the sentence that says what the bounds are: a period prints it with
+    its first run only.
+    """
     lines = ['Границы по времени.']
     shortest = timing['shortest_covering_seconds']
     if shortest is None:
         # No start moment to relate a transmission to: no next sweep, or all the sweeps started together.
-        lines.append('В окне один свип, циклов обзора нет: границы по времени не оцениваются.'
+        lines.append(f'В {scope[0]} один свип, циклов обзора нет: границы по времени не оцениваются.'
                      if not timing['cycle_count'] else
-                     'Все свипы окна начались одновременно: циклы обзора длятся 0 с, '
+                     f'Все свипы {scope[1]} начались одновременно: циклы обзора длятся 0 с, '
                      'границы по времени не оцениваются.')
         return ' '.join(lines)
     bounds = timing['bounds']
-    if any(row['at_least'] != row['at_most'] for row in bounds):
+    if explain and any(row['at_least'] != row['at_most'] for row in bounds):
         lines.append('Для непрерывной передачи на одной частоте сетки, которая начинается в случайный момент '
                      'времени, — при какой доле моментов начала передача совпадает по времени с отсчётом своей '
                      'частоты. Нижняя граница верна при любом порядке обзора, верхняя — если весь свип считать '
