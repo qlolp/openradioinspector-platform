@@ -15,6 +15,8 @@ type Section =
   | 'display'
   | 'site';
 
+import { DecodeCapabilitiesCard, WifiInventoryHelper } from './WifiInventoryHelper';
+
 export function SettingsHub({
   desk,
   open,
@@ -242,25 +244,29 @@ export function SettingsHub({
             </Panel>
           )}
           {section === 'audio' && (
-            <Panel title={t('Audio')} eyebrow={t('AF EVIDENCE')}>
-              <p>
-                {t('Current input:') + ' '}
-                {desk.project?.audio?.name || t('Not configured')}
-              </p>
-              <button
-                onClick={() => {
-                  close();
-                  onFocusPreparation();
-                }}
-              >
-                {t('Open receive preparation')}
-              </button>
-              <p className="muted">
-                {t(
-                  'Decoded mode appears only when the receiver path is verified. Crypto decryption is not provided.',
-                )}
-              </p>
-            </Panel>
+            <>
+              <Panel title={t('Audio')} eyebrow={t('AF EVIDENCE')}>
+                <p>
+                  {t('Current input:') + ' '}
+                  {desk.project?.audio?.name || t('Not configured')}
+                </p>
+                <button
+                  onClick={() => {
+                    close();
+                    onFocusPreparation();
+                  }}
+                >
+                  {t('Open receive preparation')}
+                </button>
+                <p className="muted">
+                  {t(
+                    'Decoded mode appears only when the receiver path is verified. Crypto decryption is not provided.',
+                  )}
+                </p>
+                <WifiInventoryHelper projectId={desk.project?.id} site={desk.project?.site} />
+              </Panel>
+              <DecodeCapabilitiesCard capabilities={desk.capabilities} />
+            </>
           )}
           {section === 'site' && (
             <>
