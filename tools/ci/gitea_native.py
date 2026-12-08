@@ -33,6 +33,32 @@ def require_host(lane):
         raise ValueError(f"runner OS/architecture does not match {lane}")
 
 
+def docs_only_changes(paths):
+    """Conservative docs-only selection; any doubt keeps the full synthetic suite.
+
+    The operator guide ships inside installed packages, so its Markdown and
+    images are build inputs, not documentation-only changes.
+    """
+    return bool(paths) and all(
+        path.endswith(".md")
+        and not path.startswith("docs/operator-guide/")
+        and not path.startswith("/")
+        and ".." not in path.split("/")
+        for path in paths)
+
+
+def read_changed_files(path):
+    """Read a NUL-terminated git diff --name-only -z list; fail closed to None."""
+    try:
+        raw = path.read_bytes()
+    except OSError:
+        return None
+    if not raw or not raw.endswith(b"\0"):
+        return None
+    names = [os.fsdecode(part) for part in raw.split(b"\0")[:-1]]
+    return names or None
+
+
 def checkout_revision(source):
     if subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal",
                                 "--ignore-submodules=none"], cwd=source):
@@ -162,14 +188,20 @@ def release_diagnostics(directory):
     return result
 
 
-def run(lane, source, revision, reports):
+def run(lane, source, revision, reports, changed_files=None):
     require_host(lane)
     if not re.fullmatch(r"[0-9a-f]{40}", revision) or checkout_revision(source) != revision:
         raise ValueError("source revision differs from the requested commit")
+    profile = "full"
+    if changed_files is not None:
+        paths = read_changed_files(changed_files)
+        if paths is not None and docs_only_changes(paths):
+            profile = "docs-only"
     reports = reports.resolve()
     reports.mkdir(mode=0o700, parents=True, exist_ok=False)
     receipt = {"lane": lane, "revision": revision, "os": platform.system(), "architecture": platform.machine(),
                "python": platform.python_version(), "passed": False, "completed_steps": 0,
+               "profile": profile, "step_timings": [],
                "started_utc": datetime.now(timezone.utc).isoformat(), "hardware_tested": False}
     if os.environ.get("GITEA_ACTIONS") == "true":
         receipt["gitea_run_id"] = os.environ.get("GITHUB_RUN_ID")
@@ -180,10 +212,18 @@ def run(lane, source, revision, reports):
         if sys.version_info[:2] != (3, 12) or not re.fullmatch(r"v26\.\d+\.\d+", receipt["node"]):
             raise ValueError("provision Python 3.12 and Node 26 for this pilot")
         env = macos_environment(source, reports, os.environ) if lane == "macos-arm64" else os.environ
-        for index, command in enumerate(commands(lane, reports), 1):
+        suite = commands(lane, reports)
+        if profile == "docs-only":
+            # Documentation outside the shipped operator guide cannot change the
+            # synthetic workload; keep the archive baseline as the passing gate.
+            suite = suite[-1:]
+        for index, command in enumerate(suite, 1):
             step_log = reports / f"step-{index}.log"
+            step_start = time.monotonic()
             with step_log.open("xb") as out:
                 result = subprocess.run(command, cwd=source, stdout=out, stderr=subprocess.STDOUT, env=env)
+            receipt["step_timings"].append(
+                {"step": index, "elapsed_seconds": round(time.monotonic() - step_start, 3)})
             if result.returncode:
                 receipt["failed_step"] = index
                 receipt["exit_code"] = result.returncode
@@ -211,8 +251,10 @@ if __name__ == "__main__":
     parser.add_argument("--source", type=Path, required=True)
     parser.add_argument("--revision", required=True)
     parser.add_argument("--report-dir", type=Path, required=True)
+    parser.add_argument("--changed-files", type=Path,
+                        help="NUL-terminated git diff --name-only -z list of the PR; absent or unreadable keeps the full suite")
     args = parser.parse_args()
     try:
-        run(args.lane, args.source.resolve(), args.revision, args.report_dir)
+        run(args.lane, args.source.resolve(), args.revision, args.report_dir, args.changed_files)
     except (OSError, ValueError, KeyError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
