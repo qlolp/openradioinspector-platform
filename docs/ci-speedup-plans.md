@@ -95,7 +95,9 @@ fail-closed.
 
 ## Оставшиеся modern-наборы в Gitea
 
-Dispatch `Modern Rust checks` закрывает fmt/clippy/test workspace. Остальные
+Dispatch `Modern Rust checks` закрывает fmt/clippy/test workspace (`--all-features`,
+для чего на Linux-раннере `ori-linux-x64` требуются системные пакеты
+`pkg-config` и `libasound2-dev` с `alsa.pc` для `ori-audio/native`). Остальные
 шаги modern-профиля (`tools/modernization/checks.py`: vitest и сборка web,
 контрактные наборы TypeScript/Swift, research-сьют) требуют на раннере
 pinned Node 26.13.0, установленные node_modules клиентов и изолированный
