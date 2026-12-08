@@ -2,6 +2,7 @@
 import copy
 from datetime import datetime, timedelta, timezone
 from decimal import ROUND_CEILING, ROUND_FLOOR
+from fractions import Fraction
 import hashlib
 import io
 import json
@@ -338,6 +339,14 @@ class ConclusionTextTests(unittest.TestCase):
         self.assertEqual(percent_text(1e-9, ROUND_CEILING), "0.000001 %")
         self.assertEqual(percent_text(1e-9, ROUND_FLOOR), "0 %")
         self.assertEqual(percent_text(1 / 3), "33.33 %")
+        # A bound with a short decimal is not pushed out by the noise of its binary expansion.
+        for share in (0.27, 0.2, 1.0, float(Fraction(27, 100)), float(Fraction(1, 8))):
+            with self.subTest(share=share):
+                for rounding in (ROUND_FLOOR, ROUND_CEILING):
+                    self.assertEqual(percent_text(share, rounding), f"{share * 100:g} %")
+        # The digits the number itself carries are still rounded outwards.
+        self.assertEqual(percent_text(0.2700000000000001, ROUND_CEILING), "27.01 %")
+        self.assertEqual(percent_text(0.2699999999999999, ROUND_FLOOR), "26.99 %")
         for value, text in ((6.5, "6.5"), (0.125, "0.125"), (100.0, "100"), (-71.0, "-71"), (-72.25, "-72.25"),
                             (-71.1234567, "-71.1234567"), (1e-9, "1e-09"), (3.4999999996, "3.4999999996"),
                             (0.1 + 0.2, "0.30000000000000004"), (0.0, "0")):
