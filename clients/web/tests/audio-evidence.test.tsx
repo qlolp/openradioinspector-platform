@@ -94,6 +94,31 @@ it('exports a bounded WAV clip and revokes its temporary download URL', async ()
   expect(revoke).toHaveBeenCalledWith('blob:fixture');
 });
 
+it('previews a bounded WAV fragment inline and revokes the previous preview URL on replacement and unmount', async () => {
+  let seq = 0;
+  vi.spyOn(URL, 'createObjectURL').mockImplementation(() => `blob:preview-${++seq}`);
+  const revoke = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+  await render();
+  await input('[name="start"]', '1000');
+  await input('[name="end"]', '4000');
+  await act(() => (element.querySelector('[data-play-fragment]') as HTMLButtonElement).click());
+  expect(audio).toHaveBeenCalledWith(
+    '/api/v1/monitoring-projects/p%2F1/events/e%2F1/audio/clip?start_frame=1000&end_frame=4000&source_artifact_id=source&source_sha256=' +
+      'a'.repeat(64),
+    expect.any(AbortSignal),
+  );
+  const player = element.querySelector('[data-testid="audio-fragment-player"]') as HTMLAudioElement;
+  expect(player).not.toBeNull();
+  expect(player.getAttribute('src')).toBe('blob:preview-1');
+
+  await act(() => (element.querySelector('[data-play-fragment]') as HTMLButtonElement).click());
+  expect(revoke).toHaveBeenCalledWith('blob:preview-1');
+  expect(player.getAttribute('src')).toBe('blob:preview-2');
+
+  await act(() => root.unmount());
+  expect(revoke).toHaveBeenCalledWith('blob:preview-2');
+});
+
 it('does not access an absent capability and aborts stale archive requests after an event change', async () => {
   await render('p', 'e', false);
   expect(calls).toHaveLength(0);
