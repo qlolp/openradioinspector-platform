@@ -319,23 +319,20 @@ impl GuardService {
         let compatible = ori_monitoring::fingerprint(&sweep)? == s(&baseline, "fingerprint")?;
         let mut items = vec![];
         if compatible {
-            let positions = sweep
-                .frequencies_hz
-                .iter()
-                .enumerate()
-                .map(|(i, hz)| (*hz, i))
-                .collect::<std::collections::BTreeMap<_, _>>();
+            let p50_values = baseline["p50_dbm"]
+                .as_array()
+                .ok_or_else(|| invalid("baseline p50"))?;
+            let p95_values = baseline["p95_dbm"]
+                .as_array()
+                .ok_or_else(|| invalid("baseline p95"))?;
             for index in selected(&sweep.frequencies_hz, &sweep.levels, 0, u64::MAX) {
                 let hz = sweep.frequencies_hz[index];
-                let bin = positions[&hz];
-                let p50 = baseline["p50_dbm"]
-                    .as_array()
-                    .and_then(|a| a.get(bin))
+                let p50 = p50_values
+                    .get(index)
                     .and_then(Value::as_f64)
                     .ok_or_else(|| invalid("baseline p50"))?;
-                let p95 = baseline["p95_dbm"]
-                    .as_array()
-                    .and_then(|a| a.get(bin))
+                let p95 = p95_values
+                    .get(index)
                     .and_then(Value::as_f64)
                     .ok_or_else(|| invalid("baseline p95"))?;
                 items.push(json!({"frequency_hz":hz,"baseline_p50_dbm":p50,"baseline_p95_dbm":p95,"current_dbm":sweep.levels[index],"delta_db":sweep.levels[index]-p50}));

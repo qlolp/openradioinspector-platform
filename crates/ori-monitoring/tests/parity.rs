@@ -378,3 +378,161 @@ fn python_float_spelling_matches_halfway_rounding_and_exponent_thresholds() {
         "[1000000000000000.2, -1000000000000000.2, 0.0001, -1.234e-05, 1e-05, 1e-06, 1000000000000000.0, 1e+16, 5e-324, -0.0]"
     );
 }
+
+#[test]
+fn signed_zero_baseline_quantiles_preserve_source_order_and_ieee754_bits() {
+    let data = fixture();
+    let template: Vec<Sweep> = data["baseline_cases"][0]["sweeps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(decode)
+        .collect();
+    for count in [20usize, 21usize] {
+        let mut sweeps = Vec::with_capacity(count);
+        for index in 0..count {
+            let mut sweep = template[index % template.len()].clone();
+            sweep.id = format!("zero-{count}-{index}");
+            let started =
+                chrono::DateTime::from_timestamp(1_794_398_400 + 4 * (index as i64), 0).unwrap();
+            sweep.interval.started_at = started.to_rfc3339().parse().unwrap();
+            sweep.interval.ended_at = (started + chrono::Duration::seconds(1))
+                .to_rfc3339()
+                .parse()
+                .unwrap();
+            sweep.frequencies_hz = vec![100, 200, 300, 400, 500, 600];
+            sweep.levels = vec![
+                -0.0,
+                0.0,
+                if index == count - 1 { 0.0 } else { -0.0 },
+                if index == count - 1 { -0.0 } else { 0.0 },
+                if index % 2 == 0 { -0.0 } else { 0.0 },
+                if index < count / 2 { -1.0 } else { -0.0 },
+            ];
+            sweeps.push(sweep);
+        }
+        let actual = build_baseline(&sweeps).unwrap();
+        let p95_idx = ((0.95 * count as f64).ceil() as usize) - 1;
+        for bin in 0..6 {
+            let mut col: Vec<f64> = sweeps.iter().map(|s| s.levels[bin]).collect();
+            col.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let expected_p95 = col[p95_idx];
+            let expected_p50 = if count % 2 == 0 {
+                (col[count / 2 - 1] + col[count / 2]) / 2.0
+            } else {
+                col[count / 2]
+            };
+            let mut devs: Vec<f64> = sweeps
+                .iter()
+                .map(|s| (s.levels[bin] - expected_p50).abs())
+                .collect();
+            devs.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            let expected_mad = if count % 2 == 0 {
+                (devs[count / 2 - 1] + devs[count / 2]) / 2.0
+            } else {
+                devs[count / 2]
+            };
+            assert_eq!(
+                actual.p50_dbm[bin].to_bits(),
+                expected_p50.to_bits(),
+                "count={count} bin={bin} p50"
+            );
+            assert_eq!(
+                actual.p95_dbm[bin].to_bits(),
+                expected_p95.to_bits(),
+                "count={count} bin={bin} p95"
+            );
+            assert_eq!(
+                actual.mad_db[bin].to_bits(),
+                expected_mad.to_bits(),
+                "count={count} bin={bin} mad"
+            );
+        }
+    }
+}
+
+#[test]
+fn overlapping_allowed_rules_preserve_suppression_watch_precedence_and_offset_freezing() {
+    let data = fixture();
+    let mut baseline: Baseline = decode(&data["baseline_cases"][0]["expected"]);
+    baseline.frequencies_hz = (0..9).map(|i| 100_000_000 + i * 25_000).collect();
+    baseline.p50_dbm = vec![-90.0; 9];
+    baseline.p95_dbm = vec![-88.0; 9];
+    baseline.mad_db = vec![0.5; 9];
+    let mut sweep: Sweep = decode(&data["baseline_cases"][0]["sweeps"][0]);
+    sweep.frequencies_hz = baseline.frequencies_hz.clone();
+    sweep.levels = vec![-89.0; 9];
+    baseline.fingerprint = fingerprint(&sweep).unwrap();
+
+    let mut parameters: Parameters = decode(&data["replays"][0]["parameters"]);
+    parameters.confirmations = 1;
+    parameters.margin_db = 6.0;
+    parameters.impulse_db = 18.0;
+    parameters.hysteresis_db = 2.0;
+
+    let allowed = vec![
+        // Suppressed range covering bins 1..=2
+        AllowedSignal {
+            id: "suppress-left".into(),
+            start_hz: baseline.frequencies_hz[1],
+            end_hz: baseline.frequencies_hz[2],
+            watch_changes: false,
+            extra: Default::default(),
+        },
+        // Overlapping watched range covering bins 2..=4 (bin 2 remains suppressed, bins 3..=4 watched)
+        AllowedSignal {
+            id: "watch-mid".into(),
+            start_hz: baseline.frequencies_hz[2],
+            end_hz: baseline.frequencies_hz[4],
+            watch_changes: true,
+            extra: Default::default(),
+        },
+        // Duplicate watched range covering bins 3..=4 later in list (first matching rule must win)
+        AllowedSignal {
+            id: "watch-late-shadow".into(),
+            start_hz: baseline.frequencies_hz[3],
+            end_hz: baseline.frequencies_hz[4],
+            watch_changes: true,
+            extra: Default::default(),
+        },
+        // Unordered watched rule at bin 7
+        AllowedSignal {
+            id: "watch-right".into(),
+            start_hz: baseline.frequencies_hz[7],
+            end_hz: baseline.frequencies_hz[7],
+            watch_changes: true,
+            extra: Default::default(),
+        },
+    ];
+
+    let mut detector = Detector::new(baseline.clone(), parameters, None).unwrap();
+    // Bins 1..=4 are elevated above threshold (-82 dBm vs ~-82 dBm threshold -> use -78 dBm);
+    // bins 0, 5, 6, 7, 8 are quiet (+1 dB drift at -89 dBm), where bin 7 is covered by watch-right.
+    sweep.levels = vec![
+        -89.0, -78.0, -78.0, -78.0, -78.0, -89.0, -89.0, -89.0, -89.0,
+    ];
+    let step = detector.step(&sweep, &allowed).unwrap();
+
+    // Bins 1 and 2 are suppressed by suppress-left; bins 3..=4 form one region matched by watch-mid
+    // (which precedes watch-late-shadow in `allowed`!).
+    assert_eq!(step.regions.len(), 1);
+    assert_eq!(
+        step.regions[0].start_frequency_hz,
+        baseline.frequencies_hz[3]
+    );
+    assert_eq!(step.regions[0].end_frequency_hz, baseline.frequencies_hz[4]);
+    assert_eq!(step.regions[0].allowed_id.as_deref(), Some("watch-mid"));
+
+    // Offsets must remain 0.0 on all bins covered by ANY allowed rule (bins 1,2,3,4,7)
+    // and update (> 0.0) on quiet uncovered bins (0, 5, 6, 8).
+    let offsets = &detector.state().offsets;
+    for covered in [1usize, 2, 3, 4, 7] {
+        assert_eq!(
+            offsets[covered], 0.0,
+            "covered bin {covered} offset drifted"
+        );
+    }
+    for free in [0usize, 5, 6, 8] {
+        assert!(offsets[free] > 0.0, "free bin {free} offset did not adapt");
+    }
+}
