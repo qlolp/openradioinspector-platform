@@ -212,11 +212,42 @@ class ShiftTests(unittest.TestCase):
         self.assertEqual(codes(conclusion)[-2:], ["incomplete_windows", "different_settings"])
         text = render_shift(conclusion)
         self.assertIn("из 3 окон: 4 свипа, неполных окон 1.", text)
-        self.assertIn("Настройки свипа различаются: 2 различных наборов.", text)
+        self.assertIn("Настройки свипа различаются: 2 различных набора.", text)
         self.assertIn("- " + INCOMPLETE_TEXT.format(count=1), text)
         self.assertIn("- " + SETTINGS_TEXT.format(count=2), text)
         self.assertIn("- " + SELECTION_TEXT, text)
         self.assertNotIn("incomplete_windows", codes(self.conclusion))
+        # Per-sweep metadata keys (sequence, measurement_qualification) must not inflate settings_variants.
+        seq_w1 = window(
+            PILOT_SPECS[:1],
+            PILOT_LEVELS[:1],
+            first=1,
+            settings={"rbw_hz": 10_000, "sequence": 1, "measurement_qualification": {"status": "supported"}},
+        )
+        seq_w2 = window(
+            PILOT_SPECS[1:2],
+            PILOT_LEVELS[1:2],
+            first=2,
+            settings={"rbw_hz": 10_000, "sequence": 2, "measurement_qualification": {"status": "supported"}},
+        )
+        seq_shift = build_shift([load_window(seq_w1), load_window(seq_w2)], [THRESHOLD] * 2, [1.0])
+        self.assertEqual(seq_shift["conditions"]["settings_variants"], 1)
+        self.assertNotIn("different_settings", codes(seq_shift))
+        # Five distinct acquisition settings use proper Russian pluralization ("5 различных наборов").
+        five_windows = [
+            load_window(
+                window(
+                    [((number * 2, 0), (number * 2, 500))],
+                    [[-90.0, -90.0, -90.0]],
+                    first=number + 1,
+                    settings={"rbw_hz": 10_000 * (number + 1)},
+                )
+            )
+            for number in range(5)
+        ]
+        five_text = render_shift(build_shift(five_windows, [THRESHOLD] * 5, [1.0]))
+        self.assertIn("Настройки свипа различаются: 5 различных наборов.", five_text)
+        self.assertIn("Настройки свипа в окнах различаются (5 различных наборов):", five_text)
         # A shift of windows that all share other settings is still a shift of one set of settings.
         other_set = build_shift([load_window(tuned)], [THRESHOLD], [1.0])
         self.assertEqual(other_set["conditions"]["settings_variants"], 1)
@@ -353,6 +384,8 @@ class ShiftLoadTests(unittest.TestCase):
         one = conclusion_artifact(THIRD, None, THRESHOLD)
         self.assertEqual(load_shift([one])["conclusion"], shifts([THIRD], THRESHOLD, [0.125, 1.0]))
         self.assertEqual(load_shift([one])["windows"][0], load_window(THIRD))
+        with self.assertRaisesRegex(ValueError, "Порог артефакта заключения отличается от заданного ключом --threshold"):
+            load_shift([one], THRESHOLD + 5)
         # An intercept artifact needs the threshold; a conclusion without one is refused by the shift.
         with self.assertRaisesRegex(ValueError, "Для заключения за смену нужен порог dBm"):
             load_shift([FIRST])
