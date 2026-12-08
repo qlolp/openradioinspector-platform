@@ -384,3 +384,103 @@ async fn receiver_catalog_validates_the_exact_raw_point_and_preserves_its_unit()
     assert!(h.service.save_known_signal(&id, request).await.is_err());
     h.close().await;
 }
+
+#[tokio::test]
+async fn recognition_reports_advisory_interference_hypotheses_and_baseline_comparison() {
+    let h = Harness::new().await;
+    let id = project(&h, "Interference and baseline").await;
+    let mut sweep = fixture()["sweeps"][0].clone();
+    let f0 = sweep["frequencies_hz"][0].as_u64().unwrap();
+    sweep["levels"][0] = json!(-61.25);
+    h.archive.append_sweeps(vec![sweep.clone()]).await.unwrap();
+
+    let fundamental = observed_event("fundamental", &id, &sweep, f0);
+    h.archive
+        .put_monitoring("event", fundamental)
+        .await
+        .unwrap();
+    h.service
+        .save_known_signal(
+            &id,
+            json!({"event_id": "fundamental", "name": "Local beacon", "kind": "short_range"}),
+        )
+        .await
+        .unwrap();
+
+    let harmonic_hz = f0 * 2;
+    h.service
+        .add_allowed(
+            &id,
+            json!({
+                "name": "Adjacent trunk",
+                "start_hz": harmonic_hz + 35_000,
+                "end_hz": harmonic_hz + 85_000,
+                "watch_changes": true
+            }),
+        )
+        .await
+        .unwrap();
+
+    h.archive
+        .put_monitoring(
+            "baseline",
+            json!({
+                "id": "base-ref-1",
+                "project_id": id,
+                "name": "Quiet shift baseline",
+                "created_at": "2026-11-11T09:59:00.000000Z",
+                "frequencies_hz": [f0, harmonic_hz],
+                "p50_dbm": [-96.0, -94.5],
+                "p95_dbm": [-90.0, -88.25],
+                "mad_db": [1.5, 1.25]
+            }),
+        )
+        .await
+        .unwrap();
+
+    let mut candidate = observed_event("harmonic-burst", &id, &sweep, harmonic_hz);
+    candidate["kind"] = json!("broadband_change");
+    candidate["peak_level"] = json!(-60.25);
+    candidate["baseline_id"] = json!("base-ref-1");
+    candidate["first_seen"] = json!("2026-11-11T10:00:00.000000Z");
+    candidate["last_seen"] = json!("2026-11-11T10:00:02.500000Z");
+    h.archive.put_monitoring("event", candidate).await.unwrap();
+
+    let detail = h
+        .service
+        .event_with_recognition(&id, "harmonic-burst")
+        .await
+        .unwrap();
+    assert_eq!(detail["disposition"], "unreviewed");
+
+    let interference = detail["interference_hypotheses"].as_array().unwrap();
+    let kinds: Vec<_> = interference
+        .iter()
+        .filter_map(|item| item["kind"].as_str())
+        .collect();
+    assert!(kinds.contains(&"harmonic"), "{interference:?}");
+    assert!(kinds.contains(&"adjacent_band"), "{interference:?}");
+    assert!(kinds.contains(&"broadband_burst"), "{interference:?}");
+    assert!(
+        interference
+            .iter()
+            .all(|item| item["operator_verification_required"] == true)
+    );
+    let harmonic = interference
+        .iter()
+        .find(|item| item["kind"] == "harmonic")
+        .unwrap();
+    assert_eq!(harmonic["order"], 2);
+    assert_eq!(harmonic["fundamental_hz"], f0);
+    assert_eq!(harmonic["reference_name"], "Local beacon");
+
+    let baseline = &detail["baseline_comparison"];
+    assert_eq!(baseline["baseline_id"], "base-ref-1");
+    assert_eq!(baseline["baseline_name"], "Quiet shift baseline");
+    assert_eq!(baseline["p50_dbm"], -94.5);
+    assert_eq!(baseline["p95_dbm"], -88.25);
+    assert_eq!(baseline["mad_db"], 1.25);
+    assert_eq!(baseline["peak_excess_db"], 28.0);
+    assert_eq!(baseline["duration_seconds"], 2.5);
+    h.close().await;
+}
