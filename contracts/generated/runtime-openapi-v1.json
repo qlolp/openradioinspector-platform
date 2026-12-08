@@ -33345,6 +33345,7 @@
     },
     "/api/v1/workers": {
       "get": {
+        "description": "Bounded global worker summary (up to 1000 sessions). Beyond the bound it fails with HTTP 413 worker_summary_limit_exceeded; use /api/v1/workers/counts for the aggregate or /api/v1/sessions/{id}/workers for one session.",
         "operationId": "get_api_v1_workers",
         "parameters": [],
         "responses": {
@@ -33515,6 +33516,174 @@
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"
       }
+    },
+    "/api/v1/workers/counts": {
+      "get": {
+        "description": "Bounded aggregate of the live worker registry and the archive session total. Stays available when the global /workers summary exceeds its 1000-session bound.",
+        "operationId": "get_api_v1_workers_counts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "alive": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "sessions": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "states": {
+                              "additionalProperties": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "type": "object"
+                            },
+                            "workers": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "sessions",
+                            "workers",
+                            "alive",
+                            "states"
+                          ],
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "independent_worker_commands"
+        ],
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
     }
   },
   "security": [
@@ -33538,7 +33707,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "465b397e37417788133321f9250742435c69e88da5702707fff39f84b93a5edc",
+  "x-ori-baseline-schema-sha256": "f1a8174ea2937278bf6b81d4df8d761f4c9f34fd4596b5ec4c962172f3a18070",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,

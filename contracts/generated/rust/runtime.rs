@@ -4416,6 +4416,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         max_request_bytes: None,
         request_features: &[],
     },
+    RuntimeOperation {
+        operation_id: "get_api_v1_workers_counts",
+        method: "GET",
+        path: "/api/v1/workers/counts",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["independent_worker_commands"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
 ];
 pub fn select_operations(
     backend: &str,

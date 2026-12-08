@@ -388,6 +388,10 @@ async fn global_workers_summary_enforces_1000_session_bound_distinct_from_queue_
     let (status, at_limit) = server.request("GET", "/api/v1/workers", None).await;
     assert_eq!(status, 200, "{at_limit}");
     assert_eq!(at_limit["data"].as_array().unwrap().len(), 1000);
+    let (status, counts) = server.request("GET", "/api/v1/workers/counts", None).await;
+    assert_eq!(status, 200, "{counts}");
+    assert_eq!(counts["data"]["sessions"], json!(1000));
+    assert_eq!(counts["data"]["workers"], json!(0));
 
     // 1001st session exceeds the bounded global summary page.
     let mut last = fixture("s-1000");
@@ -406,6 +410,19 @@ async fn global_workers_summary_enforces_1000_session_bound_distinct_from_queue_
         "{overflow}"
     );
     assert_ne!(overflow["error"]["code"], "device_queue_full");
+
+    // The bounded aggregate stays available beyond the summary bound.
+    let (status, counts) = server.request("GET", "/api/v1/workers/counts", None).await;
+    assert_eq!(status, 200, "{counts}");
+    assert_eq!(counts["data"]["sessions"], json!(1001));
+    assert_eq!(counts["data"]["workers"], json!(0));
+    assert_eq!(counts["data"]["alive"], json!(0));
+    assert_eq!(counts["data"]["states"], json!({}));
+    let (status, rejected) = server
+        .request("GET", "/api/v1/workers/counts?limit=10", None)
+        .await;
+    assert_eq!(status, 400, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "invalid_request");
 
     // Scoped lookup for the 1001st session remains available and returns its streams.
     let (status, scoped) = server
@@ -429,6 +446,10 @@ async fn global_workers_summary_enforces_1000_session_bound_distinct_from_queue_
         )
         .await;
     assert_eq!(status, 200, "{started}");
+    let (status, live_counts) = server.request("GET", "/api/v1/workers/counts", None).await;
+    assert_eq!(status, 200, "{live_counts}");
+    assert_eq!(live_counts["data"]["workers"], json!(1));
+    assert_eq!(live_counts["data"]["alive"], json!(1));
     let (status, overloaded) = server
         .request(
             "POST",

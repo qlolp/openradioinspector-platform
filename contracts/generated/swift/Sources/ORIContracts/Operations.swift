@@ -147,4 +147,5 @@ public let operations: [String: OperationDescriptor] = [
     "post_api_v1_task_scheduler_tasks": OperationDescriptor(method: "POST", path: "/api/v1/task-scheduler/tasks", query: [], maxRequestBytes: 65536),
     "post_api_v1_task_scheduler_tasks_name_cancel": OperationDescriptor(method: "POST", path: "/api/v1/task-scheduler/tasks/{name}/cancel", query: [], maxRequestBytes: 65536),
     "get_api_v1_workers": OperationDescriptor(method: "GET", path: "/api/v1/workers", query: [], maxRequestBytes: nil),
+    "get_api_v1_workers_counts": OperationDescriptor(method: "GET", path: "/api/v1/workers/counts", query: [], maxRequestBytes: nil),
 ]

@@ -311,6 +311,12 @@
         "independent_worker_commands"
       ]
     },
+    "get_api_v1_workers_counts": {
+      "capabilities": [],
+      "features": [
+        "independent_worker_commands"
+      ]
+    },
     "post_api_v1_monitoring_projects": {
       "capabilities": [],
       "features": [

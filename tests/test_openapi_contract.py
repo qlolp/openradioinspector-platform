@@ -197,3 +197,24 @@ class OpenAPIContractTests(unittest.TestCase):
                 status, rejected = self.request('GET', base + bad_query)
                 self.assertEqual(status, 400, rejected)
                 self.assertEqual(rejected['error']['code'], 'invalid_request')
+
+    def test_workers_counts_contract_matches_live_requests(self):
+        spec = self.contract()
+        path = '/api/v1/workers/counts'
+        self.assertIn('get', spec['paths'][path])
+        query_params = [p for p in spec['paths'][path]['get'].get('parameters', []) if p['in'] == 'query']
+        self.assertEqual(query_params, [])
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        self.assertEqual(created['data']['state'], 'draft')
+        status, counts = self.request('GET', path)
+        self.assertEqual(status, 200, counts)
+        self.validate_response(spec, path, 'get', status, counts)
+        self.assertEqual(counts['data']['sessions'], 1)
+        self.assertEqual(counts['data']['workers'], 0)
+        self.assertEqual(counts['data']['alive'], 0)
+        self.assertEqual(counts['data']['states'], {})
+        for bad_query in ('?limit=10', '?view=counts'):
+            with self.subTest(query=bad_query):
+                status, rejected = self.request('GET', path + bad_query)
+                self.assertEqual(status, 400, rejected)
+                self.assertEqual(rejected['error']['code'], 'invalid_request')

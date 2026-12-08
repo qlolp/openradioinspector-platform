@@ -954,6 +954,12 @@ class Handler(BaseHTTPRequestHandler):
             if route == "/api/v1/sessions":
                 self._send_json(api_payload(self.sessions.list_sessions()))
                 return
+            if route == "/api/v1/workers/counts":
+                if query:
+                    self._send_api_error(400, "invalid_request", "Worker counts accepts no parameters")
+                    return
+                self._send_json(api_payload(self.workers.worker_counts()))
+                return
             if route == "/api/v1/workers":
                 self._send_json(api_payload(self.workers.list_workers()))
                 return
