@@ -385,7 +385,7 @@ fn runtime_backend_and_request_features_fail_closed() {
         select_operations("python-legacy", &[], &[], &empty)
             .unwrap()
             .len(),
-        146
+        147
     );
     let available = select_operations("rust-candidate", &[], &[], &empty).unwrap();
     for (feature, operation) in [

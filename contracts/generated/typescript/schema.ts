@@ -2681,6 +2681,12 @@ export const operations = {
     "path": "/api/v1/workers",
     "query": []
   },
+  "get_api_v1_workers_counts": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/workers/counts",
+    "query": []
+  },
   "post_api_v1_monitoring_projects": {
     "max_request_bytes": 65536,
     "method": "POST",

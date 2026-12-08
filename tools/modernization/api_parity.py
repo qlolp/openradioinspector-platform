@@ -818,6 +818,8 @@ def source_cases():
         {"id":spectrum,"device":"synthetic","role":"spectrum_analyzer","level_unit":"dBm"},
         {"id":receiver,"device":"synthetic","role":"receiver","level_unit":"s_meter_count"}]},status=201,volatile=lifecycle)
     add("get-session","GET",base,volatile=lifecycle)
+    add("workers-counts","GET","/api/v1/workers/counts")
+    add("workers-counts-unknown-query","GET","/api/v1/workers/counts?limit=100",status=400,unchanged=True)
     add("start-session","POST",base+"/start",{},volatile=lifecycle)
     add("source-sweep","POST",base+"/sweeps",sweep,status=201)
     add("source-sweep-normalization-distinct","POST",base+"/sweeps",dict(sweep,id="e\u0301"),status=201)

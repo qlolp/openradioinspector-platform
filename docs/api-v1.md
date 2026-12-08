@@ -34,6 +34,7 @@ API предназначен для Raspberry Pi WebUI, Windows GUI, macOS и д
 | `POST` | `/api/v1/sessions/{id}/workers/stop` | Остановка исполнителей без изменения жизненного цикла сеанса |
 | `GET` | `/api/v1/sessions/{id}/workers` | Состояние исполнителей сеанса |
 | `GET` | `/api/v1/workers` | Ограниченная общая сводка исполнителей (до 1000 сеансов; при превышении HTTP 413 `worker_summary_limit_exceeded`, для конкретного сеанса используйте `/api/v1/sessions/{id}/workers`) |
+| `GET` | `/api/v1/workers/counts` | Ограниченный агрегат без перечисления сеансов: `sessions` — всего сеансов в архиве, `workers`/`alive` — записи живого реестра исполнителей, `states` — гистограмма состояний. Доступен и за пределами 1000 сеансов; параметры запроса не принимаются |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/start` | Запуск одного исполнителя |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/stop` | Остановка одного исполнителя |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/tune` | Команда перестройки приёмника через его очередь |

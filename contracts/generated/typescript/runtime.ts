@@ -7862,6 +7862,23 @@ export const runtimeOperations = [
     "path_parameters": [],
     "query": [],
     "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "independent_worker_commands"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_workers_counts",
+    "path": "/api/v1/workers/counts",
+    "path_parameters": [],
+    "query": [],
+    "request_features": []
   }
 ] as const;
 
