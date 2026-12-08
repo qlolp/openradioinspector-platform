@@ -274,20 +274,50 @@ fn history_item(mut sweep: Value, frequencies: &[u64]) -> ApiResult<Value> {
         .as_array()
         .filter(|v| v.len() == grid.len())
         .ok_or_else(corrupt)?;
-    let mut samples = Vec::new();
-    for &requested in frequencies {
-        let mut nearest = None;
-        let mut below = false;
-        let mut above = false;
-        for (index, bin) in grid.iter().enumerate() {
-            let hz = bin.as_u64().ok_or_else(corrupt)?;
-            below |= hz <= requested;
-            above |= hz >= requested;
-            let candidate = (requested.abs_diff(hz), hz, index);
-            nearest = Some(nearest.map_or(candidate, |old| candidate.min(old)));
+    let mut samples = Vec::with_capacity(frequencies.len());
+    if !frequencies.is_empty() {
+        let grid_hz: Vec<u64> = grid
+            .iter()
+            .map(|bin| bin.as_u64().ok_or_else(corrupt))
+            .collect::<ApiResult<Vec<_>>>()?;
+        let monotonic = grid_hz.windows(2).all(|pair| pair[0] <= pair[1]);
+        for &requested in frequencies {
+            let bin = if grid_hz.is_empty() {
+                None
+            } else if monotonic {
+                let min_hz = grid_hz[0];
+                let max_hz = *grid_hz.last().expect("nonempty grid");
+                if requested < min_hz || requested > max_hz {
+                    None
+                } else {
+                    let pos = grid_hz.partition_point(|&hz| hz < requested);
+                    let mut best = None;
+                    if pos < grid_hz.len() {
+                        let hz = grid_hz[pos];
+                        best = Some((requested.abs_diff(hz), hz, pos));
+                    }
+                    if pos > 0 {
+                        let prev_hz = grid_hz[pos - 1];
+                        let first_prev = grid_hz[..pos].partition_point(|&hz| hz < prev_hz);
+                        let candidate = (requested.abs_diff(prev_hz), prev_hz, first_prev);
+                        best = Some(best.map_or(candidate, |old| candidate.min(old)));
+                    }
+                    best
+                }
+            } else {
+                let mut nearest = None;
+                let mut below = false;
+                let mut above = false;
+                for (index, &hz) in grid_hz.iter().enumerate() {
+                    below |= hz <= requested;
+                    above |= hz >= requested;
+                    let candidate = (requested.abs_diff(hz), hz, index);
+                    nearest = Some(nearest.map_or(candidate, |old| candidate.min(old)));
+                }
+                nearest.filter(|_| below && above)
+            };
+            samples.push(json!({"requested_hz":requested,"frequency_hz":bin.map(|(_,hz,_)|hz),"level":bin.map(|(_,_,i)| &levels[i])}));
         }
-        let bin = nearest.filter(|_| below && above);
-        samples.push(json!({"requested_hz":requested,"frequency_hz":bin.map(|(_,hz,_)|hz),"level":bin.map(|(_,_,i)| &levels[i])}));
     }
     let mut settings = sweep["settings"].take();
     let map = settings.as_object_mut().ok_or_else(corrupt)?;
@@ -310,14 +340,28 @@ fn history_item(mut sweep: Value, frequencies: &[u64]) -> ApiResult<Value> {
     }
     let mut digest = Sha256::new();
     hash_json(&mut digest, &context)?;
-    let segment_id = digest
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect::<String>();
+    let raw_digest = digest.finalize();
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut hex_buf = [0u8; 64];
+    for (i, &b) in raw_digest.iter().enumerate() {
+        hex_buf[i * 2] = HEX[(b >> 4) as usize];
+        hex_buf[i * 2 + 1] = HEX[(b & 0xf) as usize];
+    }
+    let segment_id = String::from_utf8(hex_buf.to_vec()).expect("ASCII hex");
     Ok(
         json!({"sweep_id":sweep["id"],"interval":sweep["interval"],"level_unit":sweep["level_unit"],"segment_id":segment_id,"samples":samples}),
     )
+}
+
+struct ShaWriter<'a>(&'a mut Sha256);
+impl std::io::Write for ShaWriter<'_> {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.update(buf);
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
 }
 
 // Compact, sorted UTF-8 JSON with Python's numeric spelling, including exponents.
@@ -339,7 +383,7 @@ fn hash_json(hash: &mut Sha256, value: &Value) -> ApiResult<()> {
                 if i > 0 {
                     hash.update(b",");
                 }
-                hash.update(serde_json::to_vec(key).expect("JSON string"));
+                serde_json::to_writer(ShaWriter(hash), key).expect("JSON string");
                 hash.update(b":");
                 hash_json(hash, item)?;
             }
@@ -349,7 +393,7 @@ fn hash_json(hash: &mut Sha256, value: &Value) -> ApiResult<()> {
             ori_monitoring::python_canonical_json(value)
                 .map_err(|_| ApiError::invalid("Invalid archived number"))?,
         ),
-        scalar => hash.update(scalar.to_string()),
+        scalar => serde_json::to_writer(ShaWriter(hash), scalar).expect("JSON scalar"),
     }
     Ok(())
 }

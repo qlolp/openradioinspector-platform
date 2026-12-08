@@ -183,16 +183,14 @@ pub(crate) fn decode(row: &Row<'_>, maximum: usize) -> Result<StoredNotification
     optional_time(&value.next_at)?;
     optional_time(&value.lease_until)?;
     optional_time(&value.acknowledged_at)?;
-    if serde_json::to_vec(&value)?.len() > maximum {
-        return Err(ArchiveError::QueryBudget);
-    }
+    crate::actor::check_response_size(&value, maximum)?;
     Ok(StoredNotification {
         row: value,
         body: raw.into_bytes(),
     })
 }
 fn stored(db: &Connection, id: &str, maximum: usize) -> Result<Option<StoredNotification>> {
-    let mut statement = db.prepare("SELECT * FROM monitoring_notifications WHERE id=?")?;
+    let mut statement = db.prepare_cached("SELECT * FROM monitoring_notifications WHERE id=?")?;
     let mut rows = statement.query([id])?;
     rows.next()?.map(|row| decode(row, maximum)).transpose()
 }
@@ -281,15 +279,16 @@ pub(crate) fn apply_operation(
                         .ok_or_else(|| ArchiveError::Corrupt("notification attempts".into()))?;
                     tx.execute("UPDATE monitoring_notifications SET state='delivering',attempts=?,lease_until=? WHERE id=?", params![attempts,lease_until,id])?;
                     let item = stored(&tx, &id, maximum)?.ok_or(ArchiveError::NotFound)?;
-                    let bytes = serde_json::to_vec(&item.row)?
+                    let extra = item
+                        .body
                         .len()
-                        .checked_add(item.body.len())
-                        .and_then(|bytes| bytes.checked_add(config.url.len()))
+                        .checked_add(config.url.len())
                         .and_then(|bytes| bytes.checked_add(config.secret.len()))
                         .ok_or(ArchiveError::QueryBudget)?;
-                    if bytes > maximum {
-                        return Err(ArchiveError::QueryBudget);
-                    }
+                    let row_budget = maximum
+                        .checked_sub(extra)
+                        .ok_or(ArchiveError::QueryBudget)?;
+                    crate::actor::check_response_size(&item.row, row_budget)?;
                     OutboxReply::Claim(NotificationClaim::Deliver(Box::new(ClaimedNotification {
                         row: item.row,
                         body: item.body,
@@ -379,14 +378,15 @@ impl Archive {
         let project = project.to_owned();
         let maximum = self.inner.config.max_response_bytes;
         self.inner.read(move |db| {
-            let mut statement = db.prepare("SELECT * FROM monitoring_notifications WHERE project_id=? AND (created_at,id)<(?,?) ORDER BY created_at DESC,id DESC LIMIT ?")?;
+            let mut statement = db.prepare_cached("SELECT * FROM monitoring_notifications WHERE project_id=? AND (created_at,id)<(?,?) ORDER BY created_at DESC,id DESC LIMIT ?")?;
             let (stamp, id) = after.map_or_else(|| ("9999".into(), "~".into()), |value| (value.started_at, value.id));
             let mut rows = statement.query(params![project,stamp,id,limit as i64+1])?;
             let mut items = Vec::new();
             let mut remaining = maximum;
             while let Some(row) = rows.next()? {
                 let value = decode(row, maximum)?.row;
-                remaining = remaining.checked_sub(serde_json::to_vec(&value)?.len()).ok_or(ArchiveError::QueryBudget)?;
+                let used = crate::actor::check_response_size(&value, remaining)?;
+                remaining -= used;
                 items.push(value);
             }
             let more = items.len() > limit;

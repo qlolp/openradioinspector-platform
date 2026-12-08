@@ -117,15 +117,30 @@ pub(crate) fn functions(db: &Connection) -> Result<()> {
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
         |ctx| {
-            let input = ctx.get::<String>(0)?;
-            validate::utc(&input).map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
+            let input = ctx.get_raw(0).as_str().map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            validate::utc(input).map_err(|e| rusqlite::Error::UserFunctionError(Box::new(e)))
         },
     )?;
     db.create_scalar_function(
         "context_utf8",
         1,
         FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC,
-        |ctx| Ok(ctx.get::<String>(0)?.into_bytes()),
+        |ctx| {
+            let input = ctx.get_raw(0).as_str().map_err(|e| {
+                rusqlite::Error::FromSqlConversionFailure(
+                    0,
+                    rusqlite::types::Type::Text,
+                    Box::new(e),
+                )
+            })?;
+            Ok(input.as_bytes().to_vec())
+        },
     )?;
     Ok(())
 }
@@ -279,6 +294,7 @@ pub(crate) fn writer(
     };
     tx.pragma_update(None, "user_version", version)?;
     tx.commit()?;
+    db.set_prepared_statement_cache_capacity(128);
     Ok(db)
 }
 
@@ -290,6 +306,7 @@ pub(crate) fn reader(config: &ArchiveConfig) -> Result<Connection> {
     functions(&db)?;
     db.busy_timeout(config.busy_timeout)?;
     db.pragma_update(None, "query_only", true)?;
+    db.set_prepared_statement_cache_capacity(128);
     Ok(db)
 }
 
