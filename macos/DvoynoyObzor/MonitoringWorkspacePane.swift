@@ -38,6 +38,10 @@ struct MonitoringWorkspacePane: View {
     @State private var historyMinHz = ""
     @State private var historyMaxHz = ""
     @State private var historyEventOnly = false
+    @State private var shiftJournalNotice = ""
+    @State private var nodeWorkersSummary: PlatformNodeWorkerSummary?
+    @State private var nodeWorkersLoading = false
+    @State private var nodeWorkersError = ""
 
     var body: some View {
         GroupBox(mode == .monitoring ? "Охрана · проект и события" : "Исследование · история и контекст") {
@@ -55,6 +59,7 @@ struct MonitoringWorkspacePane: View {
                 preparation
                 receiverControls
                 allowedControls
+                siteSecurityControls
                 operationsSettingsControls
                 detectorControls
                 storageControls
@@ -298,6 +303,72 @@ struct MonitoringWorkspacePane: View {
                 }
                 Toggle("Наблюдать изменения разрешённого сигнала", isOn: $watchChanges)
             }.disabled(workspace.selected.isEmpty || workspace.pending)
+        }
+    }
+
+    private var siteSecurityControls: some View {
+        let coverageRows = NativeBandCoverage.rows(
+            status: workspace.status,
+            sessionID: workspace.project["active_session_id"].text
+        )
+        let journalSources = workspace.signalQueue.rows.isEmpty
+            ? workspace.events
+            : workspace.signalQueue.rows.map(\.value)
+        let journal = NativeShiftJournalSummary(events: journalSources, coverageRows: coverageRows)
+        let siteTitle = workspace.project["site"].text
+        let projectTitle = workspace.project["name"].text
+        return DisclosureGroup("Контроль РЧО объекта и журнал смены") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Объект: \(siteTitle.isEmpty ? "—" : siteTitle) · Проект: \(projectTitle.isEmpty ? "—" : projectTitle)")
+                Text("Эталон: \(workspace.preflight["baseline_ready"].bool == true ? "подтверждён" : "не подтверждён")")
+                Text("Журнал смены (загружено \(journal.total)): неразрешённых открыто \(journal.unauthorizedOpen) · не рассмотрено \(journal.unreviewed) · изменений разрешённых \(journal.authorizedChanged) · на исследовании \(journal.investigated) · ложных \(journal.falsePositive) · пропусков покрытия \(journal.coverageGaps)")
+                    .monospacedDigit()
+                if !journal.overdueBands.isEmpty {
+                    Text("Пропуски покрытия: " + journal.overdueBands.joined(separator: ", "))
+                        .foregroundStyle(.orange)
+                }
+                Text("То, что вошло в эталон, не вызовет тревогу. Пропуск покрытия — не тишина в эфире. Программа не делает автоматических выводов о «закладках».")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Копировать журнал смены JSON") {
+                        if let data = try? journal.exportJSON(
+                            projectID: workspace.selected,
+                            projectName: projectTitle,
+                            site: siteTitle,
+                            exportedAtUTC: NativeTimeWindow.iso(Date())
+                        ), let text = String(data: data, encoding: .utf8) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                            shiftJournalNotice = "Журнал ori.shift-journal.v1 скопирован в буфер обмена."
+                        }
+                    }.disabled(workspace.selected.isEmpty)
+                    Button("Сводка исполнителей узла") {
+                        guard let client, !nodeWorkersLoading else { return }
+                        nodeWorkersLoading = true
+                        nodeWorkersError = ""
+                        Task { @MainActor in
+                            defer { nodeWorkersLoading = false }
+                            do {
+                                nodeWorkersSummary = try await client.nodeWorkerSummary()
+                            } catch {
+                                nodeWorkersError = error.localizedDescription
+                            }
+                        }
+                    }.disabled(client == nil || nodeWorkersLoading)
+                }
+                if !shiftJournalNotice.isEmpty { Text(shiftJournalNotice).foregroundStyle(.secondary) }
+                if let summary = nodeWorkersSummary {
+                    switch summary {
+                    case .workers(let workers):
+                        Text("Исполнители узла: активных \(summary.aliveWorkers) из \(workers.count)")
+                            .monospacedDigit()
+                    case .counts(let counts):
+                        Text("Агрегат узла (>1000 сеансов, архивных сеансов \(counts.sessions)): активных исполнителей \(counts.alive) из \(counts.workers)")
+                            .monospacedDigit()
+                    }
+                }
+                ErrorLine(text: nodeWorkersError)
+            }.font(.caption)
         }
     }
 

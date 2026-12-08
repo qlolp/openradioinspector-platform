@@ -109,6 +109,10 @@ struct NativeGuardSignal: Identifiable {
         return nil
     }
     var isReceiverPrimary: Bool { value["level_unit"].text == "s_meter_count" }
+    var sitePriority: NativeSiteAlertPriority { NativeSiteAlertPriority.classify(value) }
+    func passportID(projectID: String = "") -> String {
+        NativeSignalWorkbench.passportID(for: value, fallbackProjectID: projectID)
+    }
     var peakReading: String { Self.level(value["peak_level"], unit: isReceiverPrimary ? "s_meter_count" : "dBm") }
     var excessReading: String {
         isReceiverPrimary ? Self.level(value["excess_counts"], unit: "отсч. S-метра") : Self.level(value["peak_excess_db"], unit: "дБ")
@@ -186,6 +190,7 @@ struct NativeGuardSignalQueue {
 
     var isLatest: Bool { position == nil }
     var rows: [NativeGuardSignal] { history?.rows ?? latest.rows }
+    var unauthorizedOpenCount: Int { rows.filter { $0.sitePriority == .unauthorized }.count }
     var selected: NativeGuardSignal? { rows.first { $0.id == selectedID } }
     var selectedPollValue: MonitoringValue {
         latest.rows.first { $0.id == selectedID }?.value ?? selected?.value ?? .null
