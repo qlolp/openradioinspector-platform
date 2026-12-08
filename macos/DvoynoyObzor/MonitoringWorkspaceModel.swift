@@ -733,6 +733,17 @@ final class MonitoringWorkspaceModel: ObservableObject {
         return revision == context && !Task.isCancelled
     }
 
+    func allowSignalBand(event: MonitoringValue) async {
+        guard let body = NativeSignalWorkbench.allowedRuleBody(for: event) else {
+            error = "Некорректные границы полосы события для каталога разрешённых."
+            return
+        }
+        await command("allowed", body: body, success: "Полоса события добавлена в разрешённые (с контролем изменений).")
+        if error.isEmpty {
+            knownSignalNotice = "Полоса события добавлена в разрешённые."
+        }
+    }
+
     func clearSignalError(_ request: NativeGuardSignalRequest) { signalErrors[request] = nil }
 
     private func cancelSignalRequests(_ requests: [NativeGuardSignalRequest]) {
