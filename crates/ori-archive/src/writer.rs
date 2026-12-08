@@ -18,9 +18,8 @@ fn owner(db: &Connection, table: &str, id: &str, session: &str) -> Result<()> {
         "investigations" => "SELECT session_id FROM investigations WHERE id=?",
         _ => return Err(crate::error::invalid("owner table")),
     };
-    if let Some(existing) = db
-        .query_row(sql, [id], |r| r.get::<_, String>(0))
-        .optional()?
+    let mut stmt = db.prepare_cached(sql)?;
+    if let Some(existing) = stmt.query_row([id], |r| r.get::<_, String>(0)).optional()?
         && existing != session
     {
         return Err(ArchiveError::Conflict);
@@ -28,12 +27,11 @@ fn owner(db: &Connection, table: &str, id: &str, session: &str) -> Result<()> {
     Ok(())
 }
 fn stream_owner(db: &Connection, sid: &str, stream: &str, unit: Option<&str>) -> Result<()> {
-    let existing = db
-        .query_row(
-            "SELECT session_id,level_unit FROM streams WHERE id=?",
-            [stream],
-            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)),
-        )
+    let mut stmt = db.prepare_cached("SELECT session_id,level_unit FROM streams WHERE id=?")?;
+    let existing = stmt
+        .query_row([stream], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })
         .optional()?;
     match existing {
         Some((owner, rawunit)) if owner == sid && unit.is_none_or(|u| u == rawunit) => Ok(()),
@@ -49,22 +47,22 @@ fn store_event(
     output: &mut CommittedBatch,
     vectors: Option<crate::panorama_events::EncodedVectors>,
 ) -> Result<()> {
-    let sequence: i64 =
-        db.query_row("SELECT COALESCE(MAX(sequence),0)+1 FROM events", [], |r| {
-            r.get(0)
-        })?;
+    let sequence: i64 = db
+        .prepare_cached("SELECT COALESCE(MAX(sequence),0)+1 FROM events")?
+        .query_row([], |r| r.get(0))?;
     if sequence < 1 {
         return Err(ArchiveError::Corrupt("event sequence exhausted".into()));
     }
     let payload_bytes = if let Some(vectors) = vectors {
         let id = string(&draft.payload["sweep"], "id");
         let (frame, bytes) = crate::panorama_events::encode(&draft.payload, &vectors)?;
-        db.execute("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json,ori_sweep_ref_v1) VALUES(?,?,?,?,?,?)",
-            params![sequence,draft.event_type,draft.occurred_at,draft.session_id,frame,id])?;
+        db.prepare_cached("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json,ori_sweep_ref_v1) VALUES(?,?,?,?,?,?)")?
+            .execute(params![sequence,draft.event_type,draft.occurred_at,draft.session_id,frame,id])?;
         bytes
     } else {
         let raw = encode(&draft.payload)?;
-        db.execute("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json) VALUES(?,?,?,?,?)",params![sequence,draft.event_type,draft.occurred_at,draft.session_id,raw])?;
+        db.prepare_cached("INSERT INTO events(sequence,event_type,occurred_at,session_id,payload_json) VALUES(?,?,?,?,?)")?
+            .execute(params![sequence,draft.event_type,draft.occurred_at,draft.session_id,raw])?;
         raw.len()
     };
     output.first_sequence.get_or_insert(sequence as u64);
@@ -120,26 +118,23 @@ fn sweep(
         digest: crate::panorama_events::digest(&hz, &levels),
         json_bytes: hz.len() + levels.len(),
     });
-    db.execute("INSERT INTO sweeps(id,session_id,stream_id,started_at,ended_at,frequencies_json,levels_json,level_unit,settings_json) VALUES(?,?,?,?,?,?,?,?,?)",params![id,sid,stream,start,end,hz,levels,string(value,"level_unit"),encode(&value["settings"] )?])?;
+    db.prepare_cached("INSERT INTO sweeps(id,session_id,stream_id,started_at,ended_at,frequencies_json,levels_json,level_unit,settings_json) VALUES(?,?,?,?,?,?,?,?,?)")?
+        .execute(params![id,sid,stream,start,end,hz,levels,string(value,"level_unit"),encode(&value["settings"] )?])?;
     let frequencies = value["frequencies_hz"]
         .as_array()
         .expect("validated frequencies");
-    db.execute(
-        "INSERT INTO monitoring_sweep_index VALUES(?,?,?,?,?,?)",
-        params![
+    db.prepare_cached("INSERT INTO monitoring_sweep_index VALUES(?,?,?,?,?,?)")?
+        .execute(params![
             id,
             sid,
             start,
             end,
             frequencies.first().and_then(Value::as_i64),
             frequencies.last().and_then(Value::as_i64)
-        ],
-    )?;
+        ])?;
     crate::queries::insert_scan_window_scope(db, value)?;
-    db.execute(
-        "INSERT INTO sweep_ingestion(sweep_id,session_id,stream_id) VALUES(?,?,?)",
-        params![id, sid, stream],
-    )?;
+    db.prepare_cached("INSERT INTO sweep_ingestion(sweep_id,session_id,stream_id) VALUES(?,?,?)")?
+        .execute(params![id, sid, stream])?;
     let sequence = db.last_insert_rowid();
     crate::sweep_summaries::insert(db, value, sequence)?;
     crate::rf_explorer::insert(db, sequence, value)?;
@@ -151,12 +146,13 @@ fn observation(db: &Connection, value: &Value) -> Result<()> {
     let stream = string(value, "stream_id");
     stream_owner(db, sid, stream, Some(string(value, "level_unit")))?;
     let level = value["level"].as_f64();
-    db.execute("INSERT INTO observations(id,session_id,stream_id,started_at,ended_at,frequency_hz,mode,level,level_unit,squelch_open,decoded_mode,audio_uri,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",params![id,sid,stream,string(&value["interval"],"started_at"),string(&value["interval"],"ended_at"),value["frequency_hz"].as_i64(),string(value,"mode"),level,string(value,"level_unit"),value["squelch_open"].as_bool(),optional(value,"decoded_mode"),optional(value,"audio_uri"),encode(&value["metadata"] )?])?;
+    db.prepare_cached("INSERT INTO observations(id,session_id,stream_id,started_at,ended_at,frequency_hz,mode,level,level_unit,squelch_open,decoded_mode,audio_uri,metadata_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")?
+        .execute(params![id,sid,stream,string(&value["interval"],"started_at"),string(&value["interval"],"ended_at"),value["frequency_hz"].as_i64(),string(value,"mode"),level,string(value,"level_unit"),value["squelch_open"].as_bool(),optional(value,"decoded_mode"),optional(value,"audio_uri"),encode(&value["metadata"] )?])?;
     if let Some(level) = level {
-        db.execute(
+        db.prepare_cached(
             "INSERT INTO ori_observation_level_bits(observation_id,level_bits_le) VALUES(?,?)",
-            params![id, &level.to_bits().to_le_bytes()[..]],
-        )?;
+        )?
+        .execute(params![id, &level.to_bits().to_le_bytes()[..]])?;
     }
     crate::receiver_panorama::insert(db, value)
 }

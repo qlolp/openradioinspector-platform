@@ -137,6 +137,10 @@ fn analyze_grid(
         .collect();
     let mut episodes = Vec::<Episode>::new();
     let mut previous = None;
+    let mut standard = vec![false; columns.len()];
+    const M_PERSIST: u8 = 1;
+    const M_REPEAT: u8 = 2;
+    const M_ROBUST: u8 = 4;
     for (index, frame) in frames.iter().enumerate() {
         if cancel.is_cancelled() {
             return Err(ApiError::unavailable("acquisition_pressure"));
@@ -144,13 +148,15 @@ fn analyze_grid(
         let step = detector
             .step(frame, &[])
             .map_err(|_| ApiError::invalid("Incompatible recorded sweep"))?;
-        let mut standard = vec![false; columns.len()];
+        standard.fill(false);
         for region in step.regions {
             standard[region.first_bin..=region.last_bin].fill(true);
         }
         let at = frame.interval.started_at.unix_micros();
+        let reset_gap = previous.is_some_and(|end| at - end > GAP_US);
+        let mut ended_text: Option<String> = None;
         for (bin, col) in columns.iter_mut().enumerate() {
-            if previous.is_some_and(|end| at - end > GAP_US) {
+            if reset_gap {
                 col.active = None;
                 col.consecutive = 0;
                 col.last_hit = None;
@@ -162,17 +168,17 @@ fn analyze_grid(
                     .last_hit
                     .is_some_and(|(t, i)| i + 1 < index && at - t <= GAP_US);
             col.consecutive = if above { col.consecutive + 1 } else { 0 };
-            let mut methods = BTreeSet::new();
-            if standard[bin] {
-                methods.insert("robust-city-v1");
-            }
+            let mut mask = 0u8;
             if col.consecutive >= 3 {
-                methods.insert("persistent-shadow");
+                mask |= M_PERSIST;
             }
             if repeat {
-                methods.insert("repeated-shadow");
+                mask |= M_REPEAT;
             }
-            if !methods.is_empty() {
+            if standard[bin] {
+                mask |= M_ROBUST;
+            }
+            if mask != 0 {
                 *hits_left = hits_left
                     .checked_sub(1)
                     .ok_or_else(|| ApiError::invalid("Room visit exceeds evidence budget"))?;
@@ -201,12 +207,22 @@ fn analyze_grid(
                     });
                     episodes.len() - 1
                 };
+                let mut hit_methods = Vec::with_capacity(3);
+                if mask & M_PERSIST != 0 {
+                    hit_methods.push("persistent-shadow");
+                }
+                if mask & M_REPEAT != 0 {
+                    hit_methods.push("repeated-shadow");
+                }
+                if mask & M_ROBUST != 0 {
+                    hit_methods.push("robust-city-v1");
+                }
                 let episode = &mut episodes[pos];
-                episode
-                    .hits
-                    .push((frame.id.clone(), methods.iter().copied().collect()));
-                episode.methods.extend(methods);
-                episode.ended_at = frame.interval.ended_at.to_string();
+                episode.methods.extend(hit_methods.iter().copied());
+                episode.hits.push((frame.id.clone(), hit_methods));
+                episode.ended_at = ended_text
+                    .get_or_insert_with(|| frame.interval.ended_at.to_string())
+                    .clone();
                 episode.observations += 1;
                 if delta > episode.delta_db {
                     episode.delta_db = delta;

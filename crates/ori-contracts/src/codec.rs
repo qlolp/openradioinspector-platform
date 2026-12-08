@@ -309,12 +309,21 @@ impl JsonSyntax<'_> {
         if !self.take(b'"') {
             return Err(Self::invalid("expected JSON string"));
         }
+        let mut plain = true;
         while let Some(byte) = self.current() {
             self.index += 1;
             if byte == b'\\' {
+                plain = false;
                 self.index += 1;
             } else if byte == b'"' {
+                if plain {
+                    return Ok(std::str::from_utf8(&self.bytes[start + 1..self.index - 1])
+                        .expect("validated UTF-8")
+                        .to_owned());
+                }
                 return Ok(serde_json::from_slice(&self.bytes[start..self.index])?);
+            } else if byte < 0x20 {
+                plain = false;
             }
         }
         Err(Self::invalid("unterminated JSON string"))

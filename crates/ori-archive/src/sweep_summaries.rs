@@ -38,19 +38,19 @@ impl<'a> Spectrum<'a> {
 
 pub(crate) fn insert(db: &Connection, sweep: &Value, sequence: i64) -> Result<()> {
     let peak = Spectrum::from_validated(sweep);
-    db.execute(
+    db.prepare_cached(
         "INSERT INTO ori_sweep_summaries_v1
          (sweep_id,ingestion_sequence,point_count,min_hz,max_hz,peak_hz,peak_level_json) VALUES(?,?,?,?,?,?,?)",
-        params![
-            sweep["id"].as_str(),
-            sequence,
-            peak.count as i64,
-            peak.min,
-            peak.max,
-            peak.frequency,
-            serde_json::to_string(peak.level)?
-        ],
-    )?;
+    )?
+    .execute(params![
+        sweep["id"].as_str(),
+        sequence,
+        peak.count as i64,
+        peak.min,
+        peak.max,
+        peak.frequency,
+        serde_json::to_string(peak.level)?
+    ])?;
     Ok(())
 }
 

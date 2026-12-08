@@ -9,7 +9,7 @@ publish = false
 ori-contracts = { path = "../ori-contracts" }
 ori-monitoring = { path = "../ori-monitoring" }
 chrono = { version = "=0.4.45", features = ["serde"] }
-rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "functions", "backup", "hooks", "limits"] }
+rusqlite = { version = "=0.41.1", default-features = false, features = ["bundled", "cache", "functions", "backup", "hooks", "limits"] }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = { version = "=1.0.154", features = ["float_roundtrip", "arbitrary_precision", "raw_value"] }
 sha2 = "=0.11.1"

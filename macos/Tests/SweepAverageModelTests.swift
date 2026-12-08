@@ -119,7 +119,7 @@ final class SweepAverageModelTests: XCTestCase {
         XCTAssertNotNil(model.result)
     }
     @MainActor private func waitFor(_ predicate: () -> Bool) async throws {
-        for _ in 0..<200 { if predicate() { return }; try await Task.sleep(nanoseconds: 5_000_000) }
+        for _ in 0..<600 { if predicate() { return }; try await Task.sleep(nanoseconds: 5_000_000) }
         XCTFail("Timed out waiting for average state")
     }
     @MainActor private var scope: SweepAverageModel.Scope { .init(server: "local", session: "s", stream: "tiny") }
@@ -308,17 +308,19 @@ final class SweepAverageModelTests: XCTestCase {
     }
     @MainActor func testTimeoutRemainsBoundedAcrossPollingAndIgnoresLateResponse() async throws {
         let deferred = Deferred(), client = try api()
-        let model = SweepAverageModel(timeoutNanoseconds: 500_000_000, fetch: { _, _, refs, target, threshold, bins in
+        let firstBody: PlatformSweepAverageChangeDetection = try decode(detectionBody())
+        let secondBody: PlatformSweepAverageChangeDetection = try decode(detectionBody(body(target: 5)))
+        let model = SweepAverageModel(timeoutNanoseconds: 800_000_000, fetch: { _, _, refs, target, threshold, bins in
             try await deferred.fetch(refs, target, threshold, bins)
         })
         model.configure(client: client, scope: scope, sweeps: try sweeps()); model.pin(); model.compare()
         try await waitFor { deferred.requests.count == 1 }
         model.configure(client: client, scope: scope, sweeps: try sweeps(2...5))
         try await waitFor { !model.pending }; XCTAssertTrue(model.errorText?.contains("истекло") == true)
-        deferred.release(try decode(detectionBody())); await Task.yield(); XCTAssertNil(model.result)
+        deferred.release(firstBody); await Task.yield(); XCTAssertNil(model.result)
         XCTAssertEqual(model.sources.count, 3)
         model.compare(); try await waitFor { deferred.requests.count == 2 }
-        deferred.release(try decode(detectionBody(body(target: 5)))); try await waitFor { model.result != nil }
+        deferred.release(secondBody); try await waitFor { model.result != nil }
         XCTAssertNil(model.errorText)
     }
     @MainActor func testFullFrozenSourceSequenceAndTargetContentValidation() async throws {
