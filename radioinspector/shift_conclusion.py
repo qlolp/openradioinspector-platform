@@ -18,7 +18,7 @@ import json
 
 from .contracts import parse_time
 from .observation_conclusion import (
-    IDENTIFICATION_TEXT, LIMITS, MAX_TOP_BINS, _peak, threshold_value, timing_text,
+    IDENTIFICATION_TEXT, LIMITS, _peak, registered_summary, threshold_value, timing_block, timing_text,
 )
 from .report_text import BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, plural, plain_text, shown
 from .sweep_intercept import summarize_intercept, validate_intercept_request
@@ -118,18 +118,8 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
             'exceeding_samples': sum(own_counts),
             'peak_level': level,
         })
-    ranked = sorted((index for index, count in enumerate(counts) if count), key=lambda index: (-counts[index], index))
-    registered = {
-        'threshold_dbm': threshold,
-        'comparison': comparison,
-        'exceeding_samples': sum(counts),
-        'sample_count': len(items),
-        'bins_with_exceedance': len(ranked),
-        'bins': len(counts),
-        'exceedance_counts': counts,
-        'top_bins': [{'offset': index, 'frequency_hz': grid[index], 'exceeding': counts[index], 'samples': len(items)}
-                     for index in ranked[:MAX_TOP_BINS]],
-    }
+    # The conclusion of a period reports the same counts in the same shape.
+    registered = registered_summary(threshold, comparison, counts, grid, len(items))
     settings = {
         json.dumps(acquisition_settings(item['settings']), sort_keys=True, ensure_ascii=False)
         for item in items
@@ -172,17 +162,7 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
         'windows': per_window,
         'peak': {'level': level, 'frequency_hz': grid[offset], 'offset': offset, 'sweep_id': sweep_id},
         'registered': registered,
-        'timing': {
-            'cycle_count': summary['cycle_count'],
-            'bounds': [
-                {'seconds': row['seconds'], 'at_least': row['lower'], 'sequential': row['sequential'],
-                 'at_most': row['upper']}
-                for row in summary['intercept']
-            ],
-            'shortest_covering_seconds': summary['guaranteed_seconds']['lower'],
-            'blind_median_seconds': summary['blind_seconds']['median'],
-            'blind_max_seconds': summary['blind_seconds']['max'],
-        },
+        'timing': timing_block(summary),
         'durations_seconds': durations,
         'detection_probability': None,
         'not_established': limits,
