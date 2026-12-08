@@ -211,7 +211,14 @@ def run(lane, source, revision, reports, changed_files=None):
         receipt["node"] = subprocess.check_output(["node", "--version"], text=True).strip()
         if sys.version_info[:2] != (3, 12) or not re.fullmatch(r"v26\.\d+\.\d+", receipt["node"]):
             raise ValueError("provision Python 3.12 and Node 26 for this pilot")
-        env = macos_environment(source, reports, os.environ) if lane == "macos-arm64" else os.environ
+        env = dict(macos_environment(source, reports, os.environ) if lane == "macos-arm64" else os.environ)
+        # Pi-class arm64 runners keep the conservative default; larger runners may
+        # override ORI_CI_JOBS explicitly.
+        env.setdefault("ORI_CI_JOBS", "2" if lane == "linux-arm64" else str(min(os.cpu_count() or 2, 8)))
+        cache_root = env.get("ORI_PILOT_CACHE_ROOT")
+        if cache_root:
+            env["ORI_PILOT_CACHE_ROOT"] = str(Path(cache_root) / lane)
+        receipt["jobs"] = env["ORI_CI_JOBS"]
         suite = commands(lane, reports)
         if profile == "docs-only":
             # Documentation outside the shipped operator guide cannot change the
