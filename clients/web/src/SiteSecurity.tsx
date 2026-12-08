@@ -1,8 +1,14 @@
 import { useState } from 'react';
 import { Panel } from './components';
-import { t } from './i18n';
-import { DISPOSITION_CHECKLIST, shiftJournalSummary, walkthroughScanPlanDraft } from './signal-id';
-import type { MonitoringEvent } from './types';
+import { t, useLocale } from './i18n';
+import {
+  DISPOSITION_CHECKLIST,
+  downloadShiftJournalJson,
+  shiftJournalSummary,
+  walkthroughScanPlanDraft,
+  walkthroughTinySaScanPlan,
+} from './signal-id';
+import type { BandCoverage, MonitoringEvent, Project } from './types';
 import type { Desk } from './useDesk';
 
 export function SiteProfileCard({ desk }: { desk: Desk }) {
@@ -48,8 +54,17 @@ export function SiteProfileCard({ desk }: { desk: Desk }) {
   );
 }
 
-export function ShiftJournal({ events }: { events: readonly MonitoringEvent[] }) {
-  const summary = shiftJournalSummary(events);
+export function ShiftJournal({
+  events,
+  coverage = [],
+  project,
+}: {
+  events: readonly MonitoringEvent[];
+  coverage?: readonly BandCoverage[];
+  project?: Pick<Project, 'id' | 'name' | 'site'>;
+}) {
+  useLocale();
+  const summary = shiftJournalSummary(events, coverage);
   return (
     <div data-testid="shift-journal">
       <Panel title={t('Shift journal')} eyebrow={t('LOADED EVENTS')}>
@@ -74,10 +89,33 @@ export function ShiftJournal({ events }: { events: readonly MonitoringEvent[] })
             <strong>{summary.false_positive}</strong>
             <span>{t('false_positive')}</span>
           </li>
+          <li>
+            <strong>{summary.coverage_gaps}</strong>
+            <span>{t('coverage gaps')}</span>
+          </li>
         </ul>
+        {summary.overdue_bands.length > 0 && (
+          <p className="callout" data-testid="shift-journal-gaps">
+            {t('Coverage gaps')}: {summary.overdue_bands.join(', ')}
+          </p>
+        )}
         <p className="muted">
           {t('Total loaded')}: {summary.total}. {t('Refresh events to update the journal.')}
         </p>
+        <div className="actions">
+          <button
+            type="button"
+            onClick={() =>
+              downloadShiftJournalJson(events, coverage, {
+                project_id: project?.id,
+                project_name: project?.name,
+                site: project?.site,
+              })
+            }
+          >
+            {t('Download shift journal JSON')}
+          </button>
+        </div>
       </Panel>
     </div>
   );
@@ -123,7 +161,18 @@ export function DispositionChecklist({
 }
 
 export function WalkthroughTemplate({ desk }: { desk: Desk }) {
-  const draft = walkthroughScanPlanDraft(desk.project?.site || '');
+  useLocale();
+  const project = desk.project;
+  const draft = walkthroughScanPlanDraft(project?.site || '');
+  const canApplyGrid =
+    !!project &&
+    !desk.busy &&
+    !desk.guard?.active &&
+    project.state !== 'collecting' &&
+    project.primary_source_kind !== 'ardv1' &&
+    project.primary_source_kind !== 'rf_explorer' &&
+    desk.capabilities?.features.monitoring_scan_plans === true &&
+    desk.capabilities?.features.scan_plan_grid_10khz === true;
   return (
     <div data-testid="walkthrough-template">
       <h3>{t('Room walkthrough template')}</h3>
@@ -141,16 +190,30 @@ export function WalkthroughTemplate({ desk }: { desk: Desk }) {
           'Apply these windows in the scan plan editor. The template does not invent a near-field distance metric.',
         )}
       </p>
-      <button
-        type="button"
-        disabled={desk.busy || !desk.project || !!desk.guard?.active}
-        onClick={() => {
-          const text = JSON.stringify(draft, null, 2);
-          void navigator.clipboard?.writeText(text);
-        }}
-      >
-        {t('Copy walkthrough draft JSON')}
-      </button>
+      <div className="actions">
+        <button
+          type="button"
+          disabled={!canApplyGrid}
+          onClick={() =>
+            void desk.command('scan-plan', walkthroughTinySaScanPlan(project?.site || ''), [
+              'status',
+              'preflight',
+            ])
+          }
+        >
+          {t('Apply 10 kHz walkthrough plan')}
+        </button>
+        <button
+          type="button"
+          disabled={desk.busy || !project || !!desk.guard?.active}
+          onClick={() => {
+            const text = JSON.stringify(draft, null, 2);
+            void navigator.clipboard?.writeText(text);
+          }}
+        >
+          {t('Copy walkthrough draft JSON')}
+        </button>
+      </div>
     </div>
   );
 }

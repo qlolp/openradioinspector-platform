@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
   buildEventCardExport,
+  buildShiftJournalExport,
   eventPriorityRank,
+  isCoverageGapBand,
   isUnauthorizedCandidate,
   newestUnauthorizedIds,
   shiftJournalSummary,
@@ -9,8 +11,9 @@ import {
   siteAlertPriority,
   sortEventsForGuard,
   walkthroughScanPlanDraft,
+  walkthroughTinySaScanPlan,
 } from '../src/signal-id';
-import type { MonitoringEvent } from '../src/types';
+import type { BandCoverage, MonitoringEvent } from '../src/types';
 
 function event(
   partial: Partial<MonitoringEvent> & Pick<MonitoringEvent, 'id' | 'kind'>,
@@ -66,27 +69,66 @@ describe('signal-id helpers', () => {
     expect(String(card.notice)).toMatch(/not an automatic implant/i);
   });
 
-  it('summarizes shift journals and detects fresh unauthorized ids', () => {
+  it('summarizes shift journals, coverage gaps, and handoff export without implant verdicts', () => {
     const items = [
       event({ id: '1', kind: 'persistent' }),
       event({ id: '2', kind: 'authorized_changed' }),
       event({ id: '3', kind: 'impulse', disposition: 'investigate' }),
     ];
-    expect(shiftJournalSummary(items)).toMatchObject({
+    const coverage: BandCoverage[] = [
+      {
+        id: 'b1',
+        name: 'VHF walk',
+        state: 'fresh',
+        deadline_missed: false,
+        age_seconds: 2,
+        last_revisit_seconds: 2,
+      },
+      {
+        id: 'b2',
+        name: 'UHF 433 walk',
+        state: 'overdue',
+        deadline_missed: true,
+        age_seconds: 48,
+        last_revisit_seconds: 48,
+      },
+    ];
+    expect(isCoverageGapBand(coverage[0])).toBe(false);
+    expect(isCoverageGapBand(coverage[1])).toBe(true);
+    expect(shiftJournalSummary(items, coverage)).toMatchObject({
       unauthorized_open: 1,
       unreviewed: 2,
       authorized_changed: 1,
       investigated: 1,
+      coverage_gaps: 1,
+      overdue_bands: ['UHF 433 walk'],
       total: 3,
     });
+    const handoff = buildShiftJournalExport(items, coverage, {
+      project_id: 'p1',
+      project_name: 'East wing',
+      site: 'Warehouse',
+    });
+    expect(handoff.schema).toBe('ori.shift-journal.v1');
+    expect(String(handoff.notice)).toMatch(/coverage gap is not silence/i);
     expect(newestUnauthorizedIds(new Set(['1']), items)).toEqual([]);
     expect(newestUnauthorizedIds(new Set(), items)).toEqual(['1']);
   });
 
-  it('provides a room walkthrough scan-plan draft without proximity claims', () => {
+  it('provides a room walkthrough scan-plan draft and a validated 10 kHz tinySA plan', () => {
     const draft = walkthroughScanPlanDraft('Warehouse');
     expect(draft.name).toBe('Обход помещений');
     expect(draft.bands).toHaveLength(3);
     expect(draft.description).toMatch(/proximity is not measured/i);
+
+    const plan = walkthroughTinySaScanPlan('Warehouse');
+    expect(plan.name).toBe('Обход помещений · Warehouse');
+    expect(plan.bands).toHaveLength(3);
+    for (const band of plan.bands) {
+      expect(band.step_hz).toBe(10_000);
+      expect(band.rbw_hz).toBe(10_000);
+      expect(band.stop_hz).toBeLessThanOrEqual(1_300_000_000);
+      expect(band.stop_hz - band.start_hz).toBe((band.points - 1) * 10_000);
+    }
   });
 });

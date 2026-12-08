@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Modal, Panel } from './components';
 import { t } from './i18n';
+import { coverageBands } from './scan-plan';
 import { remember, save, type Desk } from './useDesk';
 import { ShiftJournal, SiteProfileCard, WalkthroughTemplate } from './SiteSecurity';
 
@@ -265,7 +266,15 @@ export function SettingsHub({
           {section === 'site' && (
             <>
               <SiteProfileCard desk={desk} />
-              <ShiftJournal events={desk.events} />
+              <ShiftJournal
+                events={desk.events}
+                coverage={coverageBands(
+                  desk.guard?.workers.find(
+                    (entry) => entry.stream_id === desk.project?.analyzer_stream_id,
+                  ),
+                )}
+                project={desk.project}
+              />
             </>
           )}
           <div className="actions">
