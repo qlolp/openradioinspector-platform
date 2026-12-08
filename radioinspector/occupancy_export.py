@@ -9,6 +9,7 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import sys
 import tempfile
 
@@ -18,6 +19,12 @@ from .sweep_occupancy import summarize_occupancy, validate_occupancy_request
 
 MAX_ARTIFACT_BYTES = 2_100_000
 MAX_CSV_BYTES = 16 * 1024 * 1024
+# A field value longer than this is not shown: one spoiled timestamp would fill the screen.
+MAX_MESSAGE_CHARS = 200
+# Up to this many characters before the colon count as the name of the field.
+MAX_FIELD_NAME_CHARS = 80
+# Control characters of a shown field value: written as their codes, never sent to a terminal as they are.
+_CONTROL_TEXT = re.compile('[\x00-\x1f\x7f-\x9f]')
 
 
 class _CSVBuffer(io.StringIO):
@@ -48,6 +55,40 @@ def _equal(a, b):
     if isinstance(a, list):
         return len(a) == len(b) and all(_equal(x, y) for x, y in zip(a, b))
     return a == b
+
+
+class ReadableRefusal(ValueError):
+    """A refusal whose message ``readable_refusal`` has already rewritten."""
+
+
+def readable_refusal(exc: ValueError, generic: str) -> ValueError:
+    """Return ``exc``, or a copy without an oversized field value and without control characters.
+
+    The shared core reports an invalid field value as it is (``contracts.parse_time``), so one
+    spoiled timestamp would fill the screen and its escape sequences would reach the terminal.
+    The core writes such a message as ``<name>: <value>``: the name of the field stays, the value
+    goes when it is longer than ``MAX_MESSAGE_CHARS``. Any other text that long is replaced by
+    ``generic``. A value that stays is shown as text: its control characters are written as
+    ``\\x1b``, so the file cannot act on the terminal. The intercept export applies the same
+    function to the refusals of its own artifact.
+
+    The rule is applied to a message once. A rewritten refusal is a ``ReadableRefusal`` and is
+    returned as it is: the intercept export applies this function to the refusals of
+    ``parse_artifact`` once more, and a second application would measure a value after its
+    control characters have grown into codes.
+    """
+    if isinstance(exc, ReadableRefusal):
+        return exc
+    text = str(exc)
+    name, _, value = text.partition(': ')
+    if len(text) > MAX_MESSAGE_CHARS:
+        if not 0 < len(name) <= MAX_FIELD_NAME_CHARS:
+            return ReadableRefusal(generic)
+        if len(value) > MAX_MESSAGE_CHARS:
+            return ReadableRefusal(f'{name}: значение не показано, оно длиннее {MAX_MESSAGE_CHARS} символов')
+    if _CONTROL_TEXT.search(text):
+        return ReadableRefusal(_CONTROL_TEXT.sub(lambda found: f'\\x{ord(found[0]):02x}', text))
+    return exc
 
 
 def parse_artifact(raw: bytes) -> dict:
@@ -100,6 +141,11 @@ def parse_artifact(raw: bytes) -> dict:
         return data
     except (KeyError, TypeError, OverflowError, RecursionError, UnicodeError) as exc:
         raise ValueError('Некорректный артефакт занятости') from exc
+    except ValueError as exc:
+        refusal = readable_refusal(exc, 'Некорректный или несогласованный артефакт занятости')
+        if refusal is not exc:
+            raise refusal from exc
+        raise
 
 
 def export_csv(raw: bytes) -> str:
