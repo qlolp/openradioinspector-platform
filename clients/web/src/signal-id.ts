@@ -1,4 +1,4 @@
-import type { MonitoringEvent } from './types';
+import type { BandCoverage, MonitoringEvent } from './types';
 
 /** Operator-facing priority for site RF security. Not a TSCM implant verdict. */
 export type SiteAlertPriority = 'unauthorized' | 'authorized_change' | 'reviewed' | 'other';
@@ -115,6 +115,59 @@ export function walkthroughScanPlanDraft(siteName: string): {
   };
 }
 
+/** Validated tinySA 10 kHz gridded walkthrough scan plan (<= 1.3 GHz) without proximity claims. */
+export function walkthroughTinySaScanPlan(siteName: string): {
+  name: string;
+  bands: {
+    id: string;
+    name: string;
+    start_hz: number;
+    stop_hz: number;
+    points: number;
+    step_hz: number;
+    rbw_hz: number;
+    max_revisit_seconds: number;
+  }[];
+} {
+  const trimmed = siteName.trim();
+  const title = trimmed ? 'Обход помещений · ' + trimmed : 'Обход помещений';
+  return {
+    name: [...title].slice(0, 200).join(''),
+    bands: [
+      {
+        id: 'walk_vhf',
+        name: 'VHF walk',
+        start_hz: 100_000_000,
+        stop_hz: 108_000_000,
+        points: 801,
+        step_hz: 10_000,
+        rbw_hz: 10_000,
+        max_revisit_seconds: 30,
+      },
+      {
+        id: 'walk_uhf_433',
+        name: 'UHF 433 walk',
+        start_hz: 430_000_000,
+        stop_hz: 440_000_000,
+        points: 1001,
+        step_hz: 10_000,
+        rbw_hz: 10_000,
+        max_revisit_seconds: 30,
+      },
+      {
+        id: 'walk_srd_868',
+        name: 'SRD 868 walk',
+        start_hz: 863_000_000,
+        stop_hz: 870_000_000,
+        points: 701,
+        step_hz: 10_000,
+        rbw_hz: 10_000,
+        max_revisit_seconds: 30,
+      },
+    ],
+  };
+}
+
 export const DISPOSITION_CHECKLIST = [
   'Compare peak level and stability across source sweeps',
   'Listen to AF evidence when the receiver path is configured',
@@ -122,12 +175,27 @@ export const DISPOSITION_CHECKLIST = [
   'Choose authorized, investigate, or false_positive',
 ] as const;
 
-export function shiftJournalSummary(events: readonly MonitoringEvent[]): {
+export function isCoverageGapBand(band: Pick<BandCoverage, 'deadline_missed' | 'state'>): boolean {
+  return (
+    band.deadline_missed ||
+    band.state === 'overdue' ||
+    band.state === 'stale' ||
+    band.state === 'gap' ||
+    band.state === 'coverage_lost'
+  );
+}
+
+export function shiftJournalSummary(
+  events: readonly MonitoringEvent[],
+  coverage: readonly BandCoverage[] = [],
+): {
   unauthorized_open: number;
   unreviewed: number;
   authorized_changed: number;
   investigated: number;
   false_positive: number;
+  coverage_gaps: number;
+  overdue_bands: string[];
   total: number;
 } {
   let unauthorized_open = 0,
@@ -142,14 +210,49 @@ export function shiftJournalSummary(events: readonly MonitoringEvent[]): {
     if (event.kind === 'authorized_changed') authorized_changed += 1;
     if (isUnauthorizedCandidate(event)) unauthorized_open += 1;
   }
+  const overdue_bands = coverage.filter(isCoverageGapBand).map((band) => band.name);
   return {
     unauthorized_open,
     unreviewed,
     authorized_changed,
     investigated,
     false_positive,
+    coverage_gaps: overdue_bands.length,
+    overdue_bands,
     total: events.length,
   };
+}
+
+export function buildShiftJournalExport(
+  events: readonly MonitoringEvent[],
+  coverage: readonly BandCoverage[] = [],
+  meta?: { project_id?: string; project_name?: string; site?: string },
+): Record<string, unknown> {
+  return {
+    schema: 'ori.shift-journal.v1',
+    exported_at_utc: new Date().toISOString(),
+    project_id: meta?.project_id ?? null,
+    project_name: meta?.project_name ?? null,
+    site: meta?.site ?? null,
+    summary: shiftJournalSummary(events, coverage),
+    notice:
+      'A coverage gap is not silence. Operator review is required; this journal is not an automatic implant or legality verdict.',
+  };
+}
+
+export function downloadShiftJournalJson(
+  events: readonly MonitoringEvent[],
+  coverage: readonly BandCoverage[] = [],
+  meta?: { project_id?: string; project_name?: string; site?: string },
+): void {
+  const payload = buildShiftJournalExport(events, coverage, meta);
+  const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement('a');
+  anchor.href = url;
+  anchor.download = `ori-shift-journal-${meta?.project_id || 'project'}.json`;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export function newestUnauthorizedIds(
