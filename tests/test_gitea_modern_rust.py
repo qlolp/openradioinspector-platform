@@ -37,6 +37,7 @@ class ModernRustWorkflowTests(unittest.TestCase):
             'env.setdefault("RUSTUP_HOME", str(scratch / "rustup-home"))',
             'env.setdefault("CARGO_HOME", str(scratch / "cargo-home"))',
             'pilot_toolchain.prepare("linux-amd64", scratch, env)',
+            '"component", "add", "--toolchain"',
             'cargo fetch --locked',
             'cargo fmt --all -- --check',
             'cargo clippy --workspace --all-features --all-targets --locked',

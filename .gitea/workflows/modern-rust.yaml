@@ -49,7 +49,7 @@ jobs:
           mkdir -m 700 -p "$cache"
           test "$(stat -c %u "$cache")" = "$(id -u)"
           python3 -B - "$cache" <<'PY'
-          import os, sys
+          import os, shutil, subprocess, sys
           from pathlib import Path
           sys.path.insert(0, os.getcwd())
           from tools.release import pilot_toolchain
@@ -59,12 +59,22 @@ jobs:
           env.setdefault("RUSTUP_HOME", str(scratch / "rustup-home"))
           env.setdefault("CARGO_HOME", str(scratch / "cargo-home"))
           pilot_toolchain.prepare("linux-amd64", scratch, env)
+          missing = [c for c, b in (("rustfmt", "cargo-fmt"), ("clippy", "cargo-clippy")) if not shutil.which(b, path=env["PATH"])]
+          if missing:
+              rustup = scratch / "rustup"
+              host, checksum = pilot_toolchain.DISTRIBUTIONS["linux-amd64"]
+              pilot_toolchain.fetch_rustup(rustup, host, checksum)
+              toolchain = Path(env["PATH"].split(os.pathsep)[0]).parent.name
+              env.setdefault("RUSTUP_DIST_SERVER", "https://static.rust-lang.org")
+              subprocess.run([str(rustup), "component", "add", "--toolchain", toolchain, *missing], env=env, cwd=scratch, check=True)
           lines = [f'export {k}={env[k]!r}' for k in ("RUSTUP_HOME", "CARGO_HOME", "RUSTUP_DIST_SERVER") if k in env]
           lines.append(f'export PATH={env["PATH"]!r}')
           Path(sys.argv[1], "env.sh").write_text("\n".join(lines) + "\n")
           PY
           source "$cache/env.sh"
+          py="$(command -v python3)"
           export CARGO_TARGET_DIR="$cache/target" CARGO_INCREMENTAL=0
+          export ORI_TEST_PYTHON="${ORI_TEST_PYTHON:-$py}" ORI_TASKS_TEST_PYTHON="${ORI_TASKS_TEST_PYTHON:-$py}"
           jobs="$(nproc)"
           if (( jobs > 8 )); then jobs=8; fi
           cargo fetch --locked
