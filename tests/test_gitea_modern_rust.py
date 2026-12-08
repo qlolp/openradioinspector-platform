@@ -47,5 +47,16 @@ class ModernRustWorkflowTests(unittest.TestCase):
             self.assertIn(invariant, self.text)
 
 
+    def test_alsa_preflight_fails_fast_with_provisioning_guidance(self):
+        for invariant in (
+            'command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists alsa',
+            'libasound2-dev (alsa.pc) for alsa-sys',
+            'docs/rust-audio.md',
+        ):
+            self.assertIn(invariant, self.text)
+        self.assertLess(self.text.index('pkg-config --exists alsa'),
+                        self.text.index('pilot_toolchain.prepare'))
+
+
 if __name__ == "__main__":
     unittest.main()
