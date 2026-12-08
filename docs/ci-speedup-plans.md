@@ -81,9 +81,14 @@ loopback-порты и Tk-дисплей, усложнение ownership-мод�
 
 ## Интеграция clients/web с /api/v1/workers/counts
 
-API агрегата реализован и проверен parity-тестами. Подключение WebUI (показ
-агрегата при 413 вместо пустой сводки) требует Node 26 и vitest-окружения
-клиента; выполняется отдельным срезом в среде, где доступен pinned Node.
+API агрегата и клиентская интеграция в `clients/web` (`readNodeWorkers`,
+валидация конверта `/api/v1/workers/counts` в `wire.ts` и секция сводки
+исполнителей узла `NodeWorkerStatus` в `StationStatus`) реализованы и проверены
+синтетическими parity- и `vitest`-тестами (`hardware_tested: false`): при ответе
+HTTP 413 `worker_summary_limit_exceeded` от `/api/v1/workers` WebUI запрашивает
+`/api/v1/workers/counts` без query-параметров и показывает ограниченный агрегат
+(`alive / workers`, число архивных сеансов и разбивку `states`), а ошибки
+перегрузки (`device_queue_full`) и нарушения схемы остаются fail-closed.
 
 ## Оставшиеся modern-наборы в Gitea
 
