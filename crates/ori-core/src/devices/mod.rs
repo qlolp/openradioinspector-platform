@@ -1156,16 +1156,17 @@ impl DeviceManager {
             .ok_or_else(|| DeviceError::Worker("Registry counts missing sessions".into()))?;
         let registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
         let mut alive = 0i64;
-        let mut states = serde_json::Map::new();
+        let mut states: BTreeMap<String, i64> = BTreeMap::new();
         for worker in registry.workers.values() {
             let snapshot = worker.snapshot();
             if snapshot.alive {
                 alive += 1;
             }
-            let count = states.entry(snapshot.state).or_insert_with(|| json!(0));
-            *count = json!(count.as_i64().unwrap_or(0) + 1);
+            *states.entry(snapshot.state).or_insert(0) += 1;
         }
-        Ok(json!({"sessions": sessions, "workers": registry.workers.len(), "alive": alive, "states": states}))
+        Ok(
+            json!({"sessions": sessions, "workers": registry.workers.len(), "alive": alive, "states": states}),
+        )
     }
     pub async fn tune(
         self: &Arc<Self>,
