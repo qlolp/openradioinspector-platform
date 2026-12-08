@@ -33,11 +33,25 @@ class PilotPackageTests(unittest.TestCase):
                 pilot.verify(dest, sha, "macos")
 
     def test_bootstrap_checksum_rejected_before_execution(self):
-        with tempfile.TemporaryDirectory() as tmp, patch.object(
-                toolchain.urllib.request, "urlopen", return_value=io.BytesIO(b"invalid manager")):
+        with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "rustup"
-            with self.assertRaisesRegex(ValueError, "SHA-256"):
-                toolchain.fetch_rustup(path, "aarch64-apple-darwin", "0" * 64)
+            with patch.object(
+                    toolchain.urllib.request, "urlopen", return_value=io.BytesIO(b"invalid manager")):
+                with self.assertRaisesRegex(ValueError, "SHA-256"):
+                    toolchain.fetch_rustup(path, "aarch64-apple-darwin", "0" * 64)
+            self.assertFalse(path.exists())
+
+            import hashlib
+            payload = b"verified-rustup-binary"
+            digest = hashlib.sha256(payload).hexdigest()
+            path.write_bytes(b"stale-partial-download")
+            with patch.object(
+                    toolchain.urllib.request, "urlopen", return_value=io.BytesIO(payload)) as fetch:
+                toolchain.fetch_rustup(path, "aarch64-apple-darwin", digest)
+                self.assertEqual(fetch.call_count, 1)
+                # Second run in a cached directory reuses the verified binary without FileExistsError.
+                toolchain.fetch_rustup(path, "aarch64-apple-darwin", digest)
+                self.assertEqual(fetch.call_count, 1)
 
     def test_android_bootstrap_uses_only_private_toolchain_directories(self):
         with tempfile.TemporaryDirectory() as tmp:

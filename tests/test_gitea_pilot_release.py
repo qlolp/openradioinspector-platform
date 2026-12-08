@@ -216,6 +216,46 @@ class GiteaPilotReleaseTests(unittest.TestCase):
             self.assertTrue(plan["prerelease"])
             self.assertFalse(plan["draft"])
 
+            # Real engineering builds omit `signing` (or set `signing="engineering"`) on `-adhoc.dmg`.
+            real_eng = _make_staged_macos(
+                root / "real-eng",
+                filename="OpenRadioInspector-0.4.0-arm64-adhoc.dmg",
+                signing=None,
+            )
+            for required in ("adhoc", "engineering"):
+                eng_plan = publisher.plan_release(
+                    real_eng, REV, "macos",
+                    server="https://gitea.example.net/git", repo=REPO, tag="v0.4.0-pilot.eng",
+                    require_signing=required,
+                )
+                self.assertIsNone(eng_plan["signing"])
+
+            explicit_eng = _make_staged_macos(
+                root / "explicit-eng",
+                filename="OpenRadioInspector-0.4.0-arm64-adhoc.dmg",
+                signing="engineering",
+            )
+            self.assertEqual(
+                publisher.plan_release(
+                    explicit_eng, REV, "macos",
+                    server="https://gitea.example.net/git", repo=REPO, tag="v0.4.0-pilot.eng2",
+                    require_signing="adhoc",
+                )["signing"],
+                "engineering",
+            )
+
+            unlabeled = _make_staged_macos(
+                root / "unlabeled",
+                filename="OpenRadioInspector-0.4.0-arm64.dmg",
+                signing=None,
+            )
+            with self.assertRaisesRegex(publisher.GiteaReleaseError, "adhoc"):
+                publisher.plan_release(
+                    unlabeled, REV, "macos",
+                    server="https://gitea.example.net/git", repo=REPO, tag="v0.4.0-pilot.unlabeled",
+                    require_signing="adhoc",
+                )
+
     def test_publish_and_verify_remote_roundtrip_and_duplicate_tag_refusal(self):
         state = _FakeGiteaState()
         server, base_url = _start_fake_gitea(state)

@@ -368,6 +368,12 @@ class SessionService:
             self._publish_event_locked(event)
             return copy.deepcopy(session)
 
+    def count_sessions(self) -> int:
+        with self._lock:
+            if self._store is not None:
+                return self._store.count_sessions()
+            return len(self._sessions)
+
     def list_sessions(self) -> list[MonitoringSession]:
         with self._lock:
             items = sorted(

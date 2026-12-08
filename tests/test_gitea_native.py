@@ -123,6 +123,7 @@ class DocsOnlyFastPathTests(unittest.TestCase):
         self.assertTrue(gitea_native.docs_only_changes(["docs/roadmap.md", "README.md"]))
         for paths in ([], ["docs/roadmap.md", "crates/ori-core/src/main.rs"],
                       ["docs/operator-guide/index.md"], ["docs/operator-guide/images/x.png"],
+                      ["docs/field/privacy.md"], ["docs/field/support.md"],
                       ["/absolute.md"], ["docs/../escape.md"], ["CHANGELOG.MD"]):
             with self.subTest(paths=paths):
                 self.assertFalse(gitea_native.docs_only_changes(paths))

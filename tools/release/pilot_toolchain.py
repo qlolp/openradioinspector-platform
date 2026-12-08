@@ -29,11 +29,19 @@ LINUX_NODE = {
 
 
 def fetch_verified(url, path, checksum):
+    if path.is_symlink():
+        raise ValueError(f"{path.name} must not be a symlink")
+    if path.is_file():
+        with path.open("rb") as stream:
+            if hashlib.file_digest(stream, "sha256").hexdigest() == checksum:
+                return
+        path.unlink()
     with urllib.request.urlopen(url, timeout=90) as response, path.open("xb") as out:
         shutil.copyfileobj(response, out)
     with path.open("rb") as stream:
         actual = hashlib.file_digest(stream, "sha256").hexdigest()
     if actual != checksum:
+        path.unlink(missing_ok=True)
         raise ValueError(f"{path.name} SHA-256 mismatch")
 
 
