@@ -31,8 +31,11 @@ class ModernRustWorkflowTests(unittest.TestCase):
 
     def test_cache_is_runner_owned_and_gates_use_the_locked_workspace(self):
         for invariant in (
+            'group: modern-rust-${{ github.event.inputs.source_sha || github.ref }}',
             'mkdir -m 700 -p "$cache"',
             'test "$(stat -c %u "$cache")" = "$(id -u)"',
+            'env.setdefault("RUSTUP_HOME", str(scratch / "rustup-home"))',
+            'env.setdefault("CARGO_HOME", str(scratch / "cargo-home"))',
             'pilot_toolchain.prepare("linux-amd64", scratch, env)',
             'cargo fetch --locked',
             'cargo fmt --all -- --check',
