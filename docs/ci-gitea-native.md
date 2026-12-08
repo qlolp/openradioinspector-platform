@@ -74,6 +74,23 @@ Xcode. Без переменной сохраняется прежнее гер�
 Кэш содержит только артефакты сборки; приватные фикстуры, HOME и отчёты
 по-прежнему живут во временном каталоге прогона.
 
+## Rust-проверки workspace (dispatch)
+
+Workflow `Modern Rust checks` (`.gitea/workflows/modern-rust.yaml`) запускается
+вручную (`workflow_dispatch`, полный SHA коммита) на `ori-linux-x64` и выполняет
+`cargo fmt --check`, `cargo clippy --workspace --all-features --all-targets
+--locked -D warnings` и `cargo test --workspace --all-features --locked`.
+Он не входит в обязательные PR-контексты и не заменяет нативный пилот.
+
+Тулчейн 1.99.1 провижинится штатным `tools/release/pilot_toolchain.py`
+(проверенные SHA-256 дистрибутивов) в приватный кэш
+`~/.cache/ori-modern-rust` пользователя раннера; каталог должен принадлежать
+этому пользователю (проверка `stat`/`id` в шаге). `CARGO_TARGET_DIR` и
+`CARGO_HOME` живут в том же кэше, поэтому повторные прогоны собирают только
+изменённое. Первый прогон после чистого кэша требует полной сборки workspace.
+Статус проверки на раннере: не выполнялась до первого dispatch; локально
+команды проверены на macOS-тулчейне той же версии.
+
 ## Подготовка раннера
 
 Раннер предоставляет приватный постоянный каталог `ORI_CI_REPORTS`, Python 3.12
@@ -90,3 +107,7 @@ Checkout выполняется только по проверенному HTTPS
 python -B tools/ci/gitea_native.py --lane macos-arm64 --source "$PWD" \
   --revision "$(git rev-parse HEAD)" --report-dir release-reports/native
 ```
+
+Наследие прежних площадок (`.github/workflows/`, Azure) и планы следующих
+ускорений, требующие данных с раннеров, описаны отдельно.
+[Планы ускорения и измерений](ci-speedup-plans.md)
