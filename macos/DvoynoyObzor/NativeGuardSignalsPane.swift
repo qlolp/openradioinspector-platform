@@ -44,6 +44,12 @@ struct NativeGuardSignalsPane: View {
                 if compact {
                     HStack {
                         Label("События", systemImage: "waveform.path.badge.magnifyingglass").font(.headline)
+                        let unauthorized = workspace.signalQueue.unauthorizedOpenCount
+                        if unauthorized > 0 {
+                            Text("Неразрешённых: \(unauthorized)")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(Color.orange)
+                        }
                         Spacer()
                         Button("Настройки", action: openGuard).labelStyle(.iconOnly)
                     }
@@ -147,6 +153,12 @@ struct NativeGuardSignalsPane: View {
     private var actions: some View {
         HStack {
             freshness
+            let unauthorized = workspace.signalQueue.unauthorizedOpenCount
+            if unauthorized > 0 {
+                Text("Неразрешённых на объекте: \(unauthorized)")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(Color.orange)
+            }
             Spacer()
             Button(workspace.signalQueue.isLatest ? "Обновить события" : "Обновить страницу") {
                 workspace.perform { await workspace.refreshSignalPage() }
@@ -366,6 +378,27 @@ private struct NativeGuardSignalEvidence: View {
                 ForEach(Array(hypotheses.enumerated()), id: \.offset) { _, hypothesis in
                     Text("\(hypothesis["label"].text) · \(hypothesis["reason"].text)")
                 }
+            }
+            let baseline = detail?.value["baseline_comparison"] ?? .null
+            if baseline != .null {
+                if let p95 = baseline["p95_dbm"].double {
+                    let name = baseline["baseline_name"].text.isEmpty ? baseline["baseline_id"].text : baseline["baseline_name"].text
+                    Text("Сравнение с эталоном \(name): P95 \(NativeGuardSignal.level(.number(p95), unit: "дБм"))")
+                }
+                if let excess = baseline["peak_excess_db"].double {
+                    Text("Превышение над P95 эталона: \(NativeGuardSignal.level(.number(excess), unit: "дБ"))")
+                }
+                if let seconds = baseline["duration_seconds"].double, seconds.isFinite {
+                    Text(String(format: "Длительность наблюдения: %.2f с", seconds))
+                }
+            }
+            let interference = detail?.value["interference_hypotheses"].items ?? []
+            if !interference.isEmpty {
+                Text("Интерференционные гипотезы (справочно)").font(.subheadline.weight(.semibold))
+                ForEach(Array(interference.enumerated()), id: \.offset) { _, item in
+                    Text("\(item["label"].text) · \(item["reason"].text)")
+                }
+                Text("Справочная гипотеза — требуется проверка приёмником или по истории спектров.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
