@@ -223,3 +223,261 @@ enum NativeWalkthroughTemplate {
         ]
     }
 }
+
+/// Fail-closed Phase 4 capability interpreter over `/api/v1/capabilities`.
+/// Cryptographic decryption is never claimed.
+struct NativeDecodeCapabilities: Equatable, Sendable {
+    let afEvidenceExport: Bool
+    let verifiedReceiverReadback: Bool
+    let advertisedDigitalStandards: [String]
+    let cryptoDecryptionSupported: Bool = false
+
+    init(capabilities: MonitoringValue) {
+        let features = capabilities["features"]
+        afEvidenceExport = features["audio_evidence_export"].bool == true
+        verifiedReceiverReadback = features["ardv1_rx_readback"].bool == true
+        var standards: [String] = []
+        if case .object(let dict) = features {
+            let prefix = "digital_decoder_"
+            for (key, value) in dict where key.hasPrefix(prefix) && value.bool == true {
+                let raw = String(key.dropFirst(prefix.count)).trimmingCharacters(in: .whitespacesAndNewlines)
+                let valid = !raw.isEmpty && raw.utf8.count <= 32 && raw.utf8.allSatisfy {
+                    (65...90).contains($0) || (97...122).contains($0) || (48...57).contains($0) || $0 == 95 || $0 == 45
+                }
+                if valid {
+                    standards.append(raw.uppercased())
+                }
+            }
+        }
+        standards.sort()
+        advertisedDigitalStandards = standards
+    }
+}
+
+struct NativeWifiChannelMatch: Equatable, Sendable {
+    let channel: Int
+    let band: String
+    let centerHz: Int64
+    let offsetHz: Int64
+}
+
+struct NativeWifiInventoryEntry: Equatable, Sendable {
+    let bssid: String
+    let ssid: String
+    let channel: Int
+    let frequencyHz: Int64
+    let reportedRSSIDbm: Double?
+    let encryption: String
+    let authorized: Bool
+    let observedAt: String?
+}
+
+enum NativeWifiInventoryError: LocalizedError, Equatable, Sendable {
+    case invalidBSSID
+    case unsupportedChannel
+    case invalidRSSI
+    case invalidJSON
+    case limitExceeded
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidBSSID: "Некорректный BSSID Wi-Fi (ожидается AA:BB:CC:DD:EE:FF)"
+        case .unsupportedChannel: "Неподдерживаемый канал Wi-Fi 2,4 / 5 ГГц"
+        case .invalidRSSI: "Некорректный уровень RSSI Wi-Fi"
+        case .invalidJSON: "Ожидался формат ori.wifi-inventory.v1 или массив сетей Wi-Fi"
+        case .limitExceeded: "Инвентарь Wi-Fi превышает 256 сетей"
+        }
+    }
+}
+
+/// Separate optional 2.4 / 5 GHz Wi-Fi site inventory helper aligned with `radioinspector/wifi.py`
+/// and `clients/web/src/wifi-inventory.ts`. Uncalibrated Wi-Fi adapter RSSI is never mixed with Guard dBm.
+enum NativeWifiInventory {
+    static let maxEntries = 256
+
+    private static let channels: [Int: Int64] = {
+        var map: [Int: Int64] = [:]
+        for ch in 1...13 {
+            map[ch] = 2_407_000_000 + Int64(ch) * 5_000_000
+        }
+        map[14] = 2_484_000_000
+        for ch in stride(from: 32, through: 176, by: 2) {
+            map[ch] = 5_000_000_000 + Int64(ch) * 5_000_000
+        }
+        map[177] = 5_885_000_000
+        return map
+    }()
+
+    static func frequencyHz(forChannel channel: Int) -> Int64? {
+        channels[channel]
+    }
+
+    static func matchingChannels(frequencyHz: Int64, halfWidthHz: Int64 = 10_000_000) -> [NativeWifiChannelMatch] {
+        guard frequencyHz > 0, halfWidthHz >= 0 else { return [] }
+        var matches: [NativeWifiChannelMatch] = []
+        for (channel, center) in channels {
+            let offset = frequencyHz - center
+            if abs(offset) <= halfWidthHz {
+                matches.append(
+                    NativeWifiChannelMatch(
+                        channel: channel,
+                        band: channel <= 14 ? "2.4 GHz" : "5 GHz",
+                        centerHz: center,
+                        offsetHz: offset
+                    )
+                )
+            }
+        }
+        matches.sort {
+            let lhs = abs($0.offsetHz), rhs = abs($1.offsetHz)
+            return lhs == rhs ? $0.channel < $1.channel : lhs < rhs
+        }
+        return matches
+    }
+
+    static func normalizeBSSID(_ input: String) -> String? {
+        let normalized = input.trimmingCharacters(in: .whitespacesAndNewlines)
+            .uppercased()
+            .replacingOccurrences(of: "-", with: ":")
+        let parts = normalized.split(separator: ":", omittingEmptySubsequences: false)
+        guard parts.count == 6 else { return nil }
+        for part in parts {
+            guard part.utf8.count == 2,
+                  part.utf8.allSatisfy({ (48...57).contains($0) || (65...70).contains($0) }) else {
+                return nil
+            }
+        }
+        return normalized
+    }
+
+    static func createEntry(
+        bssid: String,
+        ssid: String = "",
+        channel: Int,
+        reportedRSSIDbm: Double? = nil,
+        encryption: String = "",
+        authorized: Bool = false,
+        observedAt: String? = nil
+    ) throws -> NativeWifiInventoryEntry {
+        guard let cleanBSSID = normalizeBSSID(bssid) else {
+            throw NativeWifiInventoryError.invalidBSSID
+        }
+        guard let frequency = frequencyHz(forChannel: channel) else {
+            throw NativeWifiInventoryError.unsupportedChannel
+        }
+        if let rssi = reportedRSSIDbm {
+            guard rssi.isFinite, (-130.0...10.0).contains(rssi) else {
+                throw NativeWifiInventoryError.invalidRSSI
+            }
+        }
+        let cleanSSID = String(ssid.trimmingCharacters(in: .whitespacesAndNewlines).prefix(64))
+        let cleanEnc = String(encryption.trimmingCharacters(in: .whitespacesAndNewlines).prefix(40))
+        let cleanObserved: String? = {
+            guard let raw = observedAt?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+                return nil
+            }
+            return String(raw.prefix(64))
+        }()
+        return NativeWifiInventoryEntry(
+            bssid: cleanBSSID,
+            ssid: cleanSSID,
+            channel: channel,
+            frequencyHz: frequency,
+            reportedRSSIDbm: reportedRSSIDbm,
+            encryption: cleanEnc,
+            authorized: authorized,
+            observedAt: cleanObserved
+        )
+    }
+
+    static func parseImport(_ jsonText: String) throws -> [NativeWifiInventoryEntry] {
+        guard let data = jsonText.data(using: .utf8),
+              let parsed = try? JSONSerialization.jsonObject(with: data) else {
+            throw NativeWifiInventoryError.invalidJSON
+        }
+        let rawItems: [Any]
+        if let array = parsed as? [Any] {
+            rawItems = array
+        } else if let dict = parsed as? [String: Any],
+                  dict["schema"] as? String == "ori.wifi-inventory.v1",
+                  let array = dict["networks"] as? [Any] {
+            rawItems = array
+        } else {
+            throw NativeWifiInventoryError.invalidJSON
+        }
+        guard rawItems.count <= maxEntries else {
+            throw NativeWifiInventoryError.limitExceeded
+        }
+        var orderedKeys: [String] = []
+        var byBSSID: [String: NativeWifiInventoryEntry] = [:]
+        for item in rawItems {
+            guard let row = item as? [String: Any] else {
+                throw NativeWifiInventoryError.invalidJSON
+            }
+            let bssid = row["bssid"] as? String ?? ""
+            let ssid = row["ssid"] as? String ?? ""
+            let channel: Int
+            if let intVal = row["channel"] as? Int {
+                channel = intVal
+            } else if let num = row["channel"] as? NSNumber {
+                channel = num.intValue
+            } else {
+                throw NativeWifiInventoryError.unsupportedChannel
+            }
+            let rssiValue = row["reported_rssi_dbm"] ?? row["level_dbm"]
+            let rssi: Double?
+            if rssiValue == nil || rssiValue is NSNull {
+                rssi = nil
+            } else if let number = rssiValue as? NSNumber {
+                rssi = number.doubleValue
+            } else {
+                throw NativeWifiInventoryError.invalidRSSI
+            }
+            let entry = try createEntry(
+                bssid: bssid,
+                ssid: ssid,
+                channel: channel,
+                reportedRSSIDbm: rssi,
+                encryption: row["encryption"] as? String ?? "",
+                authorized: (row["authorized"] as? Bool) == true,
+                observedAt: row["observed_at"] as? String
+            )
+            if byBSSID[entry.bssid] == nil {
+                orderedKeys.append(entry.bssid)
+            }
+            byBSSID[entry.bssid] = entry
+        }
+        return orderedKeys.compactMap { byBSSID[$0] }
+    }
+
+    static func exportJSON(
+        entries: [NativeWifiInventoryEntry],
+        projectID: String,
+        site: String,
+        exportedAtUTC: String
+    ) throws -> Data {
+        let networks: [[String: Any]] = entries.map { item in
+            [
+                "bssid": item.bssid,
+                "ssid": item.ssid,
+                "channel": item.channel,
+                "frequency_hz": item.frequencyHz,
+                "reported_rssi_dbm": item.reportedRSSIDbm ?? NSNull(),
+                "encryption": item.encryption,
+                "authorized": item.authorized,
+                "observed_at": item.observedAt ?? NSNull()
+            ]
+        }
+        let root: [String: Any] = [
+            "schema": "ori.wifi-inventory.v1",
+            "exported_at_utc": exportedAtUTC,
+            "project_id": projectID.isEmpty ? NSNull() : projectID,
+            "site": site.isEmpty ? NSNull() : site,
+            "calibration": "uncalibrated_adapter_rssi",
+            "guard_dbm_mixed": false,
+            "networks": networks,
+            "notice": "Separate optional 2.4/5 GHz Wi-Fi inventory. Adapter RSSI values are uncalibrated and are never mixed with Guard spectrum analyzer dBm baselines or thresholds."
+        ]
+        return try JSONSerialization.data(withJSONObject: root, options: [.prettyPrinted, .sortedKeys])
+    }
+}
