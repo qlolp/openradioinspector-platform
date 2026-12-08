@@ -202,6 +202,9 @@ class DocsOnlyFastPathTests(unittest.TestCase):
                 executed, environments = [], []
                 with patch.dict(os.environ, {"ORI_PILOT_CACHE_ROOT": str(cache)}), \
                         patch.object(gitea_native.os, "cpu_count", return_value=16):
+                    # The pilot suite inherits ORI_CI_JOBS from the driver; the
+                    # lane default must be asserted without that inherited value.
+                    os.environ.pop("ORI_CI_JOBS", None)
                     receipt = self._run_with_fake_commands(root, changed, executed, environments, lane)
                 self.assertEqual(receipt["jobs"], expected)
                 self.assertEqual(environments[0]["ORI_CI_JOBS"], expected)
