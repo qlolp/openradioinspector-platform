@@ -16,6 +16,7 @@ from __future__ import annotations
 from decimal import ROUND_CEILING, ROUND_FLOOR
 import math
 import statistics
+from bisect import bisect_left, bisect_right
 from datetime import timedelta
 from typing import Any
 
@@ -261,14 +262,31 @@ def _check_hops(rows: list) -> None:
             raise ValueError('Скачки одной группы не должны пересекаться по времени')
 
 
-def _detect(row: dict, items: list, starts: list, ends: list, above: list, bins: list) -> list:
+def _prefix_max_ends(ends: list) -> list:
+    result = []
+    current = None
+    for end in ends:
+        current = end if current is None or end > current else current
+        result.append(current)
+    return result
+
+
+def _overlap_bounds(row: dict, starts: list, prefix_max_ends: list) -> range:
+    lo = bisect_left(prefix_max_ends, row['start'])
+    hi = bisect_right(starts, row['end'])
+    return range(lo, hi)
+
+
+def _detect(
+    row: dict, items: list, starts: list, ends: list, prefix_max_ends: list, above: list, bins: list
+) -> list:
     """The sweeps that hold a sample above the threshold at the frequency of the object.
 
     Only the sweeps overlapping the object count. The intervals are closed: a
     sweep that only touches the object may still hold its sample.
     """
     hits = []
-    for s in range(len(items)):
+    for s in _overlap_bounds(row, starts, prefix_max_ends):
         if max(starts[s], row['start']) <= min(ends[s], row['end']):
             seen_here = [index for index in bins if index in above[s]]
             if seen_here:
@@ -278,10 +296,10 @@ def _detect(row: dict, items: list, starts: list, ends: list, above: list, bins:
 
 def _measured(row: dict, hits: list, items: list, starts: list, ends: list, window: dict, estimates: dict) -> dict:
     """The result of one emitting object: detected or missed, with its latency bracket."""
-    length = row['end'] - row['start']
-    if length not in estimates:
-        estimate = summarize_intercept(window, [_seconds(length)])['intercept'][0]
-        estimates[length] = {'at_least': estimate['lower'], 'at_most': estimate['upper']}
+    duration = _seconds(row['end'] - row['start'])
+    if duration not in estimates:
+        estimate = summarize_intercept(window, [duration])['intercept'][0]
+        estimates[duration] = {'at_least': estimate['lower'], 'at_most': estimate['upper']}
     detected = [s for s, _ in hits]
     # The earliest of the detecting sweeps; the sample lies somewhere inside it.
     earliest = min(detected, key=lambda s: (starts[s], items[s]['id'])) if detected else None
@@ -292,13 +310,13 @@ def _measured(row: dict, hits: list, items: list, starts: list, ends: list, wind
         'level_dbm': row['level_dbm'],
         'position': row['position'],
         'group': row['group'],
-        'duration_seconds': _seconds(length),
+        'duration_seconds': duration,
         'detected': bool(detected),
         'detecting_sweeps': len(detected),
         # The latency is a bracket, not a number: the instant of the sample is not recorded.
         'latency_min_seconds': _seconds(max(starts[earliest], row['start']) - row['start']) if detected else None,
         'latency_max_seconds': _seconds(min(ends[earliest], row['end']) - row['start']) if detected else None,
-        'timing': estimates[length],
+        'timing': estimates[duration],
     }
 
 
@@ -430,9 +448,10 @@ def list_events(window: dict, protocol: dict | None = None, threshold_dbm: Any =
         rows = validate_protocol(protocol)
         _, _, bins_of = _check_observed(rows, items, starts, ends, grid)
         _check_hops(rows)
+        prefix_max_ends = _prefix_max_ends(ends)
         for row in rows:
             marks = explained if row['emitting'] else controlled
-            for s in range(len(items)):
+            for s in _overlap_bounds(row, starts, prefix_max_ends):
                 if max(starts[s], row['start']) <= min(ends[s], row['end']):
                     for index in bins_of[row['frequency_hz']]:
                         marks[s].setdefault(index, []).append(row['id'])
@@ -480,13 +499,19 @@ def score_pilot(window: dict, protocol: dict, threshold_dbm: Any = None) -> dict
     rows = validate_protocol(protocol)
     first, last, bins_of = _check_observed(rows, items, starts, ends, grid)
     _check_hops(rows)
+    prefix_max_ends = _prefix_max_ends(ends)
     above = [{index for index, level in enumerate(item['levels']) if level > threshold} for item in items]
     explained = [set() for _ in items]
     controlled = [set() for _ in items]
-    estimates: dict[int, dict] = {}
+    estimates: dict[float, dict] = {}
+    distinct_durations = sorted({_seconds(row['end'] - row['start']) for row in rows if row['emitting']})
+    for offset in range(0, len(distinct_durations), 16):
+        chunk = distinct_durations[offset:offset + 16]
+        for entry in summarize_intercept(window, chunk)['intercept']:
+            estimates[entry['seconds']] = {'at_least': entry['lower'], 'at_most': entry['upper']}
     emitting, transmissions = [], []
     for row in rows:
-        hits = _detect(row, items, starts, ends, above, bins_of[row['frequency_hz']])
+        hits = _detect(row, items, starts, ends, prefix_max_ends, above, bins_of[row['frequency_hz']])
         marks = explained if row['emitting'] else controlled
         for s, seen_here in hits:
             marks[s].update(seen_here)

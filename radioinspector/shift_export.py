@@ -43,8 +43,11 @@ def _window(raw: bytes, threshold_dbm, durations_seconds) -> dict:
         return {'window': load_window(raw, None), 'threshold_dbm': threshold_value(threshold_dbm)}
     if source == CONCLUSION_FORMAT:
         loaded = load_conclusion(raw)
+        recorded = loaded['threshold_dbm']
+        if recorded is not None and threshold_dbm is not None and threshold_value(threshold_dbm) != recorded:
+            raise ValueError('Порог артефакта заключения отличается от заданного ключом --threshold')
         return {'window': {key: value for key, value in loaded.items() if key not in ('threshold_dbm', 'conclusion')},
-                'threshold_dbm': loaded['threshold_dbm']}
+                'threshold_dbm': threshold_value(threshold_dbm) if recorded is None else recorded}
     raise ValueError('Нужны окна: выгрузка занятости, артефакт границ перехвата или артефакт заключения')
 
 

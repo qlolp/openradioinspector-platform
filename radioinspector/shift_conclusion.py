@@ -23,6 +23,7 @@ from .observation_conclusion import (
 from .report_text import BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, plural, plain_text, shown
 from .sweep_intercept import summarize_intercept, validate_intercept_request
 from .sweep_occupancy import summarize_occupancy
+from .sweep_settings import acquisition_settings
 
 METHOD = 'shift_observation_conclusion'
 MICROSECOND = timedelta(microseconds=1)
@@ -67,12 +68,24 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
     for key in ('frequencies_hz', 'points'):
         _same(windows, key, 'Окна записаны с разной сеткой частот')
     _same(windows, 'level_unit', 'Окна записаны с разными единицами уровня')
-    items = sorted((item for window in windows for item in window['items']),
-                   key=lambda item: (parse_time(item['interval']['started_at']), item['id']))
-    if len({item['id'] for item in items}) != len(items):
+    timed = sorted(
+        (
+            (
+                parse_time(item['interval']['started_at']),
+                item['id'],
+                parse_time(item['interval']['ended_at']),
+                item,
+            )
+            for window in windows
+            for item in window['items']
+        ),
+        key=lambda entry: (entry[0], entry[1]),
+    )
+    items = [entry[3] for entry in timed]
+    if len({entry[1] for entry in timed}) != len(timed):
         raise ValueError('Окна повторяют одни и те же свипы')
-    starts = [parse_time(item['interval']['started_at']) for item in items]
-    ends = [parse_time(item['interval']['ended_at']) for item in items]
+    starts = [entry[0] for entry in timed]
+    ends = [entry[2] for entry in timed]
     if any(later < earlier for earlier, later in zip(ends, starts[1:])):
         raise ValueError('Свипы окон пересекаются по времени')
     try:
@@ -82,26 +95,18 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
     except (ValueError, TypeError) as exc:
         raise ValueError(DURATIONS_TEXT) from exc
     # The summaries read the items and the points of a window only: the merged sweeps are one long window to them.
-    merged = {'items': items, 'points': windows[0]['points']}
+    points = windows[0]['points']
+    merged = {'items': items, 'points': points}
     grid = windows[0]['frequencies_hz']
-    occupancy = summarize_occupancy(merged, threshold)
-    counts = occupancy['exceedance_counts']
-    ranked = sorted((index for index, count in enumerate(counts) if count), key=lambda index: (-counts[index], index))
-    registered = {
-        'threshold_dbm': threshold,
-        'comparison': occupancy['comparison'],
-        'exceeding_samples': sum(counts),
-        'sample_count': occupancy['sample_count'],
-        'bins_with_exceedance': len(ranked),
-        'bins': len(counts),
-        'exceedance_counts': counts,
-        'top_bins': [{'offset': index, 'frequency_hz': grid[index], 'exceeding': counts[index], 'samples': len(items)}
-                     for index in ranked[:MAX_TOP_BINS]],
-    }
-    settings = {json.dumps(item['settings'], sort_keys=True, ensure_ascii=False) for item in items}
+    counts = [0] * points
+    comparison = 'strictly_greater'
     per_window = []
     for window in windows:
         own = summarize_occupancy(window, threshold)
+        comparison = own['comparison']
+        own_counts = own['exceedance_counts']
+        for index, count in enumerate(own_counts):
+            counts[index] += count
         level, _, _ = _peak(window['items'])
         per_window.append({
             'anchor_id': window['anchor_id'],
@@ -110,11 +115,28 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
             'sweeps': len(window['items']),
             'complete': window['complete'],
             'missing': copy.deepcopy(window['missing']),
-            'exceeding_samples': sum(own['exceedance_counts']),
+            'exceeding_samples': sum(own_counts),
             'peak_level': level,
         })
+    ranked = sorted((index for index, count in enumerate(counts) if count), key=lambda index: (-counts[index], index))
+    registered = {
+        'threshold_dbm': threshold,
+        'comparison': comparison,
+        'exceeding_samples': sum(counts),
+        'sample_count': len(items),
+        'bins_with_exceedance': len(ranked),
+        'bins': len(counts),
+        'exceedance_counts': counts,
+        'top_bins': [{'offset': index, 'frequency_hz': grid[index], 'exceeding': counts[index], 'samples': len(items)}
+                     for index in ranked[:MAX_TOP_BINS]],
+    }
+    settings = {
+        json.dumps(acquisition_settings(item['settings']), sort_keys=True, ensure_ascii=False)
+        for item in items
+    }
     # Whole microseconds, as the estimates are: the period has the resolution of the record.
-    span = (max(ends) - min(starts)) // MICROSECOND
+    max_end_idx = max(range(len(ends)), key=ends.__getitem__)
+    span = (ends[max_end_idx] - starts[0]) // MICROSECOND
     limits = [{'code': 'selection', 'text': SELECTION_TEXT}, *({'code': code, 'text': text} for code, text in LIMITS)]
     if registered['exceeding_samples']:
         limits.append({'code': 'identification', 'text': IDENTIFICATION_TEXT})
@@ -122,14 +144,19 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
     if incomplete:
         limits.append({'code': 'incomplete_windows', 'text': INCOMPLETE_TEXT.format(count=incomplete)})
     if len(settings) > 1:
-        limits.append({'code': 'different_settings', 'text': SETTINGS_TEXT.format(count=len(settings))})
+        variants_text = plural(len(settings), 'различный набор', 'различных набора', 'различных наборов')
+        limits.append({
+            'code': 'different_settings',
+            'text': f'Настройки свипа в окнах различаются ({variants_text}): уровни сравнивались с одним '
+                    'порогом при разных условиях измерения.',
+        })
     level, offset, sweep_id = _peak(items)
     summary = summarize_intercept(merged, durations)
     return {
         'method': METHOD,
         'conditions': {
             'started_at': items[0]['interval']['started_at'],
-            'ended_at': max(items, key=lambda item: parse_time(item['interval']['ended_at']))['interval']['ended_at'],
+            'ended_at': items[max_end_idx]['interval']['ended_at'],
             'duration_seconds': span / 1_000_000,
             'min_hz': grid[0],
             'max_hz': grid[-1],
@@ -167,7 +194,7 @@ def _conditions_text(conditions: dict) -> str:
     incomplete = conditions['incomplete_windows']
     variants = conditions['settings_variants']
     settings = ('одинаковы во всех свипах' if variants == 1 else
-                f'различаются: {variants} {"различный набор" if is_one(variants) else "различных наборов"}')
+                f"различаются: {plural(variants, 'различный набор', 'различных набора', 'различных наборов')}")
     return (
         f"Условия. Период наблюдения: с {conditions['started_at']} по {conditions['ended_at']}, "
         f"{decimal_text(conditions['duration_seconds'])} с. Диапазон: {frequency_text(conditions['min_hz'])}–"
