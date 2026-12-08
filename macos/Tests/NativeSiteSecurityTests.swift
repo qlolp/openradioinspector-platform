@@ -112,4 +112,66 @@ final class NativeSiteSecurityTests: XCTestCase {
             XCTAssertEqual(payload?["rbw_hz"], .integer(10_000))
         }
     }
+
+    func testDecodeCapabilitiesFailClosedAndNeverClaimCryptoDecryption() {
+        let empty = NativeDecodeCapabilities(capabilities: .null)
+        XCTAssertFalse(empty.afEvidenceExport)
+        XCTAssertFalse(empty.verifiedReceiverReadback)
+        XCTAssertEqual(empty.advertisedDigitalStandards, [])
+        XCTAssertFalse(empty.cryptoDecryptionSupported)
+
+        let populated = NativeDecodeCapabilities(
+            capabilities: .object([
+                "features": .object([
+                    "audio_evidence_export": .boolean(true),
+                    "ardv1_rx_readback": .boolean(true),
+                    "digital_decoder_dmr": .boolean(true),
+                    "digital_decoder_dstar": .string("yes"),
+                    "digital_decoder_p25": .boolean(false)
+                ])
+            ])
+        )
+        XCTAssertTrue(populated.afEvidenceExport)
+        XCTAssertTrue(populated.verifiedReceiverReadback)
+        XCTAssertEqual(populated.advertisedDigitalStandards, ["DMR"])
+        XCTAssertFalse(populated.cryptoDecryptionSupported)
+    }
+
+    func testWifiInventoryMapsChannelsAndIsolatesUncalibratedRSSIFromGuardDbm() throws {
+        XCTAssertEqual(NativeWifiInventory.frequencyHz(forChannel: 1), 2_412_000_000)
+        XCTAssertEqual(NativeWifiInventory.frequencyHz(forChannel: 6), 2_437_000_000)
+        XCTAssertEqual(NativeWifiInventory.frequencyHz(forChannel: 36), 5_180_000_000)
+        XCTAssertNil(NativeWifiInventory.frequencyHz(forChannel: 999))
+
+        let matches = NativeWifiInventory.matchingChannels(frequencyHz: 2_437_000_000)
+        XCTAssertEqual(matches.first?.channel, 6)
+        XCTAssertEqual(matches.first?.band, "2.4 GHz")
+        XCTAssertEqual(matches.first?.offsetHz, 0)
+
+        XCTAssertEqual(NativeWifiInventory.normalizeBSSID("aa-bb-cc-11-22-33"), "AA:BB:CC:11:22:33")
+        XCTAssertNil(NativeWifiInventory.normalizeBSSID("bad"))
+
+        let snapshot = """
+        [{"ssid":"lab-2.4G","bssid":"00:11:22:33:44:55","channel":6,"level_dbm":-51.5,"encryption":"WPA2","authorized":true}]
+        """
+        let imported = try NativeWifiInventory.parseImport(snapshot)
+        XCTAssertEqual(imported.count, 1)
+        XCTAssertEqual(imported[0].bssid, "00:11:22:33:44:55")
+        XCTAssertEqual(imported[0].frequencyHz, 2_437_000_000)
+        XCTAssertEqual(imported[0].reportedRSSIDbm, -51.5)
+        XCTAssertTrue(imported[0].authorized)
+
+        let exportedData = try NativeWifiInventory.exportJSON(
+            entries: imported,
+            projectID: "proj-1",
+            site: "Лаборатория",
+            exportedAtUTC: "2026-12-08T14:00:00Z"
+        )
+        let parsed = try XCTUnwrap(JSONSerialization.jsonObject(with: exportedData) as? [String: Any])
+        XCTAssertEqual(parsed["schema"] as? String, "ori.wifi-inventory.v1")
+        XCTAssertEqual(parsed["calibration"] as? String, "uncalibrated_adapter_rssi")
+        XCTAssertEqual(parsed["guard_dbm_mixed"] as? Bool, false)
+        let roundTrip = try NativeWifiInventory.parseImport(String(decoding: exportedData, as: UTF8.self))
+        XCTAssertEqual(roundTrip, imported)
+    }
 }
