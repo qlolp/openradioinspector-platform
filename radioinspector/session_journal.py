@@ -114,6 +114,26 @@ def _with_events(largest: list, events: list) -> list:
     return result
 
 
+def record_cycles(moments: list) -> list:
+    """Cycles of the record in whole microseconds: from the start of one sweep to the start of the next.
+
+    Every element of ``moments`` starts with the start of its sweep, as the
+    rows of the journal and of the dossier of a candidate do.
+    """
+    return [(later[0] - earlier[0]) // MICROSECOND for earlier, later in zip(moments, moments[1:])]
+
+
+def break_limit(cycles: list, option) -> tuple:
+    """The median cycle and the length a break must exceed, in whole microseconds.
+
+    ``option`` is the length a person gave by the key; without it three median
+    cycles of the record are the rule. A record of one sweep has no cycle and
+    no rule. The dossier of a candidate divides episodes by the same rule.
+    """
+    middle = median(cycles) if cycles else None
+    return middle, option if option is not None else None if middle is None else BREAK_FACTOR * middle
+
+
 def _continuity(record: _Record, events: list, threshold) -> tuple:
     """The breaks of the record with the median cycle and the rule that found them.
 
@@ -121,10 +141,7 @@ def _continuity(record: _Record, events: list, threshold) -> tuple:
     with the events inside them.
     """
     count, total, largest = 0, 0, []
-    cycles = [(later[0] - earlier[0]) // MICROSECOND for earlier, later in zip(record.moments, record.moments[1:])]
-    middle = median(cycles) if cycles else None
-    if threshold is None:
-        threshold = None if middle is None else BREAK_FACTOR * middle
+    middle, threshold = break_limit(record_cycles(record.moments), threshold)
     for position, (earlier, later) in enumerate(zip(record.moments, record.moments[1:])):
         idle = (later[0] - earlier[1]) // MICROSECOND
         if threshold is None or idle <= threshold:
