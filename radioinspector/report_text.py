@@ -25,6 +25,8 @@ BINS = ('частотный отсчёт', 'частотных отсчёта', 
 TRANSMISSIONS = ('передача', 'передачи', 'передач')
 OBJECTS = ('объект', 'объекта', 'объектов')
 EVENTS = ('событие', 'события', 'событий')
+# With «из» only one takes the genitive singular, like «не хватает» above: из 1 скачка, из 2 скачков.
+HOPS = ('скачка', 'скачков', 'скачков')
 # With «не хватает» the noun is in the genitive: 1 свипа, 2 свипов, 5 свипов.
 LACKING = ('свипа', 'свипов', 'свипов')
 
@@ -63,8 +65,13 @@ def frequency_text(hz: int) -> str:
 
 
 def percent_text(share: float, rounding: str = ROUND_HALF_EVEN) -> str:
-    """A share as a percent. A bound is rounded outwards, so the shown bracket still holds."""
-    value = Decimal(share) * 100
+    """A share as a percent. A bound is rounded outwards, so the shown bracket still holds.
+
+    The share is read by its shortest decimal: the digits of the binary
+    expansion beyond it are noise, and rounding them outwards printed 27 % as
+    27.01 %.
+    """
+    value = Decimal(repr(float(share))) * 100
     digits = '0.01' if not value or abs(value) >= Decimal('0.01') else '0.000001'
     text = format(value.quantize(Decimal(digits), rounding=rounding), 'f')
     return text.rstrip('0').rstrip('.') + ' %'
