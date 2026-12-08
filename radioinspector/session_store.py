@@ -672,10 +672,13 @@ class SQLiteSessionStore:
         with self._lock, self._connection:
             self._write_session(session, event=event)
 
-    def _session(self, row: sqlite3.Row) -> MonitoringSession:
-        streams = self._connection.execute(
-            "SELECT * FROM streams WHERE session_id = ? ORDER BY rowid", (row["id"],)
-        ).fetchall()
+    def _session(
+        self, row: sqlite3.Row, *, streams: Optional[list[sqlite3.Row]] = None
+    ) -> MonitoringSession:
+        if streams is None:
+            streams = self._connection.execute(
+                "SELECT * FROM streams WHERE session_id = ? ORDER BY rowid", (row["id"],)
+            ).fetchall()
         payload = {
             "id": row["id"],
             "contract_version": row["contract_version"],
@@ -706,13 +709,29 @@ class SQLiteSessionStore:
         }
         return MonitoringSession.from_dict(payload)
 
+    def count_sessions(self) -> int:
+        with self._lock:
+            return int(
+                self._connection.execute("SELECT COUNT(*) FROM sessions").fetchone()[0]
+            )
+
     def load_sessions(self) -> list[MonitoringSession]:
         """Materialize legacy session history only on an explicit list request."""
         with self._lock:
             rows = self._connection.execute(
                 "SELECT * FROM sessions ORDER BY created_at, id"
             ).fetchall()
-            return [self._session(row) for row in rows]
+            if not rows:
+                return []
+            streams_by_session: dict[str, list[sqlite3.Row]] = {}
+            for stream in self._connection.execute(
+                "SELECT * FROM streams ORDER BY rowid"
+            ).fetchall():
+                streams_by_session.setdefault(stream["session_id"], []).append(stream)
+            return [
+                self._session(row, streams=streams_by_session.get(row["id"], []))
+                for row in rows
+            ]
 
     def get_session(self, session_id: str) -> Optional[MonitoringSession]:
         with self._lock:
@@ -919,7 +938,7 @@ class SQLiteSessionStore:
         return clause, parameters
 
     @staticmethod
-    def _sweep_from_row(row: sqlite3.Row) -> Sweep:
+    def _sweep_from_row(row: sqlite3.Row, *, levels: Optional[list[Any]] = None) -> Sweep:
         return Sweep.from_dict(
             {
                 "id": row["id"],
@@ -929,7 +948,7 @@ class SQLiteSessionStore:
                     "started_at": row["started_at"], "ended_at": row["ended_at"]
                 },
                 "frequencies_hz": json.loads(row["frequencies_json"]),
-                "levels": json.loads(row["levels_json"]),
+                "levels": json.loads(row["levels_json"]) if levels is None else levels,
                 "level_unit": row["level_unit"],
                 "settings": _object(row["settings_json"]),
             }
@@ -1044,7 +1063,7 @@ class SQLiteSessionStore:
                             or any(type(value) not in (int, float) for value in levels)
                             or source["level_unit"] != "dBm"):
                         raise ContextIncompatibleError("Исходные уровни должны быть числами dBm")
-                    return self._sweep_from_row(source)
+                    return self._sweep_from_row(source, levels=levels)
 
                 anchor = decode(row)
                 timestamp = _archive_time(anchor.interval.started_at)
@@ -1055,15 +1074,20 @@ class SQLiteSessionStore:
                         return []
                     comparison, direction = ("<", "DESC") if preceding else (">", "ASC")
                     rows = self._connection.execute(
-                        f"""SELECT * FROM sweeps
-                            WHERE session_id = ? AND stream_id = ?
-                              AND (context_utc(started_at), context_utf8(id)) {comparison} (?, ?)
-                            ORDER BY context_utc(started_at) {direction}, context_utf8(id) {direction}
-                            LIMIT ?""",
+                        f"""SELECT sweeps.* FROM (
+                                SELECT id,
+                                    context_utc(started_at) AS ord_time,
+                                    context_utf8(id) AS ord_id
+                                FROM sweeps
+                                WHERE session_id = ? AND stream_id = ?
+                                  AND (context_utc(started_at), context_utf8(id)) {comparison} (?, ?)
+                                ORDER BY ord_time {direction}, ord_id {direction}
+                                LIMIT ?
+                            ) AS selected
+                            JOIN sweeps ON sweeps.id = selected.id
+                            ORDER BY selected.ord_time, selected.ord_id""",
                         (session_id, anchor.stream_id, timestamp, binary_id, count),
                     ).fetchall()
-                    if preceding:
-                        rows.reverse()
                     return [decode(item) for item in rows]
 
                 return anchor, neighbours(before, preceding=True), neighbours(after, preceding=False)
@@ -1079,13 +1103,15 @@ class SQLiteSessionStore:
         with self._lock:
             rows = self._connection.execute(
                 f"""
-                SELECT * FROM (
-                    SELECT *, CASE WHEN instr(started_at, '.') = 0
+                SELECT sweeps.* FROM (
+                    SELECT id, CASE WHEN instr(started_at, '.') = 0
                         THEN replace(started_at, 'Z', '.000000Z')
                         ELSE started_at END AS sort_started_at
                     FROM sweeps WHERE {clause}
                     ORDER BY sort_started_at DESC, id DESC {limit_sql}
-                ) ORDER BY sort_started_at, id
+                ) AS selected
+                JOIN sweeps ON sweeps.id = selected.id
+                ORDER BY selected.sort_started_at, selected.id
                 """,
                 query_parameters,
             ).fetchall()

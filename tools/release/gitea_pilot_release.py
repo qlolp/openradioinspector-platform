@@ -27,7 +27,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 FILENAME_RE = re.compile(r"^[A-Za-z0-9_.+ -]+$")
-SIGNING_MODES = ("adhoc", "developer-id")
+SIGNING_MODES = ("adhoc", "engineering", "developer-id")
 MAX_METADATA_BYTES = 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 DEFAULT_TIMEOUT = 60
@@ -135,6 +135,47 @@ def parse_sha256sums(raw: bytes) -> dict[str, str]:
     return result
 
 
+def _check_signing_policy(
+    manifest: dict, target: str, require_signing: str | None
+) -> str | None:
+    signing = manifest.get("signing")
+    if target == "macos" and signing is not None and signing not in SIGNING_MODES:
+        raise GiteaReleaseError(f"unexpected signing metadata in pilot.json: {signing!r}")
+    if require_signing is None:
+        return signing
+    if require_signing == "developer-id":
+        if signing != "developer-id" or manifest.get("channel") != "developer-id-pilot":
+            raise GiteaReleaseError(
+                f"pilot.json signing mode {signing!r} does not satisfy --require-signing 'developer-id'"
+            )
+        if any(entry["name"].endswith("-adhoc.dmg") for entry in manifest["files"]):
+            raise GiteaReleaseError(
+                "refusing to publish an ad-hoc DMG under --require-signing developer-id"
+            )
+        return signing
+    if manifest.get("channel") != "engineering-pilot" or signing not in (
+        None,
+        "engineering",
+        "adhoc",
+    ):
+        raise GiteaReleaseError(
+            f"pilot.json signing mode {signing!r} does not satisfy --require-signing {require_signing!r}"
+        )
+    if require_signing == "adhoc":
+        dmgs = [
+            entry["name"]
+            for entry in manifest["files"]
+            if entry["name"].endswith(".dmg")
+        ]
+        if signing != "adhoc" and (
+            not dmgs or not all(name.endswith("-adhoc.dmg") for name in dmgs)
+        ):
+            raise GiteaReleaseError(
+                f"pilot.json signing mode {signing!r} without -adhoc.dmg does not satisfy --require-signing 'adhoc'"
+            )
+    return signing
+
+
 def verify_local_inventory(
     directory: Path,
     revision: str,
@@ -166,18 +207,7 @@ def verify_local_inventory(
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
         raise GiteaReleaseError(f"local pilot package verification failed: {error}") from error
 
-    signing = manifest.get("signing")
-    if target == "macos" and signing is not None and signing not in SIGNING_MODES:
-        raise GiteaReleaseError(f"unexpected signing metadata in pilot.json: {signing!r}")
-    if require_signing is not None:
-        if signing != require_signing:
-            raise GiteaReleaseError(
-                f"pilot.json signing mode {signing!r} does not satisfy --require-signing {require_signing!r}"
-            )
-        if require_signing == "developer-id":
-            for entry in manifest["files"]:
-                if entry["name"].endswith("-adhoc.dmg"):
-                    raise GiteaReleaseError("refusing to publish an ad-hoc DMG under --require-signing developer-id")
+    signing = _check_signing_policy(manifest, target, require_signing)
 
     assets: list[dict] = []
     digests: dict[str, str] = {}
@@ -549,12 +579,7 @@ def verify_remote_release(
             or manifest.get("channel") != expected_channel):
         raise GiteaReleaseError("remote pilot.json identity mismatch")
 
-    signing = manifest.get("signing")
-    if require_signing is not None:
-        if signing != require_signing:
-            raise GiteaReleaseError("remote pilot.json signing mode does not match --require-signing")
-        if require_signing == "developer-id" and any(e["name"].endswith("-adhoc.dmg") for e in manifest["files"]):
-            raise GiteaReleaseError("remote release contains an ad-hoc DMG")
+    signing = _check_signing_policy(manifest, target, require_signing)
 
     expected_sizes = {entry["name"]: entry["bytes"] for entry in manifest["files"]}
     expected_manifest_shas = {entry["name"]: entry["sha256"] for entry in manifest["files"]}
