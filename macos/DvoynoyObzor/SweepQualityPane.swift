@@ -20,6 +20,7 @@ final class SweepQualityModel: ObservableObject {
     @Published private(set) var errorText: String?
     private var client: PlatformClient?
     private var scope: Scope?
+    private var previousValidChoices: [PlatformSweep] = []
     private var revision = 0
     private var request: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
@@ -30,13 +31,19 @@ final class SweepQualityModel: ObservableObject {
              try await $0.sweepQuality(sessionID: $1, sweepID: $2, edgeMarginDb: $3, highLevelDbm: $4)
          }) { self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch }
     func configure(client: PlatformClient?, scope: Scope?, sweeps: [PlatformSweep]) {
-        if self.client !== client || self.scope != scope { clear(); source = nil }
+        if self.client !== client || self.scope != scope { clear(); source = nil; previousValidChoices = [] }
         self.client = client; self.scope = scope
-        var seen = Set<Data>()
-        choices = sweeps.filter {
-            PlatformSweepQuality.sameID($0.sessionId, scope?.session) && PlatformSweepQuality.sameID($0.streamId, scope?.stream)
-                && PlatformSweepQuality.validSource($0) && seen.insert(Data($0.id.utf8)).inserted
+        let retained = previousValidChoices
+        var seen = Set<PlatformExactID>()
+        let filtered = sweeps.filter { sweep in
+            guard PlatformSweepQuality.sameID(sweep.sessionId, scope?.session),
+                  PlatformSweepQuality.sameID(sweep.streamId, scope?.stream) else { return false }
+            let valid = retained.contains(where: { NativeSpectrumTimeCache.sameSharedSweep($0, sweep) })
+                || PlatformSweepQuality.validSource(sweep)
+            return valid && seen.insert(sweep.exactID).inserted
         }
+        previousValidChoices = filtered
+        choices = filtered
         // Polling updates the menu only, never the frozen selection/result.
         if source == nil { source = choices.last }
     }

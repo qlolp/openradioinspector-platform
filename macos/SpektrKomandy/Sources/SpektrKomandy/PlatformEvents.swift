@@ -78,10 +78,30 @@ public struct PlatformEventParser: Sendable {
     /// chunk cannot discard an already validated prefix when the queue fills.
     mutating func append(_ bytes: Data, receivedAtNanoseconds: UInt64? = nil,
                          receive: (PlatformCommittedEvent) throws -> Void) throws {
-        for byte in bytes {
-            eventBytes += 1
-            guard eventBytes <= maximumEventBytes else { throw PlatformEventError.oversizedEvent }
-            if byte != 10 { line.append(byte); continue }
+        var cursor = bytes.startIndex
+        let end = bytes.endIndex
+        while cursor < end {
+            if let newline = bytes[cursor..<end].firstIndex(of: 10) {
+                let consumed = bytes.distance(from: cursor, to: newline) + 1
+                guard eventBytes + consumed <= maximumEventBytes else {
+                    eventBytes = maximumEventBytes + 1
+                    throw PlatformEventError.oversizedEvent
+                }
+                eventBytes += consumed
+                if newline > cursor {
+                    line.append(bytes[cursor..<newline])
+                }
+                cursor = bytes.index(after: newline)
+            } else {
+                let remaining = bytes.distance(from: cursor, to: end)
+                guard eventBytes + remaining <= maximumEventBytes else {
+                    eventBytes = maximumEventBytes + 1
+                    throw PlatformEventError.oversizedEvent
+                }
+                eventBytes += remaining
+                line.append(bytes[cursor..<end])
+                break
+            }
             if line.last == 13 { line.removeLast() }
             if line.isEmpty {
                 if !data.isEmpty {

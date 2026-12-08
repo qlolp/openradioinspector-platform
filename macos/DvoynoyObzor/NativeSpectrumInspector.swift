@@ -105,7 +105,7 @@ struct NativeSpectrumInspector: View {
         nonmutating set { viewport.zoom = newValue }
     }
     private var range: ClosedRange<Double> { zoom ?? fullRange }
-    private var bounds: PlatformSpectrumScale? { inspectionScale ?? scale ?? PlatformSpectrumScale.fit(displayed.flatMap(\.levels)) }
+    private var bounds: PlatformSpectrumScale? { inspectionScale ?? scale ?? PlatformSpectrumScale.fit(sweeps: displayed) }
 
     var body: some View {
         // All controls and the plot share one display snapshot per body pass.
@@ -117,7 +117,7 @@ struct NativeSpectrumInspector: View {
         let displayed = time.sweeps
         let selected = NativeSpectrumInspection.selectedSweep(selectedID, in: displayed)
         let survey = rfExplorer ? NativeRFExplorerSurveyProgress(selected?.settings?["survey"]) : nil
-        let bounds = inspectionScale ?? scale ?? PlatformSpectrumScale.fit(displayed.flatMap(\.levels))
+        let bounds = inspectionScale ?? scale ?? PlatformSpectrumScale.fit(sweeps: displayed)
         VStack(alignment: .leading, spacing: 6) {
             NativeSpectrumViewportReader(viewport: viewport, fullRange: fullRange) { range in
                 HStack {
@@ -141,7 +141,7 @@ struct NativeSpectrumInspector: View {
                     Toggle("Следить за пиком", isOn: $trackingPeak)
                     Toggle("Минимумы", isOn: $showMinimum)
                     Toggle("Максимумы", isOn: $showMaximum)
-                    Button("Подобрать шкалу") { inspectionScale = PlatformSpectrumScale.fit(displayed.flatMap(\.levels)) }
+                    Button("Подобрать шкалу") { inspectionScale = PlatformSpectrumScale.fit(sweeps: displayed) }
                     Menu("Эталон") {
                         Button("Закрепить выбранный свип") { reference = selected; referenceVisible = true }.disabled(selected == nil)
                         Toggle("Показывать", isOn: $referenceVisible)
@@ -535,17 +535,7 @@ struct NativeSpectrumRangeHeader: View {
                 rangeText(visible)
             }
             if let sweep {
-                let count = sweep.frequenciesHz.count
-                let firstStep = count > 1 ? sweep.frequenciesHz[1] - sweep.frequenciesHz[0] : 0
-                let uniform = count > 1 && zip(sweep.frequenciesHz, sweep.frequenciesHz.dropFirst()).allSatisfy { $1 - $0 == firstStep }
-                let step = uniform ? String(format: "%.3f кГц", Double(firstStep) / 1000) : "неравномерный"
-                HStack {
-                    Text(NativeSpectrumInspection.interval(sweep))
-                    if let start = NativeSpectrumTimeline.date(sweep.interval.startedAt), let end = NativeSpectrumTimeline.date(sweep.interval.endedAt) {
-                        Text(String(format: "· свип %.2f с", end.timeIntervalSince(start)))
-                    }
-                    Text("· \(count) точек · шаг \(step) · \(Self.acquisitionDetails(sweep, rfExplorer: rfExplorer))")
-                }.font(.caption2).foregroundStyle(.secondary)
+                NativeSpectrumSweepSummaryLine(sweep: sweep, rfExplorer: rfExplorer).equatable()
             } else { Text("Нет сохранённых свипов").font(.caption) }
         }.textSelection(.enabled)
     }
@@ -553,6 +543,32 @@ struct NativeSpectrumRangeHeader: View {
     private func rangeText(_ label: String) -> some View {
         Text(label).font(.system(.callout, design: .monospaced, weight: .semibold))
             .accessibilityIdentifier("spectrum.range").accessibilityValue(sweep?.id ?? "Нет исходника")
+    }
+
+    private struct NativeSpectrumSweepSummaryLine: View, Equatable {
+        let sweep: PlatformSweep
+        let rfExplorer: Bool
+
+        nonisolated static func == (lhs: Self, rhs: Self) -> Bool {
+            lhs.rfExplorer == rhs.rfExplorer && NativeSpectrumTimeCache.sameSweep(lhs.sweep, rhs.sweep)
+        }
+
+        var body: some View {
+            let count = sweep.frequenciesHz.count
+            let firstStep = count > 1 ? sweep.frequenciesHz[1] - sweep.frequenciesHz[0] : 0
+            let uniform = count > 1 && sweep.frequenciesHz.withUnsafeBufferPointer { ptr in
+                for i in 2..<ptr.count where ptr[i] - ptr[i - 1] != firstStep { return false }
+                return true
+            }
+            let step = uniform ? String(format: "%.3f кГц", Double(firstStep) / 1000) : "неравномерный"
+            HStack {
+                Text(NativeSpectrumInspection.interval(sweep))
+                if let start = NativeSpectrumTimeline.date(sweep.interval.startedAt), let end = NativeSpectrumTimeline.date(sweep.interval.endedAt) {
+                    Text(String(format: "· свип %.2f с", end.timeIntervalSince(start)))
+                }
+                Text("· \(count) точек · шаг \(step) · \(NativeSpectrumRangeHeader.acquisitionDetails(sweep, rfExplorer: rfExplorer))")
+            }.font(.caption2).foregroundStyle(.secondary)
+        }
     }
 
     static func acquisitionDetails(_ sweep: PlatformSweep, rfExplorer: Bool) -> String {
