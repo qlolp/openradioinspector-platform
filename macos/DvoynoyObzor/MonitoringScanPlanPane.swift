@@ -76,11 +76,17 @@ struct MonitoringScanPlanPane: View {
                     }
                     HStack {
                         Button("Добавить поддиапазон") { var band = ScanBandDraft(); band.name = "Поддиапазон \(bands.count + 1)"; bands.append(band) }.disabled(bands.count >= 16)
+                        Button("Шаблон «Обход помещений» (10 кГц)") {
+                            name = NativeWalkthroughTemplate.planTitle(site: workspace.project["site"].text)
+                            bands = NativeWalkthroughTemplate.tinySADrafts()
+                        }
                         Button("Сохранить новую версию") {
                             guard let payload else { return }
                             workspace.perform { await workspace.command("configure", body: payload, success: "Версия плана сохранена. Подтвердите эталоны поддиапазонов."); await workspace.checkPreflight() }
                         }.disabled(payload == nil)
                     }
+                    Text("Шаблон «Обход помещений» задаёт короткие окна 100–108, 430–440 и 863–870 МГц с шагом 10 кГц без выдуманной метрики близости.")
+                        .font(.caption).foregroundStyle(.secondary)
                     if payload == nil { Text("Проверьте границы в Гц, шаг сетки или 2–290 точек и срок возврата 1–3600 с.").font(.caption) }
                 }.disabled(!editable)
                 Text("Приём tinySA с шагом 10 кГц до 1,3 ГГц требует совместимого профиля ядра. Выше 800 МГц требуется опорное измерение. RBW 10 или 30 кГц.").font(.caption)

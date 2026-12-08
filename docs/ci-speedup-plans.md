@@ -79,16 +79,19 @@ loopback-порты и Tk-дисплей, усложнение ownership-мод�
 реализуется; нагрузка на PR снижена docs-only путём и отменой устаревших прогонов,
 полный набор дополнительно выполняется ночным schedule.
 
-## Интеграция clients/web с /api/v1/workers/counts
+## Интеграция клиентов с /api/v1/workers/counts
 
 API агрегата и клиентская интеграция в `clients/web` (`readNodeWorkers`,
 валидация конверта `/api/v1/workers/counts` в `wire.ts` и секция сводки
-исполнителей узла `NodeWorkerStatus` в `StationStatus`) реализованы и проверены
-синтетическими parity- и `vitest`-тестами (`hardware_tested: false`): при ответе
-HTTP 413 `worker_summary_limit_exceeded` от `/api/v1/workers` WebUI запрашивает
-`/api/v1/workers/counts` без query-параметров и показывает ограниченный агрегат
-(`alive / workers`, число архивных сеансов и разбивку `states`), а ошибки
-перегрузки (`device_queue_full`) и нарушения схемы остаются fail-closed.
+исполнителей узла `NodeWorkerStatus` в `StationStatus`) и в `macos/SpektrKomandy`
+(`PlatformClient.nodeWorkerSummary()` / `PlatformWorkerCounts` с вызовом из
+`MonitoringWorkspacePane`) реализованы и проверены синтетическими parity-,
+`vitest`- и `XCTest`-тестами (`hardware_tested: false`): при ответе
+HTTP 413 `worker_summary_limit_exceeded` от `/api/v1/workers` клиенты
+запрашивают `/api/v1/workers/counts` без query-параметров и показывают
+ограниченный агрегат (`alive / workers`, число архивных сеансов и разбивку
+`states`), а ошибки перегрузки (`device_queue_full`) и нарушения схемы остаются
+fail-closed.
 
 ## Оставшиеся modern-наборы в Gitea
 
