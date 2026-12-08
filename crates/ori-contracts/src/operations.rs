@@ -1040,4 +1040,11 @@ pub const OPERATIONS: &[Operation] = &[
         query: &[],
         max_request_bytes: None,
     },
+    Operation {
+        operation_id: "get_api_v1_workers_counts",
+        method: "GET",
+        path: "/api/v1/workers/counts",
+        query: &[],
+        max_request_bytes: None,
+    },
 ];

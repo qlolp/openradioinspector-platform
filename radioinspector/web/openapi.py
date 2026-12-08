@@ -396,7 +396,20 @@ def document():
         ('session_id', 'stream_id', 'alive'))
     stop_request = obj({'mode': {'type': 'string', 'enum': ['graceful', 'force'],
         'default': 'force', 'description': 'graceful finishes the current measurement asynchronously; force cancels I/O. Check features.graceful_device_stop before requesting graceful.'}})
+    worker_counts = obj({'sessions': {'type': 'integer', 'minimum': 0},
+        'workers': {'type': 'integer', 'minimum': 0},
+        'alive': {'type': 'integer', 'minimum': 0},
+        'states': {'type': 'object', 'additionalProperties': {'type': 'integer', 'minimum': 0}}},
+        ('sessions', 'workers', 'alive', 'states'))
     add('/workers', response=array(worker_status))
+    paths['/api/v1/workers']['get']['description'] = (
+        'Bounded global worker summary (up to 1000 sessions). Beyond the bound it fails with '
+        'HTTP 413 worker_summary_limit_exceeded; use /api/v1/workers/counts for the aggregate '
+        'or /api/v1/sessions/{id}/workers for one session.')
+    add('/workers/counts', response=worker_counts)
+    paths['/api/v1/workers/counts']['get']['description'] = (
+        'Bounded aggregate of the live worker registry and the archive session total. '
+        'Stays available when the global /workers summary exceeds its 1000-session bound.')
     add('/events/history', response=array(ref('SessionEvent')), queries=('after', 'limit'))
     add('/events', mime='text/event-stream', queries=('after',))
     base = '/sessions/{id}'
