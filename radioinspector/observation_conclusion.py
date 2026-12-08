@@ -216,7 +216,7 @@ def _registered_text(peak: dict, registered: dict | None, unit: str) -> str:
     return ' '.join(lines)
 
 
-def _timing_text(timing: dict) -> str:
+def timing_text(timing: dict) -> str:
     lines = ['Границы по времени.']
     shortest = timing['shortest_covering_seconds']
     if shortest is None:
@@ -269,7 +269,7 @@ def render_conclusion(conclusion: dict) -> str:
         '',
         _registered_text(conclusion['peak'], conclusion['registered'], conclusion['conditions']['level_unit']),
         '',
-        _timing_text(conclusion['timing']),
+        timing_text(conclusion['timing']),
         '',
         'Что этим не доказано.',
         *(f"- {entry['text']}" for entry in conclusion['not_established']),
