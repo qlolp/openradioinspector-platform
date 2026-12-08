@@ -12,6 +12,7 @@ import {
 } from './signal-id';
 import { DispositionChecklist } from './SiteSecurity';
 import type { MonitoringEvent } from './types';
+import { matchingWifiChannels } from './wifi-inventory';
 import { encodePathSegment } from './wire';
 
 export function SignalIdWorkbench({
@@ -45,6 +46,7 @@ export function SignalIdWorkbench({
   const priority = siteAlertPriority(event);
   const bandwidth = Math.max(0, Number(event.end_frequency_hz) - Number(event.start_frequency_hz));
   const decoded = event.analysis?.decoded_mode;
+  const wifiChannels = matchingWifiChannels(Number(event.center_frequency_hz));
 
   return (
     <section
@@ -127,6 +129,17 @@ export function SignalIdWorkbench({
                   : t('Mode not verified on this receiver path')}
               </dd>
             </div>
+            {wifiChannels.length > 0 && (
+              <div>
+                <dt>{t('2.4 / 5 GHz Wi-Fi channels')}</dt>
+                <dd className="mono" data-testid="workbench-wifi-channels">
+                  {wifiChannels
+                    .slice(0, 4)
+                    .map((item) => `ch ${item.channel} (${hz(item.center_hz)})`)
+                    .join(', ')}
+                </dd>
+              </div>
+            )}
           </dl>
           {isUnauthorizedCandidate(event) && (
             <p className="callout">
