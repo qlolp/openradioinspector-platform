@@ -25,15 +25,22 @@ public struct WaterfallHistory: Equatable, Sendable {
     /// накопленные строки. Первый свип пустой истории перезапуском не считается.
     @discardableResult
     public mutating func absorb(_ bins: [LevelBin]) -> Bool {
-        let frequencies = bins.map(\.frequency)
+        absorb(frequencies: bins.map(\.frequency), levels: bins.map(\.level))
+    }
+
+    /// Принимает готовые массивы частот и уровней без промежуточной упаковки в `LevelBin`,
+    /// сохраняя совместное CoW-хранилище исходного свипа.
+    @discardableResult
+    public mutating func absorb(frequencies: [Int64], levels: [Double]) -> Bool {
+        precondition(frequencies.count == levels.count, "Frequencies and levels must have equal length")
         var restarted = false
-        if frequencies != grid {
+        if !Self.sameGrid(frequencies, grid) {
             restarted = !rows.isEmpty
             grid = frequencies
             rows = []
             droppedRows = 0
         }
-        rows.append(bins.map(\.level))
+        rows.append(levels)
         absorbedSweeps += 1
         if rows.count > capacity {
             let extra = rows.count - capacity
@@ -41,6 +48,14 @@ public struct WaterfallHistory: Equatable, Sendable {
             droppedRows += extra
         }
         return restarted
+    }
+
+    private static func sameGrid(_ a: [Int64], _ b: [Int64]) -> Bool {
+        guard a.count == b.count else { return false }
+        let shared = a.withUnsafeBufferPointer { ap in
+            b.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        return shared || a == b
     }
 }
 
@@ -120,9 +135,13 @@ public enum WaterfallPalette {
     public static func color(_ fraction: Double) -> (red: Double, green: Double, blue: Double) {
         let t = Swift.min(1, Swift.max(0, fraction))
         var upper = stops.count - 1
-        for index in stops.indices where stops[index].position >= t {
-            upper = index
-            break
+        var index = 0
+        while index < stops.count {
+            if stops[index].position >= t {
+                upper = index
+                break
+            }
+            index += 1
         }
         if upper == 0 {
             let stop = stops[0]

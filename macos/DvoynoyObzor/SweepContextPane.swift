@@ -28,6 +28,7 @@ final class SweepContextModel: ObservableObject {
     @Published private(set) var errorText: String?
     private var scope: Scope?
     private var client: PlatformClient?
+    private var previousValidChoices: [PlatformSweep] = []
     private var request: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
     private var revision = 0
@@ -58,13 +59,19 @@ final class SweepContextModel: ObservableObject {
     var selectedItem: PlatformContextItem? { result?.items.first(where: { $0.offset == selectedOffset }) }
 
     func configure(client: PlatformClient?, scope: Scope?, sweeps: [PlatformSweep]) {
-        if self.scope != scope || self.client !== client { clear(); anchor = nil; choices = [] }
+        if self.scope != scope || self.client !== client { clear(); anchor = nil; choices = []; previousValidChoices = [] }
         self.client = client; self.scope = scope
-        var seen = Set<Data>()
-        choices = sweeps.filter {
-            PlatformSweepContext.sameID($0.sessionId, scope?.session) && PlatformSweepContext.sameID($0.streamId, scope?.stream)
-                && PlatformSweepContext.validSource($0) && seen.insert(Data($0.id.utf8)).inserted
+        let retained = previousValidChoices
+        var seen = Set<PlatformExactID>()
+        let filtered = sweeps.filter { sweep in
+            guard PlatformSweepContext.sameID(sweep.sessionId, scope?.session),
+                  PlatformSweepContext.sameID(sweep.streamId, scope?.stream) else { return false }
+            let valid = retained.contains(where: { NativeSpectrumTimeCache.sameSharedSweep($0, sweep) })
+                || PlatformSweepContext.validSource(sweep)
+            return valid && seen.insert(sweep.exactID).inserted
         }.sorted(by: PlatformSweepContext.sourcePrecedes)
+        previousValidChoices = filtered
+        choices = filtered
         // Polling changes only the menu. It cannot replace a full-value selection or frozen result.
         if anchor == nil { anchor = choices.last }
     }
