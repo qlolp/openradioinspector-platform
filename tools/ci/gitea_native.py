@@ -36,12 +36,12 @@ def require_host(lane):
 def docs_only_changes(paths):
     """Conservative docs-only selection; any doubt keeps the full synthetic suite.
 
-    The operator guide ships inside installed packages, so its Markdown and
-    images are build inputs, not documentation-only changes.
+    The operator guide and iOS Field app pages ship inside installed packages,
+    so their Markdown and images are build inputs, not documentation-only changes.
     """
     return bool(paths) and all(
         path.endswith(".md")
-        and not path.startswith("docs/operator-guide/")
+        and not path.startswith(("docs/operator-guide/", "docs/field/"))
         and not path.startswith("/")
         and ".." not in path.split("/")
         for path in paths)
