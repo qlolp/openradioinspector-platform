@@ -7,6 +7,11 @@ and takes its place by start time and ID, as the core orders a window; the
 order of arrival is not the order of the record. Every selected row is checked
 the way the core checks a source of a window before it is yielded, and nothing
 of the archive is changed.
+
+The journal of the session is read the same way: an event belongs to a period
+by the moment it happened, every event type is counted, and the events of the
+life of the session are read. The arrival of a sweep is counted and never read:
+its payload is the sweep itself, and the sweeps are read by ``period``.
 """
 
 from __future__ import annotations
@@ -25,15 +30,26 @@ from .sweep_comparison import MAX_COMPARISON_POINTS
 from .sweep_context import MAX_FREQUENCY_HZ
 
 MAX_PERIOD_SWEEPS = 500_000
+MAX_PERIOD_EVENTS = 1_000_000
+MAX_JOURNAL_EVENTS = 20_000
 CHUNK = 500
+SWEEP_EVENT = 'sweep.received'
+LIFECYCLE = ('session.created', 'session.started', 'session.stopped', 'device.state')
 ROW = ('id', 'session_id', 'stream_id', 'started_at', 'ended_at', 'frequencies_json', 'levels_json', 'level_unit',
        'settings_json')
 CORE_TABLES = frozenset({'sessions', 'sweeps'})
 NOT_ARCHIVE = 'Файл не является архивом сеансов OpenRadioInspector'
 NO_ORDER = ('В архиве нет порядка поступления свипов: откройте архив программой текущей версии один раз, '
             'чтобы схема обновилась, и повторите')
+NO_JOURNAL = ('В архиве нет журнала событий сеанса: откройте архив программой текущей версии один раз, '
+              'чтобы схема обновилась, и повторите')
 UNSCHEDULED = 'Архив не согласован: есть свипы сеанса без порядкового номера поступления; заключение не строится'
 DAMAGED_SWEEP = 'Свип {sweep} в архиве некорректен: нужны время, частоты и конечные уровни dBm одной длины'
+DAMAGED_EVENT = ('Событие №{sequence} в архиве некорректно: нужно время, а событию состояния прибора — '
+                 'поток и состояние')
+EVENTS_CAP = 'За период записано {count} событий, это больше {most}; сузьте период ключами --from и --until'
+JOURNAL_CAP = ('За период записано {count} событий сеанса, это больше {most}; сузьте период ключами '
+               '--from и --until')
 SEVERAL_STREAMS = 'В сеансе за период {streams} записи; перечислите их ключом --list и укажите один ключом --stream'
 
 
@@ -106,12 +122,32 @@ def _in_period(start, until) -> str:
     return f' за период с {start}' if start is not None else f' за период до {until}' if until is not None else ''
 
 
+def _journal_event(sequence, kind: str, happened, payload) -> dict:
+    """An event of the life of the session as the journal keeps it, or a refusal that names the event."""
+    try:
+        body = json.loads(payload)
+        if kind == 'device.state':
+            valid = (type(body) is dict and isinstance(body.get('stream_id'), str) and body['stream_id'].strip()
+                     and isinstance(body.get('state'), str) and body['state'].strip())
+        else:
+            valid = type(body) is dict and type(body.get('session')) is dict
+    except (TypeError, ValueError):
+        valid = False
+    if not valid:
+        raise ValueError(DAMAGED_EVENT.format(sequence=sequence))
+    event = {'sequence': sequence, 'event_type': kind, 'occurred_at': format_time(happened)}
+    if kind == 'device.state':
+        event.update(stream_id=body['stream_id'], state=body['state'])
+    return event
+
+
 class ArchiveReader:
     """One read-only connection to a session archive, open inside the ``with`` block."""
 
     def __init__(self, path) -> None:
         self.path = Path(path).expanduser()
         self._connection: Optional[sqlite3.Connection] = None
+        self._tables = frozenset()
 
     def __enter__(self) -> ArchiveReader:
         connection = None
@@ -126,6 +162,7 @@ class ArchiveReader:
             if connection is not None:
                 connection.close()
             raise ValueError(f'Архив не открывается для чтения: {exc}') from exc
+        self._tables = tables
         if not CORE_TABLES <= tables:
             message = NOT_ARCHIVE
         elif 'sweep_ingestion' not in tables:
@@ -237,3 +274,60 @@ class ArchiveReader:
                 yield from (item(found[name]) for name in names)
         except sqlite3.Error as exc:
             raise ValueError(f'Архив не читается: {exc}') from exc
+
+    def journal_boundary(self, session_id: str) -> int:
+        """The last sequence an event of the session has taken."""
+        self._require_journal()
+        return self.connection.execute(
+            'SELECT COALESCE(MAX(sequence), 0) FROM events WHERE session_id = ?', (session_id,)).fetchone()[0]
+
+    def _require_journal(self) -> None:
+        if 'events' not in self._tables:
+            raise ValueError(NO_JOURNAL)
+
+    def events(self, session_id: str, *, boundary: int, start=None, until=None) -> dict:
+        """Return the journal of the session for the period.
+
+        An event belongs to the period by the moment it happened. Every event
+        type of the period is counted, the events of the life of the session
+        are read, and the arrival of a sweep is never read. Only events up to
+        ``boundary`` are seen, as with the sweeps. ``sha256`` is the digest of
+        the events of the period as they are stored, so that a journal names
+        the journal it was built from.
+        """
+        begin, end = period_bounds(start, until)
+        if type(boundary) is not int or boundary < 0:
+            raise ValueError('Граница поступления должна быть целым неотрицательным числом')
+        if not self.has_session(session_id):
+            raise ValueError(f'Сеанс {_shown(session_id)} не найден в архиве')
+        self._require_journal()
+        listed, counts, digest, total = [], {}, hashlib.sha256(), 0
+        marks = ','.join('?' * len(LIFECYCLE))
+        try:
+            rows = self.connection.execute(
+                'SELECT sequence, event_type, occurred_at, CASE WHEN event_type IN (' + marks + ') '
+                'THEN payload_json END FROM events WHERE session_id = ? AND sequence <= ? ORDER BY sequence',
+                (*LIFECYCLE, session_id, boundary))
+            for sequence, kind, moment, payload in rows:
+                try:
+                    happened = parse_time(moment)
+                except (TypeError, ValueError) as exc:
+                    raise ValueError(DAMAGED_EVENT.format(sequence=sequence)) from exc
+                if not ((begin is None or begin <= happened) and (end is None or happened < end)):
+                    continue
+                total += 1
+                if total > MAX_PERIOD_EVENTS:
+                    raise ValueError(EVENTS_CAP.format(count=total, most=_with_spaces(MAX_PERIOD_EVENTS)))
+                counts[kind] = counts.get(kind, 0) + 1
+                stored = f'{sequence}|{kind}|{moment}'.encode('utf-8')
+                if payload is not None:
+                    stored += b'|' + (payload if isinstance(payload, bytes) else payload.encode('utf-8'))
+                digest.update(len(stored).to_bytes(8, 'big') + stored)
+                if payload is not None:
+                    if len(listed) >= MAX_JOURNAL_EVENTS:
+                        raise ValueError(
+                            JOURNAL_CAP.format(count=len(listed) + 1, most=_with_spaces(MAX_JOURNAL_EVENTS)))
+                    listed.append(_journal_event(sequence, kind, happened, payload))
+        except sqlite3.Error as exc:
+            raise ValueError(f'Архив не читается: {exc}') from exc
+        return {'events': listed, 'counts': dict(sorted(counts.items())), 'total': total, 'sha256': digest.hexdigest()}
