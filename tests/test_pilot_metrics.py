@@ -18,7 +18,7 @@ from radioinspector.pilot_export import (
 )
 from radioinspector.pilot_metrics import (
     HOP_TEXT, LIMITS, MAX_EXAMPLES, MAX_TRANSMISSIONS, METHOD, NO_CONDITIONS_TEXT, NO_RATE_TEXT, protocol_durations,
-    render_pilot, score_pilot, validate_protocol,
+    render_pilot, score_pilot, validate_protocol, wilson_interval,
 )
 from radioinspector.sweep_context import calculate_sweep_context
 from radioinspector.sweep_intercept import summarize_intercept
@@ -255,6 +255,26 @@ class PilotScoringTests(unittest.TestCase):
         self.assertEqual((entry["detected"], entry["transmitted"], entry["missed"]), (2, 4, ["C", "B3"]))
         self.assertEqual(entry["detecting_sweeps"], {"min": 1, "median": 1, "max": 1})
         self.assertIn("попавшие в один свип, не различаются", render_pilot(scored([*PILOT_ROWS, neighbour])))
+
+    def test_the_wilson_interval_is_exact_at_the_edges(self):
+        # Without a success the lower bound is 0, with all of them the upper bound is 1, not a digit below.
+        self.assertEqual(wilson_interval(0, 20)[0], 0.0)
+        self.assertEqual(wilson_interval(20, 20)[1], 1.0)
+        self.assertEqual(wilson_interval(10, 10)[1], 1.0)
+        for total in (1, 2, 3, 7, 20, 40):
+            for detected in range(total + 1):
+                lower, upper = wilson_interval(detected, total)
+                self.assertTrue(0.0 <= lower <= detected / total <= upper <= 1.0, (detected, total, lower, upper))
+
+    def test_the_median_of_two_latencies_is_taken_in_whole_microseconds(self):
+        # Two packets seen by one sweep 2.0–2.35 s: the upper bounds of their latency are 0.1 s and 0.05 s.
+        # The mean of the two floats is not 0.075, the mean of the microseconds is.
+        rows = [transmission("B", "short_packet", (2, 100), (2, 200), 100_200_000),
+                transmission("B2", "short_packet", (2, 300), (2, 350), 100_200_000)]
+        result = scored(rows, specs=[((2, 0), (2, 350))], levels=[[-90.0, -90.0, -70.0]])
+        self.assertEqual(result["classes"]["short_packet"]["latency_max_seconds"],
+                         {"min": 0.05, "median": 0.075, "max": 0.1})
+        self.assertIn("задержка от 0 до 0.075 с (медианы), наибольшая возможная 0.1 с", render_pilot(result))
 
     def test_a_rate_per_day_needs_an_hour_of_recording(self):
         long_specs = [((0, 0), (0, 100)), ((3600, 0), (3600, 100))]

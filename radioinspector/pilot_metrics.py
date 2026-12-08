@@ -187,20 +187,30 @@ def protocol_durations(protocol: dict) -> list[float]:
     return durations
 
 
-def _wilson(detected: int, total: int) -> list[float]:
+def wilson_interval(detected: int, total: int) -> list[float]:
     """The 95 % Wilson interval of a share: it stays wide with a few trials, as it should."""
     ratio = detected / total
     scale = 1 + Z95 * Z95 / total
     center = (ratio + Z95 * Z95 / (2 * total)) / scale
     radius = Z95 * math.sqrt((ratio * (1 - ratio) + Z95 * Z95 / (4 * total)) / total) / scale
-    return [max(0.0, center - radius), min(1.0, center + radius)]
+    # The closed forms at the edges: without a success the lower bound is 0, with all of them the upper
+    # bound is 1. The formula in floats may miss them by a digit: 20 of 20 gave 0.9999999999999999.
+    lower = 0.0 if not detected else center - radius
+    upper = 1.0 if detected == total else center + radius
+    return [max(0.0, lower), min(1.0, upper)]
 
 
-def _spread(values: list) -> dict:
-    """The least, the median and the largest of the values; all None without values."""
+def _spread(values: list, microseconds: bool = False) -> dict:
+    """The least, the median and the largest of the values; all None without values.
+
+    Latencies are mediated in whole microseconds: the mean of two floats is
+    not the mean of the numbers they stand for, and it printed 0.075 s as
+    0.07500000000000001.
+    """
     if not values:
         return {'min': None, 'median': None, 'max': None}
-    return {'min': min(values), 'median': statistics.median(values), 'max': max(values)}
+    middle = statistics.median([round(value * 1_000_000) for value in values]) if microseconds else statistics.median(values)
+    return {'min': min(values), 'median': middle / 1_000_000 if microseconds else middle, 'max': max(values)}
 
 
 def _seconds(span: timedelta) -> float:
@@ -301,11 +311,11 @@ def _completeness(mine: list) -> dict:
         'transmitted': len(mine),
         'detected': len(found),
         'pd': len(found) / len(mine),
-        'wilson_95': _wilson(len(found), len(mine)),
+        'wilson_95': wilson_interval(len(found), len(mine)),
         'missed': [entry['id'] for entry in mine if not entry['detected']],
         'detecting_sweeps': _spread([entry['detecting_sweeps'] for entry in found]),
-        'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found]),
-        'latency_max_seconds': _spread([entry['latency_max_seconds'] for entry in found]),
+        'latency_min_seconds': _spread([entry['latency_min_seconds'] for entry in found], microseconds=True),
+        'latency_max_seconds': _spread([entry['latency_max_seconds'] for entry in found], microseconds=True),
         # None without cycles of review: there is nothing to compare the share with.
         'timing_at_least_median': statistics.median(lowers) if None not in lowers else None,
         'timing_at_most_median': statistics.median(uppers) if None not in uppers else None,
@@ -396,6 +406,63 @@ def _alerts(items: list, grid: list, above: list, explained: list, starts: list,
     }
 
 
+def list_events(window: dict, protocol: dict | None = None, threshold_dbm: Any = None) -> dict:
+    """Every sample of a window strictly above a threshold, with what explains it.
+
+    An event is one sample: its sweep, its bin, the frequency and the level.
+    Its time is the interval of the sweep, for the instant of the sample inside
+    it is not recorded. With a protocol every event names the emitting objects
+    that explain it and the objects that do not emit while it covers: a sample
+    is explained by every object at its frequency that overlaps its sweep, as in
+    ``score_pilot``. Without a protocol nothing is explained and nothing is a
+    false alarm: the protocol was not given.
+    """
+    threshold = threshold_value(threshold_dbm)
+    if threshold is None:
+        raise ValueError('Для событий по порогу нужен порог dBm')
+    items, starts, ends = _window_times(window)
+    grid = window['frequencies_hz']
+    with_protocol = protocol is not None
+    explained: list[dict] = [{} for _ in items]
+    controlled: list[dict] = [{} for _ in items]
+    if with_protocol:
+        # The protocol is checked the way the pilot checks it: one protocol, one verdict.
+        rows = validate_protocol(protocol)
+        _, _, bins_of = _check_observed(rows, items, starts, ends, grid)
+        _check_hops(rows)
+        for row in rows:
+            marks = explained if row['emitting'] else controlled
+            for s in range(len(items)):
+                if max(starts[s], row['start']) <= min(ends[s], row['end']):
+                    for index in bins_of[row['frequency_hz']]:
+                        marks[s].setdefault(index, []).append(row['id'])
+    events = []
+    for s, item in enumerate(items):
+        for index, level in enumerate(item['levels']):
+            if level > threshold:
+                event = {'sweep_id': item['id'], 'offset': item['offset'], 'interval': dict(item['interval']),
+                         'bin_index': index, 'frequency_hz': grid[index], 'level_dbm': level}
+                if with_protocol:
+                    event['explained_by'] = explained[s].get(index, [])
+                    event['control_of'] = controlled[s].get(index, [])
+                events.append(event)
+    explained_count = sum(1 for event in events if event['explained_by']) if with_protocol else None
+    return {
+        'events': events,
+        'summary': {
+            'events': len(events),
+            'samples': len(items) * len(grid),
+            'above_fraction': len(events) / (len(items) * len(grid)),
+            'sweeps_with_events': len({event['sweep_id'] for event in events}),
+            # None without a protocol: there is nothing to explain with, and no false alarm either.
+            'explained': explained_count,
+            'unexplained': len(events) - explained_count if with_protocol else None,
+            'on_controls': sum(1 for event in events if event['control_of'] and not event['explained_by'])
+            if with_protocol else None,
+        },
+    }
+
+
 def score_pilot(window: dict, protocol: dict, threshold_dbm: Any = None) -> dict:
     """Score the objects of a pilot protocol against a validated window.
 
@@ -471,12 +538,13 @@ def _number(share: float) -> str:
     return f'{share * 100:.1f}'.rstrip('0').rstrip('.')
 
 
-def _measured_percent(share: float) -> str:
+def measured_percent(share: float) -> str:
+    """A measured share in percent with one fractional digit: an estimate, not a bound."""
     return _number(share) + ' %'
 
 
-def _bound_number(share: float, rounding: str) -> str:
-    """A bound of the timing estimate in percent, rounded outwards, without the sign."""
+def bound_percent(share: float, rounding: str) -> str:
+    """A bound in percent, rounded outwards, with the sign and without the unit."""
     return percent_text(share, rounding).removesuffix(' %')
 
 
@@ -484,11 +552,11 @@ def _class_text(name: str, entry: dict) -> str:
     lower, upper = entry['wilson_95']
     parts = [
         f"- {plain_text(name)}: обнаружено {entry['detected']} из {entry['transmitted']} "
-        f"({_measured_percent(entry['pd'])}, интервал 95 %: {_number(lower)}–{_number(upper)} %)",
+        f"({measured_percent(entry['pd'])}, интервал 95 %: {_number(lower)}–{_number(upper)} %)",
     ]
     least, most = entry['timing_at_least_median'], entry['timing_at_most_median']
     parts.append('расчёт по времени не оценивается' if least is None else
-                 f"расчёт по времени {_bound_number(least, ROUND_FLOOR)}–{_bound_number(most, ROUND_CEILING)} %")
+                 f"расчёт по времени {bound_percent(least, ROUND_FLOOR)}–{bound_percent(most, ROUND_CEILING)} %")
     if entry['missed']:
         listed = ', '.join(shown(identifier) for identifier in entry['missed'][:MAX_EXAMPLES])
         parts.append('пропущены: ' + listed
