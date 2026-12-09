@@ -58,7 +58,7 @@ pub fn validate_durations_seconds(durations: &[f64]) -> Result<Vec<f64>, &'stati
                 "Каждая длительность должна быть конечным числом секунд больше 0 и не больше 86400",
             );
         }
-        values.push(if value == 0.0 { 0.0 } else { value });
+        values.push(value);
     }
     values.sort_by(|a, b| a.total_cmp(b));
     if values.windows(2).any(|pair| pair[0] == pair[1]) {
@@ -656,6 +656,9 @@ pub fn summarize_intercept_micros(
             MicroLength::Dyadic { num, shift } => {
                 let den = BigU::from_u128(ct_u128).shl_bits(shift);
                 let mut lower_seen = BigU::zero();
+                // The window invariant keeps slack non-negative (every later sweep ends no earlier
+                // than the current cycle started), so clamping the margin before the subtraction
+                // agrees with the Python oracle, which clamps after it.
                 for (&r, &m) in revisits.iter().zip(slack.iter()) {
                     let r_s = BigU::from_u128(r as u128).shl_bits(shift);
                     let m_s = BigU::from_u128(m.max(0) as u128).shl_bits(shift);
