@@ -18,7 +18,7 @@ import json
 
 from .contracts import parse_time
 from .observation_conclusion import (
-    IDENTIFICATION_TEXT, LIMITS, _peak, registered_summary, threshold_value, timing_block, timing_text,
+    IDENTIFICATION_TEXT, _peak, level_limits, registered_summary, threshold_value, timing_block, timing_text,
 )
 from .report_text import BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, plural, plain_text, shown
 from .sweep_intercept import summarize_intercept, validate_intercept_request
@@ -127,7 +127,7 @@ def build_shift(windows: list, thresholds: list, durations_seconds: list) -> dic
     # Whole microseconds, as the estimates are: the period has the resolution of the record.
     max_end_idx = max(range(len(ends)), key=ends.__getitem__)
     span = (ends[max_end_idx] - starts[0]) // MICROSECOND
-    limits = [{'code': 'selection', 'text': SELECTION_TEXT}, *({'code': code, 'text': text} for code, text in LIMITS)]
+    limits = [{'code': 'selection', 'text': SELECTION_TEXT}, *level_limits('с одним порогом')]
     if registered['exceeding_samples']:
         limits.append({'code': 'identification', 'text': IDENTIFICATION_TEXT})
     incomplete = sum(1 for window in windows if not window['complete'])

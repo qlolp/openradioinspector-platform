@@ -11,7 +11,7 @@ from radioinspector import shift_export
 from radioinspector.conclusion_export import FORMAT as CONCLUSION_FORMAT, export_json as conclusion_artifact
 from radioinspector.contracts import Sweep
 from radioinspector.intercept_export import FORMAT as INTERCEPT_FORMAT, OCCUPANCY_FORMAT, envelope, load_window
-from radioinspector.observation_conclusion import LIMITS, build_conclusion, render_conclusion
+from radioinspector.observation_conclusion import LIMITS, build_conclusion, level_limits, render_conclusion
 from radioinspector.occupancy_export import MAX_MESSAGE_CHARS
 from radioinspector.shift_conclusion import (
     INCOMPLETE_TEXT, MAX_WINDOWS, METHOD, SELECTION_TEXT, SETTINGS_TEXT, build_shift, render_shift,
@@ -116,6 +116,8 @@ class ShiftTests(unittest.TestCase):
         self.assertIsNone(conclusion["detection_probability"])
         self.assertEqual((conclusion["durations_seconds"], codes(conclusion)),
                          ([0.125, 1.0], ["selection", *(code for code, _ in LIMITS), "identification"]))
+        # The conclusion reads the levels: of a window it does not take the words about the intervals.
+        self.assertEqual(conclusion["not_established"][2], level_limits("с одним порогом")[1])
 
     def test_three_windows_say_what_one_window_with_the_same_sweeps_says(self):
         # The three windows together hold the four sweeps of the pilot recording: what is registered and the

@@ -48,6 +48,22 @@ IDENTIFICATION_TEXT = (
 )
 
 
+def probability_text(reference: str) -> str:
+    """What no conclusion over recorded levels establishes about the probability of detection."""
+    return (f'Вероятность обнаружения не оценивалась: расчёт сравнивает записанные уровни {reference} и не '
+            'моделирует приёмник, отношение сигнал/шум и детектор.')
+
+
+def level_limits(reference: str) -> list:
+    """The limits of a conclusion over levels: those of every conclusion, the probability said for ``reference``.
+
+    The conclusion over a window reads no level and says so. A threshold over a period or a shift, a candidate
+    frequency and a baseline over a period do read the levels: of them ``LIMITS`` would say what is not true.
+    """
+    return [{'code': 'probability', 'text': probability_text(reference)} if code == 'probability'
+            else {'code': code, 'text': text} for code, text in LIMITS]
+
+
 def threshold_value(threshold: Any) -> float | None:
     """The threshold as a float, ``None`` without one; whatever else is refused."""
     if threshold is None:

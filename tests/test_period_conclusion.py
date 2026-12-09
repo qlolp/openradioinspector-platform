@@ -22,7 +22,7 @@ from radioinspector.archive_reader import (
 )
 from radioinspector.contracts import DeviceStream, MonitoringSession, SessionEvent, Sweep, format_time
 from radioinspector.intercept_export import FORMAT as INTERCEPT_FORMAT, load_window
-from radioinspector.observation_conclusion import LIMITS, build_conclusion
+from radioinspector.observation_conclusion import LIMITS, build_conclusion, level_limits
 from radioinspector.occupancy_export import MAX_MESSAGE_CHARS
 from radioinspector.report_text import percent_text
 from radioinspector.period_conclusion import (
@@ -201,6 +201,8 @@ class PeriodTests(unittest.TestCase):
         self.assertEqual((conclusion["detection_probability"], conclusion["durations_seconds"]), (None, DURATIONS))
         self.assertEqual(self.codes(conclusion), ["selection", *(code for code, _ in LIMITS), "identification"])
         self.assertEqual(conclusion["not_established"][0], {"code": "selection", "text": SELECTION_TEXT})
+        # The conclusion reads the levels: of a window it does not take the words about the intervals.
+        self.assertEqual(conclusion["not_established"][2], level_limits("с одним порогом")[1])
         # The conclusion shares nothing with the sweeps it was built from.
         items = entries(sweeps)
         first = build_period(items, THRESHOLD, DURATIONS, boundary=12)

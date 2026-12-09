@@ -18,7 +18,7 @@ from unittest.mock import patch
 from radioinspector import archive_baseline, baseline_export
 from radioinspector.archive_baseline import (
     BASELINE_EDGES_TEXT, BASELINE_FIRST, BASELINE_ORDER, COMPARISON, INCREASE_TEXT, METHOD, NO_BASELINE, NO_INCREASE,
-    NO_OBSERVATION, NO_SWEEPS, OTHER_GRID_TEXT, POLLUTED_TEXT, PROBABILITY_TEXT, SETTINGS_TEXT, SOURCE_TEXT,
+    NO_OBSERVATION, NO_SWEEPS, OTHER_GRID_TEXT, POLLUTED_TEXT, SETTINGS_TEXT, SOURCE_TEXT,
     STALE_TEXT, SWEEPS_CAP, VALUES_CAP, build_difference, difference_bounds, increase_value, render_difference,
 )
 from radioinspector.archive_reader import DAMAGED_SWEEP, NOT_ARCHIVE, NO_ORDER, SEVERAL_STREAMS, ArchiveReader
@@ -26,7 +26,7 @@ from radioinspector.baseline_export import (
     CARRIED, DAMAGED, FORMAT, OTHER_SOURCE, export_json, export_text, from_archive, main, parse_increase,
 )
 from radioinspector.contracts import SessionEvent
-from radioinspector.observation_conclusion import LIMITS
+from radioinspector.observation_conclusion import level_limits
 from radioinspector.occupancy_export import MAX_MESSAGE_CHARS
 from radioinspector.period_conclusion import EDGES_TEXT, SELECTION_TEXT
 from radioinspector.session_store import SQLiteSessionStore
@@ -464,12 +464,12 @@ class BuilderTests(unittest.TestCase):
         difference = build(sweeps[:12], sweeps[12:])
         self.assertEqual(codes(difference), ["selection", "absence", "probability", "missed_transmitter", "polluted",
                                              "stale", "identification", "baseline_edges"])
-        shared = {code: text for code, text in LIMITS}
+        reference = {entry["code"]: entry["text"] for entry in level_limits("с эталоном той же записи")}
         self.assertEqual(texts(difference)[:7], [
-            SELECTION_TEXT, shared["absence"], PROBABILITY_TEXT, shared["missed_transmitter"], POLLUTED_TEXT,
-            STALE_TEXT, SOURCE_TEXT])
+            SELECTION_TEXT, reference["absence"], reference["probability"], reference["missed_transmitter"],
+            POLLUTED_TEXT, STALE_TEXT, SOURCE_TEXT])
         # The calculation compares levels: it does not borrow the words of the conclusions over intervals.
-        self.assertIn("сравнивает записанные уровни с эталоном", PROBABILITY_TEXT)
+        self.assertIn("сравнивает записанные уровни с эталоном", reference["probability"])
         self.assertNotIn("только интервалы свипов", " ".join(texts(difference)))
         # The baseline ends half a second after its last sweep: its edge is named after the edges of the period.
         loose = build(sweeps[:11], sweeps[12:], baseline_until=at(11))
