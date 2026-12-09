@@ -2,7 +2,8 @@
 
 Usage: python -m tests.run_release_checks [--swift]
        python -m tests.run_release_checks --modern --research-python PATH [--swift] [--windows-llvm]
-Requires NumPy, pySerial, Node and a working Tk display (use xvfb-run on Linux).
+Requires the serial,test dependencies from requirements/core.lock, Node and a
+working Tk display (use xvfb-run on Linux).
 --swift additionally runs both macOS packages and an unsigned Xcode build.
 --modern selects the additive modernization profile; its --swift checks only
 the portable contracts package. Full releases require both profiles.
@@ -97,11 +98,15 @@ def child_environment() -> dict[str, str]:
 def check_dependencies() -> None:
     if shutil.which("node") is None:
         raise ReleaseCheckError("Node is required; install it and add it to PATH")
-    for module in ("numpy", "serial", "tkinter"):
+    compression = "compression.zstd" if sys.version_info >= (3, 14) else "zstandard"
+    for module in ("numpy", "serial", "jsonschema", compression, "tkinter"):
         try:
             importlib.import_module(module)
         except ImportError as error:
-            raise ReleaseCheckError(f"Required dependency {module!r} is unavailable: {error}") from error
+            raise ReleaseCheckError(
+                f"Required dependency {module!r} is unavailable in {sys.executable}: {error}. "
+                "Provision this interpreter from requirements/core.lock with the serial,test extras."
+            ) from error
     import tkinter
     print(f"[release-runtime] Python={sys.version.split()[0]} platform={sys.platform}", flush=True)
     try:

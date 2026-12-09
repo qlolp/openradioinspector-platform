@@ -6660,6 +6660,25 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "observation_conclusion"
+    ],
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_observation_conclusion",
+    "path": "/api/v1/sessions/{id}/observation-conclusion",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "sessions"
     ],
     "max_request_bytes": null,

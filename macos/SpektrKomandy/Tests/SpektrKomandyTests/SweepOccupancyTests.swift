@@ -151,4 +151,137 @@ struct SweepOccupancyTests {
             }
         }
     }
+
+    private func conclusionFixture(threshold: Double? = -97.0) throws -> Data {
+        let interceptBytes = try interceptFixture()
+        let interceptObj = try #require(JSONSerialization.jsonObject(with: interceptBytes) as? [String: Any])
+        var windowDict = try #require(interceptObj["data"] as? [String: Any])
+        windowDict.removeValue(forKey: "occupancy")
+        let rawInterceptText = String(decoding: interceptBytes, as: UTF8.self)
+        // Extract raw data object preserving 9007199254740993
+        let windowRaw: String = {
+            let marker = "\"data\":"
+            guard let start = rawInterceptText.range(of: marker)?.upperBound,
+                  let occStart = rawInterceptText.range(of: ",\n    \"occupancy\":") ?? rawInterceptText.range(of: "\"occupancy\":") else {
+                return ""
+            }
+            if rawInterceptText[occStart].hasPrefix(",") {
+                return String(rawInterceptText[start..<occStart.lowerBound]) + "\n  }"
+            }
+            return ""
+        }()
+        let registeredJSON: String
+        let thresholdJSON: String
+        if let threshold {
+            thresholdJSON = "\(threshold)"
+            registeredJSON = """
+            {
+              "threshold_dbm": \(threshold),
+              "comparison": "strictly_greater",
+              "exceeding_samples": 6,
+              "sample_count": 5,
+              "bins_with_exceedance": 3,
+              "bins": 3,
+              "exceedance_counts": [2, 2, 2],
+              "top_bins": [
+                {"offset": 0, "frequency_hz": 100, "exceeding": 2, "samples": 5},
+                {"offset": 1, "frequency_hz": 101, "exceeding": 2, "samples": 5},
+                {"offset": 2, "frequency_hz": 102, "exceeding": 2, "samples": 5}
+              ]
+            }
+            """
+        } else {
+            thresholdJSON = "null"
+            registeredJSON = "null"
+        }
+        let windowText: String
+        if !windowRaw.isEmpty {
+            windowText = windowRaw
+        } else {
+            let serialized = try JSONSerialization.data(withJSONObject: windowDict)
+            windowText = String(decoding: serialized, as: UTF8.self).replacingOccurrences(of: "9007199254740992", with: "9007199254740993")
+        }
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "window": \(windowText),
+            "threshold_dbm": \(thresholdJSON),
+            "conclusion": {
+              "method": "window_observation_conclusion",
+              "conditions": {
+                "started_at": "2026-11-11T00:00:01.000000Z",
+                "ended_at": "2026-11-11T00:00:10.000000Z",
+                "duration_seconds": 9.0,
+                "min_hz": 100,
+                "max_hz": 102,
+                "points": 3,
+                "level_unit": "dBm",
+                "sweeps": 5,
+                "anchor_id": "sweep-3",
+                "stream_id": "s",
+                "session_id": "session",
+                "requested": {"before": 2, "after": 2},
+                "missing": {"before": 0, "after": 0},
+                "complete": true
+              },
+              "peak": {"level": -95.0, "frequency_hz": 100, "offset": 0, "sweep_id": "sweep-2"},
+              "registered": \(registeredJSON),
+              "timing": {
+                "cycle_count": 4,
+                "bounds": [
+                  {"seconds": 0.5, "at_least": 0.75, "sequential": 0.75, "at_most": 0.75},
+                  {"seconds": 2.0, "at_least": 1.0, "sequential": 1.0, "at_most": 1.0}
+                ],
+                "shortest_covering_seconds": 1.0,
+                "blind_median_seconds": 1.0,
+                "blind_max_seconds": 1.0
+              },
+              "detection_probability": null,
+              "not_established": [
+                {"code": "absence", "text": "«Не обнаружено» не означает «отсутствует»."},
+                {"code": "probability", "text": "Вероятность обнаружения не оценивалась."},
+                {"code": "missed_transmitter", "text": "Активный передатчик мог остаться незамеченным."},
+                {"code": "one_frequency", "text": "Оценки даны для одной частоты сетки."}
+              ]
+            }
+          }
+        }
+        """
+        return Data(envelope.utf8)
+    }
+
+    @Test func conclusionValidationLosslessExportAndClientEndpoint() async throws {
+        for thr: Double? in [-97.0, nil] {
+            let bytes = try conclusionFixture(threshold: thr)
+            let result = try PlatformObservationConclusion.validatedResponse(bytes)
+            #expect(result.thresholdDbm == thr)
+            #expect(result.conclusion.method == "window_observation_conclusion")
+            #expect((result.conclusion.registered != nil) == (thr != nil))
+            let output = try result.exportData()
+            let text = String(decoding: output, as: UTF8.self)
+            #expect(text.contains("9007199254740993"))
+            let envelope = try #require(JSONSerialization.jsonObject(with: output) as? [String: Any])
+            #expect(envelope["format"] as? String == "openradioinspector-observation-conclusion")
+            #expect(envelope["format_version"] as? Int == 1)
+
+            Stub.response = bytes; Stub.lastRequest = nil
+            let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [Stub.self]
+            let client = try PlatformClient(baseURL: "https://example.test", session: URLSession(configuration: configuration))
+            let remote = try await client.observationConclusion(
+                sessionID: "session", sweepID: "sweep-3", before: 2, after: 2, durationsSeconds: [2.0, 0.5], thresholdDbm: thr
+            )
+            #expect(Stub.lastRequest?.url?.path == "/api/v1/sessions/session/observation-conclusion")
+            #expect(Stub.lastRequest?.httpMethod == "POST")
+            #expect(remote == result)
+        }
+        let bytes = try conclusionFixture(threshold: -97.0)
+        let missingAbsence = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"code\": \"absence\"", with: "\"code\": \"other\"")
+        #expect(throws: (any Error).self) { try PlatformObservationConclusion.validatedResponse(Data(missingAbsence.utf8)) }
+        let nonNullProb = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"detection_probability\": null", with: "\"detection_probability\": 0.5")
+        #expect(throws: (any Error).self) { try PlatformObservationConclusion.validatedResponse(Data(nonNullProb.utf8)) }
+    }
 }

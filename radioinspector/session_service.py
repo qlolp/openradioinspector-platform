@@ -70,6 +70,7 @@ from .sweep_comparison import compare_sweeps
 from .sweep_context import (
     calculate_sweep_context, select_context_neighbours, validate_context_request,
 )
+from .observation_conclusion import build_conclusion, validate_conclusion_request
 from .sweep_intercept import summarize_intercept, validate_intercept_request
 from .sweep_occupancy import summarize_occupancy, validate_occupancy_request
 from .sweep_average import (
@@ -242,6 +243,7 @@ class SessionService:
                 "sweep_context": True,
                 "sweep_occupancy": True,
                 "sweep_intercept": True,
+                "observation_conclusion": True,
                 "spectral_mask_analysis": True,
                 "sweep_tolerance_envelope": True,
                 "rf_explorer_band_power": True,
@@ -789,6 +791,13 @@ class SessionService:
         request, durations = validate_intercept_request(payload)
         context = self.sweep_context(session_id, request)
         return {**context, "durations_seconds": durations, "intercept": summarize_intercept(context, durations)}
+
+    def observation_conclusion(self, session_id: str, payload: dict) -> dict[str, Any]:
+        """Build a bounded window observation conclusion over one atomic archive snapshot without writes."""
+        request, durations, threshold = validate_conclusion_request(payload)
+        context = self.sweep_context(session_id, request)
+        window = {**context, "durations_seconds": durations, "intercept": summarize_intercept(context, durations)}
+        return {"window": window, "threshold_dbm": threshold, "conclusion": build_conclusion(window, threshold)}
 
     def sweep_mask_analysis(self, session_id: str, payload: dict) -> dict[str, Any]:
         """Evaluate an imported mask against one exact ID, without persistence."""

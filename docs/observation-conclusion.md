@@ -14,9 +14,7 @@
 результат и ограничения вместе и не позволить ни одной фразе обещать больше,
 чем дают данные.
 
-Расчёт делает ядро проекта — общая Python-часть. Пока заключение выдаёт только
-команда `python -m radioinspector.conclusion_export` по выгруженному окну.
-Прибор, сервер и архив не нужны.
+Расчёт выполняется в обоих ядрах проекта — в Python-ядре (`radioinspector.observation_conclusion`) и в побитово точном Rust-порте (`ori_monitoring::conclusion`). Доступен через read-only маршрут `POST /api/v1/sessions/{id}/observation-conclusion` (`features.observation_conclusion`, лимит тела 8192 байта, необязательный порог `threshold_dbm`), через панели архивного окна N1/N2 в WebUI, Windows Tk и нативном клиенте macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`) с выгрузкой без потерь переносимого артефакта `openradioinspector-observation-conclusion` v1, а также автономно командой `python -m radioinspector.conclusion_export` по выгруженному окну без прибора, сервера и архива. Выгруженные из клиентов артефакты `observation-conclusion.json` напрямую принимаются и `python -m radioinspector.conclusion_export`, и `python -m radioinspector.shift_export` для сборки заключения за смену. Проверено на синтетических данных и клиентских/межъязыковых тестах (`hardware_tested: false`, проверено на оборудовании: нет).
 
 Заключение говорит, что зарегистрировано в окне. Измерить, какую долю
 контрольных передач увидел детектор, по записи и протоколу, —

@@ -910,6 +910,21 @@ def public_cases():
                   'payload':{'sweep_id':'é','before':1,'after':1,'durations_seconds':[0.5]},
                   'status':400,'volatile_paths':[],'unchanged':True,
                   'operation':'POST /api/v1/sessions/{id}/sweep-intercept'})
+    cases.append({'id':'observation-conclusion-bounds','method':'POST','path':base+'/observation-conclusion',
+                  'payload':{'sweep_id':'é','before':1,'after':0,'durations_seconds':[0.000001,0.5,5.0],'threshold_dbm':-90.0},
+                  'status':200,'volatile_paths':[],'unchanged':True,
+                  'original_fields':{'/data/threshold_dbm':-90.0,'/data/conclusion/method':'window_observation_conclusion',
+                                     '/data/conclusion/detection_probability':None},
+                  'operation':'POST /api/v1/sessions/{id}/observation-conclusion'})
+    cases.append({'id':'observation-conclusion-without-threshold','method':'POST','path':base+'/observation-conclusion',
+                  'payload':{'sweep_id':'é','before':1,'after':0,'durations_seconds':[0.5]},
+                  'status':200,'volatile_paths':[],'unchanged':True,
+                  'original_fields':{'/data/threshold_dbm':None,'/data/conclusion/registered':None},
+                  'operation':'POST /api/v1/sessions/{id}/observation-conclusion'})
+    cases.append({'id':'observation-conclusion-unknown-query','method':'POST','path':base+'/observation-conclusion?limit=1',
+                  'payload':{'sweep_id':'é','before':1,'after':1,'durations_seconds':[0.5]},
+                  'status':400,'volatile_paths':[],'unchanged':True,
+                  'operation':'POST /api/v1/sessions/{id}/observation-conclusion'})
     for suffix in ("export","export.ndjson"):
         cases.append({"id":"archive-source-"+suffix,"method":"GET","path":"/api/v1/sessions/session-%C3%A9/archive/"+suffix,
                       "payload":None,"status":200,"volatile_paths":[],"unchanged":False,"operation":"GET /api/v1/sessions/{id}/archive/"+suffix,

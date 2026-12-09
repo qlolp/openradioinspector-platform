@@ -695,6 +695,12 @@
         "averaged_sweep_reference"
       ]
     },
+    "post_api_v1_sessions_id_observation_conclusion": {
+      "capabilities": [],
+      "features": [
+        "observation_conclusion"
+      ]
+    },
     "post_api_v1_sessions_id_sweep_context": {
       "capabilities": [],
       "features": [

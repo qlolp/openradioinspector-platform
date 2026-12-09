@@ -80,6 +80,7 @@ class SweepContextPanel(ThresholdPanel):
         self.app = app; self.scope = None; self.generation = 0
         self.future = self.retired = self.data = self.source = self.chosen_source = None; self.closed = False
         self.result_json = None; self.exporting = False; self.occupancy_threshold = None; self.intercept_durations = None
+        self.conclusion_durations = None; self.conclusion_threshold = None; self.conclusion_envelope = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='sweep-context')
         self._init_timers(app.root)
         tk, ttk = app.tk, app.ttk
@@ -101,6 +102,7 @@ class SweepContextPanel(ThresholdPanel):
         ttk.Label(row, text='Длительности, с').pack(side='left')
         ttk.Entry(row, textvariable=self.durations, width=16).pack(side='left')
         self.intercept_button = ttk.Button(row, text='Границы перехвата', command=self.analyze_intercept); self.intercept_button.pack(side='left')
+        self.conclusion_button = ttk.Button(row, text='Заключение по окну', command=self.analyze_conclusion); self.conclusion_button.pack(side='left')
         self.export_button = ttk.Button(row, text='Экспорт JSON…', command=self.export_result, state='disabled'); self.export_button.pack(side='left')
         self.retained_info = tk.StringVar(); ttk.Label(frame, textvariable=self.retained_info, wraplength=1050).pack(fill='x')
         self.info = tk.StringVar(); ttk.Label(frame, textvariable=self.info, wraplength=1050).pack(fill='x')
@@ -145,6 +147,8 @@ class SweepContextPanel(ThresholdPanel):
             self.occupancy_button.configure(state=busy)
         if hasattr(self, 'intercept_button'):
             self.intercept_button.configure(state=busy)
+        if hasattr(self, 'conclusion_button'):
+            self.conclusion_button.configure(state=busy)
         if hasattr(self, 'export_button'):
             self.export_button.configure(state='normal' if not self.closed and self.future is None and self.data is not None and getattr(self, 'result_json', None) is not None and not getattr(self, 'exporting', False) else 'disabled')
 
@@ -181,6 +185,7 @@ class SweepContextPanel(ThresholdPanel):
     def clear(self):
         super().clear(); self.source = None
         self.result_json = None; self.occupancy_threshold = None; self.intercept_durations = None
+        self.conclusion_durations = None; self.conclusion_threshold = None; self.conclusion_envelope = None
         self.selection.configure(values=[]); self.selected.set('')
         self.info.set('Выберите anchor и загрузите N1/N2 явно. Автоматический захват не реализован.')
         if getattr(self, 'snapshot_unavailable', False):
@@ -191,6 +196,9 @@ class SweepContextPanel(ThresholdPanel):
     def analyze_intercept(self):
         self.analyze('intercept')
 
+    def analyze_conclusion(self):
+        self.analyze('conclusion')
+
     def analyze(self, with_occupancy=False):
         self.update()
         if self.closed or self.future is not None or getattr(self, 'snapshot_unavailable', False): return
@@ -199,6 +207,7 @@ class SweepContextPanel(ThresholdPanel):
         self.retired = None
         want_occupancy = with_occupancy is True
         want_intercept = with_occupancy == 'intercept'
+        want_conclusion = with_occupancy == 'conclusion'
         try:
             counts = validate_counts(int(self.before.get()), int(self.after.get()))
             source = deepcopy(getattr(self, 'chosen_source', None))
@@ -206,6 +215,7 @@ class SweepContextPanel(ThresholdPanel):
             validate_scoped_source(source, self.app.session_id, self.app.selected_stream_id())
             threshold = None
             durations = None
+            conclusion_threshold = None
             if want_occupancy:
                 from .sweep_occupancy import finite_number
                 threshold = float(self.threshold.get())
@@ -213,11 +223,21 @@ class SweepContextPanel(ThresholdPanel):
             elif want_intercept:
                 from .sweep_intercept import parse_durations_text
                 durations = parse_durations_text(self.durations.get())
+            elif want_conclusion:
+                from .sweep_intercept import parse_durations_text
+                from .sweep_occupancy import finite_number
+                durations = parse_durations_text(self.durations.get())
+                raw_thr = self.threshold.get().strip() if hasattr(self, 'threshold') else ''
+                if raw_thr != '':
+                    conclusion_threshold = float(raw_thr)
+                    require(finite_number(conclusion_threshold))
         except (ValueError, TypeError, KeyError) as exc:
             self.clear(); self.info.set(str(exc)); return
         self.clear(); self.source = source; self.counts = counts
         self.occupancy_threshold = threshold
-        self.intercept_durations = durations
+        self.intercept_durations = durations if want_intercept else None
+        self.conclusion_durations = durations if want_conclusion else None
+        self.conclusion_threshold = conclusion_threshold
         self.expected = (self.app.session_id, self.app.selected_stream_id())
         self.info.set(f"Зафиксирован anchor {source['id']}; загрузка…"); self.button.configure(state='disabled')
         self.deadline = monotonic()+8; generation = self.generation
@@ -225,6 +245,8 @@ class SweepContextPanel(ThresholdPanel):
             self.future = self.executor.submit(self.app.client.sweep_occupancy, self.app.session_id, source['id'], *counts, threshold)
         elif want_intercept:
             self.future = self.executor.submit(self.app.client.sweep_intercept, self.app.session_id, source['id'], *counts, durations)
+        elif want_conclusion:
+            self.future = self.executor.submit(self.app.client.observation_conclusion, self.app.session_id, source['id'], *counts, durations, conclusion_threshold)
         else:
             self.future = self.executor.submit(self.app.client.sweep_context, self.app.session_id, source['id'], *counts)
         self.refresh_controls()
@@ -240,47 +262,65 @@ class SweepContextPanel(ThresholdPanel):
         future, self.future = self.future, None; self.button.configure(state='normal')
         try:
             data = future.result()
-            if self.occupancy_threshold is not None:
-                from .sweep_occupancy import validate_occupancy
-                validate_occupancy(data, self.expected, self.source, *self.counts, self.occupancy_threshold)
+            if getattr(self, 'conclusion_durations', None) is not None:
+                from .observation_conclusion import conclusion_text, validate_conclusion
+                validate_conclusion(data, self.expected, self.source, *self.counts, self.conclusion_durations, getattr(self, 'conclusion_threshold', None))
                 self.result_json = getattr(data, 'data_json', None)
-            elif getattr(self, 'intercept_durations', None) is not None:
-                from .sweep_intercept import validate_intercept
-                validate_intercept(data, self.expected, self.source, *self.counts, self.intercept_durations)
-                self.result_json = getattr(data, 'data_json', None)
-            self.data = deepcopy(validate_context(data, self.expected, self.source, *self.counts))
-            self.selection.configure(values=[f"{s['offset']:+d} · {s['id']}" for s in self.data['items']])
-            self.selection.current(self.data['available']['before'])
-            self.show_details(result_text(self.data)); self.info.set('Архивный снимок зафиксирован. Выберите строку для полного исходного спектра dBm.'); self.draw()
-            if self.occupancy_threshold is not None:
-                from .sweep_occupancy import occupancy_text
-                self.show_details(occupancy_text(self.data) + '\n\n' + result_text(self.data))
-            elif getattr(self, 'intercept_durations', None) is not None:
-                from .sweep_intercept import intercept_text
-                self.show_details(intercept_text(self.data) + '\n\n' + result_text(self.data))
+                self.conclusion_envelope = deepcopy(dict(data))
+                self.data = deepcopy(validate_context(data['window'], self.expected, self.source, *self.counts))
+                self.selection.configure(values=[f"{s['offset']:+d} · {s['id']}" for s in self.data['items']])
+                self.selection.current(self.data['available']['before'])
+                self.info.set('Архивный снимок зафиксирован. Выберите строку для полного исходного спектра dBm.'); self.draw()
+                self.show_details(conclusion_text(self.conclusion_envelope) + '\n\n' + result_text(self.data))
+            else:
+                if self.occupancy_threshold is not None:
+                    from .sweep_occupancy import validate_occupancy
+                    validate_occupancy(data, self.expected, self.source, *self.counts, self.occupancy_threshold)
+                    self.result_json = getattr(data, 'data_json', None)
+                elif getattr(self, 'intercept_durations', None) is not None:
+                    from .sweep_intercept import validate_intercept
+                    validate_intercept(data, self.expected, self.source, *self.counts, self.intercept_durations)
+                    self.result_json = getattr(data, 'data_json', None)
+                self.data = deepcopy(validate_context(data, self.expected, self.source, *self.counts))
+                self.selection.configure(values=[f"{s['offset']:+d} · {s['id']}" for s in self.data['items']])
+                self.selection.current(self.data['available']['before'])
+                self.show_details(result_text(self.data)); self.info.set('Архивный снимок зафиксирован. Выберите строку для полного исходного спектра dBm.'); self.draw()
+                if self.occupancy_threshold is not None:
+                    from .sweep_occupancy import occupancy_text
+                    self.show_details(occupancy_text(self.data) + '\n\n' + result_text(self.data))
+                elif getattr(self, 'intercept_durations', None) is not None:
+                    from .sweep_intercept import intercept_text
+                    self.show_details(intercept_text(self.data) + '\n\n' + result_text(self.data))
         except Exception as exc:
-            self.data = None; self.result_json = None; self.info.set(f'Контекст недоступен: {exc}. Остальные панели доступны.')
+            self.data = None; self.result_json = None; self.conclusion_envelope = None; self.info.set(f'Контекст недоступен: {exc}. Остальные панели доступны.')
         self.refresh_controls()
 
     def export_result(self):
         from tkinter import TclError, filedialog, messagebox
         from .sweep_occupancy import save_occupancy_file
         from .sweep_intercept import save_intercept_file
+        from .observation_conclusion import save_conclusion_file
         if self.closed or self.exporting: return
         self.update()
         if self.future is not None or self.data is None or self.result_json is None: return
-        is_intercept = getattr(self, 'intercept_durations', None) is not None
-        generation, data, data_json = self.generation, self.data, self.result_json
+        is_conclusion = getattr(self, 'conclusion_envelope', None) is not None
+        is_intercept = not is_conclusion and getattr(self, 'intercept_durations', None) is not None
+        export_data = self.conclusion_envelope if is_conclusion else self.data
+        generation, snapshot_data, data_json = self.generation, self.data, self.result_json
         self.exporting = True; self.refresh_controls()
 
         def current():
             if self.closed: return False
             self.update()
-            return not self.closed and self.generation == generation and self.future is None and self.data is data
+            return not self.closed and self.generation == generation and self.future is None and self.data is snapshot_data
 
         try:
-            title = 'Экспорт границ перехвата и исходных свипов' if is_intercept else 'Экспорт занятости и исходных свипов'
-            default_name = 'sweep-intercept.json' if is_intercept else 'sweep-occupancy.json'
+            title = ('Экспорт заключения по окну наблюдения' if is_conclusion
+                     else 'Экспорт границ перехвата и исходных свипов' if is_intercept
+                     else 'Экспорт занятости и исходных свипов')
+            default_name = ('observation-conclusion.json' if is_conclusion
+                            else 'sweep-intercept.json' if is_intercept
+                            else 'sweep-occupancy.json')
             path = filedialog.asksaveasfilename(parent=self.app.root, title=title,
                 defaultextension='.json', initialfile=default_name, filetypes=[('JSON', '*.json')])
             if not current() or not path: return
@@ -288,11 +328,14 @@ class SweepContextPanel(ThresholdPanel):
             if overwrite:
                 approved = messagebox.askyesno('Заменить файл?', f'Заменить {path}?', parent=self.app.root)
                 if not current() or not approved: return
-            if is_intercept:
-                save_intercept_file(path, data, data_json, overwrite)
+            if is_conclusion:
+                save_conclusion_file(path, export_data, data_json, overwrite)
+                self.info.set(f'Заключение по окну и исходные измерения сохранены: {path}')
+            elif is_intercept:
+                save_intercept_file(path, export_data, data_json, overwrite)
                 self.info.set(f'Границы перехвата и исходные измерения сохранены: {path}')
             else:
-                save_occupancy_file(path, data, data_json, overwrite)
+                save_occupancy_file(path, export_data, data_json, overwrite)
                 self.info.set(f'Занятость и исходные измерения сохранены: {path}')
         except TclError:
             return

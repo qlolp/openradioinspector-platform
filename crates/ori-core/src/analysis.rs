@@ -22,6 +22,7 @@ pub(crate) fn method(route: &str) -> Option<&'static str> {
         "sweep-context" => "sweep_context",
         "sweep-occupancy" => "sweep_occupancy",
         "sweep-intercept" => "sweep_intercept",
+        "observation-conclusion" => "observation_conclusion",
         "sweep-tolerance-envelope" => "sweep_tolerance_envelope",
         "rf-explorer-band-power" => "rf_explorer_band_power",
         "sweep-mask-analysis" => "sweep_mask_analysis",
@@ -210,7 +211,7 @@ async fn sources(
     let archive = core.archive()?;
     let context = if matches!(
         method,
-        "sweep_context" | "sweep_occupancy" | "sweep_intercept"
+        "sweep_context" | "sweep_occupancy" | "sweep_intercept" | "observation_conclusion"
     ) {
         id(&payload["sweep_id"])
             .filter(|id| id.chars().count() <= 128)

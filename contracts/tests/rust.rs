@@ -385,7 +385,7 @@ fn runtime_backend_and_request_features_fail_closed() {
         select_operations("python-legacy", &[], &[], &empty)
             .unwrap()
             .len(),
-        148
+        149
     );
     let available = select_operations("rust-candidate", &[], &[], &empty).unwrap();
     for (feature, operation) in [
@@ -396,6 +396,10 @@ fn runtime_backend_and_request_features_fail_closed() {
         ),
         ("private_backup_status", "get_api_v1_private_backup_status"),
         ("sweep_intercept", "post_api_v1_sessions_id_sweep_intercept"),
+        (
+            "observation_conclusion",
+            "post_api_v1_sessions_id_observation_conclusion",
+        ),
     ] {
         assert!(!available.iter().any(|op| op.operation_id == operation));
         assert!(

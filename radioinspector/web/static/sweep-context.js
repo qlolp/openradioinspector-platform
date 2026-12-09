@@ -2,12 +2,12 @@
   "use strict";
 
   // Read-only archive presentation. Window selection and compatibility belong to the core.
-  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept"]
+  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept", "conclusion-run", "conclusion-export", "conclusion"]
     .map(name => [name, document.getElementById(`context-${name}`)]));
   if (!dom.status) return;
   const MAX_RESPONSE_BYTES = 2000000;
   let scope = "", snapshot = {}, sweeps = [], pending = null, generation = 0, pinned = null, result = null, chosen = null;
-  let connected = true, suspended = false, resultJSON = null, interceptJSON = null;
+  let connected = true, suspended = false, resultJSON = null, interceptJSON = null, conclusionJSON = null;
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const finite = value => typeof value === "number" && Number.isFinite(value);
   const scopeIdentity = value => typeof value === "string" && value.trim().length > 0 &&
@@ -190,7 +190,8 @@
   function discard() {
     dom.occupancy.textContent = "";
     if (dom.intercept) dom.intercept.textContent = "";
-    result = null; resultJSON = null; interceptJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
+    if (dom.conclusion) dom.conclusion.textContent = "";
+    result = null; resultJSON = null; interceptJSON = null; conclusionJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
     dom.canvas.hidden = true; dom.canvas.getContext("2d").clearRect(0, 0, dom.canvas.width, dom.canvas.height);
   }
   function candidate() { return chosen?.id === dom.anchor.value ? chosen : sweeps.find(item => item.id === dom.anchor.value); }
@@ -199,8 +200,10 @@
     dom.run.disabled = suspended || !connected || Boolean(pending) || !source || !snapshot.sessionId || !snapshot.streamId;
     dom["occupancy-run"].disabled = dom.run.disabled;
     if (dom["intercept-run"]) dom["intercept-run"].disabled = dom.run.disabled;
+    if (dom["conclusion-run"]) dom["conclusion-run"].disabled = dom.run.disabled;
     if (dom.export) dom.export.disabled = suspended || !connected || Boolean(pending) || !resultJSON;
     if (dom["intercept-export"]) dom["intercept-export"].disabled = suspended || !connected || Boolean(pending) || !interceptJSON;
+    if (dom["conclusion-export"]) dom["conclusion-export"].disabled = suspended || !connected || Boolean(pending) || !conclusionJSON;
     dom.anchor.disabled = suspended || !connected || (!sweeps.length && !chosen);
     dom.source.textContent = source ? `Для следующей загрузки: ${source.id}. ${chosen ? "Выбор сохранён локально; повторная загрузка проверит текущее окно архива." : "Выберите любой полученный dBm свип этого потока."}` : "Нет полученного архивного dBm свипа выбранного потока.";
     dom.pinned.textContent = pinned ? `Зафиксированный якорь (offset 0): ${pinned.source.id}\nСеанс: ${pinned.sessionId} · поток: ${pinned.streamId}\nUTC: ${interval(pinned.source.interval)}\nЗаписанные настройки: ${JSON.stringify(pinned.source.settings)}` : "Якорь не закреплён.";
@@ -376,6 +379,60 @@
     ).join("\n");
     dom.intercept.textContent = head + rows;
   }
+  function validateConclusion(envelope, request) {
+    if (!object(envelope) || Object.keys(envelope).length !== 3 ||
+        !Object.hasOwn(envelope, "window") || !Object.hasOwn(envelope, "threshold_dbm") || !Object.hasOwn(envelope, "conclusion")) {
+      throw new Error("Некорректный конверт заключения по окну");
+    }
+    const windowData = validate(envelope.window, request);
+    const intercept = validateIntercept(windowData, request.durations);
+    if (envelope.threshold_dbm !== request.threshold) throw new Error("Сервер вернул другой порог заключения");
+    const c = envelope.conclusion;
+    if (!object(c) || c.method !== "window_observation_conclusion" || c.detection_probability !== null ||
+        !object(c.conditions) || c.conditions.session_id !== windowData.session_id ||
+        c.conditions.stream_id !== windowData.stream_id || c.conditions.anchor_id !== windowData.anchor_id ||
+        c.conditions.sweeps !== windowData.items.length || c.conditions.points !== windowData.points ||
+        c.conditions.complete !== windowData.complete || !finite(c.conditions.duration_seconds) || c.conditions.duration_seconds < 0 ||
+        !object(c.peak) || !finite(c.peak.level) || !Number.isSafeInteger(c.peak.offset) ||
+        c.peak.offset < 0 || c.peak.offset >= windowData.points || c.peak.frequency_hz !== windowData.frequencies_hz[c.peak.offset] ||
+        !object(c.timing) || c.timing.cycle_count !== intercept.cycle_count ||
+        !Array.isArray(c.timing.bounds) || c.timing.bounds.length !== request.durations.length ||
+        !Array.isArray(c.not_established) || c.not_established.length < 4 ||
+        !c.not_established.every(e => object(e) && typeof e.code === "string" && typeof e.text === "string" && e.text.length > 0) ||
+        !c.not_established.some(e => e.code === "absence") || !c.not_established.some(e => e.code === "probability")) {
+      throw new Error("Некорректный результат заключения по окну наблюдения");
+    }
+    if (request.threshold === null) {
+      if (c.registered !== null) throw new Error("Заключение без порога не должно содержать превышений");
+    } else {
+      const r = c.registered;
+      if (!object(r) || r.threshold_dbm !== request.threshold || r.comparison !== "strictly_greater" ||
+          r.sample_count !== windowData.items.length || r.bins !== windowData.points ||
+          !Array.isArray(r.exceedance_counts) || r.exceedance_counts.length !== windowData.points ||
+          !Number.isSafeInteger(r.exceeding_samples) || r.exceeding_samples < 0 ||
+          !Array.isArray(r.top_bins) || r.top_bins.length > 5) {
+        throw new Error("Некорректная сводка превышений порога в заключении");
+      }
+    }
+    return { windowData, conclusion: c };
+  }
+  function renderConclusion(c) {
+    if (!dom.conclusion) return;
+    const pct = v => v === null ? "unknown" : `${(100 * v).toFixed(2)}%`;
+    const regLine = c.registered === null
+      ? "Порог не задан: уровни с порогом не сравнивались."
+      : `По порогу > ${c.registered.threshold_dbm} ${c.conditions.level_unit}: ${c.registered.exceeding_samples} из ${c.registered.sample_count * c.registered.bins} отсчётов (${c.registered.bins_with_exceedance} из ${c.registered.bins} частот). Это не означает отсутствия устройств.`;
+    const bounds = c.timing.bounds.map(b =>
+      `τ = ${b.seconds} с → от ${pct(b.at_least)} · sequential ${pct(b.sequential)} · до ${pct(b.at_most)}`
+    ).join("\n");
+    const limits = c.not_established.map(e => `- ${e.text}`).join("\n");
+    dom.conclusion.textContent =
+      `Заключение по окну наблюдения (не является заключением об отсутствии устройств)\n` +
+      `Условия: ${c.conditions.started_at} … ${c.conditions.ended_at} (${c.conditions.duration_seconds} с) · ${c.conditions.sweeps} свипов × ${c.conditions.points} точек · ${c.conditions.complete ? "полное окно" : "неполное окно"}\n` +
+      `${regLine}\n` +
+      `Пик окна: ${c.peak.level} ${c.conditions.level_unit} на ${c.peak.frequency_hz} Гц (${c.peak.sweep_id})\n` +
+      `Вероятность обнаружения: unknown\n${bounds}\nЧто этим не доказано:\n${limits}`;
+  }
   function downloadArtifact(format, rawJSON, filename) {
     if (!rawJSON || suspended || !connected || pending || !snapshot.sessionId || !snapshot.streamId) return;
     let url, link;
@@ -403,9 +460,13 @@
   function exportInterceptResult() {
     downloadArtifact("openradioinspector-sweep-intercept", interceptJSON, "sweep-intercept.json");
   }
+  function exportConclusionResult() {
+    downloadArtifact("openradioinspector-observation-conclusion", conclusionJSON, "observation-conclusion.json");
+  }
   async function load(mode = "context") {
     const withOccupancy = mode === true || mode === "occupancy";
     const withIntercept = mode === "intercept";
+    const withConclusion = mode === "conclusion";
     if (suspended || !connected || pending || !candidate() || !snapshot.sessionId || !snapshot.streamId) return;
     cancel(); discard(); pinned = null;
     let request, body;
@@ -423,6 +484,15 @@
         request.threshold = Number(raw); parameters.threshold_dbm = request.threshold;
       } else if (withIntercept) {
         request.durations = parseDurations(); parameters.durations_seconds = request.durations;
+      } else if (withConclusion) {
+        request.durations = parseDurations(); parameters.durations_seconds = request.durations;
+        const raw = (dom.threshold?.value || "").trim();
+        if (raw === "") {
+          request.threshold = null; parameters.threshold_dbm = null;
+        } else {
+          if (!finite(Number(raw))) throw new Error("Введите конечный порог dBm или оставьте поле пустым");
+          request.threshold = Number(raw); parameters.threshold_dbm = request.threshold;
+        }
       }
       body = JSON.stringify(parameters);
       if (new TextEncoder().encode(body).length > 8192) throw new Error("Запрос превышает предел 8192 байт UTF-8");
@@ -435,7 +505,7 @@
     }, 8000);
     pending = { controller, timer }; controls(); dom.status.textContent = `Загрузка контекста якоря ${request.source.id}…`;
     try {
-      const route = withOccupancy ? "sweep-occupancy" : withIntercept ? "sweep-intercept" : "sweep-context";
+      const route = withOccupancy ? "sweep-occupancy" : withIntercept ? "sweep-intercept" : withConclusion ? "observation-conclusion" : "sweep-context";
       const response = await fetch(`/api/v1/sessions/${encodeURIComponent(request.sessionId)}/${route}`, {
         method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, cache: "no-store", signal: controller.signal, body,
       });
@@ -444,12 +514,19 @@
       const payload = received?.payload;
       if (current !== generation) return;
       if (payload?.contract !== "openradioinspector-platform" || payload.contract_version !== 1) throw new Error("Неподдерживаемый контракт API");
-      const data = validate(payload.data, request);
-      const occupancy = withOccupancy ? validateOccupancy(data, request.threshold) : null;
-      const intercept = withIntercept ? validateIntercept(data, request.durations) : null;
-      render(data);
-      if (occupancy) { renderOccupancy(data, occupancy); resultJSON = received.dataJSON; }
-      if (intercept) { renderIntercept(data, intercept); interceptJSON = received.dataJSON; }
+      if (withConclusion) {
+        const { windowData, conclusion } = validateConclusion(payload.data, request);
+        render(windowData);
+        renderConclusion(conclusion);
+        conclusionJSON = received.dataJSON;
+      } else {
+        const data = validate(payload.data, request);
+        const occupancy = withOccupancy ? validateOccupancy(data, request.threshold) : null;
+        const intercept = withIntercept ? validateIntercept(data, request.durations) : null;
+        render(data);
+        if (occupancy) { renderOccupancy(data, occupancy); resultJSON = received.dataJSON; }
+        if (intercept) { renderIntercept(data, intercept); interceptJSON = received.dataJSON; }
+      }
       dom.status.textContent = "Окно ядра зафиксировано как снимок архива. Автоматический захват N1/N2 при обнаружении не реализован. Нет привязки к кандидатам, записи или команд прибору.";
     } catch (error) {
       if (current === generation) { discard(); dom.status.textContent = `Контекст недоступен: ${error.message}. Остальные панели продолжают работать.`; }
@@ -459,9 +536,11 @@
   }
   dom.export?.addEventListener("click", exportResult);
   dom["intercept-export"]?.addEventListener("click", exportInterceptResult);
+  dom["conclusion-export"]?.addEventListener("click", exportConclusionResult);
   dom.run.addEventListener("click", () => load("context")); dom.clear.addEventListener("click", clear);
   dom["occupancy-run"].addEventListener("click", () => load("occupancy"));
   dom["intercept-run"]?.addEventListener("click", () => load("intercept"));
+  dom["conclusion-run"]?.addEventListener("click", () => load("conclusion"));
   for (const name of ["before", "after", "anchor", "threshold", "durations"]) dom[name]?.addEventListener(name === "anchor" ? "change" : "input", () => {
     if (name === "anchor") {
       const source = sweeps.find(item => item.id === dom.anchor.value);
