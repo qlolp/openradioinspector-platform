@@ -81,6 +81,7 @@ class SweepContextPanel(ThresholdPanel):
         self.future = self.retired = self.data = self.source = self.chosen_source = None; self.closed = False
         self.result_json = None; self.exporting = False; self.occupancy_threshold = None; self.intercept_durations = None
         self.conclusion_durations = None; self.conclusion_threshold = None; self.conclusion_envelope = None
+        self.journal_params = None; self.journal_envelope = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='sweep-context')
         self._init_timers(app.root)
         tk, ttk = app.tk, app.ttk
@@ -90,6 +91,9 @@ class SweepContextPanel(ThresholdPanel):
         self.anchor = tk.StringVar(); self.before = tk.StringVar(value='2'); self.after = tk.StringVar(value='2')
         self.threshold = tk.StringVar(value='-80')
         self.durations = tk.StringVar(value='0.1, 0.5, 1, 5')
+        self.journal_from = tk.StringVar(value='')
+        self.journal_until = tk.StringVar(value='')
+        self.journal_gap = tk.StringVar(value='')
         self.anchors = ttk.Combobox(row, textvariable=self.anchor, state='readonly', width=35); self.anchors.pack(side='left')
         for title, var in (('N1 до (0…16)', self.before), ('N2 после (0…16)', self.after)):
             ttk.Label(row, text=title).pack(side='left'); ttk.Entry(row, textvariable=var, width=5).pack(side='left')
@@ -104,6 +108,14 @@ class SweepContextPanel(ThresholdPanel):
         self.intercept_button = ttk.Button(row, text='Границы перехвата', command=self.analyze_intercept); self.intercept_button.pack(side='left')
         self.conclusion_button = ttk.Button(row, text='Заключение по окну', command=self.analyze_conclusion); self.conclusion_button.pack(side='left')
         self.export_button = ttk.Button(row, text='Экспорт JSON…', command=self.export_result, state='disabled'); self.export_button.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x')
+        ttk.Label(row, text='Журнал с UTC').pack(side='left')
+        ttk.Entry(row, textvariable=self.journal_from, width=20).pack(side='left')
+        ttk.Label(row, text='по UTC').pack(side='left')
+        ttk.Entry(row, textvariable=self.journal_until, width=20).pack(side='left')
+        ttk.Label(row, text='Разрыв, с').pack(side='left')
+        ttk.Entry(row, textvariable=self.journal_gap, width=7).pack(side='left')
+        self.journal_button = ttk.Button(row, text='Журнал сеанса', command=self.analyze_journal); self.journal_button.pack(side='left')
         self.retained_info = tk.StringVar(); ttk.Label(frame, textvariable=self.retained_info, wraplength=1050).pack(fill='x')
         self.info = tk.StringVar(); ttk.Label(frame, textvariable=self.info, wraplength=1050).pack(fill='x')
         self.selected = tk.StringVar(); self.selection = ttk.Combobox(frame, textvariable=self.selected, state='readonly', width=70); self.selection.pack(fill='x')
@@ -112,7 +124,8 @@ class SweepContextPanel(ThresholdPanel):
         self.details = tk.Text(frame, height=9, state='disabled', wrap='none'); self.details.pack(fill='both', expand=True)
         scroll = ttk.Scrollbar(frame, orient='vertical', command=self.details.yview); scroll.pack(side='right', fill='y'); self.details.configure(yscrollcommand=scroll.set)
         self.anchor.trace_add('write', self.choose_anchor)
-        for var in (self.before, self.after, self.threshold, self.durations): var.trace_add('write', lambda *args: self.clear())
+        for var in (self.before, self.after, self.threshold, self.durations, self.journal_from, self.journal_until, self.journal_gap):
+            var.trace_add('write', lambda *args: self.clear())
         self.server_trace = app.server_var.trace_add('write', self.disconnect)
         self.clear()
 
@@ -149,8 +162,11 @@ class SweepContextPanel(ThresholdPanel):
             self.intercept_button.configure(state=busy)
         if hasattr(self, 'conclusion_button'):
             self.conclusion_button.configure(state=busy)
+        if hasattr(self, 'journal_button'):
+            self.journal_button.configure(state=busy)
         if hasattr(self, 'export_button'):
-            self.export_button.configure(state='normal' if not self.closed and self.future is None and self.data is not None and getattr(self, 'result_json', None) is not None and not getattr(self, 'exporting', False) else 'disabled')
+            exportable = (self.data is not None or getattr(self, 'journal_envelope', None) is not None)
+            self.export_button.configure(state='normal' if not self.closed and self.future is None and exportable and getattr(self, 'result_json', None) is not None and not getattr(self, 'exporting', False) else 'disabled')
 
     def choose_anchor(self, *args):
         self.invalidate_choice()
@@ -186,6 +202,7 @@ class SweepContextPanel(ThresholdPanel):
         super().clear(); self.source = None
         self.result_json = None; self.occupancy_threshold = None; self.intercept_durations = None
         self.conclusion_durations = None; self.conclusion_threshold = None; self.conclusion_envelope = None
+        self.journal_params = None; self.journal_envelope = None
         self.selection.configure(values=[]); self.selected.set('')
         self.info.set('Выберите anchor и загрузите N1/N2 явно. Автоматический захват не реализован.')
         if getattr(self, 'snapshot_unavailable', False):
@@ -199,6 +216,9 @@ class SweepContextPanel(ThresholdPanel):
     def analyze_conclusion(self):
         self.analyze('conclusion')
 
+    def analyze_journal(self):
+        self.analyze('journal')
+
     def analyze(self, with_occupancy=False):
         self.update()
         if self.closed or self.future is not None or getattr(self, 'snapshot_unavailable', False): return
@@ -208,6 +228,37 @@ class SweepContextPanel(ThresholdPanel):
         want_occupancy = with_occupancy is True
         want_intercept = with_occupancy == 'intercept'
         want_conclusion = with_occupancy == 'conclusion'
+        want_journal = with_occupancy == 'journal'
+        if want_journal:
+            try:
+                from ..journal_export import parse_gap
+                from ..session_journal import validate_journal_request
+                stream_id = self.app.selected_stream_id()
+                require(self.app.client is not None and scope_identity(self.app.session_id) and scope_identity(stream_id))
+                raw_from = self.journal_from.get().strip() if hasattr(self, 'journal_from') else ''
+                raw_until = self.journal_until.get().strip() if hasattr(self, 'journal_until') else ''
+                raw_gap = self.journal_gap.get().strip() if hasattr(self, 'journal_gap') else ''
+                gap_val = parse_gap(raw_gap) if raw_gap != '' else None
+                _, norm_from, norm_until, norm_gap = validate_journal_request({
+                    'stream_id': stream_id,
+                    'from': raw_from if raw_from != '' else None,
+                    'until': raw_until if raw_until != '' else None,
+                    'max_gap_seconds': gap_val,
+                })
+            except (ValueError, TypeError, KeyError) as exc:
+                self.clear(); self.info.set(str(exc)); return
+            self.clear()
+            self.journal_params = (norm_from, norm_until, norm_gap)
+            self.expected = (self.app.session_id, stream_id)
+            self.info.set('Запрос журнала сеанса по архиву…'); self.button.configure(state='disabled')
+            self.deadline = monotonic()+8; generation = self.generation
+            self.future = self.executor.submit(
+                self.app.client.session_journal, self.app.session_id,
+                stream_id, norm_from, norm_until, norm_gap,
+            )
+            self.refresh_controls()
+            self._schedule_after(self.app.root, 'analysis', 50, self.finish, generation)
+            return
         try:
             counts = validate_counts(int(self.before.get()), int(self.after.get()))
             source = deepcopy(getattr(self, 'chosen_source', None))
@@ -262,7 +313,15 @@ class SweepContextPanel(ThresholdPanel):
         future, self.future = self.future, None; self.button.configure(state='normal')
         try:
             data = future.result()
-            if getattr(self, 'conclusion_durations', None) is not None:
+            if getattr(self, 'journal_params', None) is not None:
+                from .session_journal import journal_text, validate_journal
+                norm_from, norm_until, norm_gap = self.journal_params
+                validate_journal(data, self.expected, start=norm_from, until=norm_until, max_gap_seconds=norm_gap)
+                self.result_json = getattr(data, 'data_json', None)
+                self.journal_envelope = deepcopy(dict(data))
+                self.info.set('Журнал сеанса по архиву зафиксирован (только чтение).')
+                self.show_details(journal_text(self.journal_envelope))
+            elif getattr(self, 'conclusion_durations', None) is not None:
                 from .observation_conclusion import conclusion_text, validate_conclusion
                 validate_conclusion(data, self.expected, self.source, *self.counts, self.conclusion_durations, getattr(self, 'conclusion_threshold', None))
                 self.result_json = getattr(data, 'data_json', None)
@@ -292,7 +351,8 @@ class SweepContextPanel(ThresholdPanel):
                     from .sweep_intercept import intercept_text
                     self.show_details(intercept_text(self.data) + '\n\n' + result_text(self.data))
         except Exception as exc:
-            self.data = None; self.result_json = None; self.conclusion_envelope = None; self.info.set(f'Контекст недоступен: {exc}. Остальные панели доступны.')
+            self.data = None; self.result_json = None; self.conclusion_envelope = None; self.journal_envelope = None; self.journal_params = None
+            self.info.set(f'Контекст недоступен: {exc}. Остальные панели доступны.')
         self.refresh_controls()
 
     def export_result(self):
@@ -300,25 +360,31 @@ class SweepContextPanel(ThresholdPanel):
         from .sweep_occupancy import save_occupancy_file
         from .sweep_intercept import save_intercept_file
         from .observation_conclusion import save_conclusion_file
+        from .session_journal import save_journal_file
         if self.closed or self.exporting: return
         self.update()
-        if self.future is not None or self.data is None or self.result_json is None: return
-        is_conclusion = getattr(self, 'conclusion_envelope', None) is not None
-        is_intercept = not is_conclusion and getattr(self, 'intercept_durations', None) is not None
-        export_data = self.conclusion_envelope if is_conclusion else self.data
-        generation, snapshot_data, data_json = self.generation, self.data, self.result_json
+        is_journal = getattr(self, 'journal_envelope', None) is not None
+        if self.future is not None or (self.data is None and not is_journal) or self.result_json is None: return
+        is_conclusion = not is_journal and getattr(self, 'conclusion_envelope', None) is not None
+        is_intercept = not is_journal and not is_conclusion and getattr(self, 'intercept_durations', None) is not None
+        export_data = self.journal_envelope if is_journal else self.conclusion_envelope if is_conclusion else self.data
+        snapshot_target = self.journal_envelope if is_journal else self.data
+        generation, data_json = self.generation, self.result_json
         self.exporting = True; self.refresh_controls()
 
         def current():
             if self.closed: return False
             self.update()
-            return not self.closed and self.generation == generation and self.future is None and self.data is snapshot_data
+            active_target = getattr(self, 'journal_envelope', None) if is_journal else self.data
+            return not self.closed and self.generation == generation and self.future is None and active_target is snapshot_target
 
         try:
-            title = ('Экспорт заключения по окну наблюдения' if is_conclusion
+            title = ('Экспорт журнала сеанса по архиву' if is_journal
+                     else 'Экспорт заключения по окну наблюдения' if is_conclusion
                      else 'Экспорт границ перехвата и исходных свипов' if is_intercept
                      else 'Экспорт занятости и исходных свипов')
-            default_name = ('observation-conclusion.json' if is_conclusion
+            default_name = ('session-journal.json' if is_journal
+                            else 'observation-conclusion.json' if is_conclusion
                             else 'sweep-intercept.json' if is_intercept
                             else 'sweep-occupancy.json')
             path = filedialog.asksaveasfilename(parent=self.app.root, title=title,
@@ -328,7 +394,10 @@ class SweepContextPanel(ThresholdPanel):
             if overwrite:
                 approved = messagebox.askyesno('Заменить файл?', f'Заменить {path}?', parent=self.app.root)
                 if not current() or not approved: return
-            if is_conclusion:
+            if is_journal:
+                save_journal_file(path, export_data, data_json, overwrite)
+                self.info.set(f'Журнал сеанса по архиву сохранён: {path}')
+            elif is_conclusion:
                 save_conclusion_file(path, export_data, data_json, overwrite)
                 self.info.set(f'Заключение по окну и исходные измерения сохранены: {path}')
             elif is_intercept:

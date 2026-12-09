@@ -5,6 +5,7 @@ pub mod conclusion;
 pub mod counts;
 mod detector;
 pub mod intercept;
+pub mod journal;
 mod models;
 pub mod rfe;
 pub mod scan;

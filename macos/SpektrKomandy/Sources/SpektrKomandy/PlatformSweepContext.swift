@@ -636,3 +636,207 @@ extension PlatformClient {
         return result
     }
 }
+
+public struct PlatformJournalSource: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let boundary: Int
+    public let sweepsBoundary: Int
+    public let sweeps: Int
+    public let events: Int
+    public let recordSha256: String
+    public let journalSha256: String
+}
+
+public struct PlatformJournalConditions: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let beforeSeconds: Double?
+    public let afterSeconds: Double?
+    public let sweeps: Int
+    public let boundary: Int
+    public let sweepsBoundary: Int
+    public let medianCycleSeconds: Double?
+    public let breakThresholdSeconds: Double?
+    public let thresholdFrom: String
+    public let events: Int
+    public let listedEvents: Int
+}
+
+public struct PlatformJournalEvent: Decodable, Equatable, Sendable {
+    public let sequence: Int
+    public let eventType: String
+    public let occurredAt: String
+    public let streamId: String?
+    public let state: String?
+}
+
+public struct PlatformJournalBreakEntry: Decodable, Equatable, Sendable {
+    public let afterSweepId: String
+    public let beforeSweepId: String
+    public let from: String
+    public let until: String
+    public let seconds: Double
+    public let events: [PlatformJournalEvent]
+}
+
+public struct PlatformJournalBreaks: Decodable, Equatable, Sendable {
+    public let count: Int
+    public let totalSeconds: Double
+    public let largest: [PlatformJournalBreakEntry]
+    public let share: Double
+}
+
+public struct PlatformJournalSummary: Decodable, Equatable, Sendable {
+    public let method: String
+    public let source: PlatformJournalSource
+    public let conditions: PlatformJournalConditions
+    public let events: [PlatformJournalEvent]
+    public let counts: [String: Int]
+    public let breaks: PlatformJournalBreaks
+    public let notEstablished: [PlatformConclusionDisclaimer]
+}
+
+private func validHex64(_ value: String) -> Bool {
+    value.utf8.count == 64 && value.utf8.allSatisfy { (48...57).contains($0) || (97...102).contains($0) }
+}
+
+public struct PlatformSessionJournal: Decodable, Equatable, Sendable {
+    public let source: PlatformJournalSource
+    public let maxGapSeconds: Double?
+    public let journal: PlatformJournalSummary
+    private var exportPayload: Data?
+    private enum CodingKeys: String, CodingKey, Sendable { case source, maxGapSeconds, journal }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        source = try v.decode(PlatformJournalSource.self, forKey: .source)
+        guard v.contains(.maxGapSeconds) else {
+            throw PlatformError.invalidResponse("Отсутствует поле max_gap_seconds в журнале сеанса")
+        }
+        maxGapSeconds = try v.decodeIfPresent(Double.self, forKey: .maxGapSeconds)
+        if let gap = maxGapSeconds, (!gap.isFinite || gap <= 0 || gap < 1e-6) {
+            throw PlatformError.invalidResponse("Некорректный порог разрыва в журнале сеанса")
+        }
+        journal = try v.decode(PlatformJournalSummary.self, forKey: .journal)
+        let cond = journal.conditions
+        let totalCounted = journal.counts.values.reduce(0, +)
+        guard journal.method == "archive_session_journal",
+              journal.source == source,
+              contextScopeID(source.sessionId),
+              contextScopeID(source.streamId),
+              source.boundary >= 0,
+              source.sweepsBoundary >= 0,
+              source.sweeps >= 1,
+              source.events >= 0,
+              validHex64(source.recordSha256),
+              validHex64(source.journalSha256),
+              cond.sessionId == source.sessionId,
+              cond.streamId == source.streamId,
+              cond.from == source.from,
+              cond.until == source.until,
+              cond.sweeps == source.sweeps,
+              cond.events == source.events,
+              cond.boundary == source.boundary,
+              cond.sweepsBoundary == source.sweepsBoundary,
+              cond.durationSeconds.isFinite, cond.durationSeconds >= 0,
+              ["none", "option", "median_cycle"].contains(cond.thresholdFrom),
+              cond.listedEvents == journal.events.count,
+              journal.events.allSatisfy({ $0.sequence >= 1 && !$0.eventType.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !$0.occurredAt.isEmpty }),
+              journal.counts.values.allSatisfy({ $0 >= 0 }),
+              totalCounted == source.events,
+              journal.breaks.count >= 0,
+              journal.breaks.totalSeconds.isFinite, journal.breaks.totalSeconds >= 0,
+              journal.breaks.share.isFinite, journal.breaks.share >= 0,
+              journal.breaks.largest.count <= 5,
+              journal.notEstablished.count >= 2,
+              journal.notEstablished.allSatisfy({ !$0.code.isEmpty && !$0.text.isEmpty }),
+              journal.notEstablished.contains(where: { $0.code == "selection" }),
+              journal.notEstablished.contains(where: { $0.code == "ether" }) else {
+            throw PlatformError.invalidResponse("Некорректная или несогласованная сводка журнала сеанса")
+        }
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.source == b.source && a.maxGapSeconds == b.maxGapSeconds && a.journal == b.journal
+    }
+
+    public static func validatedResponse(_ bytes: Data) throws -> Self {
+        var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+        struct Response: Decodable, Sendable { let contract: String; let contractVersion: Int; let data: PlatformSessionJournal }
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(Response.self, from: bytes)
+        guard response.contract == "openradioinspector-platform", response.contractVersion == 1 else {
+            throw PlatformError.invalidResponse("Неизвестный контракт журнала сеанса")
+        }
+        var result = response.data
+        result.exportPayload = try platformRawPayload(bytes)
+        return result
+    }
+
+    public func exportData() throws -> Data {
+        guard let exportPayload else { throw PlatformError.invalidResponse("Отсутствует исходный ответ сервера для экспорта") }
+        var bytes = Data("{\"format\":\"openradioinspector-session-journal\",\"format_version\":1,\"data\":".utf8)
+        bytes.append(exportPayload); bytes.append(contentsOf: "}\n".utf8)
+        return bytes
+    }
+}
+
+extension PlatformClient {
+    public func sessionJournal(
+        sessionID: String,
+        streamID: String? = nil,
+        from: String? = nil,
+        until: String? = nil,
+        maxGapSeconds: Double? = nil
+    ) async throws -> PlatformSessionJournal {
+        struct Body: Encodable, Sendable {
+            let streamId: String?
+            let from: String?
+            let until: String?
+            let maxGapSeconds: Double?
+            enum CodingKeys: String, CodingKey { case streamId, from, until, maxGapSeconds }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                if let streamId { try c.encode(streamId, forKey: .streamId) } else { try c.encodeNil(forKey: .streamId) }
+                if let from { try c.encode(from, forKey: .from) } else { try c.encodeNil(forKey: .from) }
+                if let until { try c.encode(until, forKey: .until) } else { try c.encodeNil(forKey: .until) }
+                if let maxGapSeconds { try c.encode(maxGapSeconds, forKey: .maxGapSeconds) } else { try c.encodeNil(forKey: .maxGapSeconds) }
+            }
+        }
+        guard contextScopeID(sessionID) else {
+            throw PlatformError.invalidCommand("Нужен корректный ID сеанса")
+        }
+        if let streamID, (!contextScopeID(streamID) || streamID.unicodeScalars.count > 128) {
+            throw PlatformError.invalidCommand("stream_id должен быть непустой строкой до 128 символов или nil")
+        }
+        if let gap = maxGapSeconds, (!gap.isFinite || gap <= 0 || gap < 1e-6) {
+            throw PlatformError.invalidCommand("Порог разрыва должен быть конечным числом >= 0.000001 с")
+        }
+        let body = Body(streamId: streamID, from: from, until: until, maxGapSeconds: maxGapSeconds)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard try encoder.encode(body).count <= 8192 else { throw PlatformError.invalidCommand("Запрос превышает 8192 байта") }
+        try Task.checkCancellation()
+        var wireResponse: Data?
+        let _: PlatformSessionJournal = try await post("/sessions/\(Self.segment(sessionID))/session-journal", body: body, expectedStatuses: [200], validateResponse: { bytes in
+            var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+            wireResponse = bytes
+        })
+        try Task.checkCancellation()
+        guard let wireResponse else { throw PlatformError.invalidResponse("Отсутствует ответ сервера") }
+        let result = try PlatformSessionJournal.validatedResponse(wireResponse)
+        guard PlatformSweepContext.sameID(result.source.sessionId, sessionID),
+              streamID == nil || PlatformSweepContext.sameID(result.source.streamId, streamID),
+              result.maxGapSeconds == maxGapSeconds else {
+            throw PlatformError.invalidResponse("Сервер вернул другой сеанс, поток или порог разрыва")
+        }
+        return result
+    }
+}

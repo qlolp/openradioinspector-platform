@@ -41,7 +41,7 @@ function setup() {
     Object.defineProperty(result, 'innerHTML', { set() { throw new Error('Unsafe HTML rendering'); } });
     return result;
   }
-  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion']) dom[name] = element();
+  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal']) dom[name] = element();
   dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5';
   const window = { location: { origin: 'http://server-a' }, addEventListener(event, fn) { events[event] = fn; },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
@@ -371,6 +371,17 @@ async function httpSmoke(base) {
   assert.equal(conclusionArtifact.data.conclusion.method, 'window_observation_conclusion');
   assert.equal(conclusionArtifact.data.conclusion.detection_probability, null);
   console.log('Web HTTP conclusion smoke passed: window conclusion, disclaimers, lossless export');
+  app.dom['journal-gap'].value = '15';
+  await app.click('journal-run');
+  assert.equal(calls.length, 7); assert.match(calls[6].url, /session-journal$/);
+  assert.match(app.dom.journal.textContent, /Журнал сеанса по архиву/);
+  assert.match(app.dom.journal.textContent, /SHA-256 записи:/);
+  app.click('journal-export');
+  const journalArtifact = JSON.parse(await app.blobs[3].text());
+  assert.equal(journalArtifact.format, 'openradioinspector-session-journal');
+  assert.equal(journalArtifact.data.max_gap_seconds, 15);
+  assert.equal(journalArtifact.data.journal.method, 'archive_session_journal');
+  console.log('Web HTTP session journal smoke passed: archive journal, SHA-256 digests, lossless export');
   app.update([], 'context-two', 'spectrum-two'); assert.equal(app.dom.run.disabled, true); assert.equal(app.dom.summary.textContent, '');
   console.log('Web HTTP context smoke passed: 5 × 101 raw bins, offsets -2..2, anchor 4, incomplete side, repeated load, edit, scope reset');
 }
@@ -605,8 +616,95 @@ async function conclusionAnalysisAndExport() {
     assert.equal(broken.dom.conclusion.textContent, ''); assert.equal(broken.dom.canvas.hidden, true);
   }
 }
+async function journalAnalysisAndExport() {
+  const makeJournalEnvelope = (maxGap = 2.5, from = null, until = null) => {
+    const source = {
+      session_id: 'session/1', stream_id: 'tiny/1', from, until,
+      boundary: 4, sweeps_boundary: 3, sweeps: 3, events: 4,
+      record_sha256: 'a'.repeat(64), journal_sha256: 'b'.repeat(64),
+    };
+    const threshold = maxGap ?? 3;
+    const journal = {
+      method: 'archive_session_journal',
+      source,
+      conditions: {
+        session_id: 'session/1', stream_id: 'tiny/1', session_name: 'Смена 1',
+        from, until,
+        started_at: '2026-11-08T12:30:01.000001Z', ended_at: '2026-11-08T12:31:07.000002Z',
+        duration_seconds: 66.000001, before_seconds: null, after_seconds: null,
+        sweeps: 3, boundary: 4, sweeps_boundary: 3,
+        median_cycle_seconds: 1, break_threshold_seconds: threshold,
+        threshold_from: maxGap === null ? 'median_cycle' : 'option',
+        events: 4, listed_events: 1,
+      },
+      events: [
+        { sequence: 1, event_type: 'session.started', occurred_at: '2026-11-08T12:30:00Z', large_seq_note: 9007199254740992 },
+      ],
+      counts: { 'session.started': 1, 'sweep.received': 3 },
+      breaks: {
+        count: 1, total_seconds: 10, share: 10 / 66.000001,
+        largest: [{
+          from: '2026-11-08T12:30:02Z', until: '2026-11-08T12:30:12Z', seconds: 10,
+          after_sweep_id: 'source-1', before_sweep_id: 'source-2', events: [],
+        }],
+      },
+      not_established: [
+        { code: 'selection', text: 'Журнал относится к событиям и свипам, записанным в архив к моменту чтения.' },
+        { code: 'ether', text: 'Журнал описывает запись, а не эфир.' },
+      ],
+    };
+    return { source, max_gap_seconds: maxGap, journal };
+  };
+
+  const app = setup(); app.update();
+  app.dom['journal-gap'].value = '2.5';
+  const env = makeJournalEnvelope(2.5);
+  const rawData = JSON.stringify(env).replaceAll('9007199254740992', '9007199254740993');
+  const raw = '{"contract":"openradioinspector-platform","contract_version":1,"data":' + rawData + '}';
+  const first = app.click('journal-run');
+  assert.match(app.requests[0].url, /\/api\/v1\/sessions\/session%2F1\/session-journal$/);
+  assert.deepEqual(JSON.parse(app.requests[0].options.body), {
+    stream_id: 'tiny/1', from: null, until: null, max_gap_seconds: 2.5,
+  });
+  app.requests[0].resolve(streamResponse([Buffer.from(raw)])); await first;
+  assert.match(app.dom.journal.textContent, /Журнал сеанса по архиву/);
+  assert.match(app.dom.journal.textContent, /Порог разрыва: > 2\.5 с \(задан явно\)/);
+  assert.match(app.dom.journal.textContent, new RegExp('a'.repeat(64)));
+  assert.equal(app.dom['journal-export'].disabled, false);
+  app.click('journal-export');
+  assert.deepEqual(app.downloads, ['session-journal.json']);
+  const artifact = await app.blobs[0].text();
+  assert.ok(artifact.includes('9007199254740993'));
+  assert.equal(JSON.parse(artifact).format, 'openradioinspector-session-journal');
+
+  // Empty gap sends max_gap_seconds: null
+  app.dom['journal-gap'].value = '  '; app.dom['journal-gap'].listeners.input();
+  assert.equal(app.dom['journal-export'].disabled, true);
+  assert.equal(app.dom.journal.textContent, '');
+  const second = app.click('journal-run');
+  assert.equal(JSON.parse(app.requests[1].options.body).max_gap_seconds, null);
+  app.respond(1, makeJournalEnvelope(null)); await second;
+  assert.match(app.dom.journal.textContent, /3 мед\. цикла/);
+
+  for (const badGap of ['0', '-1', '0.0000001', 'nan', '1,2']) {
+    const invalid = setup(); invalid.update(); invalid.dom['journal-gap'].value = badGap;
+    await invalid.click('journal-run'); assert.equal(invalid.requests.length, 0);
+  }
+  for (const mutate of [
+    d => d.max_gap_seconds = 5,
+    d => d.source.record_sha256 = 'z'.repeat(64),
+    d => d.journal.method = 'wrong',
+    d => d.journal.not_established = d.journal.not_established.filter(e => e.code !== 'ether'),
+  ]) {
+    const broken = setup(); broken.update(); broken.dom['journal-gap'].value = '2.5';
+    const work = broken.click('journal-run');
+    const tampered = makeJournalEnvelope(2.5); mutate(tampered);
+    broken.respond(0, tampered); await work;
+    assert.equal(broken.dom.journal.textContent, '');
+  }
+}
 (async () => {
-  await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
+  await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
   await bodiesAndStatuses(); await fullDrawing(); await platformIntegration(); if (process.argv[4]) await httpSmoke(process.argv[4]);
   console.log('sweep-context behavior checks completed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

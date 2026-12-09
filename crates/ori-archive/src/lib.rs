@@ -26,6 +26,7 @@ pub use receiver_panorama::{verified_receiver_readback, verified_receiver_scan_c
 mod rf_explorer;
 mod rows;
 mod schema;
+mod session_journal;
 mod session_lifecycle;
 mod session_queries;
 mod snapshot_export;

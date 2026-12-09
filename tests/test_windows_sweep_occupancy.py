@@ -12,6 +12,9 @@ from radioinspector.windows.client import AverageChangeResult, PlatformClient
 from radioinspector.windows.observation_conclusion import (
     conclusion_text, save_conclusion_file, validate_conclusion,
 )
+from radioinspector.windows.session_journal import (
+    journal_text, save_journal_file, validate_journal,
+)
 from radioinspector.windows.sweep_intercept import (
     intercept_text, parse_durations_text, save_intercept_file, validate_intercept,
 )
@@ -281,3 +284,114 @@ class ConclusionClientTests(unittest.TestCase):
                 self.assertEqual(parsed['format_version'], 1)
                 self.assertEqual(parsed['data']['threshold_dbm'], expected_thr)
                 self.assertIsNone(parsed['data']['conclusion']['detection_probability'])
+
+
+def journal_result(max_gap=None):
+    source_obj = {
+        'session_id': 'session',
+        'stream_id': 's',
+        'from': None,
+        'until': None,
+        'boundary': 4,
+        'sweeps_boundary': 2,
+        'sweeps': 2,
+        'events': 4,
+        'record_sha256': 'a' * 64,
+        'journal_sha256': 'b' * 64,
+    }
+    threshold = 2.5 if max_gap is not None else 3.0
+    journal = {
+        'method': 'archive_session_journal',
+        'source': deepcopy(source_obj),
+        'conditions': {
+            'session_id': 'session',
+            'stream_id': 's',
+            'from': None,
+            'until': None,
+            'started_at': '2026-12-07T08:00:00Z',
+            'ended_at': '2026-12-07T08:00:01.500000Z',
+            'duration_seconds': 1.5,
+            'before_seconds': None,
+            'after_seconds': None,
+            'sweeps': 2,
+            'boundary': 4,
+            'sweeps_boundary': 2,
+            'median_cycle_seconds': 1.0,
+            'break_threshold_seconds': threshold,
+            'threshold_from': 'option' if max_gap is not None else 'median_cycle',
+            'events': 4,
+            'listed_events': 2,
+        },
+        'events': [
+            {'sequence': 1, 'event_type': 'session.created', 'occurred_at': '2026-12-07T08:00:00Z'},
+            {'sequence': 2, 'event_type': 'session.started', 'occurred_at': '2026-12-07T08:00:00Z'},
+        ],
+        'counts': {'session.created': 1, 'session.started': 1, 'sweep.received': 2},
+        'breaks': {'count': 0, 'total_seconds': 0.0, 'largest': [], 'share': 0.0},
+        'not_established': [
+            {'code': 'selection', 'text': 'Журнал относится к событиям и свипам, записанным в архив к моменту чтения.'},
+            {'code': 'ether', 'text': 'Журнал описывает запись, а не эфир.'},
+        ],
+    }
+    return {'source': source_obj, 'max_gap_seconds': max_gap, 'journal': journal}
+
+
+class SessionJournalClientTests(unittest.TestCase):
+    def test_validation_rendering_and_tamper_rejection(self):
+        for gap in (None, 2.5):
+            data = journal_result(gap)
+            self.assertIs(validate_journal(data, ('session', 's'), max_gap_seconds=gap), data)
+            rendered = journal_text(data)
+            self.assertIn('Журнал сеанса по архиву', rendered)
+            self.assertIn('a' * 64, rendered)
+
+        for mutator in (
+            lambda d: d['journal'].update(method='wrong'),
+            lambda d: d['source'].update(record_sha256='z' * 64),
+            lambda d: d['journal'].update(not_established=[
+                e for e in d['journal']['not_established'] if e['code'] != 'ether'
+            ]),
+            lambda d: d.update(max_gap_seconds=5.0),
+        ):
+            data = journal_result(2.5)
+            mutator(data)
+            with self.assertRaises(ValueError):
+                validate_journal(data, ('session', 's'), max_gap_seconds=2.5)
+
+    def test_client_endpoint_and_panel_lossless_export(self):
+        client = PlatformClient('http://localhost:8080')
+        with patch.object(client, '_request', return_value={}) as request:
+            client.session_journal('a/b', stream_id='s-1', max_gap_seconds=2.5)
+            self.assertEqual(request.call_args.args[:2], ('POST', '/sessions/a%2Fb/session-journal'))
+            self.assertEqual(request.call_args.args[2]['stream_id'], 's-1')
+            self.assertEqual(request.call_args.args[2]['max_gap_seconds'], 2.5)
+            self.assertTrue(request.call_args.kwargs['preserve_data_json'])
+            for bad_gap in (True, 'bad', 0, -1.0, float('nan')):
+                with self.assertRaises(ValueError):
+                    client.session_journal('a', max_gap_seconds=bad_gap)
+
+        for gap_text, expected_gap in (('', None), ('2.5', 2.5)):
+            p = panel()
+            p.exporting = False; p.journal_button = Mock(); p.export_button = Mock()
+            p.journal_from = Mock(); p.journal_from.get.return_value = ''
+            p.journal_until = Mock(); p.journal_until.get.return_value = ''
+            p.journal_gap = Mock(); p.journal_gap.get.return_value = gap_text
+            p.analyze_journal()
+            p.executor.submit.assert_called_once_with(
+                p.app.client.session_journal, 'session',
+                's', None, None, expected_gap,
+            )
+            payload = journal_result(expected_gap)
+            raw_json = json.dumps(payload, ensure_ascii=False)
+            p.future.set_result(AverageChangeResult(payload, raw_json))
+            p.finish(p.generation)
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'session-journal.json'
+                with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)) as dialog:
+                    p.export_result()
+                self.assertEqual(dialog.call_args.kwargs['initialfile'], 'session-journal.json')
+                parsed = json.loads(path.read_text(encoding='utf-8'))
+                self.assertEqual(parsed['format'], 'openradioinspector-session-journal')
+                self.assertEqual(parsed['format_version'], 1)
+                self.assertEqual(parsed['data']['max_gap_seconds'], expected_gap)
+                self.assertEqual(parsed['data']['journal']['method'], 'archive_session_journal')

@@ -268,4 +268,117 @@ struct SweepOccupancyModelTests {
         try await wait { !model.pending }
         #expect(observedThresholds.count == 2 && observedThresholds[1] == nil && model.conclusionResult == withoutThr)
     }
+
+    private func journalFixture(maxGap: Double? = 2.5) throws -> PlatformSessionJournal {
+        let gapJSON = maxGap.map { "\($0)" } ?? "null"
+        let threshold = maxGap ?? 3.0
+        let thresholdFrom = maxGap == nil ? "median_cycle" : "option"
+        let recordSha = String(repeating: "a", count: 64)
+        let journalSha = String(repeating: "b", count: 64)
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": null,
+              "until": null,
+              "boundary": 4,
+              "sweeps_boundary": 3,
+              "sweeps": 3,
+              "events": 4,
+              "record_sha256": "\(recordSha)",
+              "journal_sha256": "\(journalSha)"
+            },
+            "max_gap_seconds": \(gapJSON),
+            "journal": {
+              "method": "archive_session_journal",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": null,
+                "until": null,
+                "boundary": 4,
+                "sweeps_boundary": 3,
+                "sweeps": 3,
+                "events": 4,
+                "record_sha256": "\(recordSha)",
+                "journal_sha256": "\(journalSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "session_name": "Смена 1",
+                "from": null,
+                "until": null,
+                "started_at": "2026-12-07T08:00:00Z",
+                "ended_at": "2026-12-07T08:00:12.500000Z",
+                "duration_seconds": 12.5,
+                "before_seconds": null,
+                "after_seconds": null,
+                "sweeps": 3,
+                "boundary": 4,
+                "sweeps_boundary": 3,
+                "median_cycle_seconds": 1.0,
+                "break_threshold_seconds": \(threshold),
+                "threshold_from": "\(thresholdFrom)",
+                "events": 4,
+                "listed_events": 1,
+                "large_meta": 9007199254740993
+              },
+              "events": [
+                {"sequence": 1, "event_type": "session.started", "occurred_at": "2026-12-07T08:00:00Z"}
+              ],
+              "counts": {"session.started": 1, "sweep.received": 3},
+              "breaks": {
+                "count": 1,
+                "total_seconds": 10.0,
+                "share": 0.8,
+                "largest": []
+              },
+              "not_established": [
+                {"code": "selection", "text": "Журнал относится к событиям и свипам, записанным в архив к моменту чтения."},
+                {"code": "ether", "text": "Журнал описывает запись, а не эфир."}
+              ]
+            }
+          }
+        }
+        """
+        return try PlatformSessionJournal.validatedResponse(Data(envelope.utf8))
+    }
+
+    @Test func journalLoadWithDefaultAndExplicitGapAndExactExport() async throws {
+        let (_, source) = try conclusionFixture(threshold: -97.0)
+        let withGap = try journalFixture(maxGap: 2.5)
+        let withoutGap = try journalFixture(maxGap: nil)
+        var observedGaps: [Double?] = []
+        let model = SweepContextModel(fetchJournal: { _, session, stream, from, until, gap in
+            observedGaps.append(gap)
+            #expect(session == "session" && stream == "s" && from == nil && until == nil)
+            return gap == nil ? withoutGap : withGap
+        })
+        _ = try configure(model, source: source)
+        model.journalGapText = "-1"
+        model.loadJournal()
+        #expect(observedGaps.isEmpty && model.errorText != nil)
+
+        model.journalGapText = "2.5"
+        model.loadJournal()
+        try await wait { !model.pending }
+        #expect(observedGaps == [Optional(2.5)] && model.journalResult == withGap)
+        let ticket = try #require(model.beginExport())
+        #expect(ticket.filename == "session-journal.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.finishExport(ticket, to: url)
+        #expect(try Data(contentsOf: url) == withGap.exportData())
+
+        model.journalGapText = "   "
+        #expect(model.journalResult == nil && model.beginExport() == nil)
+        model.loadJournal()
+        try await wait { !model.pending }
+        #expect(observedGaps.count == 2 && observedGaps[1] == nil && model.journalResult == withoutGap)
+    }
 }

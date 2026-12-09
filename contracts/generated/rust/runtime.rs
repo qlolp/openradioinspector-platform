@@ -3821,6 +3821,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_session_journal",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/session-journal",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["session_journal"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: Some(8192),
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "get_api_v1_sessions_id_signal_list_export",
         method: "GET",
         path: "/api/v1/sessions/{id}/signal-list/export",

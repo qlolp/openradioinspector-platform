@@ -284,4 +284,126 @@ struct SweepOccupancyTests {
             .replacingOccurrences(of: "\"detection_probability\": null", with: "\"detection_probability\": 0.5")
         #expect(throws: (any Error).self) { try PlatformObservationConclusion.validatedResponse(Data(nonNullProb.utf8)) }
     }
+
+    private func journalFixture(maxGap: Double? = 2.5) -> Data {
+        let gapJSON = maxGap.map { "\($0)" } ?? "null"
+        let threshold = maxGap ?? 3.0
+        let thresholdFrom = maxGap == nil ? "median_cycle" : "option"
+        let recordSha = String(repeating: "a", count: 64)
+        let journalSha = String(repeating: "b", count: 64)
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": null,
+              "until": null,
+              "boundary": 4,
+              "sweeps_boundary": 3,
+              "sweeps": 3,
+              "events": 4,
+              "record_sha256": "\(recordSha)",
+              "journal_sha256": "\(journalSha)"
+            },
+            "max_gap_seconds": \(gapJSON),
+            "journal": {
+              "method": "archive_session_journal",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": null,
+                "until": null,
+                "boundary": 4,
+                "sweeps_boundary": 3,
+                "sweeps": 3,
+                "events": 4,
+                "record_sha256": "\(recordSha)",
+                "journal_sha256": "\(journalSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "session_name": "Смена 1",
+                "from": null,
+                "until": null,
+                "started_at": "2026-12-07T08:00:00Z",
+                "ended_at": "2026-12-07T08:00:12.500000Z",
+                "duration_seconds": 12.5,
+                "before_seconds": null,
+                "after_seconds": null,
+                "sweeps": 3,
+                "boundary": 4,
+                "sweeps_boundary": 3,
+                "median_cycle_seconds": 1.0,
+                "break_threshold_seconds": \(threshold),
+                "threshold_from": "\(thresholdFrom)",
+                "events": 4,
+                "listed_events": 1,
+                "large_meta": 9007199254740993
+              },
+              "events": [
+                {"sequence": 1, "event_type": "session.started", "occurred_at": "2026-12-07T08:00:00Z"}
+              ],
+              "counts": {"session.started": 1, "sweep.received": 3},
+              "breaks": {
+                "count": 1,
+                "total_seconds": 10.0,
+                "share": 0.8,
+                "largest": [
+                  {
+                    "after_sweep_id": "sweep-1",
+                    "before_sweep_id": "sweep-2",
+                    "from": "2026-12-07T08:00:01.500000Z",
+                    "until": "2026-12-07T08:00:11.500000Z",
+                    "seconds": 10.0,
+                    "events": []
+                  }
+                ]
+              },
+              "not_established": [
+                {"code": "selection", "text": "Журнал относится к событиям и свипам, записанным в архив к моменту чтения."},
+                {"code": "ether", "text": "Журнал описывает запись, а не эфир."}
+              ]
+            }
+          }
+        }
+        """
+        return Data(envelope.utf8)
+    }
+
+    @Test func journalValidationLosslessExportAndClientEndpoint() async throws {
+        for gap: Double? in [2.5, nil] {
+            let bytes = journalFixture(maxGap: gap)
+            let result = try PlatformSessionJournal.validatedResponse(bytes)
+            #expect(result.maxGapSeconds == gap)
+            #expect(result.journal.method == "archive_session_journal")
+            #expect(result.source.recordSha256 == String(repeating: "a", count: 64))
+            let output = try result.exportData()
+            let text = String(decoding: output, as: UTF8.self)
+            #expect(text.contains("9007199254740993"))
+            let envelope = try #require(JSONSerialization.jsonObject(with: output) as? [String: Any])
+            #expect(envelope["format"] as? String == "openradioinspector-session-journal")
+            #expect(envelope["format_version"] as? Int == 1)
+
+            Stub.response = bytes; Stub.lastRequest = nil
+            let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [Stub.self]
+            let client = try PlatformClient(baseURL: "https://example.test", session: URLSession(configuration: configuration))
+            let remote = try await client.sessionJournal(
+                sessionID: "session", streamID: "s", from: nil, until: nil, maxGapSeconds: gap
+            )
+            #expect(Stub.lastRequest?.url?.path == "/api/v1/sessions/session/session-journal")
+            #expect(Stub.lastRequest?.httpMethod == "POST")
+            #expect(remote == result)
+        }
+        let bytes = journalFixture(maxGap: 2.5)
+        let missingEther = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"code\": \"ether\"", with: "\"code\": \"other\"")
+        #expect(throws: (any Error).self) { try PlatformSessionJournal.validatedResponse(Data(missingEther.utf8)) }
+        let badSha = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: String(repeating: "a", count: 64), with: String(repeating: "z", count: 64))
+        #expect(throws: (any Error).self) { try PlatformSessionJournal.validatedResponse(Data(badSha.utf8)) }
+    }
 }
