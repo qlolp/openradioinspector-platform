@@ -64,6 +64,8 @@ def payloads():
         "sweep_context": {"sweep_id": "sweep-1", "before": 1, "after": 1},
         "sweep_occupancy": {"sweep_id": "sweep-1", "before": 1, "after": 1, "threshold_dbm": -80},
         "sweep_intercept": {"sweep_id": "sweep-1", "before": 1, "after": 1, "durations_seconds": [0.05, 0.5, 2.5]},
+        "observation_conclusion": {"sweep_id": "sweep-1", "before": 1, "after": 1,
+                                   "durations_seconds": [0.05, 0.5, 2.5], "threshold_dbm": -80},
         "sweep_tolerance_envelope": {"reference_id": "sweep-0", "target_id": "sweep-2",
                                      "upper_deviation_db": 2, "lower_deviation_db": 1},
         "rf_explorer_band_power": {"sweep_id": "rf-source", "start_hz": START, "stop_hz": START + 3 * STEP},

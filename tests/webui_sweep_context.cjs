@@ -41,7 +41,7 @@ function setup() {
     Object.defineProperty(result, 'innerHTML', { set() { throw new Error('Unsafe HTML rendering'); } });
     return result;
   }
-  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept']) dom[name] = element();
+  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion']) dom[name] = element();
   dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5';
   const window = { location: { origin: 'http://server-a' }, addEventListener(event, fn) { events[event] = fn; },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
@@ -359,6 +359,18 @@ async function httpSmoke(base) {
   assert.deepEqual(interceptArtifact.data.durations_seconds, [0.125, 1, 5]);
   assert.equal(interceptArtifact.data.intercept.detection_probability, null);
   console.log('Web HTTP intercept smoke passed: exact sources, timing-only bounds, lossless export');
+  app.dom.threshold.value = '-90';
+  await app.click('conclusion-run');
+  assert.equal(calls.length, 6); assert.match(calls[5].url, /observation-conclusion$/);
+  assert.match(app.dom.conclusion.textContent, /Заключение по окну наблюдения/);
+  assert.match(app.dom.conclusion.textContent, /Вероятность обнаружения: unknown/);
+  app.click('conclusion-export');
+  const conclusionArtifact = JSON.parse(await app.blobs[2].text());
+  assert.equal(conclusionArtifact.format, 'openradioinspector-observation-conclusion');
+  assert.equal(conclusionArtifact.data.threshold_dbm, -90);
+  assert.equal(conclusionArtifact.data.conclusion.method, 'window_observation_conclusion');
+  assert.equal(conclusionArtifact.data.conclusion.detection_probability, null);
+  console.log('Web HTTP conclusion smoke passed: window conclusion, disclaimers, lossless export');
   app.update([], 'context-two', 'spectrum-two'); assert.equal(app.dom.run.disabled, true); assert.equal(app.dom.summary.textContent, '');
   console.log('Web HTTP context smoke passed: 5 × 101 raw bins, offsets -2..2, anchor 4, incomplete side, repeated load, edit, scope reset');
 }
@@ -487,8 +499,114 @@ async function interceptAnalysisAndExport() {
     assert.equal(broken.dom.intercept.textContent, ''); assert.equal(broken.dom.canvas.hidden, true);
   }
 }
+async function conclusionAnalysisAndExport() {
+  const makeEnvelope = (threshold = -60) => {
+    const win = payload();
+    win.durations_seconds = [0.5, 2];
+    win.intercept = {
+      method: 'periodic_scan_bounds', durations_seconds: [0.5, 2], cycle_count: 4,
+      cycle_time_seconds: 4, covered_time_seconds: 2, covered_fraction: 0.5,
+      revisit_seconds: { min: 1, median: 1, max: 1 },
+      covered_cycle_seconds: { min: 0.5, median: 0.5, max: 0.5 },
+      blind_seconds: { min: 0.5, median: 0.5, max: 0.5 },
+      guaranteed_seconds: { lower: 0.5, sequential: 0.5, upper: 0.5 },
+      intercept: [
+        { seconds: 0.5, lower: 1, sequential: 1, upper: 1 },
+        { seconds: 2, lower: 1, sequential: 1, upper: 1 },
+      ],
+      detection_probability: null,
+    };
+    win.items.forEach(item => { item.settings.large_counter = 9007199254740992; });
+    const conclusion = {
+      method: 'window_observation_conclusion',
+      conditions: {
+        started_at: win.items[0].interval.started_at,
+        ended_at: win.items.at(-1).interval.ended_at,
+        duration_seconds: 64.000001,
+        min_hz: win.frequencies_hz[0],
+        max_hz: win.frequencies_hz.at(-1),
+        points: win.points,
+        level_unit: win.level_unit,
+        sweeps: win.items.length,
+        anchor_id: win.anchor_id,
+        stream_id: win.stream_id,
+        session_id: win.session_id,
+        requested: win.requested,
+        missing: win.missing,
+        complete: win.complete,
+        settings: win.items[2].settings,
+      },
+      peak: { level: -84, frequency_hz: win.frequencies_hz[0], offset: 0, sweep_id: win.items.at(-1).id },
+      registered: threshold === null ? null : {
+        threshold_dbm: threshold, comparison: 'strictly_greater', exceeding_samples: 0,
+        sample_count: win.items.length, bins_with_exceedance: 0, bins: win.points,
+        exceedance_counts: Array(win.points).fill(0), top_bins: [],
+      },
+      timing: {
+        cycle_count: 4,
+        bounds: [
+          { seconds: 0.5, at_least: 1, sequential: 1, at_most: 1 },
+          { seconds: 2, at_least: 1, sequential: 1, at_most: 1 },
+        ],
+        shortest_covering_seconds: 0.5,
+        blind_median_seconds: 0.5,
+        blind_max_seconds: 0.5,
+      },
+      detection_probability: null,
+      not_established: [
+        { code: 'absence', text: '«Не обнаружено» не означает «отсутствует».' },
+        { code: 'probability', text: 'Вероятность обнаружения не оценивалась.' },
+        { code: 'missed_transmitter', text: 'Активный передатчик мог остаться незамеченным.' },
+        { code: 'one_frequency', text: 'Оценки даны для одной частоты сетки.' },
+      ],
+    };
+    return { window: win, threshold_dbm: threshold, conclusion };
+  };
+
+  const app = setup();
+  const all = sources(); all.forEach(item => { item.settings.large_counter = 9007199254740992; });
+  app.update(all);
+  app.dom.durations.value = '2, 0.5';
+  app.dom.threshold.value = '-60';
+  const env = makeEnvelope(-60);
+  const rawData = JSON.stringify(env).replaceAll('9007199254740992', '9007199254740993');
+  const raw = '{"contract":"openradioinspector-platform","contract_version":1,"data":' + rawData + '}';
+  const first = app.click('conclusion-run');
+  assert.match(app.requests[0].url, /observation-conclusion$/);
+  assert.deepEqual(JSON.parse(app.requests[0].options.body), {
+    sweep_id: 'source-4', before: 2, after: 2, durations_seconds: [0.5, 2], threshold_dbm: -60,
+  });
+  app.requests[0].resolve(streamResponse([Buffer.from(raw)])); await first;
+  assert.match(app.dom.conclusion.textContent, /Заключение по окну наблюдения/);
+  assert.match(app.dom.conclusion.textContent, /По порогу > -60 dBm/);
+  assert.equal(app.dom['conclusion-export'].disabled, false);
+  app.click('conclusion-export');
+  assert.deepEqual(app.downloads, ['observation-conclusion.json']);
+  const artifact = await app.blobs[0].text();
+  assert.ok(artifact.includes('9007199254740993'));
+  assert.equal(JSON.parse(artifact).format, 'openradioinspector-observation-conclusion');
+
+  // Empty threshold is allowed for conclusion and sends threshold_dbm: null
+  app.dom.threshold.value = '  '; app.dom.threshold.listeners.input();
+  assert.equal(app.dom['conclusion-export'].disabled, true);
+  const second = app.click('conclusion-run');
+  assert.equal(JSON.parse(app.requests[1].options.body).threshold_dbm, null);
+  app.respond(1, makeEnvelope(null)); await second;
+  assert.match(app.dom.conclusion.textContent, /Порог не задан/);
+
+  // Fail-closed: missing 'absence' disclaimer or non-null detection_probability is rejected
+  for (const brokenConclusion of [
+    { detection_probability: 0.5 },
+    { not_established: env.conclusion.not_established.filter(e => e.code !== 'absence') },
+  ]) {
+    const broken = setup(); broken.update(all); broken.dom.durations.value = '0.5, 2'; broken.dom.threshold.value = '-60';
+    const work = broken.click('conclusion-run');
+    broken.respond(0, { ...env, conclusion: { ...env.conclusion, ...brokenConclusion } }); await work;
+    assert.equal(broken.dom.conclusion.textContent, ''); assert.equal(broken.dom.canvas.hidden, true);
+  }
+}
 (async () => {
-  await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
+  await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
   await bodiesAndStatuses(); await fullDrawing(); await platformIntegration(); if (process.argv[4]) await httpSmoke(process.argv[4]);
   console.log('sweep-context behavior checks completed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

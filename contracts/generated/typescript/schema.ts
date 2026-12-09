@@ -2933,6 +2933,12 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/measurement-results",
     "query": []
   },
+  "post_api_v1_sessions_id_observation_conclusion": {
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/observation-conclusion",
+    "query": []
+  },
   "post_api_v1_sessions_id_observations": {
     "max_request_bytes": 16777216,
     "method": "POST",

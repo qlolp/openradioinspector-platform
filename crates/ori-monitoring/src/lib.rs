@@ -1,6 +1,7 @@
 //! Pure deterministic robust-city-v1 parity detector. No archive, HTTP, runtime
 //! ownership or hardware I/O; the core persists checkpoints and evidence.
 mod canonical;
+pub mod conclusion;
 pub mod counts;
 mod detector;
 pub mod intercept;

@@ -5,9 +5,13 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock, patch
+from radioinspector.observation_conclusion import build_conclusion
 from radioinspector.sweep_intercept import summarize_intercept
 from radioinspector.sweep_occupancy import summarize_occupancy
 from radioinspector.windows.client import AverageChangeResult, PlatformClient
+from radioinspector.windows.observation_conclusion import (
+    conclusion_text, save_conclusion_file, validate_conclusion,
+)
 from radioinspector.windows.sweep_intercept import (
     intercept_text, parse_durations_text, save_intercept_file, validate_intercept,
 )
@@ -189,3 +193,91 @@ class InterceptClientTests(unittest.TestCase):
             self.assertEqual(parsed['format'], 'openradioinspector-sweep-intercept')
             self.assertEqual(parsed['format_version'], 1)
             self.assertIsNone(parsed['data']['intercept']['detection_probability'])
+
+
+def conclusion_result(durations=(0.125, 1.0, 5.0), threshold_dbm=-97.0):
+    window = intercept_result(durations)
+    return {
+        'window': window,
+        'threshold_dbm': threshold_dbm,
+        'conclusion': build_conclusion(window, threshold_dbm),
+    }
+
+
+def loaded_conclusion_panel(threshold_text='-97'):
+    p = panel()
+    p.durations = Mock(); p.durations.get.return_value = '5, 0.125, 1'
+    p.threshold = Mock(); p.threshold.get.return_value = threshold_text
+    p.exporting = False
+    p.occupancy_button = Mock(); p.intercept_button = Mock(); p.conclusion_button = Mock(); p.export_button = Mock()
+    thr = None if not threshold_text.strip() else float(threshold_text)
+    data = conclusion_result(threshold_dbm=thr)
+    p.app.snapshot.sweeps = [source(data['window'])]
+    p.analyze_conclusion()
+    raw_window = json.loads(FIXTURE.read_text())['data']
+    raw_window.pop('occupancy', None)
+    raw_window['durations_seconds'] = data['window']['durations_seconds']
+    raw_window['intercept'] = data['window']['intercept']
+    raw_obj = {'window': raw_window, 'threshold_dbm': thr, 'conclusion': data['conclusion']}
+    wire = json.dumps(raw_obj, ensure_ascii=False).replace('9007199254740992', '9007199254740993')
+    p.future.set_result(AverageChangeResult(data, wire))
+    p.finish(p.generation)
+    return p
+
+
+class ConclusionClientTests(unittest.TestCase):
+    def test_golden_matches_core_and_validates_with_and_without_threshold(self):
+        for thr in (-97.0, None):
+            data = conclusion_result(threshold_dbm=thr)
+            self.assertIs(
+                validate_conclusion(data, ('session', 's'), source(data['window']), 2, 2, [5.0, 0.125, 1.0], thr),
+                data,
+            )
+            text = conclusion_text(data)
+            self.assertIn('Не обнаружено', text)
+
+    def test_malformed_conclusion_is_rejected(self):
+        for mutator in (
+            lambda d: d['conclusion'].update(method='wrong'),
+            lambda d: d['conclusion'].update(detection_probability=0.5),
+            lambda d: d['conclusion'].update(not_established=[
+                e for e in d['conclusion']['not_established'] if e['code'] != 'absence'
+            ]),
+            lambda d: d.update(threshold_dbm=-90.0),
+        ):
+            data = conclusion_result()
+            mutator(data)
+            with self.assertRaises(ValueError):
+                validate_conclusion(data, ('session', 's'), source(data['window']), 2, 2, [0.125, 1.0, 5.0], -97.0)
+
+    def test_client_endpoint_and_panel_lossless_export(self):
+        client = PlatformClient('http://localhost:8080')
+        with patch.object(client, '_request', return_value={}) as request:
+            client.observation_conclusion('a/b', 'sweep-3', 2, 2, [5.0, 0.125, 1.0], threshold_dbm=-97)
+            self.assertEqual(request.call_args.args[:2], ('POST', '/sessions/a%2Fb/observation-conclusion'))
+            self.assertEqual(request.call_args.args[2]['durations_seconds'], [0.125, 1.0, 5.0])
+            self.assertEqual(request.call_args.args[2]['threshold_dbm'], -97.0)
+            self.assertTrue(request.call_args.kwargs['preserve_data_json'])
+            client.observation_conclusion('a/b', 'sweep-3', 2, 2, [0.5], threshold_dbm=None)
+            self.assertIsNone(request.call_args.args[2]['threshold_dbm'])
+            for bad_thr in (True, 'bad', float('nan'), float('inf')):
+                with self.assertRaises(ValueError):
+                    client.observation_conclusion('a', 'b', 2, 2, [0.5], threshold_dbm=bad_thr)
+
+        for threshold_text, expected_thr in (('-97', -97.0), ('', None)):
+            p = loaded_conclusion_panel(threshold_text)
+            p.executor.submit.assert_called_once_with(
+                p.app.client.observation_conclusion, 'session', 'sweep-3', 2, 2, [0.125, 1.0, 5.0], expected_thr
+            )
+            with tempfile.TemporaryDirectory() as directory:
+                path = Path(directory) / 'observation-conclusion.json'
+                with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)) as dialog:
+                    p.export_result()
+                self.assertEqual(dialog.call_args.kwargs['initialfile'], 'observation-conclusion.json')
+                saved = path.read_text(encoding='utf-8')
+                self.assertIn('9007199254740993', saved)
+                parsed = json.loads(saved)
+                self.assertEqual(parsed['format'], 'openradioinspector-observation-conclusion')
+                self.assertEqual(parsed['format_version'], 1)
+                self.assertEqual(parsed['data']['threshold_dbm'], expected_thr)
+                self.assertIsNone(parsed['data']['conclusion']['detection_probability'])
