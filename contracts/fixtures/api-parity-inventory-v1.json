@@ -253,6 +253,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/sessions/{id}/observation-conclusion"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/sessions/{id}/frequency-rounding"
     },
     {
@@ -672,8 +676,8 @@
     "radioinspector-task-scheduler"
   ],
   "source_sha256": {
-    "radioinspector/web/server.py": "1d2634c24053207b6d23f66d7bf5484b894172241e5fb421f246661d89a47119",
-    "radioinspector/web/openapi.py": "f738d2ec18ff32214567e79e879b4d0b021c09a34cb9b157a79773a38a15f344",
+    "radioinspector/web/server.py": "477cb6bac39714395d80969d909d70c8c3ca4127cb797764b27f0c6f6d694f4b",
+    "radioinspector/web/openapi.py": "0f118ddb7e8781e1b99227073e6dd54f116284f96b496ff0722ac92872c12efb",
     "radioinspector/monitoring/api.py": "ed2798a715ee1677b65b013ae02712a5459d3a716e0d21f03915af6b6656b88d",
     "radioinspector/tinysa/api.py": "57121e246829eeef1b0a082df447b31122083f6e897701c4de2284ee4db1a327",
     "radioinspector/cli.py": "4a9edce6aad51d00cc4ae0b156e550eb435f78ddda4ed9815acbb7ebcde8db70",
@@ -877,7 +881,7 @@
     "radioinspector/web/event_streams.py": "28576731a49e0004d0c684fea703a146b8ecbf95833f30b85e2274ba11e364af"
   },
   "current_source_snapshot": {
-    "revision": "c53c41f86c30612bd0138e4ef92e973690b5ad67",
+    "revision": "a8ac85c95cb9c4d0b9c892ab4998ae08ec08f1b8",
     "source_sha256": {
       "pyproject.toml": "f90cd0995f5ce84738cefcaa25a6b087ab430c1a8d64cd7d4bfe1e3470d25bcd",
       "radioinspector/cli.py": "2fa2464bf720d18c72458474e8932e0a9176f9c3b78fee0dfb605f328598d953",
@@ -885,8 +889,8 @@
       "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
       "radioinspector/web/event_streams.py": "d5a0e4199b2812ad641cca0fadbd79d33fbc2d4319c01ecb0bb2ed447cf5d07c",
       "radioinspector/web/frequency_routes.py": "acf61aaaf17968e454fa7e1e50f0dc7ed314e8fa56a122c5e240b2f4718485ed",
-      "radioinspector/web/openapi.py": "f738d2ec18ff32214567e79e879b4d0b021c09a34cb9b157a79773a38a15f344",
-      "radioinspector/web/server.py": "1d2634c24053207b6d23f66d7bf5484b894172241e5fb421f246661d89a47119"
+      "radioinspector/web/openapi.py": "0f118ddb7e8781e1b99227073e6dd54f116284f96b496ff0722ac92872c12efb",
+      "radioinspector/web/server.py": "477cb6bac39714395d80969d909d70c8c3ca4127cb797764b27f0c6f6d694f4b"
     }
   }
 }

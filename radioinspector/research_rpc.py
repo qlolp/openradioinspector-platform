@@ -33,6 +33,7 @@ MAX_TOTAL_POINTS = MAX_REQUEST_BYTES // 4
 METHODS = frozenset({
     "compare_sweeps", "sweep_average_comparison", "sweep_average_change_detection",
     "sweep_threshold", "sweep_three_thresholds", "sweep_context", "sweep_occupancy", "sweep_intercept",
+    "observation_conclusion",
     "sweep_mask_analysis", "candidate_frequency_rounding", "frequency_rounding",
     "sweep_quality", "frequency_counter", "dvb_evaluation", "measurement_map",
     "field_strength_rms_v2", "sweep_tolerance_envelope", "rf_explorer_band_power",
@@ -452,6 +453,7 @@ def _analysis(request: dict[str, Any]) -> Any:
         "sweep_context": lambda: service.sweep_context(sid, payload),
         "sweep_occupancy": lambda: service.sweep_occupancy(sid, payload),
         "sweep_intercept": lambda: service.sweep_intercept(sid, payload),
+        "observation_conclusion": lambda: service.observation_conclusion(sid, payload),
         "sweep_tolerance_envelope": lambda: service.sweep_tolerance_envelope(sid, payload),
         "rf_explorer_band_power": lambda: service.rf_explorer_band_power(sid, payload),
         "sweep_mask_analysis": lambda: service.sweep_mask_analysis(sid, payload),

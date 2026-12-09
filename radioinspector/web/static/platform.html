@@ -409,6 +409,8 @@
             <button id="context-export" class="button" type="button" disabled>Экспорт занятости JSON</button>
             <button id="context-intercept-run" class="button" type="button" disabled>Границы перехвата</button>
             <button id="context-intercept-export" class="button" type="button" disabled>Экспорт перехвата JSON</button>
+            <button id="context-conclusion-run" class="button" type="button" disabled>Заключение по окну</button>
+            <button id="context-conclusion-export" class="button" type="button" disabled>Экспорт заключения JSON</button>
             <button id="context-clear" class="button" type="button">Снять якорь и окно</button>
           </div>
           <p>Начальные N1=2 и N2=2 — примеры. Новые свипы не меняют закреплённый якорь или результат; недостающие стороны показываются явно, без ожидания новых данных. Выбранный исходный свип сохраняется локально после ухода из полученного списка: повторная загрузка по кнопке проверит новое окно архива. Редактирование очищает результат; смена области и потеря соединения также сбрасывают сохранённый выбор. Выберите строку, чтобы увидеть все исходные точки её спектра в dBm на общей сетке частот, без интерполяции.</p>
@@ -419,6 +421,8 @@
           <pre id="context-occupancy" aria-live="polite"></pre>
           <p>Границы перехвата — оценки доли моментов начала передачи заданной длительности (lower / sequential / upper) только по интервалам записанных свипов окна, без уровня сигнала, SNR и модели детектора. Вероятность обнаружения не оценивается.</p>
           <pre id="context-intercept" aria-live="polite"></pre>
+          <p>Заключение по окну — условия наблюдения, зарегистрированное по порогу (или без порога, если поле пустое), границы по времени и явный список того, что эти данные не доказывают («не обнаружено» не означает «отсутствует»).</p>
+          <pre id="context-conclusion" aria-live="polite"></pre>
           <ol id="context-items" aria-label="Все свипы контекста с offset, ID, UTC и записанными настройками"></ol>
           <p id="context-selected"></p>
           <canvas id="context-canvas" width="960" height="280" role="img" aria-label="Исходный спектр выбранного свипа контекста, dBm" hidden></canvas>

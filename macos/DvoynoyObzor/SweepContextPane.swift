@@ -17,6 +17,7 @@ final class SweepContextModel: ObservableObject {
     @Published var durationsText = "0.1, 0.5, 1, 5" { didSet { if durationsText != oldValue { clear() } } }
     @Published private(set) var occupancyResult: PlatformSweepOccupancy?
     @Published private(set) var interceptResult: PlatformSweepIntercept?
+    @Published private(set) var conclusionResult: PlatformObservationConclusion?
     @Published private(set) var exporting = false
     private var exportID: UUID?
     @Published var beforeText = "2" { didSet { if beforeText != oldValue { clear() } } }
@@ -39,6 +40,7 @@ final class SweepContextModel: ObservableObject {
 
     private let fetchOccupancy: (PlatformClient, String, String, Int, Int, Double) async throws -> PlatformSweepOccupancy
     private let fetchIntercept: (PlatformClient, String, String, Int, Int, [Double]) async throws -> PlatformSweepIntercept
+    private let fetchConclusion: (PlatformClient, String, String, Int, Int, [Double], Double?) async throws -> PlatformObservationConclusion
 
     init(timeoutNanoseconds: UInt64 = 6_000_000_000,
          fetch: @escaping (PlatformClient, String, String, Int, Int) async throws -> PlatformSweepContext = {
@@ -49,8 +51,11 @@ final class SweepContextModel: ObservableObject {
          },
          fetchIntercept: @escaping (PlatformClient, String, String, Int, Int, [Double]) async throws -> PlatformSweepIntercept = {
              try await $0.sweepIntercept(sessionID: $1, sweepID: $2, before: $3, after: $4, durationsSeconds: $5)
+         },
+         fetchConclusion: @escaping (PlatformClient, String, String, Int, Int, [Double], Double?) async throws -> PlatformObservationConclusion = {
+             try await $0.observationConclusion(sessionID: $1, sweepID: $2, before: $3, after: $4, durationsSeconds: $5, thresholdDbm: $6)
          }) {
-        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept
+        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion
     }
 
     private func count(_ text: String) -> Int? {
@@ -92,7 +97,7 @@ final class SweepContextModel: ObservableObject {
     func reset() { configure(client: nil, scope: nil, sweeps: []) }
     func clear() {
         revision += 1; request?.cancel(); timeout?.cancel(); request = nil; timeout = nil
-        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
+        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
     }
     private func parsedDurations() -> [Double]? {
         let raw = durationsText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -110,35 +115,49 @@ final class SweepContextModel: ObservableObject {
     func loadIntercept() {
         load(withOccupancy: false, withIntercept: true)
     }
-    func load(withOccupancy: Bool = false, withIntercept: Bool = false) {
+    func loadConclusion() {
+        load(withOccupancy: false, withIntercept: false, withConclusion: true)
+    }
+    func load(withOccupancy: Bool = false, withIntercept: Bool = false, withConclusion: Bool = false) {
         guard !pending, let client, let scope, let anchor else { return }
         clear()
         guard let before, let after else { errorText = "Введите целые N1 и N2 от 0 до 16."; return }
         guard PlatformSweepContext.validSource(anchor) else { errorText = "Нужен архивный dBm свип с известными настройками и корректным UTC."; return }
-        let threshold = Double(thresholdText.trimmingCharacters(in: .whitespacesAndNewlines))
+        let trimmedThreshold = thresholdText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let threshold = Double(trimmedThreshold)
         guard !withOccupancy || threshold?.isFinite == true else { errorText = "Введите конечный порог dBm."; return }
-        let durations = withIntercept ? parsedDurations() : nil
-        guard !withIntercept || durations != nil else { errorText = "Введите 1…16 различных длительностей передачи (0, 86400] с через запятую."; return }
+        guard !withConclusion || trimmedThreshold.isEmpty || threshold?.isFinite == true else { errorText = "Введите конечный порог dBm или оставьте поле пустым."; return }
+        let conclusionThreshold: Double? = trimmedThreshold.isEmpty ? nil : threshold
+        let durations = (withIntercept || withConclusion) ? parsedDurations() : nil
+        guard !(withIntercept || withConclusion) || durations != nil else { errorText = "Введите 1…16 различных длительностей передачи (0, 86400] с через запятую."; return }
         let token = revision; pending = true; frozenAnchor = anchor
-        request = Task { [weak self, fetch, fetchOccupancy, fetchIntercept] in
+        request = Task { [weak self, fetch, fetchOccupancy, fetchIntercept, fetchConclusion] in
             do {
                 let analysis: PlatformSweepOccupancy?
                 let interceptAnalysis: PlatformSweepIntercept?
+                let conclusionAnalysis: PlatformObservationConclusion?
                 let value: PlatformSweepContext
                 if withOccupancy, let threshold {
                     let loaded = try await fetchOccupancy(client, scope.session, anchor.id, before, after, threshold)
                     guard loaded.occupancy.thresholdDbm == threshold else { throw PlatformError.invalidResponse("Другой порог занятости") }
-                    analysis = loaded; interceptAnalysis = nil; value = loaded.context
+                    analysis = loaded; interceptAnalysis = nil; conclusionAnalysis = nil; value = loaded.context
                 } else if withIntercept, let durations {
                     let loaded = try await fetchIntercept(client, scope.session, anchor.id, before, after, durations)
                     guard loaded.durationsSeconds == durations else { throw PlatformError.invalidResponse("Другие длительности перехвата") }
-                    analysis = nil; interceptAnalysis = loaded; value = loaded.context
+                    analysis = nil; interceptAnalysis = loaded; conclusionAnalysis = nil; value = loaded.context
+                } else if withConclusion, let durations {
+                    let loaded = try await fetchConclusion(client, scope.session, anchor.id, before, after, durations, conclusionThreshold)
+                    guard loaded.window.durationsSeconds == durations, loaded.thresholdDbm == conclusionThreshold else {
+                        throw PlatformError.invalidResponse("Другие параметры заключения")
+                    }
+                    analysis = nil; interceptAnalysis = nil; conclusionAnalysis = loaded; value = loaded.window.context
                 } else {
-                    analysis = nil; interceptAnalysis = nil; value = try await fetch(client, scope.session, anchor.id, before, after)
+                    analysis = nil; interceptAnalysis = nil; conclusionAnalysis = nil
+                    value = try await fetch(client, scope.session, anchor.id, before, after)
                 }
                 guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
                 try value.validate(anchor: anchor, before: before, after: after)
-                self.occupancyResult = analysis; self.interceptResult = interceptAnalysis; self.result = value; self.selectedOffset = 0; self.finish()
+                self.occupancyResult = analysis; self.interceptResult = interceptAnalysis; self.conclusionResult = conclusionAnalysis; self.result = value; self.selectedOffset = 0; self.finish()
             } catch {
                 guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
                 switch error {
@@ -159,14 +178,17 @@ final class SweepContextModel: ObservableObject {
             self.clear(); self.errorText = "Время ожидания архивного окна истекло. Можно повторить запрос."
         }
     }
-    var canExport: Bool { (occupancyResult != nil || interceptResult != nil) && !pending && !exporting }
+    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil) && !pending && !exporting }
     struct ExportTicket { let id: UUID; let revision: Int; let bytes: Data; let filename: String }
     func beginExport() -> ExportTicket? {
         guard !exporting, !pending else { return nil }
         do {
             let bytes: Data
             let filename: String
-            if let interceptResult {
+            if let conclusionResult {
+                bytes = try conclusionResult.exportData()
+                filename = "observation-conclusion.json"
+            } else if let interceptResult {
                 bytes = try interceptResult.exportData()
                 filename = "sweep-intercept.json"
             } else if let occupancyResult {
@@ -182,7 +204,7 @@ final class SweepContextModel: ObservableObject {
     func finishExport(_ ticket: ExportTicket, to url: URL?) {
         guard exportID == ticket.id else { return }
         defer { exportID = nil; exporting = false }
-        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil) else { return }
+        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil) else { return }
         do { try ticket.bytes.write(to: url, options: .atomic) }
         catch { errorText = describeSession(error) }
     }
@@ -219,12 +241,14 @@ struct RemoteSweepContextPane: View {
                     Button("Загрузить окно") { model.load() }.disabled(!model.canLoad || model.pending)
                     Button("Занятость") { model.load(withOccupancy: true) }.disabled(!model.canLoad || model.pending)
                     Button("Границы перехвата") { model.loadIntercept() }.disabled(!model.canLoad || model.pending)
+                    Button("Заключение по окну") { model.loadConclusion() }.disabled(!model.canLoad || model.pending)
                     Button("Экспорт JSON…") { exportFile() }.disabled(!model.canExport)
                     Button(model.pending ? "Отмена и очистка" : "Очистить окно") { model.clear() }
                     if model.pending { ProgressView().controlSize(.small) }
                 }
                 if let analysis = model.occupancyResult { occupancyView(analysis) }
                 if let intercept = model.interceptResult { interceptView(intercept) }
+                if let conclusion = model.conclusionResult { conclusionView(conclusion) }
                 if let result = model.result { resultView(result) }
                 ErrorLine(text: model.errorText)
                 Text("Только чтение архива по кнопке. Ближайшие свипы того же сеанса и потока упорядочены по UTC начала, затем точному ID. Опрос обновляет только варианты выбора. Выбранный свип и результат не меняются. Это основа N1/N2, не автоматический захват, не настройка ControlTask и не связь с кандидатом.")
@@ -237,6 +261,25 @@ struct RemoteSweepContextPane: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = ticket.filename
         panel.begin { response in model.finishExport(ticket, to: response == .OK ? panel.url : nil) }
+    }
+    private func conclusionView(_ analysis: PlatformObservationConclusion) -> some View {
+        let c = analysis.conclusion
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Заключение по окну наблюдения (не является заключением об отсутствии устройств)").fontWeight(.semibold)
+            Text("Период: \(c.conditions.startedAt) … \(c.conditions.endedAt) (\(c.conditions.durationSeconds) с) · \(c.conditions.sweeps) свипов × \(c.conditions.points) точек · пик \(c.peak.level) \(c.conditions.levelUnit) на \(c.peak.frequencyHz) Гц (\(c.peak.sweepId))")
+            if let reg = c.registered {
+                Text("По порогу > \(reg.thresholdDbm) \(c.conditions.levelUnit): \(reg.exceedingSamples) из \(reg.sampleCount * reg.bins) отсчётов (\(reg.binsWithExceedance) из \(reg.bins) частот). Это не означает отсутствия устройств.")
+            } else {
+                Text("Порог не задан: уровни с порогом не сравнивались.")
+            }
+            DisclosureGroup("Что этим не доказано (\(c.notEstablished.count))") {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(c.notEstablished.indices, id: \.self) { index in
+                        Text("• \(c.notEstablished[index].text)").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
     private func interceptView(_ analysis: PlatformSweepIntercept) -> some View {
         let summary = analysis.intercept

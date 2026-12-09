@@ -28,7 +28,8 @@ TIME = "2026-11-11T00:00:00.123456Z"
 METHODS = (
     "compare_sweeps", "sweep_average_comparison", "sweep_average_change_detection",
     "sweep_threshold", "sweep_three_thresholds", "sweep_context", "sweep_occupancy", "sweep_intercept",
-    "sweep_mask_analysis", "sweep_tolerance_envelope", "candidate_frequency_rounding", "frequency_rounding",
+    "observation_conclusion", "sweep_mask_analysis", "sweep_tolerance_envelope",
+    "candidate_frequency_rounding", "frequency_rounding",
     "sweep_quality", "frequency_counter", "dvb_evaluation", "measurement_map",
 )
 
@@ -103,6 +104,8 @@ def payloads():
         "sweep_context": {"sweep_id": "sweep-1", "before": 1, "after": 1},
         "sweep_occupancy": {"sweep_id": "sweep-1", "before": 1, "after": 1, "threshold_dbm": -80},
         "sweep_intercept": {"sweep_id": "sweep-1", "before": 1, "after": 1, "durations_seconds": [0.05, 0.5, 2.5]},
+        "observation_conclusion": {"sweep_id": "sweep-1", "before": 1, "after": 1,
+                                   "durations_seconds": [0.05, 0.5, 2.5], "threshold_dbm": -80},
         "sweep_tolerance_envelope": {"reference_id": "sweep-0", "target_id": "sweep-2",
                                      "upper_deviation_db": 2, "lower_deviation_db": 1},
         "sweep_mask_analysis": {"sweep_id": "sweep-1", "mask_json": encode(mask).decode()},
@@ -217,7 +220,7 @@ class ResearchRpcParityTests(unittest.TestCase):
             doc = request(method, payloads()[method])
             doc["sweeps"] = []; doc["candidates"] = []
             self.assertEqual(self.assert_error_parity(doc)["code"], "not_found")
-        for method in ("compare_sweeps", "sweep_threshold", "sweep_context", "sweep_occupancy", "sweep_intercept", "frequency_counter"):
+        for method in ("compare_sweeps", "sweep_threshold", "sweep_context", "sweep_occupancy", "sweep_intercept", "observation_conclusion", "frequency_counter"):
             doc = request(method, payloads()[method])
             doc["sweeps"][1]["level_unit"] = "s_meter_count"
             if method == "compare_sweeps": doc["sweeps"][2]["level_unit"] = "s_meter_count"
