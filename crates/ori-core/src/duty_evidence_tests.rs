@@ -421,3 +421,23 @@ async fn room_visits_compare_real_routes_and_keep_originals() {
     );
     core.close().await.unwrap();
 }
+
+#[test]
+fn host_interval_comparison_keeps_disjoint_measurements_and_missing_sources_distinct() {
+    let measured = |start: &str, end: &str| json!({"coverage":"measured","interval":{"started_at":start, "ended_at":end}});
+    let a = measured("2026-01-01T00:00:00Z", "2026-01-01T00:00:01Z");
+    let b = measured("2026-01-01T00:00:01Z", "2026-01-01T00:00:02Z");
+    let c = measured("2026-01-01T00:00:01.000005Z", "2026-01-01T00:00:01.000007Z");
+    assert_eq!(
+        super::duty_evidence::acquisition_timing(&[a.clone(), b.clone(), c]),
+        json!({"gap_us":5,"midpoint_spread_us":1_000_000})
+    );
+    assert_eq!(
+        super::duty_evidence::acquisition_timing(&[a.clone(), b.clone(), b.clone()])["gap_us"],
+        0
+    );
+    assert!(
+        super::duty_evidence::acquisition_timing(&[a, b, json!({"coverage":"unmeasured"})])
+            .is_null()
+    );
+}

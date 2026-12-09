@@ -134,6 +134,13 @@ export interface DutyReference {
   bin_index: number | null;
 }
 export interface DutyReading extends DutyReference {
+  physical_profile?: {
+    profile?: string;
+    firmware?: string;
+    input?: string;
+    detector?: string;
+    mode?: string;
+  } | null;
   device: string;
   role: string;
   quality: string;
@@ -161,6 +168,7 @@ export interface DutyEvidence {
   frequency_hz: number | null;
   analysis_state?: string;
   evidence_source?: string;
+  acquisition_timing?: { gap_us: number; midpoint_spread_us: number } | null;
   classification: 'insufficient_evidence' | 'observed' | 'candidate' | 'corroborated_candidate';
   sources: DutyReading[];
   alert: false;
@@ -182,6 +190,12 @@ export function evidenceMatches(
   )
     return false;
   try {
+    const timing = evidence.acquisition_timing;
+    if (
+      timing != null &&
+      ![timing.gap_us, timing.midpoint_spread_us].every((v) => Number.isSafeInteger(v) && v >= 0)
+    )
+      return false;
     const time = normalizeUTC(evidence.as_of);
     if (
       cursor &&

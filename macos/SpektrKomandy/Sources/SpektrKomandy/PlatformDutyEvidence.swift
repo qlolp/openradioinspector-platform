@@ -18,6 +18,12 @@ public struct PlatformDutyEvidence: Decodable, Sendable {
     public let sources: [PlatformDutyEvidenceSource]
     public let analysisState: String?
     public let evidenceSource: String?
+    public let acquisitionTiming: AcquisitionTiming?
+
+    public struct AcquisitionTiming: Decodable, Sendable {
+        public let gapUs: Int64
+        public let midpointSpreadUs: Int64
+    }
 
     public enum AnalysisDeferral: String, Sendable {
         case acquisitionPressure = "deferred_acquisition_pressure"
@@ -68,6 +74,15 @@ public struct PlatformDutyEvidenceSource: Decodable, Identifiable, Sendable {
     public let candidate: Bool
     public let smallerIsStronger: Bool
     public let simulated: Bool?
+    public let physicalProfile: PhysicalProfile?
+
+    public struct PhysicalProfile: Decodable, Sendable {
+        public let profile: String?
+        public let firmware: String?
+        public let input: String?
+        public let detector: String?
+        public let mode: String?
+    }
 
     fileprivate func route(sessionID: String) -> String? {
         guard let sourceId, !sourceId.isEmpty, !streamId.isEmpty else { return nil }

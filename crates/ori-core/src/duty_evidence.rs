@@ -425,7 +425,7 @@ impl Source {
             "source_kind":kind,"source_id":null,"source_href":null,"interval":null,"frequency_hz":null,"level":null,
             "coverage":"missing","quality":"missing","baseline_p95_dbm":null,"mad_db":null,"excess_db":null,
             "rbw_hz":null,"step_hz":null,"bin_index":null,"candidate":false,"smaller_is_stronger":rx,"age_seconds":self.age,
-            "simulated":null,"baseline_source_ids":[],"window_source_ids":[],"threshold_db":null,"region_kind":null,
+            "physical_profile":null,"simulated":null,"baseline_source_ids":[],"window_source_ids":[],"threshold_db":null,"region_kind":null,
             "detector_version":null,"settings_source":null,"settings_readback":null,"rbw_applied_state":null});
         let Some(raw) = self.raw.as_ref() else {
             return out;
@@ -526,6 +526,15 @@ impl Source {
             } else {
                 "measured"
             });
+        }
+        if src["simulated"] == false && (rx || self.eligible) {
+            let identity = &src["device_identity"];
+            out["physical_profile"] = if rx {
+                json!({"profile": src["receiver_profile"], "firmware": src["receiver_firmware"], "mode": raw["mode"]})
+            } else {
+                json!({"profile": src["receive_profile"], "firmware": identity["firmware"].as_str().and_then(|v|v.lines().next()),
+                       "input": src["active_input"], "detector": src["detector"]})
+            };
         }
         out["frequency_hz"] = json!(hz);
         out["coverage"] = json!("measured");
@@ -648,12 +657,38 @@ fn project(
     };
     let mut view = json!({"schema_version":1,"session_id":session["id"],"plan":session["metadata"]["duty_plan"],"as_of":at,
         "frequency_hz":hz,"classification":classification,"alert":false,"sources":rows});
+    view["acquisition_timing"] = acquisition_timing(&rows);
     if let Some(reason) = deferred {
         view["evidence_source"] = json!("live_committed_heads");
         view["analysis_state"] = json!(reason);
     }
     Ok(view)
 }
+// Host intervals bound acquisition of a whole sweep. A zero gap does not
+// establish a common sampling clock or the timestamp of an individual bin.
+pub(super) fn acquisition_timing(rows: &[Value]) -> Value {
+    if rows.len() != 3 || rows.iter().any(|r| r["coverage"] != "measured") {
+        return Value::Null;
+    }
+    let bounds: Option<Vec<_>> = rows
+        .iter()
+        .map(|r| {
+            let interval = &r["interval"];
+            let start = micros(&interval["started_at"])?;
+            let end = micros(&interval["ended_at"])?;
+            (start <= end).then_some((start, end))
+        })
+        .collect();
+    let Some(bounds) = bounds else {
+        return Value::Null;
+    };
+    let start = bounds.iter().map(|r| r.0).max().unwrap();
+    let end = bounds.iter().map(|r| r.1).min().unwrap();
+    let mid = |(s, e): &(i64, i64)| s + (e - s) / 2;
+    let spread = bounds.iter().map(mid).max().unwrap() - bounds.iter().map(mid).min().unwrap();
+    json!({"gap_us": (start-end).max(0), "midpoint_spread_us": spread})
+}
+
 fn intervals_match(a: &Value, b: &Value) -> bool {
     let Some((a0, a1)) = micros(&a["started_at"]).zip(micros(&a["ended_at"])) else {
         return false;
