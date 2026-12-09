@@ -23,7 +23,7 @@ from radioinspector.contracts import DeviceStream, MonitoringSession, SessionEve
 from radioinspector.dossier_export import (
     CARRIED, DAMAGED, FORMAT, OTHER_SOURCE, export_json, export_text, from_archive, main, parse_frequency,
 )
-from radioinspector.observation_conclusion import IDENTIFICATION_TEXT, LIMITS
+from radioinspector.observation_conclusion import IDENTIFICATION_TEXT, level_limits
 from radioinspector.occupancy_export import MAX_MESSAGE_CHARS
 from radioinspector.period_conclusion import EDGES_TEXT, SELECTION_TEXT, build_period
 from radioinspector.session_journal import OPTION_TEXT, RULE_TEXT, build_journal
@@ -70,7 +70,7 @@ EXAMPLE = """Карточка кандидата по архиву сеанса
 Что этим не доказано.
 - Заключение относится к свипам, записанным в архив к моменту чтения: свипы периода, поступившие позднее, в него не входили.
 - «Не обнаружено» не означает «отсутствует»: молчащий или редко передающий передатчик, проводной, оптический или инфракрасный канал и экранированная техника могли не дать измеримого события.
-- Вероятность обнаружения не оценивалась: расчёт использует только интервалы свипов, без уровня сигнала, отношения сигнал/шум и детектора.
+- Вероятность обнаружения не оценивалась: расчёт сравнивает записанные уровни с одним порогом и не моделирует приёмник, отношение сигнал/шум и детектор.
 - Активный передатчик мог остаться незамеченным из-за антенны, поляризации, удалённости, недостаточного динамического диапазона или сильного соседнего сигнала.
 - Оценки даны для одной частоты сетки: время на частоте, скачки частоты и сигналы шире шага сетки не моделировались.
 - Превышение порога — не опознание источника: зарегистрированный сигнал может быть и легальным, и сторонним; отождествление здесь не выполняется.
@@ -460,8 +460,11 @@ class BuilderTests(unittest.TestCase):
             "selection", "absence", "probability", "missed_transmitter", "one_frequency", "identification",
             "duration", "width", "breaks", "rule"])
         self.assertEqual(texts(build(example_sweeps())), [
-            SELECTION_TEXT, *(text for _, text in LIMITS), IDENTIFICATION_TEXT, EPISODE_DURATION_TEXT, WIDTH_TEXT,
+            SELECTION_TEXT, *(entry["text"] for entry in level_limits("с одним порогом")), IDENTIFICATION_TEXT,
+            EPISODE_DURATION_TEXT, WIDTH_TEXT,
             BREAKS_TEXT.format(length="3"), RULE_TEXT])
+        # The dossier reads the levels: of a window it does not take the words about the intervals.
+        self.assertNotIn("только интервалы", " ".join(texts(build(example_sweeps()))))
         ruled = build(example_sweeps(), max_gap_seconds=12)
         self.assertEqual(texts(ruled)[-1], OPTION_TEXT)
         self.assertNotIn("breaks", codes(ruled))

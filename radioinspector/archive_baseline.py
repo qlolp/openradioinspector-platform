@@ -24,7 +24,7 @@ from statistics import median
 
 from .archive_reader import _with_spaces
 from .contracts import format_time, parse_time
-from .observation_conclusion import LIMITS
+from .observation_conclusion import level_limits
 from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _conditions, _edges, period_bounds
 from .report_text import BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, plural, shown
 from .sweep_settings import acquisition_settings
@@ -68,9 +68,6 @@ OTHER_GRID_TEXT = ('В {runs} наблюдения другая сетка, ко
                    'не входят.')
 SETTINGS_TEXT = ('Настройки свипа различаются внутри эталона и наблюдения {where}: уровни сравнивались при разных '
                  'условиях измерения.')
-# The conclusions of the core over intervals say they use no level: this one compares levels, so it says so itself.
-PROBABILITY_TEXT = ('Вероятность обнаружения не оценивалась: расчёт сравнивает записанные уровни с эталоном той же '
-                    'записи и не моделирует приёмник, отношение сигнал/шум и детектор.')
 SOURCE_TEXT = ('Отличие от эталона — не опознание источника: сигнал выше эталона может быть и легальным, и сторонним; '
                'отождествление здесь не выполняется.')
 
@@ -378,8 +375,7 @@ def build_difference(baseline_items, observed_items, increase_db, *, baseline_st
 def _limits(conditions: dict, runs: list, registered: dict) -> list:
     """What no difference from a baseline establishes, whatever it registered."""
     limits = [{'code': 'selection', 'text': SELECTION_TEXT},
-              *({'code': 'probability', 'text': PROBABILITY_TEXT} if code == 'probability'
-                else {'code': code, 'text': text} for code, text in LIMITS if code != 'one_frequency'),
+              *(entry for entry in level_limits('с эталоном той же записи') if entry['code'] != 'one_frequency'),
               {'code': 'polluted', 'text': POLLUTED_TEXT}, {'code': 'stale', 'text': STALE_TEXT}]
     if registered['exceeding_samples']:
         limits.append({'code': 'identification', 'text': SOURCE_TEXT})
