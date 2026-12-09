@@ -19,7 +19,7 @@ import json
 
 from .contracts import format_time, parse_time
 from .observation_conclusion import (
-    IDENTIFICATION_TEXT, LIMITS, registered_summary, threshold_value, timing_block, timing_text,
+    IDENTIFICATION_TEXT, level_limits, registered_summary, threshold_value, timing_block, timing_text,
 )
 from .report_text import (
     BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, percent_text, plural, shown,
@@ -304,7 +304,7 @@ def _limits(runs: list, before, after) -> list:
     """What no conclusion of a period establishes, whatever it registered."""
     exceeding = sum(run['registered']['exceeding_samples'] for run in runs)
     limits = [{'code': 'selection', 'text': SELECTION_TEXT},
-              *({'code': code, 'text': text} for code, text in LIMITS)]
+              *level_limits('с одним порогом')]
     if exceeding:
         limits.append({'code': 'identification', 'text': IDENTIFICATION_TEXT})
     if before or after:

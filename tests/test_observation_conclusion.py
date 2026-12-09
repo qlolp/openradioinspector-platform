@@ -17,7 +17,7 @@ from radioinspector.conclusion_export import FORMAT, export_json, export_text, l
 from radioinspector.contracts import Sweep, to_primitive
 from radioinspector.intercept_export import FORMAT as INTERCEPT_FORMAT, OCCUPANCY_FORMAT, load_window
 from radioinspector.observation_conclusion import (
-    IDENTIFICATION_TEXT, LIMITS, MAX_TOP_BINS, METHOD, build_conclusion, render_conclusion,
+    IDENTIFICATION_TEXT, LIMITS, MAX_TOP_BINS, METHOD, build_conclusion, level_limits, render_conclusion,
 )
 from radioinspector.report_text import MAX_SHOWN_ID_CHARS, decimal_text, frequency_text, percent_text
 from radioinspector.occupancy_export import MAX_ARTIFACT_BYTES, MAX_MESSAGE_CHARS
@@ -220,6 +220,19 @@ class ConclusionTests(unittest.TestCase):
             [entry["text"] for entry in build_conclusion(model_window(), -75)["not_established"][len(base):]],
             [IDENTIFICATION_TEXT],
         )
+        # The conclusion over a window reads no level and keeps its words; a threshold or a baseline reads them.
+        self.assertEqual(level_limits("с одним порогом")[1], {
+            "code": "probability",
+            "text": "Вероятность обнаружения не оценивалась: расчёт сравнивает записанные уровни с одним порогом и "
+                    "не моделирует приёмник, отношение сигнал/шум и детектор."})
+        self.assertEqual(
+            level_limits("с эталоном той же записи")[1]["text"],
+            "Вероятность обнаружения не оценивалась: расчёт сравнивает записанные уровни с эталоном той же записи и "
+            "не моделирует приёмник, отношение сигнал/шум и детектор.")
+        self.assertEqual([entry for entry in level_limits("x") if entry["code"] != "probability"],
+                         [{"code": code, "text": text} for code, text in LIMITS if code != "probability"])
+        self.assertIn("только интервалы свипов",
+                      build_conclusion(model_window(), -75)["not_established"][1]["text"])
 
     def test_incomplete_window_is_told_with_its_counts(self):
         # Two sweeps with the second as the anchor: one of the two requested sweeps before is missing.
