@@ -14,7 +14,34 @@ public struct PlatformSpectrumScale: Equatable, Sendable {
         return min(1, max(0, (value / magnitude - lower / magnitude) / (upper / magnitude - lower / magnitude)))
     }
     public static func fit(_ levels: [Double]) -> Self? {
-        guard !levels.isEmpty, levels.allSatisfy(\.isFinite), let low = levels.min(), let high = levels.max() else { return nil }
+        var low = Double.infinity
+        var high = -Double.infinity
+        var hasAny = false
+        for level in levels {
+            guard level.isFinite else { return nil }
+            if level < low { low = level }
+            if level > high { high = level }
+            hasAny = true
+        }
+        guard hasAny else { return nil }
+        return fitBounds(low: low, high: high)
+    }
+    public static func fit(sweeps: [PlatformSweep]) -> Self? {
+        var low = Double.infinity
+        var high = -Double.infinity
+        var hasAny = false
+        for sweep in sweeps {
+            for level in sweep.levels {
+                guard level.isFinite else { return nil }
+                if level < low { low = level }
+                if level > high { high = level }
+                hasAny = true
+            }
+        }
+        guard hasAny else { return nil }
+        return fitBounds(low: low, high: high)
+    }
+    private static func fitBounds(low: Double, high: Double) -> Self? {
         let magnitude = max(abs(low), abs(high), 1)
         var padding = max((high / magnitude - low / magnitude) * 0.08, 1 / magnitude)
         func endpoint(_ normalized: Double) -> Double { min(1, max(-1, normalized)) * Double.greatestFiniteMagnitude }
@@ -53,47 +80,81 @@ public struct PlatformSpectrumPresentation: Sendable {
     fileprivate static func same(_ a: String, _ b: String) -> Bool { a.utf8.elementsEqual(b.utf8) }
     // Validate Gregorian UTC without Date rounding or calendar normalization.
     private static func validInterval(_ interval: PlatformInterval) -> Bool {
-        func instant(_ text: String) -> String? {
-            let pattern = #"^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]{1,6})?(?:Z|\+00:00)\z"#
-            guard text.utf8.allSatisfy({ $0 < 128 }), text.range(of: pattern, options: .regularExpression) != nil else { return nil }
-            let bytes = Array(text.utf8)
-            func number(_ start: Int, _ end: Int) -> Int { Int(String(decoding: bytes[start..<end], as: UTF8.self))! }
-            let year = number(0, 4), month = number(5, 7), day = number(8, 10)
-            guard year > 0, (1...12).contains(month), number(11, 13) < 24, number(14, 16) < 60, number(17, 19) < 60 else { return nil }
-            let leap = year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
-            let days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31]
-            guard (1...days[month - 1]).contains(day) else { return nil }
-            let body = text.hasSuffix("Z") ? String(text.dropLast()) : String(text.dropLast(6))
-            let parts = body.split(separator: ".")
-            let fraction = parts.count == 2 ? String(parts[1]) : ""
-            return String(parts[0]) + "." + fraction + String(repeating: "0", count: 6 - fraction.count)
-        }
-        guard let start = instant(interval.startedAt), let end = instant(interval.endedAt) else { return false }
+        guard let start = PlatformUTCInstant.microseconds(interval.startedAt),
+              let end = PlatformUTCInstant.microseconds(interval.endedAt) else { return false }
         return start <= end
     }
-    public var clippedCount: Int { guard let scale else { return 0 }; return sweeps.flatMap(\.levels).filter { $0 < scale.lower || $0 > scale.upper }.count }
+    private static func sameFrequencies(_ a: [Int64], _ b: [Int64]) -> Bool {
+        guard a.count == b.count else { return false }
+        let shared = a.withUnsafeBufferPointer { ap in
+            b.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        return shared || a == b
+    }
+    private static func sameValidatedStorage(_ a: PlatformSweep, _ b: PlatformSweep) -> Bool {
+        guard a.frequenciesHz.count == b.frequenciesHz.count,
+              a.levels.count == b.levels.count,
+              same(a.id, b.id),
+              same(a.sessionId, b.sessionId),
+              same(a.streamId, b.streamId),
+              same(a.levelUnit, b.levelUnit),
+              a.interval == b.interval else { return false }
+        let sameFreq = a.frequenciesHz.withUnsafeBufferPointer { ap in
+            b.frequenciesHz.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        guard sameFreq else { return false }
+        return a.levels.withUnsafeBufferPointer { ap in
+            b.levels.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+    }
+    private static func validBins(_ sweep: PlatformSweep) -> Bool {
+        sweep.frequenciesHz.withUnsafeBufferPointer { freqPtr in
+            sweep.levels.withUnsafeBufferPointer { levelPtr in
+                let count = freqPtr.count
+                guard count > 0, count == levelPtr.count else { return false }
+                var prev = freqPtr[0]
+                guard prev >= 0, prev <= 9_007_199_254_740_991, levelPtr[0].isFinite else { return false }
+                for i in 1..<count {
+                    let f = freqPtr[i]
+                    guard f >= prev, f <= 9_007_199_254_740_991, levelPtr[i].isFinite else { return false }
+                    prev = f
+                }
+                return true
+            }
+        }
+    }
+    public var clippedCount: Int {
+        guard let scale else { return 0 }
+        let low = scale.lower, high = scale.upper
+        var count = 0
+        for sweep in sweeps {
+            for level in sweep.levels where level < low || level > high { count += 1 }
+        }
+        return count
+    }
     public mutating func reset() { self = Self() }
     public mutating func update(scope: Scope, sweeps incoming: [PlatformSweep]) {
+        let canReusePrevious = self.scope == scope && !newest.isEmpty
+        let previousValidated = newest
         guard !scope.server.isEmpty, !scope.session.isEmpty, !scope.stream.isEmpty,
               !incoming.isEmpty, incoming.allSatisfy({ sweep in
-            !sweep.id.isEmpty
+            if canReusePrevious, previousValidated.contains(where: { Self.sameValidatedStorage(sweep, $0) }) {
+                return true
+            }
+            return !sweep.id.isEmpty
                 && Self.same(sweep.sessionId, scope.session)
                 && Self.same(sweep.streamId, scope.stream)
                 && Self.same(sweep.levelUnit, "dBm")
-                && !sweep.frequenciesHz.isEmpty
-                && sweep.frequenciesHz.count == sweep.levels.count
-                && sweep.levels.allSatisfy(\.isFinite)
                 && Self.validInterval(sweep.interval)
-                && sweep.frequenciesHz.allSatisfy { $0 >= 0 && $0 <= 9_007_199_254_740_991 }
-                && zip(sweep.frequenciesHz, sweep.frequenciesHz.dropFirst()).allSatisfy { $0 <= $1 }
+                && Self.validBins(sweep)
         }), let last = incoming.last else { reset(); return }
-        let suffix = Array(incoming.reversed().prefix { $0.frequenciesHz == last.frequenciesHz }.prefix(Self.capacity).reversed())
+        let suffix = Array(incoming.reversed().prefix { Self.sameFrequencies($0.frequenciesHz, last.frequenciesHz) }.prefix(Self.capacity).reversed())
         if paused, self.scope == scope, let frozen = sweeps.last,
            Self.isExplorerSurvey(frozen), Self.isExplorerSurvey(last) {
             newest = suffix
             return
         }
-        if self.scope != scope || sweeps.last?.frequenciesHz != last.frequenciesHz { reset() }
+        if self.scope != scope || !(sweeps.last.map { Self.sameFrequencies($0.frequenciesHz, last.frequenciesHz) } ?? false) { reset() }
         self.scope = scope; newest = suffix
         if !paused { sweeps = suffix }
         if scale == nil { fit() }
@@ -107,12 +168,12 @@ public struct PlatformSpectrumPresentation: Sendable {
         guard !sweeps.isEmpty else { return }
         paused.toggle()
         if !paused {
-            let changedGrid = sweeps.last?.frequenciesHz != newest.last?.frequenciesHz
+            let changedGrid = !((sweeps.last != nil && newest.last != nil) && Self.sameFrequencies(sweeps.last!.frequenciesHz, newest.last!.frequenciesHz))
             sweeps = newest
             if changedGrid { fit() }
         }
     }
-    public mutating func fit() { scale = PlatformSpectrumScale.fit(sweeps.flatMap(\.levels)); error = nil }
+    public mutating func fit() { scale = PlatformSpectrumScale.fit(sweeps: sweeps); error = nil }
     public mutating func setBounds(lower: String, upper: String) {
         guard lower.utf8.allSatisfy({ $0 < 128 }), upper.utf8.allSatisfy({ $0 < 128 }) else {
             error = "Нужны конечные границы: минимум < максимум"; return

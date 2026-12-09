@@ -4,7 +4,7 @@
 
 | Цель | Частный результат | Следующий этап |
 |---|---|---|
-| macos | Персональный ad-hoc DMG, Apple Silicon | Реальная установка на MacBook Air. Для публичной приёмки собрать Developer ID DMG с нотарификацией. |
+| macos | Персональный ad-hoc DMG (`signing=engineering`) либо подписанный и нотарифицированный Developer ID DMG (`signing=developer-id`, Apple Silicon) | Реальная установка на MacBook Air и 8-часовая смена; для `developer-id` задайте переменные и секреты Apple (`MAC_CERTIFICATE_SHA1`, `MAC_TEAM_ID`, профиль `NOTARY_KEYCHAIN_PROFILE` либо `MAC_CERTIFICATE_P12_B64`/`MAC_CERTIFICATE_PASSWORD`/`NOTARY_PRIVATE_KEY_B64`/`NOTARY_KEY_ID`/`NOTARY_ISSUER`). |
 | windows | NSIS, Windows x64, локальный узел и WebView2 | Установка на Windows 11, затем сборка и приёмка окончательных файлов с Authenticode. |
 | pi | DEB для Raspberry Pi 5 arm64 | Приёмка установленного окончательного пакета на Pi с SSD. |
 | linux-amd64 | DEB для Debian x86-64 | Чистая установка окончательного DEB на Debian 12 и 13, аппаратная смена на Debian 13. |

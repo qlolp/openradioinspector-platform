@@ -47,6 +47,8 @@ enum WorkerStop {
     Cancel,
 }
 
+pub(crate) const WORKER_SUMMARY_SESSION_LIMIT: usize = 1000;
+
 #[derive(Debug, thiserror::Error)]
 pub enum DeviceError {
     #[error("{0}")]
@@ -59,6 +61,10 @@ pub enum DeviceError {
     Denied,
     #[error("Device command queue is full")]
     QueueFull,
+    #[error(
+        "Worker summary exceeds the {limit}-session bound; request /api/v1/sessions/{{id}}/workers for a specific session"
+    )]
+    SummaryLimitExceeded { limit: usize },
     #[error("Worker start was cancelled by stop")]
     Cancelled,
     #[error("Device manager is closed")]
@@ -1122,9 +1128,14 @@ impl DeviceManager {
         let sessions = if let Some(id) = session {
             vec![self.session(id).await?]
         } else {
-            let page = self.archive.list_sessions(1000, None).await?;
+            let page = self
+                .archive
+                .list_sessions(WORKER_SUMMARY_SESSION_LIMIT, None)
+                .await?;
             if page.next_cursor.is_some() {
-                return Err(DeviceError::QueueFull);
+                return Err(DeviceError::SummaryLimitExceeded {
+                    limit: WORKER_SUMMARY_SESSION_LIMIT,
+                });
             }
             page.items
                 .iter()
@@ -1148,6 +1159,27 @@ impl DeviceManager {
                 })
             })
             .collect())
+    }
+    /// Bounded aggregate for the global summary: live registry counts plus the
+    /// archive session total, without enumerating sessions or streams. Stays
+    /// available beyond the 1000-session bound of `list(None)`.
+    pub async fn summary_counts(&self) -> DeviceResult<Value> {
+        let sessions = self.archive.registry_counts().await?["sessions"]
+            .as_i64()
+            .ok_or_else(|| DeviceError::Worker("Registry counts missing sessions".into()))?;
+        let registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
+        let mut alive = 0i64;
+        let mut states: BTreeMap<String, i64> = BTreeMap::new();
+        for worker in registry.workers.values() {
+            let snapshot = worker.snapshot();
+            if snapshot.alive {
+                alive += 1;
+            }
+            *states.entry(snapshot.state).or_insert(0) += 1;
+        }
+        Ok(
+            json!({"sessions": sessions, "workers": registry.workers.len(), "alive": alive, "states": states}),
+        )
     }
     pub async fn tune(
         self: &Arc<Self>,

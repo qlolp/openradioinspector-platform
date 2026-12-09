@@ -2,12 +2,12 @@
   "use strict";
 
   // Read-only archive presentation. Window selection and compatibility belong to the core.
-  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export"]
+  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept"]
     .map(name => [name, document.getElementById(`context-${name}`)]));
   if (!dom.status) return;
   const MAX_RESPONSE_BYTES = 2000000;
   let scope = "", snapshot = {}, sweeps = [], pending = null, generation = 0, pinned = null, result = null, chosen = null;
-  let connected = true, suspended = false, resultJSON = null;
+  let connected = true, suspended = false, resultJSON = null, interceptJSON = null;
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const finite = value => typeof value === "number" && Number.isFinite(value);
   const scopeIdentity = value => typeof value === "string" && value.trim().length > 0 &&
@@ -189,7 +189,8 @@
   }
   function discard() {
     dom.occupancy.textContent = "";
-    result = null; resultJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
+    if (dom.intercept) dom.intercept.textContent = "";
+    result = null; resultJSON = null; interceptJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
     dom.canvas.hidden = true; dom.canvas.getContext("2d").clearRect(0, 0, dom.canvas.width, dom.canvas.height);
   }
   function candidate() { return chosen?.id === dom.anchor.value ? chosen : sweeps.find(item => item.id === dom.anchor.value); }
@@ -197,7 +198,9 @@
     const source = candidate();
     dom.run.disabled = suspended || !connected || Boolean(pending) || !source || !snapshot.sessionId || !snapshot.streamId;
     dom["occupancy-run"].disabled = dom.run.disabled;
+    if (dom["intercept-run"]) dom["intercept-run"].disabled = dom.run.disabled;
     if (dom.export) dom.export.disabled = suspended || !connected || Boolean(pending) || !resultJSON;
+    if (dom["intercept-export"]) dom["intercept-export"].disabled = suspended || !connected || Boolean(pending) || !interceptJSON;
     dom.anchor.disabled = suspended || !connected || (!sweeps.length && !chosen);
     dom.source.textContent = source ? `Для следующей загрузки: ${source.id}. ${chosen ? "Выбор сохранён локально; повторная загрузка проверит текущее окно архива." : "Выберите любой полученный dBm свип этого потока."}` : "Нет полученного архивного dBm свипа выбранного потока.";
     dom.pinned.textContent = pinned ? `Зафиксированный якорь (offset 0): ${pinned.source.id}\nСеанс: ${pinned.sessionId} · поток: ${pinned.streamId}\nUTC: ${interval(pinned.source.interval)}\nЗаписанные настройки: ${JSON.stringify(pinned.source.settings)}` : "Якорь не закреплён.";
@@ -302,18 +305,89 @@
       `Наиболее активные точки: ${ranked.length} из ${data.points} (одинаковые частоты сохраняются отдельно)\n` +
       ranked.map(row => `${row.hz} Гц [${row.index}] · ${row.count}/${value.sample_count} · ${(100 * value.sample_fractions[row.index]).toFixed(1)}%`).join("\n");
   }
-  function exportResult() {
-    if (!resultJSON || suspended || !connected || pending || !snapshot.sessionId || !snapshot.streamId) return;
+  function parseDurations() {
+    const raw = (dom.durations?.value || "").trim();
+    if (!raw) throw new Error("Введите 1–16 длительностей передачи в секундах");
+    const parts = raw.split(",").map(s => s.trim());
+    if (parts.length < 1 || parts.length > 16) throw new Error("Допустимо от 1 до 16 длительностей передачи");
+    const values = parts.map(part => {
+      if (!/^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(part)) throw new Error("Длительности задаются числами в секундах через запятую");
+      const value = Number(part);
+      if (!finite(value) || value <= 0 || value > 86400) throw new Error("Каждая длительность должна быть в пределах (0, 86400] с");
+      return value;
+    });
+    if (new Set(values).size !== values.length) throw new Error("Длительности должны быть различными");
+    return [...values].sort((a, b) => a - b);
+  }
+  function validSpread(spread, active) {
+    if (!object(spread)) return false;
+    const keys = ["min", "median", "max"];
+    if (!active) return keys.every(k => spread[k] === null);
+    return keys.every(k => finite(spread[k]) && spread[k] >= 0) && spread.min <= spread.median + 1e-12 && spread.median <= spread.max + 1e-12;
+  }
+  function validateIntercept(data, durations) {
+    const value = data.intercept, cycles = data.items.length - 1;
+    if (!Array.isArray(data.durations_seconds) || !equal(data.durations_seconds, durations) ||
+        !object(value) || value.method !== "periodic_scan_bounds" || !equal(value.durations_seconds, durations) ||
+        value.cycle_count !== cycles || value.detection_probability !== null ||
+        !finite(value.cycle_time_seconds) || value.cycle_time_seconds < 0 ||
+        !finite(value.covered_time_seconds) || value.covered_time_seconds < 0 || value.covered_time_seconds > value.cycle_time_seconds + 1e-12 ||
+        !validSpread(value.revisit_seconds, cycles > 0) || !validSpread(value.covered_cycle_seconds, cycles > 0) ||
+        !validSpread(value.blind_seconds, cycles > 0) || !object(value.guaranteed_seconds) ||
+        !Array.isArray(value.intercept) || value.intercept.length !== durations.length) {
+      throw new Error("Некорректный результат границ перехвата");
+    }
+    const resolved = value.cycle_time_seconds > 0;
+    if (resolved ? (!finite(value.covered_fraction) || value.covered_fraction < 0 || value.covered_fraction > 1) : value.covered_fraction !== null) {
+      throw new Error("Некорректная доля покрытия циклов");
+    }
+    for (const model of ["lower", "sequential", "upper"]) {
+      const g = value.guaranteed_seconds[model];
+      if (resolved ? (!finite(g) || g < 0) : g !== null) throw new Error("Некорректная гарантированная длительность");
+    }
+    if (resolved && (value.guaranteed_seconds.upper > value.guaranteed_seconds.sequential + 1e-12 ||
+        value.guaranteed_seconds.sequential > value.guaranteed_seconds.lower + 1e-12)) {
+      throw new Error("Несогласованный порядок гарантированных длительностей");
+    }
+    value.intercept.forEach((row, index) => {
+      if (!object(row) || row.seconds !== durations[index]) throw new Error("Некорректная строка границ перехвата");
+      if (!resolved) {
+        if (row.lower !== null || row.sequential !== null || row.upper !== null) throw new Error("Оценки без циклов должны быть null");
+      } else {
+        if (![row.lower, row.sequential, row.upper].every(v => finite(v) && v >= 0 && v <= 1) ||
+            row.lower > row.sequential + 1e-12 || row.sequential > row.upper + 1e-12) {
+          throw new Error("Нарушен порядок оценок lower <= sequential <= upper");
+        }
+      }
+    });
+    return value;
+  }
+  function renderIntercept(_data, value) {
+    if (!dom.intercept) return;
+    const resolved = value.cycle_time_seconds > 0;
+    const pct = v => v === null ? "unknown" : `${(100 * v).toFixed(2)}%`;
+    const sec = v => v === null ? "unknown" : `${v} с`;
+    const head = `Циклов: ${value.cycle_count} · время циклов: ${value.cycle_time_seconds} с · покрытие циклов: ${value.covered_time_seconds} с (${pct(value.covered_fraction)})\n` +
+      `Слепое время цикла (медиана / макс): ${sec(value.blind_seconds.median)} / ${sec(value.blind_seconds.max)}\n` +
+      `Наименьшая длительность совпадения с отсчётом (lower / sequential / upper): ${sec(value.guaranteed_seconds.lower)} / ${sec(value.guaranteed_seconds.sequential)} / ${sec(value.guaranteed_seconds.upper)}\n` +
+      `Вероятность обнаружения: unknown (уровень сигнала, SNR и детектор здесь не моделируются)\n`;
+    const rows = value.intercept.map(row =>
+      `τ = ${row.seconds} с → lower: ${resolved ? pct(row.lower) : "unknown"} · sequential: ${resolved ? pct(row.sequential) : "unknown"} · upper: ${resolved ? pct(row.upper) : "unknown"}`
+    ).join("\n");
+    dom.intercept.textContent = head + rows;
+  }
+  function downloadArtifact(format, rawJSON, filename) {
+    if (!rawJSON || suspended || !connected || pending || !snapshot.sessionId || !snapshot.streamId) return;
     let url, link;
     try {
       // Keep the validated wire JSON: arbitrary metadata integers and decimal
       // tokens must not be rounded by a JSON.parse / JSON.stringify round trip.
-      const artifact = `{"format":"openradioinspector-sweep-occupancy","format_version":1,"data":${resultJSON}}\n`;
+      const artifact = `{"format":"${format}","format_version":1,"data":${rawJSON}}\n`;
       url = URL.createObjectURL(new Blob([artifact], {
         type: "application/json;charset=utf-8",
       }));
       link = document.createElement("a");
-      link.href = url; link.download = "sweep-occupancy.json";
+      link.href = url; link.download = filename;
       document.body.appendChild(link); link.click();
       dom.status.textContent = "JSON-артефакт передан браузеру; сохранение файла подтверждается браузером.";
     } catch (error) {
@@ -323,7 +397,15 @@
       if (url) window.setTimeout(() => URL.revokeObjectURL(url), 0);
     }
   }
-  async function load(withOccupancy = false) {
+  function exportResult() {
+    downloadArtifact("openradioinspector-sweep-occupancy", resultJSON, "sweep-occupancy.json");
+  }
+  function exportInterceptResult() {
+    downloadArtifact("openradioinspector-sweep-intercept", interceptJSON, "sweep-intercept.json");
+  }
+  async function load(mode = "context") {
+    const withOccupancy = mode === true || mode === "occupancy";
+    const withIntercept = mode === "intercept";
     if (suspended || !connected || pending || !candidate() || !snapshot.sessionId || !snapshot.streamId) return;
     cancel(); discard(); pinned = null;
     let request, body;
@@ -339,6 +421,8 @@
         const raw = dom.threshold.value.trim();
         if (!raw || !finite(Number(raw))) throw new Error("Введите конечный порог dBm");
         request.threshold = Number(raw); parameters.threshold_dbm = request.threshold;
+      } else if (withIntercept) {
+        request.durations = parseDurations(); parameters.durations_seconds = request.durations;
       }
       body = JSON.stringify(parameters);
       if (new TextEncoder().encode(body).length > 8192) throw new Error("Запрос превышает предел 8192 байт UTF-8");
@@ -351,7 +435,7 @@
     }, 8000);
     pending = { controller, timer }; controls(); dom.status.textContent = `Загрузка контекста якоря ${request.source.id}…`;
     try {
-      const route = withOccupancy ? "sweep-occupancy" : "sweep-context";
+      const route = withOccupancy ? "sweep-occupancy" : withIntercept ? "sweep-intercept" : "sweep-context";
       const response = await fetch(`/api/v1/sessions/${encodeURIComponent(request.sessionId)}/${route}`, {
         method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, cache: "no-store", signal: controller.signal, body,
       });
@@ -362,8 +446,10 @@
       if (payload?.contract !== "openradioinspector-platform" || payload.contract_version !== 1) throw new Error("Неподдерживаемый контракт API");
       const data = validate(payload.data, request);
       const occupancy = withOccupancy ? validateOccupancy(data, request.threshold) : null;
+      const intercept = withIntercept ? validateIntercept(data, request.durations) : null;
       render(data);
       if (occupancy) { renderOccupancy(data, occupancy); resultJSON = received.dataJSON; }
+      if (intercept) { renderIntercept(data, intercept); interceptJSON = received.dataJSON; }
       dom.status.textContent = "Окно ядра зафиксировано как снимок архива. Автоматический захват N1/N2 при обнаружении не реализован. Нет привязки к кандидатам, записи или команд прибору.";
     } catch (error) {
       if (current === generation) { discard(); dom.status.textContent = `Контекст недоступен: ${error.message}. Остальные панели продолжают работать.`; }
@@ -372,9 +458,11 @@
     }
   }
   dom.export?.addEventListener("click", exportResult);
-  dom.run.addEventListener("click", () => load()); dom.clear.addEventListener("click", clear);
-  dom["occupancy-run"].addEventListener("click", () => load(true));
-  for (const name of ["before", "after", "anchor", "threshold"]) dom[name].addEventListener(name === "anchor" ? "change" : "input", () => {
+  dom["intercept-export"]?.addEventListener("click", exportInterceptResult);
+  dom.run.addEventListener("click", () => load("context")); dom.clear.addEventListener("click", clear);
+  dom["occupancy-run"].addEventListener("click", () => load("occupancy"));
+  dom["intercept-run"]?.addEventListener("click", () => load("intercept"));
+  for (const name of ["before", "after", "anchor", "threshold", "durations"]) dom[name]?.addEventListener(name === "anchor" ? "change" : "input", () => {
     if (name === "anchor") {
       const source = sweeps.find(item => item.id === dom.anchor.value);
       try { chosen = source ? clone(source) : (chosen?.id === dom.anchor.value ? chosen : null); } catch (_) { chosen = null; }

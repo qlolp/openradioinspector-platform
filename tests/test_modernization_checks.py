@@ -240,15 +240,44 @@ class ModernizationChecksTests(unittest.TestCase):
                 self.assertFalse(any(destination.glob('*.sqlite')))
 
     def test_timeout_uses_owned_cleanup_and_preserves_partial_modern_output(self):
+        import time
         from tools.modernization.checks import Check
-        command = [sys.executable, '-u', '-c', 'import time; print("modern child started", flush=True); time.sleep(60)']
-        with tempfile.TemporaryDirectory() as folder, patch.object(release, 'modern_commands', return_value=[Check('modern-timeout',command,'node')]), redirect_stdout(io.StringIO()):
-            with self.assertRaises(subprocess.TimeoutExpired):
-                release.release_checks(modern=True, research_python=sys.executable, command_timeout=2, shutdown_timeout=3, report_dir=Path(folder))
-            destination = next(Path(folder).glob('run-*'))
-            self.assertIn('modern child started', (destination / 'modern-timeout.log').read_text())
-            self.assertFalse(json.loads((destination / 'summary.json').read_text())['successful'])
-            self.assertFalse(json.loads((destination / 'modern-results.json').read_text())['successful'])
+        startup_budget = 30 if sys.platform == 'win32' else 10
+        shutdown_budget = 15 if sys.platform == 'win32' else 3
+        with tempfile.TemporaryDirectory() as folder:
+            ready = Path(folder) / 'modern-started'
+            command = [
+                sys.executable, '-u', '-c',
+                f'from pathlib import Path; import time; print("modern child started", flush=True); '
+                f'Path({str(ready)!r}).write_text("ready"); time.sleep(60)',
+            ]
+            wait_target = release.process_ownership.OwnedCommand if os.name == 'posix' else subprocess.Popen
+            original_wait = wait_target.wait
+
+            def wait_after_child_start(process, timeout=None):
+                if timeout == startup_budget:
+                    deadline = time.monotonic() + startup_budget
+                    while not ready.exists() and time.monotonic() < deadline:
+                        time.sleep(0.01)
+                    self.assertTrue(ready.exists(), 'modern child did not become ready')
+                    return original_wait(process, timeout=0.2)
+                return original_wait(process, timeout=timeout)
+
+            with patch.object(release, 'modern_commands', return_value=[Check('modern-timeout', command, 'node')]), \
+                    patch.object(wait_target, 'wait', wait_after_child_start), \
+                    redirect_stdout(io.StringIO()):
+                with self.assertRaises(subprocess.TimeoutExpired):
+                    release.release_checks(
+                        modern=True,
+                        research_python=sys.executable,
+                        command_timeout=startup_budget,
+                        shutdown_timeout=shutdown_budget,
+                        report_dir=Path(folder),
+                    )
+                destination = next(Path(folder).glob('run-*'))
+                self.assertIn('modern child started', (destination / 'modern-timeout.log').read_text())
+                self.assertFalse(json.loads((destination / 'summary.json').read_text())['successful'])
+                self.assertFalse(json.loads((destination / 'modern-results.json').read_text())['successful'])
 
     def test_framework_counts_reject_ignored_filtered_empty_and_skipped_suites(self):
         from tools.modernization.checks import count_tests
@@ -304,6 +333,70 @@ class ModernizationChecksTests(unittest.TestCase):
                 result=json.loads(report.read_text())
                 self.assertEqual(result['successful'],expected==0)
                 self.assertEqual(result['tests_run'],result['discovered_tests'])
+
+
+class ParallelismAndCacheTests(unittest.TestCase):
+    def test_parallelism_defaults_to_two_and_validates_override(self):
+        from tools.modernization import checks
+        self.assertEqual(checks.parallelism({}), '2')
+        self.assertEqual(checks.parallelism({'ORI_CI_JOBS': '8'}), '8')
+        for value in ('0', '65', '-1', 'x', '', '2.5'):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                checks.parallelism({'ORI_CI_JOBS': value})
+
+    def test_plan_uses_lane_parallelism_for_compilers_and_vitest(self):
+        from tools.modernization import checks
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder)
+            with patch.object(checks, 'tool', side_effect=lambda name, env: '/prepared/' + name), \
+                    patch.object(checks, 'npm_command', return_value=['/prepared/node', '/prepared/npm-cli.js']):
+                plan = checks.commands(release.ROOT, directory, {'ORI_CI_JOBS': '4'},
+                                       research_python=sys.executable, swift=True)
+            by_name = {check.name: check.command for check in plan}
+            for name in ('modern-rust-clippy', 'modern-rust-tests', 'modern-swift-contracts', 'modern-swift-protobuf'):
+                command = by_name[name]
+                self.assertEqual(command[command.index('-j') + 1], '4', name)
+            self.assertIn('--maxWorkers=4', by_name['modern-web-tests'])
+
+    def test_cache_directory_defaults_to_run_temporary_and_validates_provisioning(self):
+        from tools.modernization import checks
+        with tempfile.TemporaryDirectory() as folder:
+            directory = Path(folder) / "run"
+            directory.mkdir()
+            self.assertEqual(checks.cache_directory({}, directory, 'rust', release.ROOT), directory / 'rust')
+            cache = Path(folder) / "cache"
+            target = checks.cache_directory({'ORI_PILOT_CACHE_ROOT': str(cache)}, directory, 'rust', release.ROOT)
+            self.assertEqual(target, cache.resolve() / 'rust')
+            self.assertTrue(target.is_dir())
+            if os.name == 'posix':
+                self.assertEqual(stat.S_IMODE(cache.stat().st_mode), 0o700)
+            for bad in ('relative/path', str(release.ROOT / 'docs')):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    checks.cache_directory({'ORI_PILOT_CACHE_ROOT': bad}, directory, 'rust', release.ROOT)
+            if os.name == 'posix':
+                link = Path(folder) / 'link'
+                link.symlink_to(cache, target_is_directory=True)
+                with self.assertRaises(ValueError):
+                    checks.cache_directory({'ORI_PILOT_CACHE_ROOT': str(link)}, directory, 'rust', release.ROOT)
+
+    def test_modern_environment_uses_cache_root_and_lane_jobs(self):
+        captured = []
+
+        def check(directory, environment, **kwargs):
+            captured.append(environment)
+
+        with tempfile.TemporaryDirectory() as folder:
+            cache = Path(folder) / 'cache'
+            with patch.object(release, 'run_modern_checks', side_effect=check), \
+                    patch.dict(os.environ, {'ORI_PILOT_CACHE_ROOT': str(cache), 'ORI_CI_JOBS': '6'}), \
+                    redirect_stdout(io.StringIO()):
+                release.release_checks(modern=True, research_python=sys.executable)
+            environment = captured[0]
+            self.assertEqual(environment['CARGO_BUILD_JOBS'], '6')
+            self.assertEqual(environment['RUST_TEST_THREADS'], '6')
+            self.assertEqual(environment['RAYON_NUM_THREADS'], '2')
+            self.assertEqual(environment['GOMAXPROCS'], '2')
+            self.assertEqual(Path(environment['CARGO_TARGET_DIR']), cache.resolve() / 'modern-rust-target')
 
 
 if __name__ == '__main__':

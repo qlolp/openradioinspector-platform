@@ -59,7 +59,64 @@ pub(crate) fn strings(value: &Value, key: &str) -> Result<()> {
     }
     Ok(())
 }
+fn is_canonical_utc_micros(raw: &str) -> bool {
+    let b = raw.as_bytes();
+    if b.len() != 27
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+        || b[19] != b'.'
+        || b[26] != b'Z'
+    {
+        return false;
+    }
+    for &idx in &[
+        0, 1, 2, 3, 5, 6, 8, 9, 11, 12, 14, 15, 17, 18, 20, 21, 22, 23, 24, 25,
+    ] {
+        if !b[idx].is_ascii_digit() {
+            return false;
+        }
+    }
+    let d2 = |i: usize| (b[i] - b'0') * 10 + (b[i + 1] - b'0');
+    let year = (b[0] - b'0') as u32 * 1000
+        + (b[1] - b'0') as u32 * 100
+        + (b[2] - b'0') as u32 * 10
+        + (b[3] - b'0') as u32;
+    let month = d2(5);
+    let day = d2(8);
+    let hour = d2(11);
+    let minute = d2(14);
+    let second = d2(17);
+    if year == 0
+        || !(1..=12).contains(&month)
+        || day == 0
+        || hour > 23
+        || minute > 59
+        || second > 59
+    {
+        return false;
+    }
+    let leap = (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400);
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if leap {
+                29
+            } else {
+                28
+            }
+        }
+        _ => return false,
+    };
+    day <= max_day
+}
 pub(crate) fn utc(raw: &str) -> Result<String> {
+    if is_canonical_utc_micros(raw) {
+        return Ok(raw.to_owned());
+    }
     let parsed = DateTime::parse_from_rfc3339(raw)
         .or_else(|_| DateTime::parse_from_str(raw, "%Y-%m-%d %H:%M:%S%.f%:z"))
         .map_err(|_| invalid("UTC timestamp"))?;

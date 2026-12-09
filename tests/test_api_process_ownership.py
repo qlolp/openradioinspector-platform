@@ -254,16 +254,18 @@ if os.name == "posix":
 
 
 def inherited_pipe_scenario(self, *, changed_group):
+    startup_timeout = 45 if sys.platform == "win32" else 10
+    cleanup_join = 25 if sys.platform == "win32" else 7
     with socket.socket() as listener:
         listener.bind(("127.0.0.1", 0))
         listener.listen(1)
-        listener.settimeout(10)
+        listener.settimeout(startup_timeout)
         port = listener.getsockname()[1]
         child = (
             "import json,os,socket;"
             f"os.setpgrp() if {changed_group!r} and os.name=='posix' else None;"
-            f"connection=socket.create_connection(('127.0.0.1',{port}),timeout=10);"
-            "connection.settimeout(15);"
+            f"connection=socket.create_connection(('127.0.0.1',{port}),timeout={startup_timeout});"
+            f"connection.settimeout({startup_timeout + 15});"
             "connection.sendall(json.dumps({'pid':os.getpid(),'sid':os.getsid(0) if os.name=='posix' else None,'pgid':os.getpgrp() if os.name=='posix' else None}).encode()+b'\\n');"
             + READY_STDOUT + ";connection.recv(1);connection.close()"
         )
@@ -278,7 +280,7 @@ def inherited_pipe_scenario(self, *, changed_group):
 
         def wait_after_fixture_ready(process, timeout):
             processes.append(process)
-            if not fixture_ready.wait(10):
+            if not fixture_ready.wait(startup_timeout):
                 raise AssertionError("controlled child did not reach readiness")
             return wait(process, timeout)
 
@@ -299,7 +301,7 @@ def inherited_pipe_scenario(self, *, changed_group):
         connection = None
         try:
             connection, _ = listener.accept()
-            connection.settimeout(10)
+            connection.settimeout(startup_timeout)
             with connection.makefile("rb") as record_stream:
                 record = json.loads(record_stream.readline())
             fixture_ready.set()
@@ -310,7 +312,7 @@ def inherited_pipe_scenario(self, *, changed_group):
                     self.assertNotEqual(record["pgid"], record["sid"])
                 else:
                     self.assertNotEqual(record["pid"], record["pgid"])
-            running.join(7)
+            running.join(cleanup_join)
             self.assertFalse(
                 running.is_alive(), "probe did not bound its owned cleanup"
             )
@@ -331,7 +333,7 @@ def inherited_pipe_scenario(self, *, changed_group):
             if connection is not None:
                 connection.close()  # Explicit fixture lifeline; no PID/name signals.
             fixture_ready.set()
-            running.join(10)
+            running.join(cleanup_join)
             wait_patch.stop()
             self.assertFalse(running.is_alive())
 
@@ -339,14 +341,15 @@ def inherited_pipe_scenario(self, *, changed_group):
 class ActualProbeOwnershipTests(unittest.TestCase):
     def test_live_target_hits_command_deadline_and_original_owner_closes_it(self):
         wait = owned_process.ManagedProcess.wait
+        startup_timeout = 30 if sys.platform == "win32" else 10
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
-            listener.settimeout(10)
+            listener.settimeout(startup_timeout)
             port = listener.getsockname()[1]
             script = (
                 "import socket;"
-                f"s=socket.create_connection(('127.0.0.1',{port}),timeout=10);"
+                f"s=socket.create_connection(('127.0.0.1',{port}),timeout={startup_timeout});"
                 "s.sendall(b'r');s.recv(1)"
             )
             owners = []
@@ -355,7 +358,7 @@ class ActualProbeOwnershipTests(unittest.TestCase):
             def wait_for_live_child(process, timeout):
                 connection, _ = listener.accept()
                 connections.append(connection)
-                connection.settimeout(5)
+                connection.settimeout(startup_timeout)
                 self.assertEqual(connection.recv(1), b"r")
                 self.assertIsNone(process.returncode)
                 owners.append(process)
@@ -467,11 +470,14 @@ class ManagedProcessTests(unittest.TestCase):
             self.assertEqual([times[stage] for stage in stages], sorted(times[stage] for stage in stages))
             self.assertNotIn("anchor_reaped", times)
         finally:
+            stop_timeout = 10 if sys.platform == "win32" else 2
             for process in processes:
-                process.stop(2)
+                process.stop(stop_timeout)
                 process.dispose()
 
     def test_merged_node_output_has_one_aggregate_budget(self):
+        wait_timeout = 30 if sys.platform == "win32" else 5
+        stop_timeout = 10 if sys.platform == "win32" else 2
         process = owned_process.ManagedProcess(
             [
                 sys.executable,
@@ -482,13 +488,13 @@ class ManagedProcessTests(unittest.TestCase):
         ).start()
         try:
             with self.assertRaisesRegex(owned_process.ManagedError, "output_budget"):
-                process.wait(5)
-            process.stop(2)
+                process.wait(wait_timeout)
+            process.stop(stop_timeout)
             stdout, stderr = process.outputs()
             self.assertEqual(len(stdout), 256 * 1024)
             self.assertEqual(stderr, b"")
         finally:
-            process.stop(2)
+            process.stop(stop_timeout)
             process.dispose()
 
     def test_stream_caps_are_separate_and_native_stderr_is_not_merged(self):
@@ -514,12 +520,14 @@ class ManagedProcessTests(unittest.TestCase):
     def test_failed_release_retains_an_independent_lease_then_original_authority_recovers(
         self,
     ):
+        wait_timeout = 30 if sys.platform == "win32" else 5
+        stop_timeout = 10 if sys.platform == "win32" else 2
         caller = tempfile.TemporaryDirectory()
         process = owned_process.ManagedProcess(
             [sys.executable, "-c", "print('complete')"], cwd=caller.name
         ).start()
         try:
-            self.assertEqual(process.wait(5), 0)
+            self.assertEqual(process.wait(wait_timeout), 0)
             authority_handle = (
                 process.owner if process.owner is not None else process.job
             )
@@ -532,7 +540,7 @@ class ManagedProcessTests(unittest.TestCase):
                 ),
                 self.assertRaises(OwnershipError),
             ):
-                process.finish()
+                process.finish(stop_timeout)
             self.assertFalse(process.closed)
             lease = Path(process.recovery)
             caller.cleanup()
@@ -545,8 +553,8 @@ class ManagedProcessTests(unittest.TestCase):
                 self.assertEqual(authority["kind"], "retained_windows_job")
             with self.assertRaises(owned_process.ManagedError):
                 process.dispose()
-            process.stop(2)
-            process.stop(2)
+            process.stop(stop_timeout)
+            process.stop(stop_timeout)
             self.assertTrue(process.closed)
             self.assertEqual(process.returncode, 0)
             process.dispose()
@@ -554,7 +562,7 @@ class ManagedProcessTests(unittest.TestCase):
             self.assertFalse(lease.exists())
         finally:
             caller.cleanup()
-            process.stop(2)
+            process.stop(stop_timeout)
             process.dispose()
 
     def test_windows_assignment_precedes_go_and_native_dword_is_preserved(self):
@@ -681,15 +689,16 @@ class ActualNodeOwnershipTests(unittest.TestCase):
     def test_leader_zero_and_removed_readiness_do_not_claim_join_with_a_live_descendant(
         self,
     ):
+        startup_timeout = 45 if sys.platform == "win32" else 10
         with socket.socket() as listener, tempfile.TemporaryDirectory() as temporary:
             listener.bind(("127.0.0.1", 0))
             listener.listen(1)
-            listener.settimeout(10)
+            listener.settimeout(startup_timeout)
             port = listener.getsockname()[1]
             child = (
                 "import os,socket;os.setpgrp() if os.name=='posix' else None;"
-                f"connection=socket.create_connection(('127.0.0.1',{port}),timeout=10);"
-                "connection.settimeout(15);" + READY_STDOUT + ";connection.recv(1)"
+                f"connection=socket.create_connection(('127.0.0.1',{port}),timeout={startup_timeout});"
+                f"connection.settimeout({startup_timeout + 15});" + READY_STDOUT + ";connection.recv(1)"
             )
 
             class FixtureNode(OwnedNode):

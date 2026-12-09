@@ -38,6 +38,19 @@ struct MonitoringWorkspacePane: View {
     @State private var historyMinHz = ""
     @State private var historyMaxHz = ""
     @State private var historyEventOnly = false
+    @State private var shiftJournalNotice = ""
+    @State private var nodeWorkersSummary: PlatformNodeWorkerSummary?
+    @State private var nodeWorkersLoading = false
+    @State private var nodeWorkersError = ""
+    @State private var wifiEntries: [NativeWifiInventoryEntry] = []
+    @State private var wifiSSID = ""
+    @State private var wifiBSSID = ""
+    @State private var wifiChannel = "6"
+    @State private var wifiEncryption = "WPA2"
+    @State private var wifiAuthorized = true
+    @State private var wifiImportJSON = ""
+    @State private var wifiNotice = ""
+    @State private var wifiError = ""
 
     var body: some View {
         GroupBox(mode == .monitoring ? "Охрана · проект и события" : "Исследование · история и контекст") {
@@ -55,6 +68,7 @@ struct MonitoringWorkspacePane: View {
                 preparation
                 receiverControls
                 allowedControls
+                siteSecurityControls
                 operationsSettingsControls
                 detectorControls
                 storageControls
@@ -298,6 +312,156 @@ struct MonitoringWorkspacePane: View {
                 }
                 Toggle("Наблюдать изменения разрешённого сигнала", isOn: $watchChanges)
             }.disabled(workspace.selected.isEmpty || workspace.pending)
+        }
+    }
+
+    private var siteSecurityControls: some View {
+        let coverageRows = NativeBandCoverage.rows(
+            status: workspace.status,
+            sessionID: workspace.project["active_session_id"].text
+        )
+        let journalSources = workspace.signalQueue.rows.isEmpty
+            ? workspace.events
+            : workspace.signalQueue.rows.map(\.value)
+        let journal = NativeShiftJournalSummary(events: journalSources, coverageRows: coverageRows)
+        let siteTitle = workspace.project["site"].text
+        let projectTitle = workspace.project["name"].text
+        return DisclosureGroup("Контроль РЧО объекта и журнал смены") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Объект: \(siteTitle.isEmpty ? "—" : siteTitle) · Проект: \(projectTitle.isEmpty ? "—" : projectTitle)")
+                Text("Эталон: \(workspace.preflight["baseline_ready"].bool == true ? "подтверждён" : "не подтверждён")")
+                Text("Журнал смены (загружено \(journal.total)): неразрешённых открыто \(journal.unauthorizedOpen) · не рассмотрено \(journal.unreviewed) · изменений разрешённых \(journal.authorizedChanged) · на исследовании \(journal.investigated) · ложных \(journal.falsePositive) · пропусков покрытия \(journal.coverageGaps)")
+                    .monospacedDigit()
+                if !journal.overdueBands.isEmpty {
+                    Text("Пропуски покрытия: " + journal.overdueBands.joined(separator: ", "))
+                        .foregroundStyle(.orange)
+                }
+                Text("То, что вошло в эталон, не вызовет тревогу. Пропуск покрытия — не тишина в эфире. Программа не делает автоматических выводов о «закладках».")
+                    .foregroundStyle(.secondary)
+                HStack {
+                    Button("Копировать журнал смены JSON") {
+                        if let data = try? journal.exportJSON(
+                            projectID: workspace.selected,
+                            projectName: projectTitle,
+                            site: siteTitle,
+                            exportedAtUTC: NativeTimeWindow.iso(Date())
+                        ), let text = String(data: data, encoding: .utf8) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                            shiftJournalNotice = "Журнал ori.shift-journal.v1 скопирован в буфер обмена."
+                        }
+                    }.disabled(workspace.selected.isEmpty)
+                    Button("Сводка исполнителей узла") {
+                        guard let client, !nodeWorkersLoading else { return }
+                        nodeWorkersLoading = true
+                        nodeWorkersError = ""
+                        Task { @MainActor in
+                            defer { nodeWorkersLoading = false }
+                            do {
+                                nodeWorkersSummary = try await client.nodeWorkerSummary()
+                            } catch {
+                                nodeWorkersError = error.localizedDescription
+                            }
+                        }
+                    }.disabled(client == nil || nodeWorkersLoading)
+                }
+                if !shiftJournalNotice.isEmpty { Text(shiftJournalNotice).foregroundStyle(.secondary) }
+                if let summary = nodeWorkersSummary {
+                    switch summary {
+                    case .workers(let workers):
+                        Text("Исполнители узла: активных \(summary.aliveWorkers) из \(workers.count)")
+                            .monospacedDigit()
+                    case .counts(let counts):
+                        Text("Агрегат узла (>1000 сеансов, архивных сеансов \(counts.sessions)): активных исполнителей \(counts.alive) из \(counts.workers)")
+                            .monospacedDigit()
+                    }
+                }
+                ErrorLine(text: nodeWorkersError)
+                Divider()
+                let caps = workspace.decodeCapabilities
+                Text("Разбор содержимого (/capabilities): AF-фрагменты \(caps.afEvidenceExport ? "поддерживаются" : "не заявлены") · обратное чтение AR-DV1 \(caps.verifiedReceiverReadback ? "поддерживается" : "не заявлено") · цифровые IQ-декодеры \(caps.advertisedDigitalStandards.isEmpty ? "не заявлены" : caps.advertisedDigitalStandards.joined(separator: ", "))")
+                Text("Криптографическая расшифровка трафика не заявляется.")
+                    .foregroundStyle(.secondary)
+                wifiInventoryControls
+            }.font(.caption)
+        }
+    }
+
+    private var wifiInventoryControls: some View {
+        let authorizedCount = wifiEntries.filter(\.authorized).count
+        let unlistedCount = wifiEntries.count - authorizedCount
+        return DisclosureGroup("Опциональный инвентарь Wi-Fi 2,4 / 5 ГГц") {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Отдельный инвентарь Wi-Fi 2,4 / 5 ГГц. Некалиброванный RSSI адаптера никогда не смешивается с уровнями dBm анализатора спектра Guard.")
+                    .foregroundStyle(.secondary)
+                Text("Точек доступа: \(wifiEntries.count) · разрешённых: \(authorizedCount) · непроверенных: \(unlistedCount)")
+                    .monospacedDigit()
+                HStack {
+                    TextField("SSID", text: $wifiSSID)
+                    TextField("BSSID (AA:BB:CC:DD:EE:FF)", text: $wifiBSSID)
+                    TextField("Канал", text: $wifiChannel).frame(width: 70)
+                    TextField("Защита", text: $wifiEncryption).frame(width: 90)
+                }
+                Toggle("Разрешённая точка доступа объекта", isOn: $wifiAuthorized)
+                HStack {
+                    Button("Добавить точку Wi-Fi") {
+                        wifiError = ""; wifiNotice = ""
+                        do {
+                            let entry = try NativeWifiInventory.createEntry(
+                                bssid: wifiBSSID,
+                                ssid: wifiSSID,
+                                channel: Int(wifiChannel) ?? -1,
+                                encryption: wifiEncryption,
+                                authorized: wifiAuthorized,
+                                observedAt: NativeTimeWindow.iso(Date())
+                            )
+                            var filtered = wifiEntries.filter { $0.bssid != entry.bssid }
+                            guard filtered.count < NativeWifiInventory.maxEntries else {
+                                throw NativeWifiInventoryError.limitExceeded
+                            }
+                            filtered.append(entry)
+                            wifiEntries = filtered
+                            wifiSSID = ""
+                            wifiBSSID = ""
+                        } catch {
+                            wifiError = error.localizedDescription
+                        }
+                    }.disabled(wifiBSSID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Копировать Wi-Fi JSON") {
+                        wifiError = ""; wifiNotice = ""
+                        if let data = try? NativeWifiInventory.exportJSON(
+                            entries: wifiEntries,
+                            projectID: workspace.selected,
+                            site: workspace.project["site"].text,
+                            exportedAtUTC: NativeTimeWindow.iso(Date())
+                        ), let text = String(data: data, encoding: .utf8) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                            wifiNotice = "Инвентарь ori.wifi-inventory.v1 скопирован в буфер обмена."
+                        }
+                    }.disabled(wifiEntries.isEmpty)
+                }
+                ForEach(wifiEntries, id: \.bssid) { item in
+                    let rssiText = item.reportedRSSIDbm.map { String(format: " · RSSI %.1f dBm (некалибр.)", $0) } ?? ""
+                    Text("\(item.ssid.isEmpty ? "Скрытый SSID" : item.ssid) · \(item.bssid) · ch \(item.channel) (\(NativeAnalyzerDraft.mhz(item.frequencyHz)) МГц)\(rssiText) · \(item.authorized ? "разрешена" : "не рассмотрена")")
+                        .monospacedDigit()
+                }
+                HStack {
+                    TextField("Импорт JSON (ori.wifi-inventory.v1 или массив сетей)", text: $wifiImportJSON)
+                    Button("Импортировать") {
+                        wifiError = ""; wifiNotice = ""
+                        do {
+                            wifiEntries = try NativeWifiInventory.parseImport(wifiImportJSON)
+                            wifiImportJSON = ""
+                            wifiNotice = "Импортировано сетей Wi-Fi: \(wifiEntries.count)."
+                        } catch {
+                            wifiError = error.localizedDescription
+                        }
+                    }.disabled(wifiImportJSON.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+                if !wifiNotice.isEmpty { Text(wifiNotice).foregroundStyle(.secondary) }
+                ErrorLine(text: wifiError)
+            }
         }
     }
 
@@ -680,6 +844,26 @@ struct MonitoringWorkspacePane: View {
                 .disabled(workspace.researchPending.contains("audio-evidence"))
             if workspace.audioEvidenceInfo != .null {
                 Text("\(workspace.audioEvidenceInfo["frame_count"].scalar) отсчётов · \(workspace.audioEvidenceInfo["sample_rate_hz"].scalar) Гц").font(.caption)
+                if let totalFrames = workspace.audioEvidenceInfo["frame_count"].integer,
+                   let sampleRate = workspace.audioEvidenceInfo["sample_rate_hz"].integer,
+                   totalFrames > 0, sampleRate > 0 {
+                    HStack {
+                        Button("Вся запись") {
+                            audioStartFrame = "0"
+                            audioEndFrame = String(totalFrames)
+                        }
+                        if totalFrames > sampleRate * 5 {
+                            Button("Первые 5 с") {
+                                audioStartFrame = "0"
+                                audioEndFrame = String(sampleRate * 5)
+                            }
+                            Button("Последние 5 с") {
+                                audioStartFrame = String(totalFrames - sampleRate * 5)
+                                audioEndFrame = String(totalFrames)
+                            }
+                        }
+                    }.controlSize(.small)
+                }
                 HStack {
                     TextField("Начальный отсчёт", text: $audioStartFrame)
                     TextField("Конечный отсчёт (не включён)", text: $audioEndFrame)
@@ -694,6 +878,10 @@ struct MonitoringWorkspacePane: View {
                         let label = audioMarkLabel
                         workspace.perform { await workspace.saveAudioMark(range, label: label) }
                     }.disabled(selectedAudioRange == nil || audioMarkLabel.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || workspace.researchPending.contains("audio-mark"))
+                    Button("Прослушать фрагмент") {
+                        guard let range = selectedAudioRange else { return }
+                        workspace.perform { await workspace.playAudioClip(range) }
+                    }.disabled(selectedAudioRange == nil || workspace.researchPending.contains("audio-clip-play"))
                     Button("Экспортировать фрагмент WAV") {
                         guard let range = selectedAudioRange else { return }
                         let panel = NSSavePanel(); panel.allowedContentTypes = [UTType(filenameExtension: "wav") ?? .audio]

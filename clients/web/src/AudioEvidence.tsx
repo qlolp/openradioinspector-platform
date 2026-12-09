@@ -42,12 +42,22 @@ export function AudioEvidence({
     [label, setLabel] = useState('');
   const [busy, setBusy] = useState(false),
     [error, setError] = useState(''),
-    [notice, setNotice] = useState('');
+    [notice, setNotice] = useState(''),
+    [previewUrl, setPreviewUrl] = useState('');
   const scope = useRef<AbortController>(undefined);
+  const previewRef = useRef('');
+  const clearPreview = () => {
+    if (previewRef.current) {
+      URL.revokeObjectURL(previewRef.current);
+      previewRef.current = '';
+    }
+    setPreviewUrl('');
+  };
   const base = `/monitoring-projects/${encodePathSegment(projectId)}/events/${encodePathSegment(eventId)}/audio`;
   useEffect(() => {
     const controller = new AbortController();
     scope.current = controller;
+    clearPreview();
     setInfo(undefined);
     setPage({ items: [], next_cursor: null });
     setStart('0');
@@ -85,7 +95,13 @@ export function AudioEvidence({
         .finally(() => {
           if (!controller.signal.aborted && scope.current === controller) setBusy(false);
         });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      if (previewRef.current) {
+        URL.revokeObjectURL(previewRef.current);
+        previewRef.current = '';
+      }
+    };
   }, [api, base, available]);
   const valid =
     !!info &&
@@ -141,6 +157,23 @@ export function AudioEvidence({
       }
     });
   }
+  async function preview() {
+    if (!valid || !info) return;
+    await perform(async (signal) => {
+      const blob = await audio(
+        '/api/v1' +
+          base +
+          `/clip?start_frame=${Number(start)}&end_frame=${Number(end)}&source_artifact_id=${encodeURIComponent(info.artifact_id)}&source_sha256=${info.sha256}`,
+        signal,
+      );
+      if (signal.aborted) return;
+      if (previewRef.current) URL.revokeObjectURL(previewRef.current);
+      const url = URL.createObjectURL(blob);
+      previewRef.current = url;
+      setPreviewUrl(url);
+      setNotice('Audio fragment ready to play');
+    });
+  }
   async function download() {
     if (!valid || !info) return;
     await perform(async (signal) => {
@@ -182,6 +215,44 @@ export function AudioEvidence({
           {info.frame_count} {t('samples')} · {info.sample_rate_hz} Hz ·{' '}
           {(info.frame_count / info.sample_rate_hz).toFixed(3)} {t('s')}
         </p>
+      )}
+      {info && (
+        <div className="actions" data-testid="audio-presets">
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              setStart('0');
+              setEnd(String(info.frame_count));
+            }}
+          >
+            {t('Full recording')}
+          </button>
+          {info.frame_count > info.sample_rate_hz * 5 && (
+            <>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setStart('0');
+                  setEnd(String(info.sample_rate_hz * 5));
+                }}
+              >
+                {t('First 5 s')}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  setStart(String(info.frame_count - info.sample_rate_hz * 5));
+                  setEnd(String(info.frame_count));
+                }}
+              >
+                {t('Last 5 s')}
+              </button>
+            </>
+          )}
+        </div>
       )}
       {info && (
         <form
@@ -235,6 +306,14 @@ export function AudioEvidence({
             </button>
             <button
               type="button"
+              data-play-fragment
+              disabled={busy || !valid}
+              onClick={() => void preview()}
+            >
+              {t('Play fragment')}
+            </button>
+            <button
+              type="button"
               data-export-audio
               disabled={busy || !valid}
               onClick={() => void download()}
@@ -243,6 +322,14 @@ export function AudioEvidence({
             </button>
           </div>
         </form>
+      )}
+      {previewUrl && (
+        <audio
+          controls
+          data-testid="audio-fragment-player"
+          src={previewUrl}
+          aria-label={t('Play fragment')}
+        />
       )}
       <ul className="marks">
         {page.items.map((mark) => (

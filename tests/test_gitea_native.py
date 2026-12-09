@@ -3,6 +3,7 @@ import os
 import platform
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -115,3 +116,115 @@ class GiteaNativeTests(unittest.TestCase):
         unpreserved = {**base, "raw_preserved": False}
         with self.assertRaisesRegex(ValueError, "baseline"):
             gitea_native.verify_baseline(unpreserved)
+
+
+class DocsOnlyFastPathTests(unittest.TestCase):
+    def test_selection_requires_nonempty_markdown_outside_the_shipped_guide(self):
+        self.assertTrue(gitea_native.docs_only_changes(["docs/roadmap.md", "README.md"]))
+        for paths in ([], ["docs/roadmap.md", "crates/ori-core/src/main.rs"],
+                      ["docs/operator-guide/index.md"], ["docs/operator-guide/images/x.png"],
+                      ["docs/field/privacy.md"], ["docs/field/support.md"],
+                      ["/absolute.md"], ["docs/../escape.md"], ["CHANGELOG.MD"]):
+            with self.subTest(paths=paths):
+                self.assertFalse(gitea_native.docs_only_changes(paths))
+
+    def test_changed_files_reader_fails_closed(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp) / "changed.z"
+            self.assertIsNone(gitea_native.read_changed_files(path))
+            path.write_bytes(b"")
+            self.assertIsNone(gitea_native.read_changed_files(path))
+            path.write_bytes(b"docs/a.md")
+            self.assertIsNone(gitea_native.read_changed_files(path))
+            path.write_bytes(b"docs/a.md\0README.md\0")
+            self.assertEqual(gitea_native.read_changed_files(path), ["docs/a.md", "README.md"])
+
+    def _run_with_fake_commands(self, root, changed_files, executed, environments=None, lane="linux-x64"):
+        baseline = {"raw_preserved": True,
+                    "workload": {"synthetic": True, "sweeps": 128, "bins": 290},
+                    "sources": {"offered": 128, "persisted": 128, "verified": 128}}
+        reports = root / "out"
+
+        def fake_run(command, **kwargs):
+            executed.append(list(command))
+            if environments is not None:
+                environments.append(kwargs.get("env"))
+            if "tests.modernization_baseline" in command:
+                destination = reports / "baseline"
+                destination.mkdir(parents=True, exist_ok=True)
+                (destination / "baseline.json").write_text(json.dumps(baseline))
+            return SimpleNamespace(returncode=0)
+
+        with patch.object(gitea_native, "require_host"), \
+                patch.object(gitea_native, "checkout_revision", return_value="a" * 40), \
+                patch.object(gitea_native.subprocess, "run", side_effect=fake_run), \
+                patch.object(gitea_native.subprocess, "check_output", return_value="v26.13.0\n"), \
+                patch.object(gitea_native.sys, "version_info", (3, 12, 0, "final", 0)):
+            gitea_native.run(lane, root, "a" * 40, reports, changed_files)
+        return json.loads((reports / "receipt.json").read_text())
+
+    def test_docs_only_pr_runs_the_baseline_gate_and_records_step_timings(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            changed = root / "changed.z"
+            changed.write_bytes(b"docs/roadmap.md\0")
+            executed = []
+            receipt = self._run_with_fake_commands(root, changed, executed)
+            self.assertEqual(len(executed), 1)
+            self.assertIn("tests.modernization_baseline", executed[0])
+            self.assertTrue(receipt["passed"])
+            self.assertEqual(receipt["profile"], "docs-only")
+            self.assertEqual(receipt["completed_steps"], 1)
+            self.assertEqual([entry["step"] for entry in receipt["step_timings"]], [1])
+            self.assertTrue(all(entry["elapsed_seconds"] >= 0 for entry in receipt["step_timings"]))
+
+    def test_missing_mixed_or_unreadable_changes_keep_the_full_suite(self):
+        for content in (None, b"docs/roadmap.md\0crates/ori-core/src/main.rs\0",
+                        b"docs/operator-guide/index.md\0", b""):
+            with self.subTest(content=content), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                changed = root / "changed.z"
+                if content is not None:
+                    changed.write_bytes(content)
+                executed = []
+                receipt = self._run_with_fake_commands(root, changed, executed)
+                self.assertEqual(receipt["profile"], "full")
+                self.assertTrue(receipt["passed"])
+                self.assertEqual(len(executed), 2)
+                self.assertEqual([entry["step"] for entry in receipt["step_timings"]], [1, 2])
+
+    def test_lane_jobs_and_per_lane_cache_root_reach_the_release_environment(self):
+        for lane, expected in (("linux-arm64", "2"), ("linux-x64", "8")):
+            with self.subTest(lane=lane), TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                cache = root / "cache"
+                changed = root / "changed.z"
+                changed.write_bytes(b"docs/roadmap.md\0")
+                executed, environments = [], []
+                with patch.dict(os.environ, {"ORI_PILOT_CACHE_ROOT": str(cache)}), \
+                        patch.object(gitea_native.os, "cpu_count", return_value=16):
+                    # The pilot suite inherits ORI_CI_JOBS from the driver; the
+                    # lane default must be asserted without that inherited value.
+                    os.environ.pop("ORI_CI_JOBS", None)
+                    receipt = self._run_with_fake_commands(root, changed, executed, environments, lane)
+                self.assertEqual(receipt["jobs"], expected)
+                self.assertEqual(environments[0]["ORI_CI_JOBS"], expected)
+                self.assertEqual(environments[0]["ORI_PILOT_CACHE_ROOT"], str(cache / lane))
+
+    def test_explicit_jobs_override_wins_over_the_lane_default(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            changed = root / "changed.z"
+            changed.write_bytes(b"docs/roadmap.md\0")
+            with patch.dict(os.environ, {"ORI_CI_JOBS": "3"}):
+                receipt = self._run_with_fake_commands(root, changed, [])
+            self.assertEqual(receipt["jobs"], "3")
+
+    def test_workflow_adds_concurrency_schedule_and_pr_change_list(self):
+        workflow = (Path(__file__).resolve().parents[1] / ".gitea/workflows/native-pilot.yaml").read_text()
+        self.assertIn("cancel-in-progress: true", workflow)
+        self.assertIn("schedule:", workflow)
+        self.assertIn("github.event.pull_request.head.sha || github.event.inputs.source_sha || github.sha", workflow)
+        self.assertIn("github.event.pull_request.base.sha", workflow)
+        self.assertIn('diff --name-only -z "$BASE" "$SOURCE"', workflow)
+        self.assertIn('--changed-files "$work/changed-files.z"', workflow)

@@ -108,9 +108,8 @@ fn duration_micros(start: DateTime<Utc>, end: DateTime<Utc>) -> Result<i64> {
         .ok_or_else(|| error::invalid("source time span"))
 }
 fn charge<T: Serialize>(value: &T, remaining: &mut usize) -> Result<()> {
-    *remaining = remaining
-        .checked_sub(serde_json::to_vec(value)?.len())
-        .ok_or(ArchiveError::QueryBudget)?;
+    let bytes = crate::actor::check_response_size(value, *remaining)?;
+    *remaining -= bytes;
     Ok(())
 }
 fn request_ids(ids: &[String], maximum: usize) -> Result<()> {
@@ -178,7 +177,7 @@ fn context_sources(
         let sql = format!(
             "SELECT s.* FROM monitoring_sweep_index i JOIN sweeps s ON s.id=i.sweep_id WHERE i.session_id=? AND s.stream_id=? AND i.started_at{prefix}? AND (i.started_at,context_utf8(i.sweep_id)){comparison}(?,?) ORDER BY i.started_at {direction},context_utf8(i.sweep_id) {direction} LIMIT ?"
         );
-        let mut statement = db.prepare(&sql)?;
+        let mut statement = db.prepare_cached(&sql)?;
         let mut rows = statement.query(params![
             session,
             stream,
@@ -353,23 +352,26 @@ fn cursor(value: &Value, time_field: &str) -> MeasurementCursor {
     }
 }
 pub(crate) fn push(output: &mut Vec<Value>, value: Value, remaining: &mut usize) -> Result<()> {
-    let bytes = serde_json::to_vec(&value)?.len();
-    if bytes > *remaining {
-        return Err(ArchiveError::QueryBudget);
-    }
-    *remaining -= bytes;
+    charge(&value, remaining)?;
     output.push(value);
     Ok(())
 }
 pub(crate) fn collect(
-    mut rows: rusqlite::Rows<'_>,
+    rows: rusqlite::Rows<'_>,
     decode: fn(&rusqlite::Row<'_>) -> Result<Value>,
     maximum: usize,
 ) -> Result<Vec<Value>> {
     let mut remaining = maximum;
+    collect_with_budget(rows, decode, &mut remaining)
+}
+fn collect_with_budget(
+    mut rows: rusqlite::Rows<'_>,
+    decode: fn(&rusqlite::Row<'_>) -> Result<Value>,
+    remaining: &mut usize,
+) -> Result<Vec<Value>> {
     let mut values = Vec::new();
     while let Some(row) = rows.next()? {
-        push(&mut values, decode(row)?, &mut remaining)?;
+        push(&mut values, decode(row)?, remaining)?;
     }
     Ok(values)
 }
@@ -380,6 +382,15 @@ fn query_sweeps_with<T>(
     db: &Connection,
     query: &SweepQuery,
     maximum: usize,
+    encode: impl FnMut(Value) -> Result<T>,
+) -> Result<Page<T>> {
+    let mut remaining = maximum;
+    query_sweeps_with_budget(db, query, &mut remaining, encode)
+}
+fn query_sweeps_with_budget<T>(
+    db: &Connection,
+    query: &SweepQuery,
+    remaining: &mut usize,
     mut encode: impl FnMut(Value) -> Result<T>,
 ) -> Result<Page<T>> {
     if query.session_id.is_none() && query.project_id.is_none() {
@@ -462,14 +473,14 @@ fn query_sweeps_with<T>(
         "SELECT s.* FROM monitoring_sweep_index i JOIN sweeps s ON s.id=i.sweep_id WHERE {} ORDER BY i.started_at DESC,context_utf8(i.sweep_id) DESC LIMIT ?",
         clauses.join(" AND ")
     );
-    let mut statement = db.prepare(&sql)?;
+    let mut statement = db.prepare_cached(&sql)?;
     let mut rows = statement.query(params_from_iter(arguments.iter()))?;
-    let (mut items, mut remaining, mut last, mut more) = (Vec::new(), maximum, None, false);
+    let (mut items, mut last, mut more) = (Vec::new(), None, false);
     while let Some(row) = rows.next()? {
         let value = rows::sweep(row)?;
         // Keep the same byte budget, including the look-ahead row. The wire
         // path can release each numeric tree before decoding the next row.
-        charge(&value, &mut remaining)?;
+        charge(&value, remaining)?;
         if items.len() < query.limit {
             last = Some(MeasurementCursor {
                 started_at: value["interval"]["started_at"]
@@ -493,6 +504,16 @@ fn observations(
     limit: usize,
     maximum: usize,
 ) -> Result<Vec<Value>> {
+    let mut remaining = maximum;
+    observations_with_budget(db, sid, stream, limit, &mut remaining)
+}
+fn observations_with_budget(
+    db: &Connection,
+    sid: &str,
+    stream: Option<&str>,
+    limit: usize,
+    remaining: &mut usize,
+) -> Result<Vec<Value>> {
     let mut arguments = vec![text(sid)];
     let stream_clause = if let Some(stream) = stream {
         arguments.push(text(stream));
@@ -501,11 +522,11 @@ fn observations(
         ""
     };
     arguments.push(SqlValue::Integer(limit as i64));
-    let mut statement=db.prepare(&format!("SELECT o.*,p.level_bits_le FROM observations o LEFT JOIN ori_observation_level_bits p ON p.observation_id=o.id WHERE o.session_id=?{stream_clause} ORDER BY context_utc(o.started_at) DESC,context_utf8(o.id) DESC LIMIT ?"))?;
-    let mut values = collect(
+    let mut statement = db.prepare_cached(&format!("SELECT o.*,p.level_bits_le FROM observations o LEFT JOIN ori_observation_level_bits p ON p.observation_id=o.id WHERE o.session_id=?{stream_clause} ORDER BY context_utc(o.started_at) DESC,context_utf8(o.id) DESC LIMIT ?"))?;
+    let mut values = collect_with_budget(
         statement.query(params_from_iter(arguments.iter()))?,
         rows::observation,
-        maximum,
+        remaining,
     )?;
     values.reverse();
     Ok(values)
@@ -537,12 +558,13 @@ impl Archive {
                             .as_str()
                             .ok_or_else(|| error::invalid("stream ID"))?;
                         let bucket = if stream["role"] == "receiver" {
-                            observations(db, id, Some(stream_id), 1001, remaining)?
+                            observations_with_budget(db, id, Some(stream_id), 1001, &mut remaining)?
                         } else {
                             let mut query = SweepQuery::session(id);
                             query.stream_id = Some(stream_id.into());
                             query.limit = 1000;
-                            let mut page = query_sweeps(db, &query, remaining)?;
+                            let mut page =
+                                query_sweeps_with_budget(db, &query, &mut remaining, Ok)?;
                             if page.next_cursor.is_some() {
                                 return Err(ArchiveError::QueryBudget);
                             }
@@ -551,9 +573,6 @@ impl Archive {
                         };
                         if bucket.len() > 1000 {
                             return Err(ArchiveError::QueryBudget);
-                        }
-                        for row in &bucket {
-                            charge(row, &mut remaining)?;
                         }
                         records.push(bucket);
                     }
@@ -1103,7 +1122,7 @@ impl Archive {
         let session = session.to_owned();
         let stream = stream.map(str::to_owned);
         let maximum = self.inner.config.max_response_bytes;
-        self.inner.read(move|db|{let mut arguments=vec![text(session),SqlValue::Integer(after as i64)];let clause=if let Some(stream)=stream{arguments.push(text(stream));" AND i.stream_id=?"}else{""};arguments.push(SqlValue::Integer(limit as i64));let mut statement=db.prepare(&format!("SELECT i.sequence,s.* FROM sweep_ingestion i JOIN sweeps s ON s.id=i.sweep_id WHERE i.session_id=? AND i.sequence>?{clause} ORDER BY i.sequence LIMIT ?"))?;let mut rows=statement.query(params_from_iter(arguments.iter()))?;let mut remaining=maximum;let mut output=Vec::new();while let Some(row)=rows.next()?{let value=rows::sweep(row)?;let bytes=serde_json::to_vec(&value)?.len();if bytes>remaining{return Err(ArchiveError::QueryBudget);}remaining-=bytes;output.push((row.get::<_,i64>("sequence")? as u64,value));}Ok(output)}).await
+        self.inner.read(move|db|{let mut arguments=vec![text(session),SqlValue::Integer(after as i64)];let clause=if let Some(stream)=stream{arguments.push(text(stream));" AND i.stream_id=?"}else{""};arguments.push(SqlValue::Integer(limit as i64));let mut statement=db.prepare_cached(&format!("SELECT i.sequence,s.* FROM sweep_ingestion i JOIN sweeps s ON s.id=i.sweep_id WHERE i.session_id=? AND i.sequence>?{clause} ORDER BY i.sequence LIMIT ?"))?;let mut rows=statement.query(params_from_iter(arguments.iter()))?;let mut remaining=maximum;let mut output=Vec::new();while let Some(row)=rows.next()?{let value=rows::sweep(row)?;charge(&value,&mut remaining)?;output.push((row.get::<_,i64>("sequence")? as u64,value));}Ok(output)}).await
     }
     pub async fn monitoring(&self, kind: &str, id: &str) -> Result<Option<Value>> {
         if !validate::KINDS.contains(&kind) {

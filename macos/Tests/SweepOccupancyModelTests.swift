@@ -101,4 +101,66 @@ struct SweepOccupancyModelTests {
         try await wait { !model.pending }
         #expect(calls == 1 && model.errorText != nil && model.occupancyResult == nil)
     }
+
+    private func interceptFixture() throws -> (PlatformSweepIntercept, PlatformSweep) {
+        var url = URL(fileURLWithPath: #filePath)
+        for _ in 0..<3 { url.deleteLastPathComponent() }
+        let baseBytes = try Data(contentsOf: url.appendingPathComponent("tests/fixtures/sweep-occupancy-v1.json"))
+        let baseText = String(decoding: baseBytes, as: UTF8.self)
+        let splice = """
+        "durations_seconds": [0.5, 2.0],
+        "intercept": {
+          "method": "periodic_scan_bounds",
+          "durations_seconds": [0.5, 2.0],
+          "cycle_count": 4,
+          "cycle_time_seconds": 8.0,
+          "covered_time_seconds": 4.0,
+          "covered_fraction": 0.5,
+          "revisit_seconds": {"min": 2.0, "median": 2.0, "max": 2.0},
+          "covered_cycle_seconds": {"min": 1.0, "median": 1.0, "max": 1.0},
+          "blind_seconds": {"min": 1.0, "median": 1.0, "max": 1.0},
+          "guaranteed_seconds": {"lower": 1.0, "sequential": 1.0, "upper": 1.0},
+          "intercept": [
+            {"seconds": 0.5, "lower": 0.75, "sequential": 0.75, "upper": 0.75},
+            {"seconds": 2.0, "lower": 1.0, "sequential": 1.0, "upper": 1.0}
+          ],
+          "detection_probability": null
+        },
+        "occupancy":
+        """
+        let bytes = Data(baseText.replacingOccurrences(of: "\"occupancy\":", with: splice).utf8)
+        let analysis = try PlatformSweepIntercept.validatedResponse(bytes)
+        let (_, source) = try fixture()
+        return (analysis, source)
+    }
+
+    @Test func interceptLoadDurationsEditAndExactExport() async throws {
+        let (analysis, source) = try interceptFixture()
+        var calls = 0
+        let model = SweepContextModel(fetchIntercept: { _, session, sweep, before, after, durations in
+            calls += 1
+            #expect(session == "session" && sweep == "sweep-3" && before == 2 && after == 2 && durations == [0.5, 2.0])
+            return analysis
+        })
+        let client = try configure(model, source: source)
+        for bad in ["", "0", "-1", "86401", "1, 1", "abc"] {
+            model.durationsText = bad; model.loadIntercept()
+            #expect(!model.pending && model.errorText != nil)
+        }
+        #expect(calls == 0)
+        model.durationsText = "2, 0.5"
+        model.loadIntercept(); model.loadIntercept()
+        try await wait { !model.pending }
+        #expect(calls == 1 && model.interceptResult == analysis)
+        model.configure(client: client, scope: .init(server: "local", session: "session", stream: "s"), sweeps: [])
+        #expect(model.interceptResult == analysis)
+        let ticket = try #require(model.beginExport())
+        #expect(ticket.filename == "sweep-intercept.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.finishExport(ticket, to: url)
+        #expect(try Data(contentsOf: url) == analysis.exportData())
+        model.durationsText = "1.0"
+        #expect(model.interceptResult == nil && model.beginExport() == nil)
+    }
 }

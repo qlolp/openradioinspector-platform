@@ -1,0 +1,170 @@
+{
+  "contract": "openradioinspector-platform",
+  "contract_version": 1,
+  "data": {
+    "session_id": "session",
+    "stream_id": "s",
+    "anchor_id": "sweep-3",
+    "order": "started_at_then_id",
+    "requested": {
+      "before": 2,
+      "after": 1
+    },
+    "available": {
+      "before": 2,
+      "after": 1
+    },
+    "missing": {
+      "before": 0,
+      "after": 0
+    },
+    "complete": true,
+    "frequencies_hz": [
+      100000000,
+      100100000,
+      100200000
+    ],
+    "level_unit": "dBm",
+    "points": 3,
+    "items": [
+      {
+        "offset": -2,
+        "id": "sweep-1",
+        "interval": {
+          "started_at": "2026-11-08T00:00:00Z",
+          "ended_at": "2026-11-08T00:00:00.500000Z"
+        },
+        "levels": [
+          -85.5,
+          -72.25,
+          -90.0
+        ],
+        "level_unit": "dBm",
+        "settings": {
+          "rbw_hz": 10000,
+          "sequence": 1
+        }
+      },
+      {
+        "offset": -1,
+        "id": "sweep-2",
+        "interval": {
+          "started_at": "2026-11-08T00:00:02Z",
+          "ended_at": "2026-11-08T00:00:02.250000Z"
+        },
+        "levels": [
+          -84.0,
+          -73.5,
+          -91.25
+        ],
+        "level_unit": "dBm",
+        "settings": {
+          "rbw_hz": 10000,
+          "sequence": 2
+        }
+      },
+      {
+        "offset": 0,
+        "id": "sweep-3",
+        "interval": {
+          "started_at": "2026-11-08T00:00:03Z",
+          "ended_at": "2026-11-08T00:00:04Z"
+        },
+        "levels": [
+          -86.25,
+          -71.0,
+          -89.5
+        ],
+        "level_unit": "dBm",
+        "settings": {
+          "rbw_hz": 10000,
+          "sequence": 3
+        }
+      },
+      {
+        "offset": 1,
+        "id": "sweep-4",
+        "interval": {
+          "started_at": "2026-11-08T00:00:06Z",
+          "ended_at": "2026-11-08T00:00:06.500000Z"
+        },
+        "levels": [
+          -85.0,
+          -72.5,
+          -90.75
+        ],
+        "level_unit": "dBm",
+        "settings": {
+          "rbw_hz": 10000,
+          "sequence": 4
+        }
+      }
+    ],
+    "durations_seconds": [
+      0.125,
+      1.0,
+      2.5,
+      5.0
+    ],
+    "intercept": {
+      "method": "periodic_scan_bounds",
+      "durations_seconds": [
+        0.125,
+        1.0,
+        2.5,
+        5.0
+      ],
+      "cycle_count": 3,
+      "cycle_time_seconds": 6.0,
+      "covered_time_seconds": 1.75,
+      "covered_fraction": 0.2916666666666667,
+      "revisit_seconds": {
+        "min": 1.0,
+        "median": 2.0,
+        "max": 3.0
+      },
+      "covered_cycle_seconds": {
+        "min": 0.25,
+        "median": 0.5,
+        "max": 1.0
+      },
+      "blind_seconds": {
+        "min": 0.75,
+        "median": 1.5,
+        "max": 2.0
+      },
+      "guaranteed_seconds": {
+        "lower": 3.5,
+        "sequential": 3.0,
+        "upper": 2.0
+      },
+      "intercept": [
+        {
+          "seconds": 0.125,
+          "lower": 0.0,
+          "sequential": 0.0625,
+          "upper": 0.3541666666666667
+        },
+        {
+          "seconds": 1.0,
+          "lower": 0.20833333333333334,
+          "sequential": 0.5,
+          "upper": 0.75
+        },
+        {
+          "seconds": 2.5,
+          "lower": 0.8333333333333334,
+          "sequential": 0.9166666666666666,
+          "upper": 1.0
+        },
+        {
+          "seconds": 5.0,
+          "lower": 1.0,
+          "sequential": 1.0,
+          "upper": 1.0
+        }
+      ],
+      "detection_probability": null
+    }
+  }
+}

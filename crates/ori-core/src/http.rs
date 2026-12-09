@@ -116,6 +116,7 @@ pub(crate) fn request_limit(path: &str) -> usize {
             | "sweep-three-thresholds"
             | "sweep-context"
             | "sweep-occupancy"
+            | "sweep-intercept"
             | "sweep-quality"
             | "frequency-bookmarks"
             | "rf-explorer-band-power"
@@ -642,6 +643,15 @@ async fn get(
         ] => crate::cold_history::read(&core, id, action, &query).await?,
         ["api", "v1", "archive", "capacity"] => core.archive()?.capacity().await?,
         ["api", "v1", "archive", "status"] => core.archive()?.status().await?,
+        ["api", "v1", "workers", "counts"] => {
+            if !query.is_empty() {
+                return Err(ApiError::invalid("Worker counts accepts no parameters"));
+            }
+            match &core.devices {
+                Some(devices) => devices.summary_counts().await?,
+                None => json!({"sessions":0,"workers":0,"alive":0,"states":{}}),
+            }
+        }
         ["api", "v1", "workers"] => {
             if let Some(devices) = &core.devices {
                 json!(devices.list(None).await?)
@@ -998,6 +1008,7 @@ fn capabilities(core: &Core) -> Value {
         "three_sweep_thresholds",
         "sweep_context",
         "sweep_occupancy",
+        "sweep_intercept",
         "spectral_mask_analysis",
         "averaged_sweep_reference",
         "averaged_sweep_change_detection",

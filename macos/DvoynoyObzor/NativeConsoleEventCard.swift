@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 import SpektrKomandy
 
@@ -10,6 +11,8 @@ struct NativeConsoleEventCard: View {
     @State private var queueTask: Task<Void, Never>?
     @State private var loadingSource = false
     @State private var queueError = ""
+    @State private var checkedSteps: Set<Int> = []
+    @State private var exportNotice = ""
 
     private var signal: NativeGuardSignal { detail ?? summary }
     private var investigationScope: NativeConsoleInvestigation.Scope? {
@@ -25,13 +28,38 @@ struct NativeConsoleEventCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 9) {
             Text(signal.detectorKind).font(.headline)
-            Text(signal.detectorState).font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 6) {
+                Text(signal.detectorState).font(.caption).foregroundStyle(.secondary)
+                Text("·").font(.caption).foregroundStyle(.secondary)
+                Text(signal.sitePriority.title)
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(signal.sitePriority == .unauthorized ? Color.orange : Color.secondary)
+            }
+            Text("Паспорт · " + signal.passportID(projectID: workspace.selected))
+                .font(.caption2.monospaced())
+                .foregroundStyle(.secondary)
+                .textSelection(.enabled)
             GroupBox("Измерено") {
                 VStack(alignment: .leading, spacing: 5) {
                     Text(NativeGuardSignal.frequency(signal.value["start_frequency_hz"]) + "–" +
                          NativeGuardSignal.frequency(signal.value["end_frequency_hz"]) + " МГц")
                     Text("Пик · " + signal.peakReading)
                     Text("Превышение фона · " + signal.excessReading)
+                    let confirmedMode = signal.value["recognition"]["observed_features"]["confirmed_receiver_mode"].text
+                    if !confirmedMode.isEmpty {
+                        Text("Подтверждённый режим приёмника · " + confirmedMode)
+                    } else {
+                        Text("Режим не подтверждён обратным чтением приёмника").font(.caption).foregroundStyle(.secondary)
+                    }
+                    if let centerHz = signal.value["center_frequency_hz"].integer {
+                        let wifiHits = NativeWifiInventory.matchingChannels(frequencyHz: centerHz)
+                        if !wifiHits.isEmpty {
+                            let summary = wifiHits.prefix(4).map { "ch \($0.channel)" }.joined(separator: ", ")
+                            Text("Каналы Wi-Fi 2,4/5 ГГц · \(summary) (отдельно от Guard dBm)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
                     Text(remote?.receiver == nil && remote != nil ? "Дополнительный AR-DV1 не подключён" : signal.receiver)
                     if let reason = signal.receiverReason { Text(reason).foregroundStyle(.secondary) }
                     let analysis = signal.value["analysis"]
@@ -76,12 +104,45 @@ struct NativeConsoleEventCard: View {
             DisclosureGroup("Справка и гипотезы") {
                 Text("Частотный план и совпадение с каталогом не подтверждают идентификацию сигнала.")
                 Text(signal.recognition)
+                let baseline = signal.value["baseline_comparison"]
+                if baseline != .null {
+                    if let p95 = baseline["p95_dbm"].double {
+                        Text("Эталон P95 · " + NativeGuardSignal.level(.number(p95), unit: "дБм"))
+                    }
+                    if let excess = baseline["peak_excess_db"].double {
+                        Text("Превышение над эталоном · " + NativeGuardSignal.level(.number(excess), unit: "дБ"))
+                    }
+                    if let seconds = baseline["duration_seconds"].double, seconds.isFinite {
+                        Text(String(format: "Длительность · %.2f с", seconds))
+                    }
+                }
                 ForEach(Array(signal.value["recognition"]["hypotheses"].items.enumerated()), id: \.offset) { _, value in
                     Text(value["label"].text + " · " + value["reason"].text)
+                }
+                let interference = signal.value["interference_hypotheses"].items
+                if !interference.isEmpty {
+                    Divider()
+                    Text("Интерференционные гипотезы (справочно)").fontWeight(.semibold)
+                    ForEach(Array(interference.enumerated()), id: \.offset) { _, item in
+                        Text(item["label"].text + " · " + item["reason"].text)
+                    }
                 }
             }.font(.caption)
             GroupBox("Решение оператора") {
                 VStack(alignment: .leading, spacing: 6) {
+                    DisclosureGroup("Чеклист разбора · 4 шага") {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(NativeSignalWorkbench.dispositionChecklist.enumerated()), id: \.offset) { index, step in
+                                Toggle(
+                                    step,
+                                    isOn: Binding(
+                                        get: { checkedSteps.contains(index) },
+                                        set: { if $0 { checkedSteps.insert(index) } else { checkedSteps.remove(index) } }
+                                    )
+                                )
+                            }
+                        }.font(.caption)
+                    }
                     Picker("Результат разбора", selection: $workspace.consoleVerdict.disposition) {
                         Text("Не рассмотрено").tag("unreviewed")
                         Text("Разрешённый сигнал").tag("authorized")
@@ -93,11 +154,29 @@ struct NativeConsoleEventCard: View {
                     Text("\(workspace.consoleVerdict.comment.unicodeScalars.count) / 1000 символов Unicode")
                         .font(.caption).foregroundStyle(workspace.consoleVerdict.valid ? Color.secondary : Color.red)
                     if workspace.consoleVerdict.dirty { Text("Есть несохранённые изменения").font(.caption).foregroundStyle(.secondary) }
-                    Button("Сохранить решение") {
-                        let id = signal.id, value = workspace.consoleVerdict.disposition, note = workspace.consoleVerdict.comment
-                        workspace.perform { await workspace.reviewSignalEvent(eventID: id, disposition: value, comment: note) }
-                    }.disabled(detail == nil || !workspace.consoleVerdict.valid || workspace.signalPending.contains(.review))
-                        .accessibilityIdentifier("observation.save-review")
+                    HStack {
+                        Button("Сохранить решение") {
+                            let id = signal.id, value = workspace.consoleVerdict.disposition, note = workspace.consoleVerdict.comment
+                            workspace.perform { await workspace.reviewSignalEvent(eventID: id, disposition: value, comment: note) }
+                        }.disabled(detail == nil || !workspace.consoleVerdict.valid || workspace.signalPending.contains(.review))
+                            .accessibilityIdentifier("observation.save-review")
+                        Button("Разрешить полосу события") {
+                            let target = signal.value
+                            workspace.perform { await workspace.allowSignalBand(event: target) }
+                        }.disabled(workspace.selected.isEmpty || workspace.pending || NativeSignalWorkbench.allowedRuleBody(for: signal.value) == nil)
+                    }
+                    Button("Копировать карточку смены JSON") {
+                        if let data = try? NativeSignalWorkbench.eventCardJSON(
+                            for: signal.value,
+                            fallbackProjectID: workspace.selected,
+                            exportedAtUTC: NativeTimeWindow.iso(Date())
+                        ), let text = String(data: data, encoding: .utf8) {
+                            NSPasteboard.general.clearContents()
+                            NSPasteboard.general.setString(text, forType: .string)
+                            exportNotice = "Карточка ori.event-card.v1 скопирована в буфер обмена."
+                        }
+                    }
+                    if !exportNotice.isEmpty { Text(exportNotice).font(.caption).foregroundStyle(.secondary) }
                     if workspace.signalPending.contains(.review) { ProgressView("Сохранение…").controlSize(.small) }
                     ErrorLine(text: workspace.signalErrors[.review] ?? "")
                 }.controlSize(.small)

@@ -886,6 +886,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(8192),
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_sweep_intercept",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/sweep-intercept",
+        query: &[],
+        max_request_bytes: Some(8192),
+    },
+    Operation {
         operation_id: "post_api_v1_sessions_id_sweep_mask_analysis",
         method: "POST",
         path: "/api/v1/sessions/{id}/sweep-mask-analysis",
@@ -910,7 +917,7 @@ pub const OPERATIONS: &[Operation] = &[
         operation_id: "get_api_v1_sessions_id_sweep_references",
         method: "GET",
         path: "/api/v1/sessions/{id}/sweep-references",
-        query: &["limit", "offset"],
+        query: &["stream_id"],
         max_request_bytes: None,
     },
     Operation {
@@ -1037,6 +1044,13 @@ pub const OPERATIONS: &[Operation] = &[
         operation_id: "get_api_v1_workers",
         method: "GET",
         path: "/api/v1/workers",
+        query: &[],
+        max_request_bytes: None,
+    },
+    Operation {
+        operation_id: "get_api_v1_workers_counts",
+        method: "GET",
+        path: "/api/v1/workers/counts",
         query: &[],
         max_request_bytes: None,
     },

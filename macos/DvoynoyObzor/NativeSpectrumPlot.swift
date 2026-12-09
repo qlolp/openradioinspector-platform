@@ -1,6 +1,134 @@
 import SwiftUI
 import CoreGraphics
+import Observation
 import SpektrKomandy
+
+struct NativeSpectrumPlotSources: Equatable, Sendable {
+    let ids: [PlatformExactID]
+    let selected: PlatformExactID?
+    let bounds: PlatformSpectrumScale?
+    let threshold: Double?
+    let reference: PlatformExactID?
+}
+
+struct NativeSpectrumPlotRequest: Equatable, Sendable {
+    let sources: NativeSpectrumPlotSources
+    let raster: NativeSpectrumRasterWindow?
+}
+
+/// Coalesces rapid 10 Hz sweep arrivals and 60 Hz pan/zoom updates without
+/// cancelling an almost-finished off-main rasterization and discarding its rows.
+@MainActor
+@Observable
+final class NativeSpectrumPlotCoordinator {
+    struct JobInput: Sendable {
+        let sources: NativeSpectrumPlotSources
+        let visibleRange: ClosedRange<Double>
+        let fullRange: ClosedRange<Double>
+        let sweeps: [PlatformSweep]
+        let selected: PlatformSweep?
+        let bounds: PlatformSpectrumScale?
+        let threshold: Double?
+        let reference: PlatformSweep?
+    }
+
+    private(set) var prepared = NativeSpectrumRenderCache()
+    private(set) var preparedRequest: NativeSpectrumPlotRequest?
+
+    @ObservationIgnored let rowStore = NativeSpectrumRowStore()
+    @ObservationIgnored private var activeTask: Task<Void, Never>?
+    @ObservationIgnored private var inFlightRequest: NativeSpectrumPlotRequest?
+    @ObservationIgnored private var pending: JobInput?
+    @ObservationIgnored private var generation: UInt64 = 0
+
+    func enqueue(_ input: JobInput) {
+        let targetRaster = NativeSpectrumRasterWindow.covering(
+            input.visibleRange,
+            within: input.fullRange,
+            previous: preparedRequest?.raster
+        )
+        let targetRequest = NativeSpectrumPlotRequest(sources: input.sources, raster: targetRaster)
+        if preparedRequest == targetRequest {
+            pending = nil
+            return
+        }
+        if input.sweeps.isEmpty || input.bounds == nil {
+            stop()
+            prepared = (try? NativeSpectrumRenderCache.prepare(
+                input.sweeps,
+                selected: input.selected,
+                bounds: input.bounds,
+                threshold: input.threshold,
+                reference: input.reference,
+                viewport: targetRaster?.range,
+                rasterWidth: targetRaster?.pixelWidth
+            )) ?? NativeSpectrumRenderCache()
+            preparedRequest = targetRequest
+            return
+        }
+        if activeTask != nil {
+            if inFlightRequest == targetRequest {
+                pending = nil
+            } else {
+                pending = input
+            }
+            return
+        }
+        startWorker(input: input, request: targetRequest)
+    }
+
+    func stop() {
+        generation &+= 1
+        activeTask?.cancel()
+        activeTask = nil
+        inFlightRequest = nil
+        pending = nil
+    }
+
+    private func startWorker(input: JobInput, request: NativeSpectrumPlotRequest) {
+        let runGeneration = generation
+        let previous = prepared
+        let store = rowStore
+        let raster = request.raster
+        inFlightRequest = request
+        activeTask = Task { @MainActor [weak self] in
+            let detached = Task.detached(priority: .userInitiated) {
+                try NativeSpectrumRenderCache.prepare(
+                    input.sweeps,
+                    selected: input.selected,
+                    bounds: input.bounds,
+                    threshold: input.threshold,
+                    reference: input.reference,
+                    viewport: raster?.range,
+                    rasterWidth: raster?.pixelWidth,
+                    previous: previous,
+                    rowStore: store
+                )
+            }
+            do {
+                let result = try await withTaskCancellationHandler(
+                    operation: { try await detached.value },
+                    onCancel: { detached.cancel() }
+                )
+                guard let self, !Task.isCancelled, self.generation == runGeneration else { return }
+                self.prepared = result
+                self.preparedRequest = request
+            } catch is CancellationError {
+                guard let self, self.generation == runGeneration else { return }
+            } catch {
+                guard let self, self.generation == runGeneration else { return }
+                NativeAcceptanceTrace.shared?.record("native.error", ["message": error.localizedDescription])
+            }
+            guard let self, self.generation == runGeneration else { return }
+            self.activeTask = nil
+            self.inFlightRequest = nil
+            if let next = self.pending {
+                self.pending = nil
+                self.enqueue(next)
+            }
+        }
+    }
+}
 
 struct NativeSpectrumPlot: View {
     let sweeps: [PlatformSweep]
@@ -15,27 +143,19 @@ struct NativeSpectrumPlot: View {
     var showMinimum = true
     var showMaximum = true
     var reference: PlatformSweep? = nil
-    @State private var prepared = NativeSpectrumRenderCache()
-    @State private var preparedRequest: Request?
-    private struct Sources: Equatable {
-        let ids: [PlatformExactID]
-        let selected: PlatformExactID?
-        let bounds: PlatformSpectrumScale?
-        let threshold: Double?
-        let reference: PlatformExactID?
-    }
-    private struct Request: Equatable {
-        let sources:Sources
-        let raster:NativeSpectrumRasterWindow?
-    }
+    @State private var coordinator = NativeSpectrumPlotCoordinator()
 
     var body: some View {
         let acceptance=NativeAcceptanceTrace.shared
         let fullLower=Double(selected?.frequenciesHz.first ?? 0)
         let fullUpper=max(fullLower+1,Double(selected?.frequenciesHz.last ?? 1))
+        let fullRange=fullLower...fullUpper
         let selectedID=selected?.exactID
-        let raster=NativeSpectrumRasterWindow.covering(range,within:fullLower...fullUpper,previous:preparedRequest?.raster)
-        let request=Request(sources:Sources(ids:sweeps.map(\.exactID),selected:selectedID,bounds:bounds,threshold:threshold,reference:reference?.exactID),raster:raster)
+        let prepared=coordinator.prepared
+        let preparedRequest=coordinator.preparedRequest
+        let raster=NativeSpectrumRasterWindow.covering(range,within:fullRange,previous:preparedRequest?.raster)
+        let sources=NativeSpectrumPlotSources(ids:sweeps.map(\.exactID),selected:selectedID,bounds:bounds,threshold:threshold,reference:reference?.exactID)
+        let request=NativeSpectrumPlotRequest(sources:sources,raster:raster)
         let ready=preparedRequest==request
         let geometryReady=preparedRequest?.sources==request.sources
         // A new marker may certify only geometry prepared from that exact source.
@@ -115,7 +235,7 @@ struct NativeSpectrumPlot: View {
                 let rowID=row.sweep.exactID
                 var band = context
                 band.clip(to: Path(rect))
-                if geometryReady, let raster = prepared.rows.first(where: { $0.id == rowID }) {
+                if geometryReady, let raster = prepared.rowByID[rowID] {
                     let span=range.upperBound-range.lowerBound
                     let imageRect=CGRect(x:water.minX+(raster.lower-range.lowerBound)/span*water.width,y:rect.minY,
                         width:(raster.upper-raster.lower)/span*water.width,height:rect.height)
@@ -151,17 +271,20 @@ struct NativeSpectrumPlot: View {
         .background(Color(red:0.035,green:0.045,blue:0.065))
         .background {if evidence != nil, acceptance?.profile.phase=="load" {NativeAcceptanceGeometry()}}
         .accessibilityLabel("Панорама частот и история водопада")
-        .task(id: request) {
-            let source=sweeps,selected=selected,scale=bounds,threshold=threshold,reference=reference,previous=prepared,raster=request.raster
-            let task=Task.detached(priority:.userInitiated) {
-                try NativeSpectrumRenderCache.prepare(source,selected:selected,bounds:scale,
-                    threshold:threshold,reference:reference,viewport:raster?.range,rasterWidth:raster?.pixelWidth,previous:previous)
-            }
-            do {
-                let result=try await withTaskCancellationHandler(operation:{try await task.value},onCancel:{task.cancel()})
-                guard !Task.isCancelled else{return}
-                prepared=result;preparedRequest=request
-            } catch is CancellationError {} catch {acceptance?.record("native.error",["message":error.localizedDescription])}
+        .onChange(of: request, initial: true) { _, _ in
+            coordinator.enqueue(NativeSpectrumPlotCoordinator.JobInput(
+                sources: sources,
+                visibleRange: range,
+                fullRange: fullRange,
+                sweeps: sweeps,
+                selected: selected,
+                bounds: bounds,
+                threshold: threshold,
+                reference: reference
+            ))
+        }
+        .onDisappear {
+            coordinator.stop()
         }
     }
 }

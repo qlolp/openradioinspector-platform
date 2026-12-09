@@ -1,0 +1,88 @@
+name: Modern Rust checks
+on:
+  workflow_dispatch:
+    inputs:
+      source_sha:
+        description: Full commit to test (40 lowercase hex characters)
+        required: true
+permissions:
+  contents: read
+
+concurrency:
+  group: modern-rust-${{ github.event.inputs.source_sha || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rust:
+    name: modern-rust-linux-x64
+    runs-on: ori-linux-x64
+    timeout-minutes: 90
+    steps:
+      - name: Check out the requested revision and run the workspace Rust gates
+        shell: bash
+        env:
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          SOURCE: ${{ github.event.inputs.source_sha }}
+          JOB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          umask 077
+          [[ "$SERVER" == https://* ]]
+          [[ "$REPO" == evgeny/openradioinspector-migration-pilot ]]
+          [[ "$SOURCE" =~ ^[0-9a-f]{40}$ ]]
+          test -n "$JOB_TOKEN"
+          test "$(uname -sm)" = 'Linux x86_64'
+          work="$(mktemp -d)"
+          trap 'rm -rf -- "$work"' EXIT
+          url="${SERVER%/}/$REPO.git"
+          git init --quiet "$work/repository"
+          export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0="http.$url.extraHeader" GIT_CONFIG_KEY_1=http.followRedirects GIT_CONFIG_VALUE_1=false
+          GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 | tr -d '\r\n')"
+          export GIT_CONFIG_VALUE_0
+          GIT_TERMINAL_PROMPT=0 git -C "$work/repository" fetch --quiet --no-tags --depth=1 "$url" "$SOURCE"
+          unset JOB_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT
+          git -C "$work/repository" checkout --quiet --detach "$SOURCE"
+          test "$(git -C "$work/repository" rev-parse HEAD)" = "$SOURCE"
+          cd "$work/repository"
+          if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists alsa; then
+            echo "modern-rust: this runner needs pkg-config and libasound2-dev (alsa.pc) for alsa-sys; see docs/rust-audio.md" >&2
+            exit 1
+          fi
+          cache="${HOME}/.cache/ori-modern-rust"
+          mkdir -m 700 -p "$cache"
+          test "$(stat -c %u "$cache")" = "$(id -u)"
+          python3 -B - "$cache" <<'PY'
+          import os, shutil, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, os.getcwd())
+          from tools.release import pilot_toolchain
+          scratch = Path(sys.argv[1]) / "provision"
+          scratch.mkdir(mode=0o700, parents=True, exist_ok=True)
+          env = dict(os.environ)
+          env.setdefault("RUSTUP_HOME", str(scratch / "rustup-home"))
+          env.setdefault("CARGO_HOME", str(scratch / "cargo-home"))
+          pilot_toolchain.prepare("linux-amd64", scratch, env)
+          missing = [c for c, b in (("rustfmt", "cargo-fmt"), ("clippy", "cargo-clippy")) if not shutil.which(b, path=env["PATH"])]
+          if missing:
+              rustup = scratch / "rustup"
+              host, checksum = pilot_toolchain.DISTRIBUTIONS["linux-amd64"]
+              pilot_toolchain.fetch_rustup(rustup, host, checksum)
+              toolchain = Path(env["PATH"].split(os.pathsep)[0]).parent.name
+              env.setdefault("RUSTUP_DIST_SERVER", "https://static.rust-lang.org")
+              subprocess.run([str(rustup), "component", "add", "--toolchain", toolchain, *missing], env=env, cwd=scratch, check=True)
+          lines = [f'export {k}={env[k]!r}' for k in ("RUSTUP_HOME", "CARGO_HOME", "RUSTUP_DIST_SERVER") if k in env]
+          lines.append(f'export PATH={env["PATH"]!r}')
+          Path(sys.argv[1], "env.sh").write_text("\n".join(lines) + "\n")
+          PY
+          source "$cache/env.sh"
+          py="$(command -v python3)"
+          export CARGO_TARGET_DIR="$cache/target" CARGO_INCREMENTAL=0
+          export ORI_TEST_PYTHON="${ORI_TEST_PYTHON:-$py}" ORI_TASKS_TEST_PYTHON="${ORI_TASKS_TEST_PYTHON:-$py}"
+          jobs="$(nproc)"
+          if (( jobs > 8 )); then jobs=8; fi
+          cargo fetch --locked
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-features --all-targets --locked -j "$jobs" -- -D warnings
+          cargo test --workspace --all-features --locked -j "$jobs"
+          printf 'ORI_MODERN_RUST %s ok\n' "$SOURCE"

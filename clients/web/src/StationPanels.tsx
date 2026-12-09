@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import type { Api } from './api';
 import { ArchiveBudget30d } from './DutyPolicy';
+import { NodeWorkerStatus } from './NodeWorkerStatus';
 import { useArchiveRead } from './RfExplorerOriginals';
 import { encodePathSegment, originalObservationJSON } from './wire';
 import { Panel, hz, titleCase, utc } from './components';
-import { t } from './i18n';
+import { t, useLocale } from './i18n';
 import {
   archiveBytesPerDay,
   formatBytes,
@@ -318,6 +319,7 @@ export function StationStatus({ desk, analyzer }: { desk: Desk; analyzer?: Worke
           {t('Refresh storage')}
         </button>
       </details>
+      <NodeWorkerStatus api={desk.api} />
     </Panel>
   );
 }
@@ -494,6 +496,7 @@ export function SignalHypotheses({
   projectId: string;
   event: MonitoringEvent;
 }) {
+  useLocale();
   const path =
     '/monitoring-projects/' +
     encodePathSegment(projectId) +
@@ -507,8 +510,30 @@ export function SignalHypotheses({
     applicability?: string;
     source_title?: string;
   };
+  type InterferenceHypothesis = {
+    kind: string;
+    label: string;
+    reason: string;
+    order?: number;
+    fundamental_hz?: number;
+    gap_hz?: number;
+    reference_name?: string;
+    operator_verification_required?: boolean;
+  };
+  type BaselineComparison = {
+    baseline_id?: string | null;
+    baseline_name?: string | null;
+    p50_dbm?: number | null;
+    p95_dbm?: number | null;
+    mad_db?: number | null;
+    peak_excess_db?: number | null;
+    excess_counts?: number | null;
+    duration_seconds?: number | null;
+  };
   type Recognition = {
     id: string;
+    interference_hypotheses?: InterferenceHypothesis[];
+    baseline_comparison?: BaselineComparison | null;
     recognition: {
       state: string;
       hypotheses?: { kind: string; label: string; reason: string }[];
@@ -517,7 +542,10 @@ export function SignalHypotheses({
     };
   };
   const report = useArchiveRead<Recognition>(api, path);
-  const match = report?.value?.id === event.id ? report.value.recognition : undefined;
+  const current = report?.value?.id === event.id ? report.value : undefined;
+  const match = current?.recognition;
+  const interference = current?.interference_hypotheses;
+  const baseline = current?.baseline_comparison;
   const region = useArchiveRead<{ profile: string; items: Band[] }>(
     api,
     match && !match.band_matches?.length
@@ -537,6 +565,52 @@ export function SignalHypotheses({
           'The regional band plan suggests possible services. Record the operator’s authorization separately under Disposition.',
         )}
       </p>
+      {baseline &&
+        (baseline.p95_dbm != null ||
+          baseline.peak_excess_db != null ||
+          baseline.excess_counts != null ||
+          baseline.duration_seconds != null) && (
+          <dl className="status-list" data-testid="recognition-baseline-comparison">
+            {baseline.p95_dbm != null && (
+              <div>
+                <dt>{t('Baseline comparison')}</dt>
+                <dd className="mono">
+                  {t('Baseline P95')} {formatQuantity(baseline.p95_dbm, 2)} {t('dBm')}
+                  {baseline.p50_dbm != null && (
+                    <>
+                      {' · '}
+                      {t('Baseline P50')} {formatQuantity(baseline.p50_dbm, 2)} {t('dBm')}
+                    </>
+                  )}
+                  {(baseline.baseline_name || baseline.baseline_id) && (
+                    <> · {baseline.baseline_name || baseline.baseline_id}</>
+                  )}
+                </dd>
+              </div>
+            )}
+            {(baseline.peak_excess_db != null || baseline.excess_counts != null) && (
+              <div>
+                <dt>{t('Excess over baseline')}</dt>
+                <dd className="mono">
+                  {baseline.peak_excess_db != null
+                    ? (baseline.peak_excess_db >= 0 ? '+' : '') +
+                      formatQuantity(baseline.peak_excess_db, 2) +
+                      ' ' +
+                      t('dB')
+                    : String(baseline.excess_counts)}
+                </dd>
+              </div>
+            )}
+            {baseline.duration_seconds != null && (
+              <div>
+                <dt>{t('Observed duration')}</dt>
+                <dd className="mono">
+                  {formatQuantity(baseline.duration_seconds, 2)} {t('s')}
+                </dd>
+              </div>
+            )}
+          </dl>
+        )}
       {match?.hypotheses?.map((h) => (
         <p key={h.kind || h.label}>
           <strong>{h.label}</strong> · {h.reason}
@@ -554,7 +628,22 @@ export function SignalHypotheses({
           {t('Known signal')} · {k.name} · {k.reason}
         </p>
       ))}
-      {bands && !bands.length && !match?.hypotheses?.length && <p>{t('No regional band match')}</p>}
+      {interference && interference.length > 0 && (
+        <div className="interference-hypotheses" data-testid="interference-hypotheses">
+          <h4>{t('Interference hypotheses')}</h4>
+          {interference.map((item, index) => (
+            <p key={item.kind + '-' + index}>
+              <strong>{item.label}</strong> · {item.reason}
+            </p>
+          ))}
+          <p className="muted">
+            {t('Advisory hypothesis — verify on receiver or spectrum history before disposition.')}
+          </p>
+        </div>
+      )}
+      {bands && !bands.length && !match?.hypotheses?.length && !interference?.length && (
+        <p>{t('No regional band match')}</p>
+      )}
       {(report?.error || region?.error) && (
         <p className="error-text">{t(report?.error || region!.error!)}</p>
       )}

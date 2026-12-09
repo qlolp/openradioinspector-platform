@@ -1,6 +1,6 @@
 {
   "generator_format": 1,
-  "schema_sha256": "85d6d096b7f1bb72c03d216bdf050ae21556f01b7687652e65bc70e5dbc36bb5",
+  "schema_sha256": "a5a52f4987ba1afabbd8d525917b551007c046ee508659c438aff3ced506a8b1",
   "toolchains": {
     "node": "26.13.0",
     "python": "3.15.1",

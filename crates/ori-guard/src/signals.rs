@@ -3,9 +3,13 @@ use ori_archive::{KnownSignalTarget, MonitoringQuery};
 use ori_contracts::UtcTimestamp;
 use serde::Deserialize;
 use serde_json::{Value, json};
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::LazyLock,
+};
 
 const MAX_FREQUENCY_HZ: u64 = 20_000_000_000;
+const MAX_INTERFERENCE_HYPOTHESES: usize = 8;
 
 #[derive(Deserialize)]
 struct BandPlan {
@@ -189,6 +193,203 @@ fn recognition(event: &Value, known: &[Value], detailed: bool, eligible: bool) -
     })
 }
 
+fn event_duration_seconds(event: &Value) -> Option<f64> {
+    let first = timestamp(event["first_seen"].as_str()?).ok()?;
+    let last = timestamp(event["last_seen"].as_str()?).ok()?;
+    let micros = last.unix_micros().checked_sub(first.unix_micros())?;
+    (micros >= 0).then_some(micros as f64 / 1_000_000.0)
+}
+
+fn baseline_comparison(event: &Value, baseline: Option<&Value>) -> Value {
+    let unit = event["level_unit"].as_str().unwrap_or("dBm");
+    let center = event["center_frequency_hz"].as_u64();
+    let bin = (unit != "s_meter_count")
+        .then_some(baseline)
+        .flatten()
+        .zip(center)
+        .and_then(|(b, hz)| {
+            b["frequencies_hz"]
+                .as_array()?
+                .iter()
+                .position(|x| x.as_u64() == Some(hz))
+                .map(|idx| (b, idx))
+        });
+    let p50_dbm = bin
+        .and_then(|(b, idx)| b["p50_dbm"].get(idx)?.as_f64())
+        .filter(|v| v.is_finite());
+    let p95_dbm = bin
+        .and_then(|(b, idx)| b["p95_dbm"].get(idx)?.as_f64())
+        .filter(|v| v.is_finite());
+    let mad_db = bin
+        .and_then(|(b, idx)| b["mad_db"].get(idx)?.as_f64())
+        .filter(|v| v.is_finite());
+    let peak_excess_db = if unit == "s_meter_count" {
+        None
+    } else {
+        event["peak_excess_db"]
+            .as_f64()
+            .filter(|v| v.is_finite())
+            .or_else(|| {
+                let peak = event["peak_level"].as_f64().filter(|v| v.is_finite())?;
+                let diff = peak - p95_dbm?;
+                diff.is_finite().then_some(diff)
+            })
+    };
+    let excess_counts = (unit == "s_meter_count")
+        .then(|| event["excess_counts"].as_i64())
+        .flatten();
+    json!({
+        "baseline_id": baseline
+            .and_then(|b| b["id"].as_str())
+            .or_else(|| event["baseline_id"].as_str()),
+        "baseline_name": baseline.and_then(|b| b["name"].as_str()),
+        "p50_dbm": p50_dbm,
+        "p95_dbm": p95_dbm,
+        "mad_db": mad_db,
+        "peak_excess_db": peak_excess_db,
+        "excess_counts": excess_counts,
+        "duration_seconds": event_duration_seconds(event)
+    })
+}
+
+fn interference_hypotheses(event: &Value, catalog: &[Value], allowed: &[Value]) -> Vec<Value> {
+    let (Some(center), Some(start), Some(end)) = (
+        event["center_frequency_hz"].as_u64(),
+        event["start_frequency_hz"].as_u64(),
+        event["end_frequency_hz"].as_u64(),
+    ) else {
+        return Vec::new();
+    };
+    if start > end || end > MAX_FREQUENCY_HZ || !(start..=end).contains(&center) {
+        return Vec::new();
+    }
+    let width = end - start;
+    let unit = event["level_unit"].as_str().unwrap_or("dBm");
+    let harmonic_tol = (width / 2).max(25_000);
+    let mut seen = BTreeSet::new();
+    let mut out = Vec::new();
+
+    for entry in catalog {
+        if entry["level_unit"].as_str().unwrap_or("dBm") != unit {
+            continue;
+        }
+        let Some(f0) = entry["center_frequency_hz"].as_u64() else {
+            continue;
+        };
+        if f0 == 0 || f0 >= center {
+            continue;
+        }
+        let ref_id = entry["id"].as_str().unwrap_or("");
+        let ref_name = entry["name"].as_str().unwrap_or("");
+        for order in [2_u64, 3_u64] {
+            if let Some(harmonic_hz) = f0.checked_mul(order)
+                && center.abs_diff(harmonic_hz) <= harmonic_tol
+                && seen.insert(format!("harmonic:known:{ref_id}:{order}"))
+            {
+                out.push(json!({
+                    "kind": "harmonic",
+                    "label": format!("{order}-я гармоника известного сигнала"),
+                    "order": order,
+                    "fundamental_hz": f0,
+                    "reference_kind": "known_signal",
+                    "reference_id": entry["id"],
+                    "reference_name": entry["name"],
+                    "reason": format!(
+                        "Центр события близок к {order}×{f0} Гц («{ref_name}»); проверьте перегрузку тракта или побочное излучение"
+                    ),
+                    "operator_verification_required": true
+                }));
+                if out.len() >= MAX_INTERFERENCE_HYPOTHESES {
+                    return out;
+                }
+            }
+        }
+    }
+
+    for rule in allowed {
+        let (Some(a_start), Some(a_end)) = (rule["start_hz"].as_u64(), rule["end_hz"].as_u64())
+        else {
+            continue;
+        };
+        if a_start > a_end || a_end > MAX_FREQUENCY_HZ {
+            continue;
+        }
+        let ref_id = rule["id"].as_str().unwrap_or("");
+        let ref_name = rule["name"].as_str().unwrap_or("");
+        if a_end < start && a_start > 0 {
+            for order in [2_u64, 3_u64] {
+                if let (Some(h_start), Some(h_end)) =
+                    (a_start.checked_mul(order), a_end.checked_mul(order))
+                {
+                    let low = h_start.saturating_sub(harmonic_tol);
+                    let high = h_end.saturating_add(harmonic_tol);
+                    if (low..=high).contains(&center)
+                        && seen.insert(format!("harmonic:allowed:{ref_id}:{order}"))
+                    {
+                        out.push(json!({
+                            "kind": "harmonic",
+                            "label": format!("{order}-я гармоника разрешённого диапазона"),
+                            "order": order,
+                            "fundamental_hz": a_start + (a_end - a_start) / 2,
+                            "reference_kind": "allowed",
+                            "reference_id": rule["id"],
+                            "reference_name": rule["name"],
+                            "reason": format!(
+                                "Попадает в {order}-ю гармонику разрешённого диапазона «{ref_name}» ({a_start}–{a_end} Гц)"
+                            ),
+                            "operator_verification_required": true
+                        }));
+                        if out.len() >= MAX_INTERFERENCE_HYPOTHESES {
+                            return out;
+                        }
+                    }
+                }
+            }
+        }
+        if end < a_start || start > a_end {
+            let gap_hz = if end < a_start {
+                a_start - end
+            } else {
+                start - a_end
+            };
+            let adj_tol = width.max(50_000);
+            if gap_hz <= adj_tol && seen.insert(format!("adjacent:allowed:{ref_id}")) {
+                out.push(json!({
+                    "kind": "adjacent_band",
+                    "label": "Внеполосное или соседнеканальное излучение",
+                    "gap_hz": gap_hz,
+                    "reference_kind": "allowed",
+                    "reference_id": rule["id"],
+                    "reference_name": rule["name"],
+                    "reason": format!(
+                        "Отстоит на {gap_hz} Гц от разрешённого диапазона «{ref_name}»; возможна внеполосная помеха или дрейф частоты"
+                    ),
+                    "operator_verification_required": true
+                }));
+                if out.len() >= MAX_INTERFERENCE_HYPOTHESES {
+                    return out;
+                }
+            }
+        }
+    }
+
+    if (matches!(
+        event["kind"].as_str(),
+        Some("broadband_change" | "dense_change")
+    ) || width >= 500_000)
+        && out.len() < MAX_INTERFERENCE_HYPOTHESES
+    {
+        out.push(json!({
+            "kind": "broadband_burst",
+            "label": "Широкополосный подъём фона или импульсная помеха",
+            "detected_width_hz": width,
+            "reason": "Широкий участок превышения над эталоном; проверьте импульсные блоки питания, перегрузку тракта и локальные помехи",
+            "operator_verification_required": true
+        }));
+    }
+    out
+}
+
 impl GuardService {
     pub(crate) async fn duty_matches_known(&self, project: &str, event: &Value) -> Result<bool> {
         let targets: Vec<_> = signal_target(event).into_iter().collect();
@@ -230,6 +431,48 @@ impl GuardService {
             .event_reference_eligible(&project, &event, &mut BTreeMap::new())
             .await?;
         event["recognition"] = recognition(&event, &known, true, eligible);
+        if eligible {
+            let catalog = self
+                .archive
+                .list_monitoring(
+                    "known-signal",
+                    MonitoringQuery {
+                        project_id: Some(id.to_owned()),
+                        recent: true,
+                        limit: 100,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let allowed = self
+                .archive
+                .list_monitoring(
+                    "allowed",
+                    MonitoringQuery {
+                        project_id: Some(id.to_owned()),
+                        recent: true,
+                        limit: 200,
+                        ..Default::default()
+                    },
+                )
+                .await?;
+            let baseline = if event["level_unit"] != "s_meter_count"
+                && let Some(baseline_id) = event["baseline_id"].as_str()
+            {
+                self.archive
+                    .monitoring("baseline", baseline_id)
+                    .await?
+                    .filter(|b| b["project_id"] == id)
+            } else {
+                None
+            };
+            event["interference_hypotheses"] =
+                Value::Array(interference_hypotheses(&event, &catalog, &allowed));
+            event["baseline_comparison"] = baseline_comparison(&event, baseline.as_ref());
+        } else {
+            event["interference_hypotheses"] = json!([]);
+            event["baseline_comparison"] = Value::Null;
+        }
         if let Some(peak) = self.archive.monitoring("event-peak", event_id).await?
             && peak["sweep_id"].is_string()
             && event["level_unit"] != "s_meter_count"

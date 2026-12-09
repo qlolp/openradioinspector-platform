@@ -170,3 +170,88 @@ class OpenAPIContractTests(unittest.TestCase):
         self.assertEqual((response['data']['source']['session_id'], response['data']['source']['stream_id']),
                          (session_id, stream_id))
         self.validate_response(self.contract(), path, 'post', status, response)
+
+    def test_sweep_references_query_contract_matches_live_requests(self):
+        spec = self.contract()
+        template = '/api/v1/sessions/{id}/sweep-references'
+        operation = spec['paths'][template]['get']
+        query_params = [p for p in operation.get('parameters', []) if p['in'] == 'query']
+        self.assertEqual([p['name'] for p in query_params], ['stream_id'])
+        self.assertFalse(query_params[0].get('required', False))
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        session = created['data']
+        stream_id = session['streams'][0]['id']
+        base = template.replace('{id}', session['id'])
+        status, unfiltered = self.request('GET', base)
+        self.assertEqual(status, 200, unfiltered)
+        self.assertIsNone(unfiltered['data']['stream_id'])
+        self.assertEqual(unfiltered['data']['items'], [])
+        self.validate_response(spec, template, 'get', status, unfiltered)
+        status, filtered = self.request('GET', f'{base}?stream_id={stream_id}')
+        self.assertEqual(status, 200, filtered)
+        self.assertEqual(filtered['data']['stream_id'], stream_id)
+        self.assertEqual(filtered['data']['items'], [])
+        self.validate_response(spec, template, 'get', status, filtered)
+        for bad_query in ('?limit=10', '?offset=0', f'?stream_id={stream_id}&stream_id={stream_id}'):
+            with self.subTest(query=bad_query):
+                status, rejected = self.request('GET', base + bad_query)
+                self.assertEqual(status, 400, rejected)
+                self.assertEqual(rejected['error']['code'], 'invalid_request')
+
+    def test_workers_counts_contract_matches_live_requests(self):
+        spec = self.contract()
+        path = '/api/v1/workers/counts'
+        self.assertIn('get', spec['paths'][path])
+        query_params = [p for p in spec['paths'][path]['get'].get('parameters', []) if p['in'] == 'query']
+        self.assertEqual(query_params, [])
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        self.assertEqual(created['data']['state'], 'draft')
+        status, counts = self.request('GET', path)
+        self.assertEqual(status, 200, counts)
+        self.validate_response(spec, path, 'get', status, counts)
+        self.assertEqual(counts['data']['sessions'], 1)
+        self.assertEqual(counts['data']['workers'], 0)
+        self.assertEqual(counts['data']['alive'], 0)
+        self.assertEqual(counts['data']['states'], {})
+        for bad_query in ('?limit=10', '?view=counts'):
+            with self.subTest(query=bad_query):
+                status, rejected = self.request('GET', path + bad_query)
+                self.assertEqual(status, 400, rejected)
+                self.assertEqual(rejected['error']['code'], 'invalid_request')
+
+    def test_sweep_intercept_contract_matches_live_requests(self):
+        spec = self.contract()
+        template = '/api/v1/sessions/{id}/sweep-intercept'
+        self.assertIn('post', spec['paths'][template])
+        query_params = [p for p in spec['paths'][template]['post'].get('parameters', []) if p['in'] == 'query']
+        self.assertEqual(query_params, [])
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        session = created['data']
+        stream_id = session['streams'][0]['id']
+        base = f"/api/v1/sessions/{session['id']}"
+        self.assertEqual(self.request('POST', base + '/start', {})[0], 200)
+        for index in range(3):
+            sweep = {
+                'id': f'sweep-{index}',
+                'stream_id': stream_id,
+                'interval': {
+                    'started_at': f'2026-11-11T12:00:0{index}.000000Z',
+                    'ended_at': f'2026-11-11T12:00:0{index}.500000Z',
+                },
+                'frequencies_hz': [100_000_000, 100_010_000],
+                'levels': [-90.0, -70.0 + index],
+                'level_unit': 'dBm',
+                'settings': {'rbw_hz': 10_000},
+            }
+            self.assertEqual(self.request('POST', base + '/sweeps', sweep)[0], 201)
+        path = template.replace('{id}', session['id'])
+        body = {'sweep_id': 'sweep-1', 'before': 1, 'after': 1, 'durations_seconds': [0.125, 0.5, 2.0]}
+        status, response = self.request('POST', path, body)
+        self.assertEqual(status, 200, response)
+        self.validate_response(spec, template, 'post', status, response)
+        self.assertEqual(response['data']['durations_seconds'], [0.125, 0.5, 2.0])
+        self.assertEqual(response['data']['intercept']['method'], 'periodic_scan_bounds')
+        self.assertIsNone(response['data']['intercept']['detection_probability'])
+        status, rejected = self.request('POST', path + '?limit=1', body)
+        self.assertEqual(status, 400, rejected)
+        self.assertEqual(rejected['error']['code'], 'invalid_request')

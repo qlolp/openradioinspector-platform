@@ -19,7 +19,7 @@ import {
 } from '../../../contracts/generated/typescript/index.ts';
 import { decodeReceiverPass } from './receiver-panorama';
 import { decodeMarkerReading, decodePassResponse } from './rf-pass';
-import type { Observation, Sweep } from './types';
+import type { Observation, Sweep, WorkerCounts } from './types';
 import {
   decodeReceiverPanorama,
   decodeColdSourceLocations,
@@ -66,11 +66,52 @@ function eventValue(value: JSONValue): JSONObject {
   }
   return event;
 }
+function nonNegativeCount(value: unknown, field: string): number {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
+    throw Error('Invalid worker count: ' + field);
+  return value;
+}
+export function decodeWorkerCounts(value: unknown): WorkerCounts {
+  if (!value || typeof value !== 'object' || Array.isArray(value) || value instanceof Float64)
+    throw Error('Expected an API object');
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record);
+  if (
+    keys.length !== 4 ||
+    !Object.hasOwn(record, 'sessions') ||
+    !Object.hasOwn(record, 'workers') ||
+    !Object.hasOwn(record, 'alive') ||
+    !Object.hasOwn(record, 'states')
+  )
+    throw Error('Invalid worker counts payload');
+  const sessions = nonNegativeCount(record.sessions, 'sessions');
+  const workers = nonNegativeCount(record.workers, 'workers');
+  const alive = nonNegativeCount(record.alive, 'alive');
+  if (alive > workers) throw Error('Invalid worker count: alive exceeds workers');
+  if (
+    !record.states ||
+    typeof record.states !== 'object' ||
+    Array.isArray(record.states) ||
+    record.states instanceof Float64
+  )
+    throw Error('Invalid worker states map');
+  const states: Record<string, number> = {};
+  let total = 0;
+  for (const [state, rawCount] of Object.entries(record.states as Record<string, unknown>)) {
+    if (!state) throw Error('Invalid worker state name');
+    const count = nonNegativeCount(rawCount, state);
+    states[state] = count;
+    total += count;
+  }
+  if (total !== workers) throw Error('Invalid worker state totals');
+  return { sessions, workers, alive, states };
+}
 export function responseValue(path: string, raw: string | Uint8Array): unknown {
   const envelope = object(parseWire(raw));
   if (!Object.hasOwn(envelope, 'data')) return envelope;
   const route = path.split('?')[0];
   let data = envelope.data;
+  if (route === '/api/v1/workers/counts') return { ...envelope, data: decodeWorkerCounts(data) };
   if (/^\/api\/v1\/sessions\/[^/]+\/streams\/[^/]+\/duty-source\/sweep\/[^/]+$/.test(route))
     return { ...envelope, data: sweepValue(data) };
   if (/^\/api\/v1\/sessions\/[^/]+\/streams\/[^/]+\/duty-source\/observation\/[^/]+$/.test(route))
