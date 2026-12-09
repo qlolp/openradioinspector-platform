@@ -18,7 +18,7 @@ use tokio::time::{Instant, sleep};
 pub(crate) struct Checks(Mutex<VecDeque<Value>>);
 
 impl Checks {
-    fn admit(&self, session: &str, hz: u64) -> ApiResult<Value> {
+    fn admit(&self, session: &str, hz: u64, original: Value) -> ApiResult<Value> {
         let mut jobs = self.0.lock().expect("peak checks");
         if jobs.iter().any(|j| j["state"] == "running") {
             return Err(ApiError::new(
@@ -31,7 +31,7 @@ impl Checks {
             jobs.pop_front();
         }
         let job = json!({"id":crate::new_id(),"session_id":session,"frequency_hz":hz,"state":"running",
-                          "sources":[],"errors":[],"changed":[]});
+                          "original":original,"sources":[],"errors":[],"changed":[]});
         jobs.push_back(job.clone());
         Ok(job)
     }
@@ -124,8 +124,7 @@ pub(crate) async fn begin(
         ));
     }
     auth.revalidate()?;
-    let mut job = core.peak_checks.admit(session, hz)?;
-    job["original"] = evidence;
+    let mut job = core.peak_checks.admit(session, hz, evidence)?;
     let initial = job.clone();
     core.manual_runtime.clone().spawn(async move {
         let _admission = admission;
@@ -786,9 +785,11 @@ mod tests {
     #[test]
     fn checks_are_bounded_and_bound_to_the_original_session() {
         let history = Checks::default();
-        let mut first = history.admit("a", 32_170_000).unwrap();
-        assert!(history.admit("a", 102_000_000).is_err());
+        let original = json!({"frequency_hz": 32_170_000, "sources": []});
+        let mut first = history.admit("a", 32_170_000, original.clone()).unwrap();
+        assert!(history.admit("a", 102_000_000, json!({})).is_err());
         let id = first["id"].as_str().unwrap().to_owned();
+        assert_eq!(history.get("a", &id).unwrap()["original"], original);
         assert!(history.get("other", &id).is_err());
         assert!(history.cancel("other", &id).is_err());
         history.cancel("a", &id).unwrap();
@@ -798,7 +799,7 @@ mod tests {
         history.publish(&first);
         assert_eq!(history.get("a", &id).unwrap()["state"], "cancelled");
         for _ in 0..16 {
-            let mut job = history.admit("a", 102_000_000).unwrap();
+            let mut job = history.admit("a", 102_000_000, json!({})).unwrap();
             job["state"] = json!("complete");
             history.publish(&job);
         }

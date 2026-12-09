@@ -140,7 +140,8 @@ struct NativeDutyEvidencePane: View {
             ForEach(Array(check.errors.enumerated()), id: \.offset) { _, error in Text(error.role + " · " + error.message) }
             if check.state != "running" {
                 Text("Возврат подтверждён · tinySA " + (check.wideRestored == true ? "✓" : "—")
-                     + " · RF Explorer " + (check.rfRestored == true ? "✓" : "—") + " · AR-DV1 " + (check.receiverRestored == true ? "✓" : "—"))
+                     + " · RF Explorer " + (check.rfRestored == true ? "✓" : check.rfContinued == true ? "продолжал обзор" : "—")
+                     + " · AR-DV1 " + (check.receiverRestored == true ? "✓" : "—"))
             }
         }.font(.caption).textSelection(.enabled)
     }
