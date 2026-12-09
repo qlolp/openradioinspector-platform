@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -216,59 +217,61 @@ class ArchiveObservationHardeningTests(unittest.TestCase):
                 SessionEvent(11, "device.state", _utc(0.8), "session", {"stream_id": "stream", "state": "ready"}),
             ]
             db_path, store = self._create_archive(root, sweeps, extra)
+            try:
+                # Control chars and newlines in custom event_type are sanitized by plain_text.
+                text = journal_export.export_text(str(db_path), session_id="session")
+                self.assertNotIn("\x1b", text)
+                self.assertNotIn("\nFAKE LINE", text)
+                self.assertIn("\\x0aFAKE LINE\\x1b[31m — 1", text)
 
-            # Control chars and newlines in custom event_type are sanitized by plain_text.
-            text = journal_export.export_text(str(db_path), session_id="session")
-            self.assertNotIn("\x1b", text)
-            self.assertNotIn("\nFAKE LINE", text)
-            self.assertIn("\\x0aFAKE LINE\\x1b[31m — 1", text)
-
-            # NULL payload_json on a lifecycle event in an unconstrained/forged archive fails closed with DAMAGED_EVENT.
-            import sqlite3
-            forged_db = root / "forged_null_event.sqlite"
-            with sqlite3.connect(forged_db) as forged:
-                forged.executescript(
-                    """
-                    CREATE TABLE sessions (id TEXT PRIMARY KEY);
-                    INSERT INTO sessions VALUES ('session');
-                    CREATE TABLE sweeps (
-                        id TEXT, session_id TEXT, stream_id TEXT, started_at TEXT, ended_at TEXT,
-                        frequencies_json TEXT, levels_json TEXT, level_unit TEXT, settings_json TEXT
-                    );
-                    CREATE TABLE sweep_ingestion (sequence INTEGER PRIMARY KEY, sweep_id TEXT, session_id TEXT, stream_id TEXT);
-                    CREATE TABLE events (sequence INTEGER, event_type TEXT, occurred_at TEXT, session_id TEXT, payload_json TEXT);
-                    INSERT INTO events VALUES (11, 'device.state', '2026-12-07T08:00:00.800000Z', 'session', NULL);
-                    """
-                )
-            with self.assertRaises(ValueError) as caught:
-                journal_export.from_archive(str(forged_db), session_id="session")
-            self.assertEqual(str(caught.exception), DAMAGED_EVENT.format(sequence=11))
-
-            # Lone UTF-16 surrogate in lifecycle payload_json must fail closed with DAMAGED_EVENT.
-            with store._connection:
-                store._connection.execute(
-                    "UPDATE events SET payload_json = ? WHERE sequence = 11",
-                    ('{"stream_id":"stream","state":"\\ud800"}',),
-                )
-            with self.assertRaises(ValueError) as caught:
-                journal_export.from_archive(str(db_path), session_id="session")
-            self.assertEqual(str(caught.exception), DAMAGED_EVENT.format(sequence=11))
-
-            # Restore valid event, test lone surrogate in sweep settings_json fails closed in Russian.
-            with store._connection:
-                store._connection.execute(
-                    "UPDATE events SET payload_json = ? WHERE sequence = 11",
-                    ('{"stream_id":"stream","state":"ready"}',),
-                )
-                store._connection.execute(
-                    "UPDATE sweeps SET settings_json = ? WHERE id = 'sweep-000'",
-                    ('{"adapter":"\\ud800","rbw_hz":10000}',),
-                )
-            with self.assertRaisesRegex(ValueError, 'Настройки свипа "sweep-000" в архиве некорректны'):
-                with ArchiveReader(db_path) as reader:
-                    period_conclusion.build_period(
-                        reader.period("session", boundary=reader.boundary("session")), -80.0, [1.0], boundary=2,
+                # NULL payload_json on a lifecycle event in an unconstrained/forged archive fails closed with DAMAGED_EVENT.
+                import sqlite3
+                forged_db = root / "forged_null_event.sqlite"
+                with closing(sqlite3.connect(forged_db)) as forged, forged:
+                    forged.executescript(
+                        """
+                        CREATE TABLE sessions (id TEXT PRIMARY KEY);
+                        INSERT INTO sessions VALUES ('session');
+                        CREATE TABLE sweeps (
+                            id TEXT, session_id TEXT, stream_id TEXT, started_at TEXT, ended_at TEXT,
+                            frequencies_json TEXT, levels_json TEXT, level_unit TEXT, settings_json TEXT
+                        );
+                        CREATE TABLE sweep_ingestion (sequence INTEGER PRIMARY KEY, sweep_id TEXT, session_id TEXT, stream_id TEXT);
+                        CREATE TABLE events (sequence INTEGER, event_type TEXT, occurred_at TEXT, session_id TEXT, payload_json TEXT);
+                        INSERT INTO events VALUES (11, 'device.state', '2026-12-07T08:00:00.800000Z', 'session', NULL);
+                        """
                     )
+                with self.assertRaises(ValueError) as caught:
+                    journal_export.from_archive(str(forged_db), session_id="session")
+                self.assertEqual(str(caught.exception), DAMAGED_EVENT.format(sequence=11))
+
+                # Lone UTF-16 surrogate in lifecycle payload_json must fail closed with DAMAGED_EVENT.
+                with store._connection:
+                    store._connection.execute(
+                        "UPDATE events SET payload_json = ? WHERE sequence = 11",
+                        ('{"stream_id":"stream","state":"\\ud800"}',),
+                    )
+                with self.assertRaises(ValueError) as caught:
+                    journal_export.from_archive(str(db_path), session_id="session")
+                self.assertEqual(str(caught.exception), DAMAGED_EVENT.format(sequence=11))
+
+                # Restore valid event, test lone surrogate in sweep settings_json fails closed in Russian.
+                with store._connection:
+                    store._connection.execute(
+                        "UPDATE events SET payload_json = ? WHERE sequence = 11",
+                        ('{"stream_id":"stream","state":"ready"}',),
+                    )
+                    store._connection.execute(
+                        "UPDATE sweeps SET settings_json = ? WHERE id = 'sweep-000'",
+                        ('{"adapter":"\\ud800","rbw_hz":10000}',),
+                    )
+                with self.assertRaisesRegex(ValueError, 'Настройки свипа "sweep-000" в архиве некорректны'):
+                    with ArchiveReader(db_path) as reader:
+                        period_conclusion.build_period(
+                            reader.period("session", boundary=reader.boundary("session")), -80.0, [1.0], boundary=2,
+                        )
+            finally:
+                store.close()
 
     def test_artifact_boolean_trap_overflow_gap_bounded_mask_and_archive_integrity(self):
         with self.assertRaisesRegex(ValueError, "Порог разрыва должен быть числом больше нуля"):
@@ -278,50 +281,52 @@ class ArchiveObservationHardeningTests(unittest.TestCase):
             root = Path(tmp)
             sweeps = [_make_sweep(0, 0.0, 0.5), _make_sweep(1, 1.0, 1.5)]
             db_path, store = self._create_archive(root, sweeps)
-
-            # Boolean threshold_dbm=True in dossier artifact must raise DAMAGED, not option error.
-            dossier_raw = json.loads(
-                dossier_export.export_json(
-                    str(db_path), session_id="session", frequency_hz=100_100_000, threshold_dbm=-80.0,
+            try:
+                # Boolean threshold_dbm=True in dossier artifact must raise DAMAGED, not option error.
+                dossier_raw = json.loads(
+                    dossier_export.export_json(
+                        str(db_path), session_id="session", frequency_hz=100_100_000, threshold_dbm=-80.0,
+                    )
                 )
-            )
-            dossier_raw["data"]["threshold_dbm"] = True
-            with self.assertRaises(ValueError) as caught:
-                dossier_export.from_archive(str(db_path), artifact=json.dumps(dossier_raw).encode("utf-8"))
-            self.assertEqual(str(caught.exception), dossier_export.DAMAGED)
-
-            # Huge integer max_gap_seconds in journal and dossier artifacts must raise DAMAGED, not OverflowError.
-            dossier_huge_gap = json.loads(
-                dossier_export.export_json(
-                    str(db_path), session_id="session", frequency_hz=100_100_000, threshold_dbm=-80.0,
-                )
-            )
-            dossier_huge_gap["data"]["max_gap_seconds"] = 10 ** 400
-            with self.assertRaises(ValueError) as caught:
-                dossier_export.from_archive(str(db_path), artifact=json.dumps(dossier_huge_gap).encode("utf-8"))
-            self.assertEqual(str(caught.exception), dossier_export.DAMAGED)
-
-            journal_raw = json.loads(journal_export.export_json(str(db_path), session_id="session"))
-            for bad_gap in (10 ** 400, 1e-9, True):
-                tampered = json.loads(json.dumps(journal_raw))
-                tampered["data"]["max_gap_seconds"] = bad_gap
+                dossier_raw["data"]["threshold_dbm"] = True
                 with self.assertRaises(ValueError) as caught:
-                    journal_export.from_archive(str(db_path), artifact=json.dumps(tampered).encode("utf-8"))
-                self.assertEqual(str(caught.exception), journal_export.DAMAGED)
+                    dossier_export.from_archive(str(db_path), artifact=json.dumps(dossier_raw).encode("utf-8"))
+                self.assertEqual(str(caught.exception), dossier_export.DAMAGED)
 
-            # Bounded mask read rejects oversized file cleanly.
-            huge_mask = root / "huge-mask.json"
-            huge_mask.write_bytes(b" " * (MAX_MASK_BYTES + 100))
-            with self.assertRaisesRegex(ValueError, "Файл маски превышает 65 536 байт"):
-                mask_export.read_mask(huge_mask)
+                # Huge integer max_gap_seconds in journal and dossier artifacts must raise DAMAGED, not OverflowError.
+                dossier_huge_gap = json.loads(
+                    dossier_export.export_json(
+                        str(db_path), session_id="session", frequency_hz=100_100_000, threshold_dbm=-80.0,
+                    )
+                )
+                dossier_huge_gap["data"]["max_gap_seconds"] = 10 ** 400
+                with self.assertRaises(ValueError) as caught:
+                    dossier_export.from_archive(str(db_path), artifact=json.dumps(dossier_huge_gap).encode("utf-8"))
+                self.assertEqual(str(caught.exception), dossier_export.DAMAGED)
 
-            # Cross-stream mismatch between sweeps and sweep_ingestion fails closed with UNSCHEDULED.
-            store._connection.execute("PRAGMA foreign_keys = OFF")
-            with store._connection:
-                store._connection.execute("UPDATE sweep_ingestion SET stream_id = 'other' WHERE sweep_id = 'sweep-000'")
-            with ArchiveReader(db_path) as reader, self.assertRaises(ValueError) as caught:
-                list(reader.period("session", boundary=reader.boundary("session")))
-            self.assertEqual(str(caught.exception), UNSCHEDULED)
+                journal_raw = json.loads(journal_export.export_json(str(db_path), session_id="session"))
+                for bad_gap in (10 ** 400, 1e-9, True):
+                    tampered = json.loads(json.dumps(journal_raw))
+                    tampered["data"]["max_gap_seconds"] = bad_gap
+                    with self.assertRaises(ValueError) as caught:
+                        journal_export.from_archive(str(db_path), artifact=json.dumps(tampered).encode("utf-8"))
+                    self.assertEqual(str(caught.exception), journal_export.DAMAGED)
+
+                # Bounded mask read rejects oversized file cleanly.
+                huge_mask = root / "huge-mask.json"
+                huge_mask.write_bytes(b" " * (MAX_MASK_BYTES + 100))
+                with self.assertRaisesRegex(ValueError, "Файл маски превышает 65 536 байт"):
+                    mask_export.read_mask(huge_mask)
+
+                # Cross-stream mismatch between sweeps and sweep_ingestion fails closed with UNSCHEDULED.
+                store._connection.execute("PRAGMA foreign_keys = OFF")
+                with store._connection:
+                    store._connection.execute("UPDATE sweep_ingestion SET stream_id = 'other' WHERE sweep_id = 'sweep-000'")
+                with ArchiveReader(db_path) as reader, self.assertRaises(ValueError) as caught:
+                    list(reader.period("session", boundary=reader.boundary("session")))
+                self.assertEqual(str(caught.exception), UNSCHEDULED)
+            finally:
+                store.close()
 
         # Control-char heavy identifier stays bounded in shown().
         escaped_id = shown("\x01" * 60)
