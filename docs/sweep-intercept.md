@@ -485,20 +485,25 @@
 выполняются из корня репозитория в окружении Python; как его подготовить —
 в [Python CLI](python-cli.md).
 
-Входной файл — JSON, сохранённый кнопкой «Экспорт JSON» в панели N1/N2 клиента
-WebUI, Windows или macOS (в WebUI кнопка подписана «Экспорт занятости JSON», в
-Windows и macOS — «Экспорт JSON…»;
-[как получить](sweep-occupancy.md#интерфейс-и-проверка)). Кнопка сохраняет
-только успешный результат оценки занятости и ровно то, что вернул сервер,
-а ядро отдаёт окно только в dBm. На границы перехвата порог занятости не
-влияет: считаются только интервалы свипов. Если выгрузки под рукой нет,
-входной файл примера собирается из фикстуры —
+Входной файл — JSON, сохранённый в панели N1/N2 клиента WebUI, Windows или
+macOS: либо прямой выгрузкой `POST /api/v1/sessions/{id}/sweep-intercept`
+(`openradioinspector-sweep-intercept`, кнопка «Экспорт перехвата JSON» в WebUI
+или «Экспорт JSON…» после расчёта «Границы перехвата» в Windows и macOS), либо
+выгрузкой занятости `POST /api/v1/sessions/{id}/sweep-occupancy`
+(`openradioinspector-sweep-occupancy`, кнопка «Экспорт занятости JSON» в WebUI
+или «Экспорт JSON…» в Windows и macOS;
+[как получить](sweep-occupancy.md#интерфейс-и-проверка)). Клиент сохраняет
+без потерь ровно то, что вернул сервер (`data`), а ядро отдаёт окно только в
+dBm. На границы перехвата порог занятости не влияет: считаются только интервалы
+свипов (`detection_probability: null`). Если выгрузки под рукой нет, входной
+файл примера собирается из фикстуры —
 [рецепт ниже](#повторение-примера-из-фикстуры).
 
 Файл — конверт из трёх полей: `format`, `format_version` и `data`. Принимаются
-два формата версии 1: `openradioinspector-sweep-occupancy` — выгрузка клиента,
-`openradioinspector-sweep-intercept` — артефакт, который сохраняет эта же
-команда с `--json`.
+два формата версии 1: `openradioinspector-sweep-occupancy` — выгрузка
+занятости клиента, и `openradioinspector-sweep-intercept` — прямая выгрузка
+`/sweep-intercept` из клиента либо артефакт, который сохраняет эта же команда
+с `--json`.
 
 ```sh
 python -m radioinspector.intercept_export sweep-occupancy.json --output sweep-intercept.csv --durations 0.125,1,2.5,5

@@ -701,6 +701,12 @@
         "sweep_context"
       ]
     },
+    "post_api_v1_sessions_id_sweep_intercept": {
+      "capabilities": [],
+      "features": [
+        "sweep_intercept"
+      ]
+    },
     "post_api_v1_sessions_id_sweep_mask_analysis": {
       "capabilities": [],
       "features": [

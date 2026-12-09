@@ -89,4 +89,66 @@ struct SweepOccupancyTests {
             try await client.sweepOccupancy(sessionID: "session", sweepID: "other", before: 2, after: 2, thresholdDbm: -97)
         }
     }
+
+    private func interceptFixture() throws -> Data {
+        let baseText = String(decoding: try fixture(), as: UTF8.self)
+        let interceptJSON = """
+        "durations_seconds": [0.5, 2.0],
+        "intercept": {
+          "method": "periodic_scan_bounds",
+          "durations_seconds": [0.5, 2.0],
+          "cycle_count": 4,
+          "cycle_time_seconds": 8.0,
+          "covered_time_seconds": 4.0,
+          "covered_fraction": 0.5,
+          "revisit_seconds": {"min": 2.0, "median": 2.0, "max": 2.0},
+          "covered_cycle_seconds": {"min": 1.0, "median": 1.0, "max": 1.0},
+          "blind_seconds": {"min": 1.0, "median": 1.0, "max": 1.0},
+          "guaranteed_seconds": {"lower": 1.0, "sequential": 1.0, "upper": 1.0},
+          "intercept": [
+            {"seconds": 0.5, "lower": 0.75, "sequential": 0.75, "upper": 0.75},
+            {"seconds": 2.0, "lower": 1.0, "sequential": 1.0, "upper": 1.0}
+          ],
+          "detection_probability": null
+        },
+        "occupancy":
+        """
+        let replaced = baseText.replacingOccurrences(of: "\"occupancy\":", with: interceptJSON)
+        return Data(replaced.utf8)
+    }
+
+    @Test func interceptValidationLosslessExportAndClientEndpoint() async throws {
+        let bytes = try interceptFixture()
+        let result = try PlatformSweepIntercept.validatedResponse(bytes)
+        #expect(result.durationsSeconds == [0.5, 2.0])
+        #expect(result.intercept.cycleCount == 4)
+        #expect(result.intercept.intercept.count == 2)
+        let output = try result.exportData()
+        let text = String(decoding: output, as: UTF8.self)
+        #expect(text.contains("9007199254740993"))
+        let envelope = try #require(JSONSerialization.jsonObject(with: output) as? [String: Any])
+        #expect(envelope["format"] as? String == "openradioinspector-sweep-intercept")
+        #expect(envelope["format_version"] as? Int == 1)
+
+        // Fail-closed: non-null detection_probability and broken lower <= sequential <= upper are rejected
+        let nonNullProb = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"detection_probability\": null", with: "\"detection_probability\": 0.5")
+        #expect(throws: (any Error).self) { try PlatformSweepIntercept.validatedResponse(Data(nonNullProb.utf8)) }
+        let brokenOrder = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"lower\": 0.75, \"sequential\": 0.75", with: "\"lower\": 0.9, \"sequential\": 0.75")
+        #expect(throws: (any Error).self) { try PlatformSweepIntercept.validatedResponse(Data(brokenOrder.utf8)) }
+
+        Stub.response = bytes; Stub.lastRequest = nil
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [Stub.self]
+        let client = try PlatformClient(baseURL: "https://example.test", session: URLSession(configuration: configuration))
+        let remote = try await client.sweepIntercept(sessionID: "session", sweepID: "sweep-3", before: 2, after: 2, durationsSeconds: [2.0, 0.5])
+        #expect(Stub.lastRequest?.url?.path == "/api/v1/sessions/session/sweep-intercept")
+        #expect(Stub.lastRequest?.httpMethod == "POST")
+        #expect(remote == result)
+        for bad in [[], [0.0], [-1.0], [86_401.0], [1.0, 1.0], [.nan]] {
+            await #expect(throws: (any Error).self) {
+                try await client.sweepIntercept(sessionID: "session", sweepID: "sweep-3", before: 2, after: 2, durationsSeconds: bad)
+            }
+        }
+    }
 }
