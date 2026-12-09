@@ -94,6 +94,10 @@
 каждому участку; если в участке их больше одного, это названо в ограничениях —
 порог считался по уровням, записанным при разных условиях измерения.
 
+Порог можно задать и руками — по частотам: где за период уровень стоял выше
+такой линии, считает [маска по таблице за период](mask-period.md); подсчёт по
+частотам сетки и областям у двух расчётов общий.
+
 ## Пример
 
 Синтетическая запись одного потока: тридцать свипов через секунду, по 0.5 с;
@@ -459,8 +463,6 @@ assert export_json("relative-archive.sqlite", **options) == raw
 # The text of the artifact and the text of the archive are one text, the hash included.
 assert export_text("relative-archive.sqlite", raw) == Path("relative.txt").read_text(encoding="utf-8")
 ```
-
-The bins' `sweep_id` for 100.14/100.16 is "sweep-012" ✓ (max excess from the first among equals), and for 100.04 "sweep-003" ✓.
 
 ## Проверка и статус
 
