@@ -877,7 +877,7 @@
     "radioinspector/web/event_streams.py": "28576731a49e0004d0c684fea703a146b8ecbf95833f30b85e2274ba11e364af"
   },
   "current_source_snapshot": {
-    "revision": "340079b3b12ea60edf0afed8fbe49f31c3528ad7",
+    "revision": "3bc2a89861a9e336bf0cf5320ebe774b2f545296",
     "source_sha256": {
       "pyproject.toml": "f90cd0995f5ce84738cefcaa25a6b087ab430c1a8d64cd7d4bfe1e3470d25bcd",
       "radioinspector/cli.py": "2fa2464bf720d18c72458474e8932e0a9176f9c3b78fee0dfb605f328598d953",
