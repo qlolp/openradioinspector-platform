@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Api } from './api';
 import { hz, Modal, utc } from './components';
 import { t } from './i18n';
@@ -52,10 +52,19 @@ export function PeakCheck({
     [pending, setPending] = useState(false),
     [error, setError] = useState(''),
     [original, setOriginal] = useState<string>();
+  const scopeGen = useRef(0);
   const raw = useArchiveRead<unknown>(api, original, 0);
   const path = '/sessions/' + encodePathSegment(session) + '/peak-checks';
   useEffect(() => {
-    if (check?.state !== 'running') return;
+    scopeGen.current += 1;
+    setCheck(undefined);
+    setPending(false);
+    setError('');
+    setOriginal(undefined);
+  }, [api, session]);
+  useEffect(() => {
+    if (check?.state !== 'running' || check.session_id !== session) return;
+    const gen = scopeGen.current;
     const abort = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
     const poll = async () => {
@@ -63,23 +72,25 @@ export function PeakCheck({
         const next = await api.get<Check>(path + '/' + encodePathSegment(check.id), abort.signal);
         if (next.session_id !== session || next.id !== check.id)
           throw Error(t('Unexpected peak check'));
-        if (!abort.signal.aborted) {
+        if (!abort.signal.aborted && scopeGen.current === gen) {
           setCheck(next);
           setError('');
         }
       } catch (e) {
-        if (!abort.signal.aborted) setError(message(e));
+        if (!abort.signal.aborted && scopeGen.current === gen) setError(message(e));
       }
-      if (!abort.signal.aborted) timer = setTimeout(() => void poll(), 1200);
+      if (!abort.signal.aborted && scopeGen.current === gen)
+        timer = setTimeout(() => void poll(), 1200);
     };
     timer = setTimeout(() => void poll(), 500);
     return () => {
       abort.abort();
       clearTimeout(timer);
     };
-  }, [api, path, session, check?.id, check?.state]);
+  }, [api, path, session, check?.id, check?.session_id, check?.state]);
   async function start() {
     if (!evidence?.frequency_hz || pending) return;
+    const gen = scopeGen.current;
     setPending(true);
     setError('');
     setOriginal(undefined);
@@ -88,13 +99,14 @@ export function PeakCheck({
         at: evidence.as_of,
         frequency_hz: evidence.frequency_hz,
       });
+      if (scopeGen.current !== gen) return;
       if (next.session_id !== session || next.frequency_hz !== evidence.frequency_hz)
         throw Error(t('Unexpected peak check'));
       setCheck(next);
     } catch (e) {
-      setError(message(e));
+      if (scopeGen.current === gen) setError(message(e));
     } finally {
-      setPending(false);
+      if (scopeGen.current === gen) setPending(false);
     }
   }
   return (
@@ -109,14 +121,15 @@ export function PeakCheck({
         <button
           disabled={check.cancel_requested}
           onClick={async () => {
+            const gen = scopeGen.current;
             try {
               const next = await api.post<Check>(
                 path + '/' + encodePathSegment(check.id) + '/cancel',
                 {},
               );
-              setCheck(next);
+              if (scopeGen.current === gen) setCheck(next);
             } catch (e) {
-              setError(message(e));
+              if (scopeGen.current === gen) setError(message(e));
             }
           }}
         >
@@ -207,7 +220,8 @@ export function PeakCheck({
           {check.state !== 'running' && (
             <p>
               {t('Verified return')} · tinySA {check.wide_restored ? '✓' : '—'} · RF Explorer{' '}
-              {check.rf_restored ? '✓' : '—'} · AR-DV1 {check.receiver_restored ? '✓' : '—'}
+              {check.rf_restored ? '✓' : check.rf_continued ? t('RF survey continued') : '—'} ·
+              AR-DV1 {check.receiver_restored ? '✓' : '—'}
             </p>
           )}
         </section>
