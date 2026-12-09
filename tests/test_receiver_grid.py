@@ -191,7 +191,9 @@ class ReceiverGridTests(unittest.TestCase):
                 n += 1
                 t = f'2026-12-04T18:00:{n:02d}Z'
                 return dict(id=str(n), frequencies_hz=list(bounds), interval=dict(started_at=t,ended_at=t))
-            with patch('tools.receiver_grid_focus.frequency_sample',return_value={bounds:({},target)}), \
+            profile = dict(profile=dict(usb_identity='test', configuration_readback='test'))
+            with patch('tools.receiver_grid_restore.read_profile', return_value=profile), \
+                 patch('tools.receiver_grid_focus.frequency_sample',return_value={bounds:({},target)}), \
                  patch('tools.receiver_grid_focus.latest',side_effect=original), \
                  patch('tools.receiver_grid_focus.narrow',side_effect=TimeoutError('detail failed')):
                 with self.assertRaisesRegex(TimeoutError, 'detail failed'):
@@ -276,3 +278,31 @@ class ReceiverGridTests(unittest.TestCase):
             self.assertEqual(result['instruments']['ar']['median_s_meter_count'],12)
             self.assertNotIn('level_error_db',result['instruments']['ar'])
             self.assertEqual([row['id'] for row in result['originals']['tiny']],['wanted'])
+
+class PeakTrialTests(unittest.TestCase):
+    def test_each_trial_changes_only_one_setting(self):
+        from tools.receiver_peak_trials import variants
+        for hz in (32_170_000, 102_000_000, 164_630_000):
+            samples = variants(hz)
+            _, low, high, rbw = samples[0]
+            self.assertEqual([s[1:] for s in samples[:3]], [(low, high, rbw)]*3)
+            self.assertEqual(samples[3][2]-samples[3][1], high-low)
+            self.assertLessEqual(samples[3][1], hz)
+            self.assertGreaterEqual(samples[3][2], hz)
+            self.assertEqual(samples[4][1:], (low, high, 30_000))
+
+    def test_interruption_retains_restore_receipt(self):
+        import json
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import patch
+        from tools.receiver_grid_restore import guarded
+        sample = dict(profile=dict(usb_identity='test', configuration_readback='test'))
+        with TemporaryDirectory() as tmp:
+            with patch('tools.receiver_grid_restore.read_profile', side_effect=[sample, OSError('disconnected')]):
+                with self.assertRaisesRegex(OSError, 'disconnected'):
+                    with guarded(None, 'port', Path(tmp)):
+                        raise KeyboardInterrupt
+            record = json.loads((Path(tmp)/'rf-profile.json').read_bytes())
+            self.assertFalse(record['restored'])
+            self.assertEqual(record['before'], sample)

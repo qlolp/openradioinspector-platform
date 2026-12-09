@@ -27,6 +27,7 @@ export type PairedRecheckResultMethodology = "paired-local-recheck-v1";
 export type PairedRecheckResultState = "missing_evidence" | "evaluated";
 export type PairingInputClient = "browser" | "native";
 export type PairingInputRequiredScope = "operator" | "reader";
+export type PeakCheckState = "running" | "complete" | "partial" | "cancelled";
 export type ReceiverPanoramaLevelUnit = "s_meter_count";
 export type ScanPlanRevisionHardwareValidation = "not_run";
 export type SecurityStatusAccessScope = "operator" | "reader";
@@ -420,6 +421,24 @@ export interface PairingInput {
   label: string;
   pairing_code: string;
   required_scope?: PairingInputRequiredScope;
+  [key: string]: unknown;
+}
+
+export interface PeakCheck {
+  cancel_requested?: boolean;
+  changed: Array<string>;
+  errors: Array<JSONObject>;
+  frequency_hz: Integer;
+  id: string;
+  session_id: string;
+  sources: Array<JSONObject>;
+  state: PeakCheckState;
+  [key: string]: unknown;
+}
+
+export interface PeakCheckInput {
+  at: string;
+  frequency_hz: Integer;
   [key: string]: unknown;
 }
 
@@ -2733,6 +2752,78 @@ const schemas = {...baselineSchemas, ...{
     ],
     "type": "object"
   },
+  "PeakCheck": {
+    "properties": {
+      "cancel_requested": {
+        "type": "boolean"
+      },
+      "changed": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "errors": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "frequency_hz": {
+        "type": "integer"
+      },
+      "id": {
+        "type": "string"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "sources": {
+        "items": {
+          "type": "object"
+        },
+        "type": "array"
+      },
+      "state": {
+        "enum": [
+          "running",
+          "complete",
+          "partial",
+          "cancelled"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "session_id",
+      "frequency_hz",
+      "state",
+      "sources",
+      "errors",
+      "changed"
+    ],
+    "type": "object"
+  },
+  "PeakCheckInput": {
+    "properties": {
+      "at": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "frequency_hz": {
+        "maximum": 800000000,
+        "minimum": 15000000,
+        "multipleOf": 10000,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "frequency_hz",
+      "at"
+    ],
+    "type": "object"
+  },
   "RFExplorerCoverage": {
     "properties": {
       "start_hz": {
@@ -4202,6 +4293,10 @@ export const decodePairedRecheckVisit = (value: JSONValue): PairedRecheckVisit =
 export const encodePairedRecheckVisit = (value: PairedRecheckVisit): string => stringifyJSON(walk(schemas.PairedRecheckVisit as unknown as Schema,value as unknown as JSONValue,true));
 export const decodePairingInput = (value: JSONValue): PairingInput => walk(schemas.PairingInput as unknown as Schema,value,false) as unknown as PairingInput;
 export const encodePairingInput = (value: PairingInput): string => stringifyJSON(walk(schemas.PairingInput as unknown as Schema,value as unknown as JSONValue,true));
+export const decodePeakCheck = (value: JSONValue): PeakCheck => walk(schemas.PeakCheck as unknown as Schema,value,false) as unknown as PeakCheck;
+export const encodePeakCheck = (value: PeakCheck): string => stringifyJSON(walk(schemas.PeakCheck as unknown as Schema,value as unknown as JSONValue,true));
+export const decodePeakCheckInput = (value: JSONValue): PeakCheckInput => walk(schemas.PeakCheckInput as unknown as Schema,value,false) as unknown as PeakCheckInput;
+export const encodePeakCheckInput = (value: PeakCheckInput): string => stringifyJSON(walk(schemas.PeakCheckInput as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeRFExplorerCoverage = (value: JSONValue): RFExplorerCoverage => walk(schemas.RFExplorerCoverage as unknown as Schema,value,false) as unknown as RFExplorerCoverage;
 export const encodeRFExplorerCoverage = (value: RFExplorerCoverage): string => stringifyJSON(walk(schemas.RFExplorerCoverage as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeRFExplorerMarkerReading = (value: JSONValue): RFExplorerMarkerReading => walk(schemas.RFExplorerMarkerReading as unknown as Schema,value,false) as unknown as RFExplorerMarkerReading;
@@ -6633,6 +6728,62 @@ export const runtimeOperations = [
     "path_parameters": [
       "id",
       "observation_id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "peak_checks"
+    ],
+    "max_request_bytes": null,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_peak_checks",
+    "path": "/api/v1/sessions/{id}/peak-checks",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "peak_checks"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sessions_id_peak_checks_check_id",
+    "path": "/api/v1/sessions/{id}/peak-checks/{check_id}",
+    "path_parameters": [
+      "id",
+      "check_id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "peak_checks"
+    ],
+    "max_request_bytes": null,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_peak_checks_check_id_cancel",
+    "path": "/api/v1/sessions/{id}/peak-checks/{check_id}/cancel",
+    "path_parameters": [
+      "id",
+      "check_id"
     ],
     "query": [],
     "request_features": []

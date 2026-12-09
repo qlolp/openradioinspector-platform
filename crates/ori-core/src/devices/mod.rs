@@ -871,9 +871,22 @@ impl DeviceManager {
             gate.check(None)?;
             let (transport, released) = transport::OwnedTransport::new(transport);
             let native = match profile {
-                Profile::RfExplorer(plan) => Native::RfExplorer(Arc::new(
-                    rf_explorer::Connection::new(transport, plan, self.options.io_limits.clone())?,
-                )),
+                Profile::RfExplorer(plan) => {
+                    let usb = factory.usb_identity(&stream);
+                    if let Some(expected) = settings.get("expected_usb_identity")
+                        && (expected.as_str().is_none() || expected.as_str() != usb.as_deref())
+                    {
+                        return Err(DeviceError::Invalid(
+                            "RF Explorer differs at expected_usb_identity".into(),
+                        ));
+                    }
+                    Native::RfExplorer(Arc::new(rf_explorer::Connection::new(
+                        transport,
+                        plan,
+                        self.options.io_limits.clone(),
+                        usb,
+                    )?))
+                }
                 Profile::Analyzer(config) => Native::Analyzer(TinySaActor::spawn(
                     if let Some(plan) = scan_plan.as_ref().filter(|p| p.uses_grid()) {
                         TinySa::new_for_grid(

@@ -881,3 +881,74 @@ async fn normal_policy_preserves_an_already_normal_device_and_refuses_subsequent
 
 #[path = "rf_explorer/latest.rs"]
 mod latest;
+
+const BROAD_FIELDS: &str =
+    "0015000,5405400,0000,-118,0112,1,000,0015000,2700000,0600000,00600,0000,000";
+
+#[tokio::test]
+async fn broad_restore_requires_an_independent_full_profile_and_preserves_fractional_last_bin() {
+    for wrong_rbw in [false, true] {
+        let (wire, mut peer) = duplex(8192);
+        let mut driver = RfExplorer::new_restore(wire, BROAD_FIELDS, IoLimits::default()).unwrap();
+        let device = tokio::spawn(async move {
+            expect_bytes(&mut peer, QUERY).await;
+            peer.write_all(BANNER).await.unwrap();
+            peer.write_all(MODEL).await.unwrap();
+            peer.write_all(CONFIG.replace(",004\r\n", ",000\r\n").as_bytes())
+                .await
+                .unwrap();
+            expect_bytes(&mut peer, b"#\x20C2-F:0015000,0615000,0000,-118").await;
+            let ack = format!("#C2-F:{BROAD_FIELDS}\r\n");
+            peer.write_all(ack.as_bytes()).await.unwrap();
+            expect_bytes(&mut peer, QUERY).await;
+            peer.write_all(BANNER).await.unwrap();
+            peer.write_all(MODEL).await.unwrap();
+            let readback = if wrong_rbw {
+                ack.replace(",00600,", ",00300,")
+            } else {
+                ack
+            };
+            peer.write_all(readback.as_bytes()).await.unwrap();
+        });
+        let result = driver.prepare().await;
+        if wrong_rbw {
+            assert!(result.unwrap_err().to_string().contains("rbw_hz"));
+        } else {
+            result.unwrap();
+            assert_eq!(driver.status()["stop_hz"], 614_999_400u64);
+            assert_eq!(driver.status()["configuration_readback"], BROAD_FIELDS);
+        }
+        device.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn restore_original_max_hold_uses_binary_selector_and_fresh_model_and_settings() {
+    let (wire, mut peer) = duplex(8192);
+    let saved = format!("{},004", BROAD_FIELDS.rsplit_once(',').unwrap().0);
+    let broad = format!("#C2-F:{saved}\r\n");
+    let mut driver = RfExplorer::new_restore(wire, &saved, IoLimits::default()).unwrap();
+    let device = tokio::spawn(async move {
+        expect_bytes(&mut peer, QUERY).await;
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(CONFIG.replace(",004\r\n", ",000\r\n").as_bytes())
+            .await
+            .unwrap();
+        expect_bytes(&mut peer, b"#\x05C+\x04").await;
+        expect_bytes(&mut peer, QUERY).await;
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(CONFIG.as_bytes()).await.unwrap();
+        expect_bytes(&mut peer, b"#\x20C2-F:0015000,0615000,0000,-118").await;
+        peer.write_all(broad.as_bytes()).await.unwrap();
+        expect_bytes(&mut peer, QUERY).await;
+        peer.write_all(BANNER).await.unwrap();
+        peer.write_all(MODEL).await.unwrap();
+        peer.write_all(broad.as_bytes()).await.unwrap();
+    });
+    driver.prepare().await.unwrap();
+    assert_eq!(driver.status()["detector"], "max_hold");
+    assert_eq!(driver.status()["configuration_readback"], saved);
+    device.await.unwrap();
+}

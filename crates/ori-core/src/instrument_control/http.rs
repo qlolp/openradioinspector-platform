@@ -391,7 +391,7 @@ pub(super) fn guard_worker(status: devices::WorkerStatus) -> ori_guard::WorkerSt
         worker_instance: status.worker_instance,
     }
 }
-async fn connect(
+pub(super) async fn connect(
     core: &Arc<Core>,
     target: &Target,
     operation: &str,

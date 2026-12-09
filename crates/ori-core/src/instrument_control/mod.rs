@@ -4,6 +4,7 @@ mod audio;
 mod backend;
 mod http;
 mod numeric;
+pub(crate) mod peak;
 mod science;
 mod setup;
 #[cfg(test)]
@@ -406,6 +407,18 @@ impl InstrumentControl {
         auth: AuthReceipt,
         control_owner: Option<&str>,
     ) -> Result<serde_json::Value> {
+        self.submit_owned(target, raw, client, auth, control_owner, None)
+            .await
+    }
+    async fn submit_owned(
+        &self,
+        target: &Target,
+        raw: &[u8],
+        client: Option<&str>,
+        auth: AuthReceipt,
+        control_owner: Option<&str>,
+        worker: Option<&str>,
+    ) -> Result<serde_json::Value> {
         let _admitting = self.admitting.lock().await;
         if self.closed.load(Ordering::Acquire) {
             return Err(ControlError::Closed);
@@ -419,6 +432,9 @@ impl InstrumentControl {
             });
         }
         let scope = self.capture(target, auth, control_owner)?;
+        if worker.is_some_and(|id| scope.device.worker_instance() != id) {
+            return Err(ControlError::Denied);
+        }
         let owner = self.remember(target.clone(), scope.clone())?;
         let mut snapshot = self.snapshot(target)?;
         snapshot.owner = Some(owner);
