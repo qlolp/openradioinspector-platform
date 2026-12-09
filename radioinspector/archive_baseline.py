@@ -18,16 +18,16 @@ from __future__ import annotations
 from array import array
 from datetime import timedelta
 import hashlib
-import json
 import math
-from statistics import median
+import numpy as np
 
-from .archive_reader import _with_spaces
+from .archive_reader import _UtcClock, _with_spaces
 from .contracts import format_time, parse_time
 from .observation_conclusion import level_limits
 from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _conditions, _edges, period_bounds
 from .report_text import BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, plural, shown
-from .sweep_settings import acquisition_settings
+from .sweep_settings import SettingsKeyCache
+from .sweep_threshold import _median as _safe_float_median
 
 METHOD = 'archive_baseline_difference'
 MICROSECOND = timedelta(microseconds=1)
@@ -109,19 +109,20 @@ def difference_bounds(baseline_start, baseline_until, start, until) -> tuple:
     return begin, end, observed_from, observed_until
 
 
-def _settings(item: dict) -> str:
+def _settings(item: dict, cache: SettingsKeyCache | None = None) -> str:
     """The settings of a sweep without its per-sweep metadata, as the key of a variant; damaged settings are named."""
     try:
-        settings = acquisition_settings(item['settings'])
+        if cache is not None:
+            return cache.key(item['settings'])
+        return SettingsKeyCache().key(item['settings'])
     except ValueError as exc:
         raise ValueError(f"Настройки свипа {shown(item['id'])} в архиве некорректны") from exc
-    # Per-sweep metadata is not a setting: it would make every sweep a variant of its own.
-    return json.dumps(settings, sort_keys=True, ensure_ascii=False)
 
 
-def _key(item: dict) -> tuple:
+def _key(item: dict, clock: _UtcClock | None = None) -> tuple:
     """The place of a sweep in the record: by start time and ID, as the core orders a window."""
-    return parse_time(item['interval']['started_at']), item['id'].encode('utf-8')
+    started_us, _ = (clock or _UtcClock()).parse(item['interval']['started_at'])
+    return started_us, item['id'].encode('utf-8')
 
 
 def _owner(item: dict) -> tuple:
@@ -138,50 +139,84 @@ class _GridReference:
 
     def __init__(self, item: dict) -> None:
         self.grid = list(item['frequencies_hz'])
-        self.columns = [array('d') for _ in self.grid]
+        self.rows: list[list[float]] = []
         self.sweeps = 0
         self.settings: set = set()
         self.levels: list = []
+        self.levels_arr: np.ndarray | None = None
 
     def add(self, item: dict) -> None:
         if self.sweeps >= MAX_BASELINE_SWEEPS:
             raise ValueError(SWEEPS_CAP.format(count=self.sweeps + 1, most=_with_spaces(MAX_BASELINE_SWEEPS)))
         if (self.sweeps + 1) * len(self.grid) > MAX_BASELINE_VALUES:
             raise ValueError(VALUES_CAP.format(count=_with_spaces((self.sweeps + 1) * len(self.grid)),
-                                                  most=_with_spaces(MAX_BASELINE_VALUES)))
-        for column, level in zip(self.columns, item['levels']):
-            column.append(level)
+                                               most=_with_spaces(MAX_BASELINE_VALUES)))
+        self.rows.append(item['levels'])
         self.sweeps += 1
 
     def finish(self) -> None:
         """The baseline of every bin — the median of its column; the columns themselves are let go."""
-        self.levels = [median(column) for column in self.columns]
-        self.columns = []
+        matrix = np.asarray(self.rows, dtype=np.float64)
+        self.rows = []
+        matrix.sort(axis=0)
+        n = self.sweeps
+        mid = n // 2
+        if n % 2 == 1:
+            self.levels = matrix[mid].tolist()
+        else:
+            low_row = matrix[mid - 1].tolist()
+            high_row = matrix[mid].tolist()
+            self.levels = [
+                (low / 2 + high / 2) if max(abs(low), abs(high)) > 8.988465674311579e+307 else (low + high) / 2
+                for low, high in zip(low_row, high_row)
+            ]
+        self.levels_arr = np.asarray(self.levels, dtype=np.float64)
 
 
 class _Baseline:
     """The baseline period sweep by sweep, grid by grid, in the order of the record."""
 
     def __init__(self) -> None:
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
         self.first = None
         self.last = None
+        self.max_ended_us = 0
+        self.max_ended_at = ''
         self.total = 0
         self.record = hashlib.sha256()
         self.grids: dict = {}
         self._order = None
+        self._last_grid_list = None
+        self._last_reference: _GridReference | None = None
 
     def add(self, item: dict) -> None:
-        order = _key(item)
+        interval = item['interval']
+        started_us, _ = self.clock.parse(interval['started_at'])
+        ended_us, _ = self.clock.parse(interval['ended_at'])
+        order = (started_us, item['id'].encode('utf-8'))
         if self._order is not None and order <= self._order:
             raise ValueError('Свипы периода должны идти в порядке времени начала')
         if self.first is None:
             self.first = item
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
         else:
             _check_owner(item, self.first)
-        settings = _settings(item)
-        reference = self.grids.get(tuple(item['frequencies_hz']))
-        if reference is None:
-            reference = self.grids[tuple(item['frequencies_hz'])] = _GridReference(item)
+            if ended_us >= self.max_ended_us:
+                self.max_ended_us = ended_us
+                self.max_ended_at = interval['ended_at']
+        settings = _settings(item, self.settings_cache)
+        freq = item['frequencies_hz']
+        if freq == self._last_grid_list and self._last_reference is not None:
+            reference = self._last_reference
+        else:
+            key = tuple(freq)
+            reference = self.grids.get(key)
+            if reference is None:
+                reference = self.grids[key] = _GridReference(item)
+            self._last_grid_list = list(freq)
+            self._last_reference = reference
         reference.add(item)
         reference.settings.add(settings)
         self._order, self.last = order, item
@@ -192,12 +227,14 @@ class _Baseline:
 class _Run:
     """One run of a constant grid of the observation, compared with the baseline of that grid or found without one."""
 
-    def __init__(self, item: dict, reference) -> None:
+    def __init__(self, item: dict, started_us: int, reference) -> None:
         self.grid = list(item['frequencies_hz'])
         self.started_at = item['interval']['started_at']
+        self.started_us = started_us
         self.first_id = item['id']
         self.sweeps = 0
         self.ended_at = ''
+        self.ended_us = 0
         self.last_id = ''
         self.reference = reference
         self.settings: set = set()
@@ -209,29 +246,46 @@ class _Run:
         self.first_at: list = [None] * points
         self.last_at: list = [None] * points
 
-    def add(self, item: dict, increase: float) -> None:
+    def add(self, item: dict, ended_us: int, settings_key: str, increase: float) -> None:
+        identifier = item['id']
         if self.reference is not None:
-            baseline, started, identifier = self.reference.levels, item['interval']['started_at'], item['id']
-            for offset, level in enumerate(item['levels']):
-                rise = level - baseline[offset]
-                if rise < increase:
-                    continue
-                self.counts[offset] += 1
-                # The first sweep of the record among equals keeps the greatest rise.
-                if self.rises[offset] is None or rise > self.rises[offset]:
-                    self.rises[offset], self.levels[offset], self.sweep_ids[offset] = rise, level, identifier
-                if self.first_at[offset] is None:
-                    self.first_at[offset] = started
-                self.last_at[offset] = started
-        self.settings.add(_settings(item))
+            started = item['interval']['started_at']
+            levels_list = item['levels']
+            with np.errstate(over='ignore', invalid='ignore'):
+                rises_arr = np.asarray(levels_list, dtype=np.float64) - self.reference.levels_arr
+            if not np.isfinite(rises_arr).all():
+                raise ValueError(f'Разность уровней свипа {shown(identifier)} с эталоном выходит за конечный числовой диапазон')
+            exceeding_idx = np.flatnonzero(rises_arr >= increase)
+            if exceeding_idx.size:
+                counts = self.counts
+                rises = self.rises
+                levels = self.levels
+                sweep_ids = self.sweep_ids
+                first_at = self.first_at
+                last_at = self.last_at
+                for offset in exceeding_idx.tolist():
+                    rise = float(rises_arr[offset])
+                    counts[offset] += 1
+                    # The first sweep of the record among equals keeps the greatest rise.
+                    if rises[offset] is None or rise > rises[offset]:
+                        rises[offset] = rise
+                        levels[offset] = levels_list[offset]
+                        sweep_ids[offset] = identifier
+                    if first_at[offset] is None:
+                        first_at[offset] = started
+                    last_at[offset] = started
+        self.settings.add(settings_key)
         self.sweeps += 1
-        self.ended_at, self.last_id = item['interval']['ended_at'], item['id']
+        if self.sweeps == 1 or ended_us >= self.ended_us:
+            self.ended_us = ended_us
+            self.ended_at = item['interval']['ended_at']
+        self.last_id = identifier
 
     def result(self, increase: float) -> dict:
         reference = self.reference
         result = {
             'started_at': self.started_at, 'ended_at': self.ended_at,
-            'duration_seconds': ((parse_time(self.ended_at) - parse_time(self.started_at)) // MICROSECOND) / 1_000_000,
+            'duration_seconds': (self.ended_us - self.started_us) / 1_000_000,
             'first_sweep_id': self.first_id, 'last_sweep_id': self.last_id,
             'min_hz': self.grid[0], 'max_hz': self.grid[-1], 'points': len(self.grid), 'sweeps': self.sweeps,
             'compared': reference is not None,
@@ -265,8 +319,13 @@ class _Builder:
 
     def __init__(self, increase: float, baseline: _Baseline) -> None:
         self.increase, self.baseline = increase, baseline
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
         self.first = None
+        self.first_started_us = 0
         self.last = None
+        self.max_ended_us = 0
+        self.max_ended_at = ''
         self.total = 0
         self.record = hashlib.sha256()
         self.runs: list = []
@@ -279,20 +338,30 @@ class _Builder:
             self.run = None
 
     def add(self, item: dict) -> None:
-        order = _key(item)
+        interval = item['interval']
+        started_us, _ = self.clock.parse(interval['started_at'])
+        ended_us, _ = self.clock.parse(interval['ended_at'])
+        order = (started_us, item['id'].encode('utf-8'))
         if self._order is not None and order <= self._order:
             raise ValueError('Свипы периода должны идти в порядке времени начала')
         if self.first is None:
             self.first = item
+            self.first_started_us = started_us
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
             if _owner(item) != _owner(self.baseline.first):
                 raise ValueError('Свипы эталона и наблюдения принадлежат разным сеансам или потокам')
         else:
             _check_owner(item, self.first)
+            if ended_us >= self.max_ended_us:
+                self.max_ended_us = ended_us
+                self.max_ended_at = interval['ended_at']
+        settings_key = _settings(item, self.settings_cache)
         # A run lasts as long as the grid stays the same.
         if self.run is None or item['frequencies_hz'] != self.run.grid:
             self.close()
-            self.run = _Run(item, self.baseline.grids.get(tuple(item['frequencies_hz'])))
-        self.run.add(item, self.increase)
+            self.run = _Run(item, started_us, self.baseline.grids.get(tuple(item['frequencies_hz'])))
+        self.run.add(item, ended_us, settings_key, self.increase)
         self._order, self.last = order, item
         self.record.update(item['sha256'])
         self.total += 1
@@ -301,18 +370,18 @@ class _Builder:
         self.close()
         if self.first is None:
             raise ValueError(NO_SWEEPS)
-        conditions = dict(_conditions(self.first, self.last, self.total, self.runs, start, until, boundary))
+        conditions = dict(_conditions(self.first, self.last, self.total, self.runs, start, until, boundary,
+                                      ended_at=self.max_ended_at))
         del conditions['runs']
         recorded = _conditions(self.baseline.first, self.baseline.last, self.baseline.total, [], baseline_start,
-                               baseline_until, boundary)
+                               baseline_until, boundary, ended_at=self.baseline.max_ended_at)
         conditions.update(
             increase_db=self.increase, comparison=COMPARISON,
             baseline={name: recorded[name] for name in (
                 'from', 'until', 'started_at', 'ended_at', 'duration_seconds', 'before_seconds', 'after_seconds',
                 'sweeps')},
             # From the end of the last sweep of the baseline to the start of the first one of the observation.
-            between_seconds=((parse_time(self.first['interval']['started_at'])
-                              - parse_time(self.baseline.last['interval']['ended_at'])) // MICROSECOND) / 1_000_000,
+            between_seconds=(self.first_started_us - self.baseline.max_ended_us) / 1_000_000,
         )
         runs = [run.result(self.increase) for run in self.runs]
         registered, peak = _total(runs, self.increase)
@@ -389,14 +458,14 @@ def _limits(conditions: dict, runs: list, registered: dict) -> list:
         where = (' и '.join(f"участка {number}" for number in varied) if len(varied) <= 3
                  else plural(len(varied), *OF_RUNS))
         limits.append({'code': 'different_settings', 'text': SETTINGS_TEXT.format(where=where)})
-    observed = conditions['before_seconds'] or conditions['after_seconds']
-    if observed:
-        limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(
-            conditions['before_seconds'], conditions['after_seconds']))})
+    obs_before, obs_after = conditions['before_seconds'], conditions['after_seconds']
+    if (obs_before is not None and obs_before > 0) or (obs_after is not None and obs_after > 0):
+        limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(obs_before, obs_after))})
     recorded = conditions['baseline']
-    if recorded['before_seconds'] or recorded['after_seconds']:
+    base_before, base_after = recorded['before_seconds'], recorded['after_seconds']
+    if (base_before is not None and base_before > 0) or (base_after is not None and base_after > 0):
         limits.append({'code': 'baseline_edges', 'text': BASELINE_EDGES_TEXT.format(edges=_edges(
-            recorded['before_seconds'], recorded['after_seconds']))})
+            base_before, base_after))})
     return limits
 
 
@@ -434,13 +503,15 @@ def _record_text(recorded: dict) -> str:
 
 
 def _conditions_text(conditions: dict) -> str:
+    between = conditions['between_seconds']
+    gap_phrase = (f"через {decimal_text(between)} с после конца эталона" if between >= 0
+                  else f"за {decimal_text(-between)} с до конца последнего свипа эталона")
     return (
         f"Условия. Сеанс {shown(conditions['session_id'])}, поток {shown(conditions['stream_id'])}. "
         f"Эталон: период {_period_of(conditions['baseline'])}; {_record_text(conditions['baseline'])}. "
-        f"Наблюдение: период {_period_of(conditions)}; {_record_text(conditions)}, через "
-        f"{decimal_text(conditions['between_seconds'])} с после конца эталона; учтены свипы, поступившие в архив с "
-        f"порядковым номером не больше {conditions['boundary']}. Отличие — уровень частоты не менее чем на "
-        f"{decimal_text(conditions['increase_db'])} dB выше эталона."
+        f"Наблюдение: период {_period_of(conditions)}; {_record_text(conditions)}, {gap_phrase}; учтены свипы, "
+        f"поступившие в архив с порядковым номером не больше {conditions['boundary']}. Отличие — уровень частоты не "
+        f"менее чем на {decimal_text(conditions['increase_db'])} dB выше эталона."
     )
 
 

@@ -20,10 +20,11 @@ from dataclasses import dataclass
 import hashlib
 import heapq
 
-from .archive_baseline import IN_BINS, RUNS, VARIANTS, _check_owner, _key, _settings
-from .contracts import parse_time
-from .period_conclusion import MICROSECOND, _conditions
+from .archive_baseline import IN_BINS, RUNS, VARIANTS, _check_owner, _settings
+from .archive_reader import _UtcClock
+from .period_conclusion import _conditions
 from .report_text import BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, plural, shown
+from .sweep_settings import SettingsKeyCache
 
 MAX_KEPT_REGIONS = 1000
 ORDER = 'Свипы периода должны идти в порядке времени начала'
@@ -41,12 +42,14 @@ def _exact(value: float) -> float:
 class Run:
     """One run of a constant grid: every bin against the line of its own sweep."""
 
-    def __init__(self, item: dict) -> None:
+    def __init__(self, item: dict, started_us: int) -> None:
         self.grid = list(item['frequencies_hz'])
         self.started_at = item['interval']['started_at']
+        self.started_us = started_us
         self.first_id = item['id']
         self.sweeps = 0
         self.ended_at = ''
+        self.ended_us = 0
         self.last_id = ''
         self.settings: set = set()
         # The least and the greatest level of the line in the run: the line is not one number for the whole grid.
@@ -61,36 +64,64 @@ class Run:
         self.exceeding = 0
         self.regions = 0
 
-    def add(self, item: dict, result: dict) -> None:
+    def add(self, item: dict, ended_us: int, result: dict, settings_cache: SettingsKeyCache) -> None:
         """Count one sweep against the line of its own sweep."""
         started, identifier = item['interval']['started_at'], item['id']
-        low, high = _exact(min(result['threshold_levels'])), _exact(max(result['threshold_levels']))
+        bounds = result.get('_threshold_bounds')
+        if bounds is not None:
+            low, high = bounds
+        else:
+            low, high = _exact(min(result['threshold_levels'])), _exact(max(result['threshold_levels']))
         self.low = low if self.low is None else min(self.low, low)
         self.high = high if self.high is None else max(self.high, high)
-        for offset, raw in enumerate(result['excess_levels']):
-            # Whether a level is above the line is decided by the core; only the stored rise is rounded.
-            if raw <= 0:
-                continue
-            excess = _exact(raw)
-            self.counts[offset] += 1
-            # The first sweep of the record among equals keeps the greatest excess.
-            if self.excess[offset] is None or excess > self.excess[offset]:
-                self.excess[offset], self.sweep_ids[offset] = excess, identifier
-            if self.first_at[offset] is None:
-                self.first_at[offset] = started
-            self.last_at[offset] = started
+        if result['exceedance_points']:
+            excess_levels = result['excess_levels']
+            counts = self.counts
+            excess_arr = self.excess
+            sweep_ids = self.sweep_ids
+            first_at = self.first_at
+            last_at = self.last_at
+            if bounds is not None:
+                for region in result['regions']:
+                    for offset in range(region['start_index'], region['end_index'] + 1):
+                        excess = _exact(excess_levels[offset])
+                        counts[offset] += 1
+                        if excess_arr[offset] is None or excess > excess_arr[offset]:
+                            excess_arr[offset], sweep_ids[offset] = excess, identifier
+                        if first_at[offset] is None:
+                            first_at[offset] = started
+                        last_at[offset] = started
+            else:
+                for offset, raw in enumerate(excess_levels):
+                    # Whether a level is above the line is decided by the core; only the stored rise is rounded.
+                    if raw <= 0:
+                        continue
+                    excess = _exact(raw)
+                    counts[offset] += 1
+                    # The first sweep of the record among equals keeps the greatest excess.
+                    if excess_arr[offset] is None or excess > excess_arr[offset]:
+                        excess_arr[offset], sweep_ids[offset] = excess, identifier
+                    if first_at[offset] is None:
+                        first_at[offset] = started
+                    last_at[offset] = started
         self.exceeding += result['exceedance_points']
         self.regions += result['region_count']
-        self.settings.add(_settings(item))
+        settings_key = result.get('_settings_key')
+        if settings_key is None:
+            settings_key = _settings(item, settings_cache)
+        self.settings.add(settings_key)
         self.sweeps += 1
-        self.ended_at, self.last_id = item['interval']['ended_at'], item['id']
+        if self.sweeps == 1 or ended_us >= self.ended_us:
+            self.ended_us = ended_us
+            self.ended_at = item['interval']['ended_at']
+        self.last_id = identifier
 
     def result(self) -> dict:
         ranked = sorted((offset for offset in range(len(self.grid)) if self.counts[offset]),
                         key=lambda offset: (-self.counts[offset], offset))
         return {
             'started_at': self.started_at, 'ended_at': self.ended_at,
-            'duration_seconds': ((parse_time(self.ended_at) - parse_time(self.started_at)) // MICROSECOND) / 1_000_000,
+            'duration_seconds': (self.ended_us - self.started_us) / 1_000_000,
             'first_sweep_id': self.first_id, 'last_sweep_id': self.last_id,
             'min_hz': self.grid[0], 'max_hz': self.grid[-1], 'points': len(self.grid), 'sweeps': self.sweeps,
             'settings_variants': len(self.settings),
@@ -112,8 +143,12 @@ class Builder:
         """``calculate`` is the calculation of the core over one sweep of the archive, called as a sweep comes."""
         self.calculate = calculate
         self.kept = kept
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
         self.first = None
         self.last = None
+        self.max_ended_us = 0
+        self.max_ended_at = ''
         self.total = 0
         self.record = hashlib.sha256()
         self.runs: list = []
@@ -148,20 +183,29 @@ class Builder:
                 heapq.heappop(self.widest)
 
     def add(self, item: dict) -> None:
-        order = _key(item)
+        interval = item['interval']
+        started_us, _ = self.clock.parse(interval['started_at'])
+        ended_us, _ = self.clock.parse(interval['ended_at'])
+        order = (started_us, item['id'].encode('utf-8'))
         if self._order is not None and order <= self._order:
             raise ValueError(ORDER)
         if self.first is None:
             self.first = item
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
         else:
             _check_owner(item, self.first)
+            if ended_us >= self.max_ended_us:
+                self.max_ended_us = ended_us
+                self.max_ended_at = interval['ended_at']
         # A run lasts as long as the grid stays the same.
         if self.run is None or item['frequencies_hz'] != self.run.grid:
             self.close()
-            self.run = Run(item)
+            self.run = Run(item, started_us)
         result = self.calculate(item)
-        self.run.add(item, result)
-        self.keep(result, item, len(self.runs) + 1)
+        self.run.add(item, ended_us, result, self.settings_cache)
+        if result['region_count']:
+            self.keep(result, item, len(self.runs) + 1)
         self._order, self.last = order, item
         self.record.update(item['sha256'])
         self.total += 1
@@ -174,7 +218,8 @@ class Builder:
         self.close()
         if self.first is None:
             raise ValueError(no_sweeps)
-        conditions = _conditions(self.first, self.last, self.total, self.runs, start, until, boundary)
+        conditions = _conditions(self.first, self.last, self.total, self.runs, start, until, boundary,
+                                 ended_at=self.max_ended_at)
         runs = [run.result() for run in self.runs]
         registered = {
             'exceeding_samples': sum(run['registered']['exceeding_samples'] for run in runs),
