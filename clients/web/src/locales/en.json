@@ -1,4 +1,12 @@
 {
+  "Detector": "Detector",
+  "left": "left",
+  "right": "right",
+  "Firmware": "Firmware",
+  "ms": "ms",
+  "An analyzer interval covers a whole sweep.": "An analyzer interval covers a whole sweep.",
+  "Spread of interval midpoints": "Spread of interval midpoints",
+  "Gap between acquisition intervals": "Gap between acquisition intervals",
   "Google Drive authorization needs renewal": "Google Drive authorization needs renewal",
   "Google Drive storage is full": "Google Drive storage is full",
   "Waiting for a connection to Google Drive": "Waiting for a connection to Google Drive",

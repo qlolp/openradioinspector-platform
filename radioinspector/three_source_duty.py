@@ -164,7 +164,7 @@ def evidence_query(query: dict[str, list[str]], *, now: datetime) -> tuple[datet
     return at, frequency
 
 
-def _normal_rf(sweep: Sweep) -> bool:
+def verified_rf_explorer_receive(sweep: Sweep) -> bool:
     """RF Explorer Standard 01.34 Normal frame qualification, as in ori-monitoring."""
     settings = sweep.settings
     identity = settings.get("device_identity")
@@ -205,7 +205,7 @@ def _normal_rf(sweep: Sweep) -> bool:
             and all(0 <= (offset - v) * 2 <= 255 and ((offset - v) * 2).is_integer() for v in sweep.levels))
 
 
-def _verified_tinysa_receive(sweep: Sweep) -> bool:
+def verified_tinysa_receive(sweep: Sweep) -> bool:
     """Admit the archived receive acknowledgement supported by the ZS405 profile."""
     settings = sweep.settings
     rbw = settings.get("rbw_hz")
@@ -266,7 +266,7 @@ def _eligible_sweep(sweep: Sweep, stream: DeviceStream, replay: bool) -> Sweep |
         return sweep if simulated else None
     if adapter == "tinysa-serial":
         return (sweep if sweep.frequencies_hz[-1] <= TINYSA_MAX_HZ
-                and (simulated or _verified_tinysa_receive(sweep)) else None)
+                and (simulated or verified_tinysa_receive(sweep)) else None)
     if adapter != RF_EXPLORER:
         return None
     if simulated:
@@ -275,7 +275,7 @@ def _eligible_sweep(sweep: Sweep, stream: DeviceStream, replay: bool) -> Sweep |
                 and settings.get("artifact_kind") == "raw_spectrum"):
             return replace(sweep, settings={**settings, "adapter": "rf-explorer-synthetic"})
         return None
-    if not _normal_rf(sweep):
+    if not verified_rf_explorer_receive(sweep):
         return None
     if isinstance(settings.get("survey"), dict):
         survey = {key: value for key, value in settings["survey"].items() if key not in ("pass", "pass_id")}
@@ -379,7 +379,7 @@ def _source(
         coverage="missing", quality="missing", baseline_p95_dbm=None, mad_db=None, excess_db=None,
         age_seconds=None, step_hz=None, rbw_hz=None, bin_index=None, candidate=False,
         smaller_is_stronger=kind == "observation", simulated=None, baseline_source_ids=[],
-        settings_source=None, settings_readback=None, rbw_applied_state=None,
+        settings_source=None, settings_readback=None, rbw_applied_state=None, physical_profile=None,
         window_source_ids=[], threshold_db=None, region_kind=None, detector_version=None,
     )
     if head is None:
@@ -397,6 +397,9 @@ def _source(
         if not _verified_receiver(head, replay):
             row["quality"] = "unverified_readback"
         else:
+            if raw_settings.get("simulated") is False:
+                row["physical_profile"] = dict(profile=raw_settings.get("receiver_profile"),
+                    firmware=raw_settings.get("receiver_firmware"), mode=head.mode)
             row.update(coverage="measured", quality="stale" if age > 10 else "measured",
                        frequency_hz=head.frequency_hz, level=head.level)
         return row
@@ -408,6 +411,11 @@ def _source(
     if index == len(head.frequencies_hz) or head.frequencies_hz[index] != frequency:
         return row
 
+    if raw_settings.get("simulated") is False and _eligible_sweep(head, stream, replay) is not None:
+        firmware = raw_settings.get("device_identity", {}).get("firmware", "").splitlines()
+        row["physical_profile"] = dict(profile=raw_settings.get("receive_profile"),
+            firmware=firmware[0] if firmware else None, input=raw_settings.get("active_input"),
+            detector=raw_settings.get("detector"))
     quality = "stale" if age > 10 else analysis.quality
     kind = (analysis.candidates or {}).get(frequency)
     candidate = quality == "measured" and kind is not None
@@ -473,8 +481,15 @@ def build_evidence(
         classification = "observed"
     else:
         classification = "insufficient_evidence"
+    timing = None
+    if len(rows) == 3 and all(r["coverage"] == "measured" for r in rows):
+        intervals = [r["interval"] for r in rows]
+        gap = max(x.started_at for x in intervals) - min(x.ended_at for x in intervals)
+        tick = timedelta(microseconds=1)
+        middles = [x.started_at + ((x.ended_at - x.started_at) // tick // 2) * tick for x in intervals]
+        timing = dict(gap_us=max(0, gap // tick), midpoint_spread_us=(max(middles) - min(middles)) // tick)
     for row in rows:
         if row["interval"] is not None:
             row["interval"] = _wire_interval(row["interval"])
     return dict(schema_version=1, session_id=session.id, plan=plan, as_of=_utc_text(at),
-                frequency_hz=frequency, classification=classification, sources=rows, alert=False)
+                frequency_hz=frequency, classification=classification, sources=rows, alert=False, acquisition_timing=timing)

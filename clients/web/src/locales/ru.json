@@ -1,4 +1,12 @@
 {
+  "Detector": "Детектор",
+  "left": "левый",
+  "right": "правый",
+  "Firmware": "Прошивка",
+  "ms": "мс",
+  "An analyzer interval covers a whole sweep.": "Интервал анализатора охватывает весь свип.",
+  "Spread of interval midpoints": "Расхождение середин интервалов",
+  "Gap between acquisition intervals": "Зазор между интервалами измерения",
   "Google Drive authorization needs renewal": "Обновите доступ к Google Drive",
   "Google Drive storage is full": "На Google Drive закончилась квота",
   "Waiting for a connection to Google Drive": "Ожидание связи с Google Drive",
