@@ -13,9 +13,8 @@ does not reach are named as not observed.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import hashlib
-import json
 
 from .contracts import format_time, parse_time
 from .observation_conclusion import (
@@ -24,11 +23,12 @@ from .observation_conclusion import (
 from .report_text import (
     BINS, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, percent_text, plural, shown,
 )
-from .sweep_intercept import summarize_intercept, validate_intercept_request
-from .sweep_settings import acquisition_settings
+from .sweep_intercept import summarize_intercept_micros, validate_intercept_request
+from .sweep_settings import SettingsKeyCache
 
 METHOD = 'archive_period_observation_conclusion'
 MICROSECOND = timedelta(microseconds=1)
+_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 MAX_LARGEST = 5
 MAX_SHOWN_RUNS = 10
 RUNS = ('участок', 'участка', 'участков')
@@ -73,47 +73,49 @@ class _Run:
     """What is kept of one run of a constant grid while the period streams through."""
     grid: list
     started_at: str
+    started_us: int
     first_id: str
     counts: list
     sweeps: int = 0
     ended_at: str = ''
+    ended_us: int = 0
     last_id: str = ''
-    intervals: list = field(default_factory=list)
+    starts_us: list = field(default_factory=list)
+    ends_us: list = field(default_factory=list)
     settings: set = field(default_factory=set)
     peak: tuple = ()
 
-    def add(self, item: dict, threshold: float) -> None:
+    def add(self, item: dict, started_us: int, ended_us: int, settings_key: str, threshold: float) -> None:
         levels, identifier = item['levels'], item['id']
-        self.intervals.append(item['interval'])
+        self.starts_us.append(started_us - self.started_us)
+        self.ends_us.append(ended_us - self.started_us)
         self.sweeps += 1
-        try:
-            settings = acquisition_settings(item['settings'])
-        except ValueError as exc:
-            raise ValueError(f'Настройки свипа {shown(identifier)} в архиве некорректны') from exc
         # Per-sweep metadata is not a setting: it would make every sweep a variant of its own.
-        self.settings.add(json.dumps(settings, sort_keys=True, ensure_ascii=False))
+        self.settings.add(settings_key)
         top = max(levels)
         if not self.peak or top > self.peak[0]:
             # The first sweep of the record among equals, and the first bin of that sweep.
             self.peak = (top, levels.index(top), identifier)
         if top > threshold:
+            counts = self.counts
             for index, level in enumerate(levels):
                 if level > threshold:
-                    self.counts[index] += 1
-        self.ended_at, self.last_id = item['interval']['ended_at'], identifier
+                    counts[index] += 1
+        if self.sweeps == 1 or ended_us >= self.ended_us:
+            self.ended_us = ended_us
+            self.ended_at = item['interval']['ended_at']
+        self.last_id = identifier
 
     def result(self, threshold: float, durations: list) -> dict:
         grid = self.grid
         points = len(grid)
         # The timing reads the intervals of the run only.
-        summary = summarize_intercept({'items': [{'interval': interval} for interval in self.intervals],
-                                       'points': points}, durations)
+        summary = summarize_intercept_micros(self.starts_us, self.ends_us, durations)
         level, offset, sweep_id = self.peak
-        started, ended = parse_time(self.started_at), parse_time(self.ended_at)
         return {
             'started_at': self.started_at,
             'ended_at': self.ended_at,
-            'duration_seconds': ((ended - started) // MICROSECOND) / 1_000_000,
+            'duration_seconds': (self.ended_us - self.started_us) / 1_000_000,
             'first_sweep_id': self.first_id,
             'last_sweep_id': self.last_id,
             'min_hz': grid[0],
@@ -136,9 +138,8 @@ class _Gaps:
         # (microseconds, minus the position, entry), the longest first: the last is the first to go.
         self.largest: list = []
 
-    def add(self, previous: tuple, item: dict) -> None:
-        """``previous`` is the order key, the end and the ID of the sweep before."""
-        idle = (parse_time(item['interval']['started_at']) - parse_time(previous[1])) // MICROSECOND
+    def add(self, prev_ended_us: int, prev_ended_str: str, prev_id: str, started_us: int, item: dict) -> None:
+        idle = started_us - prev_ended_us
         position = self.count
         self.count += 1
         if idle <= 0:
@@ -147,7 +148,7 @@ class _Gaps:
         key = (idle, -position)
         if len(self.largest) < MAX_LARGEST or key > self.largest[-1][:2]:
             self.largest.append((idle, -position, {
-                'after_sweep_id': previous[2], 'before_sweep_id': item['id'], 'from': previous[1],
+                'after_sweep_id': prev_id, 'before_sweep_id': item['id'], 'from': prev_ended_str,
                 'until': item['interval']['started_at'], 'seconds': idle / 1_000_000,
             }))
             # Longest first; among equals the earlier one.
@@ -163,14 +164,22 @@ class _Builder:
     """Consumes the period sweep by sweep and keeps only what the conclusion needs."""
 
     def __init__(self, threshold: float, durations: list) -> None:
+        from .archive_reader import _UtcClock
         self.threshold, self.durations = threshold, durations
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
         self.record = hashlib.sha256()
         self.gaps = _Gaps()
         self.runs: list = []
         self.run = None
-        self.previous = None
+        self.prev_order = None
+        self.prev_ended_us = 0
+        self.prev_ended_str = ''
+        self.prev_id = ''
         self.first = None
         self.last = None
+        self.max_ended_us = 0
+        self.max_ended_at = ''
         self.total = 0
 
     def close(self) -> None:
@@ -179,25 +188,41 @@ class _Builder:
             self.run = None
 
     def add(self, item: dict) -> None:
-        key = (parse_time(item['interval']['started_at']), item['id'].encode('utf-8'))
-        if self.previous is not None and key <= self.previous[0]:
+        interval = item['interval']
+        started_us, _ = self.clock.parse(interval['started_at'])
+        ended_us, _ = self.clock.parse(interval['ended_at'])
+        identifier = item['id']
+        order = (started_us, identifier.encode('utf-8'))
+        if self.prev_order is not None and order <= self.prev_order:
             raise ValueError('Свипы периода должны идти в порядке времени начала')
         if self.first is None:
             self.first = item
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
         elif (item['session_id'], item['stream_id']) != (self.first['session_id'], self.first['stream_id']):
             raise ValueError('Свипы периода принадлежат разным сеансам или потокам')
-        if self.previous is not None:
-            self.gaps.add(self.previous, item)
-        self.previous = (key, item['interval']['ended_at'], item['id'])
+        elif ended_us >= self.max_ended_us:
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
+        if self.prev_order is not None:
+            self.gaps.add(self.prev_ended_us, self.prev_ended_str, self.prev_id, started_us, item)
+        self.prev_order = order
+        self.prev_ended_us = ended_us
+        self.prev_ended_str = interval['ended_at']
+        self.prev_id = identifier
         self.last = item
         self.record.update(item['sha256'])
         self.total += 1
+        try:
+            settings_key = self.settings_cache.key(item['settings'])
+        except ValueError as exc:
+            raise ValueError(f'Настройки свипа {shown(identifier)} в архиве некорректны') from exc
         # A run lasts as long as the grid stays the same.
         if self.run is None or item['frequencies_hz'] != self.run.grid:
             self.close()
             grid = list(item['frequencies_hz'])
-            self.run = _Run(grid, item['interval']['started_at'], item['id'], counts=[0] * len(grid))
-        self.run.add(item, self.threshold)
+            self.run = _Run(grid, interval['started_at'], started_us, identifier, counts=[0] * len(grid))
+        self.run.add(item, started_us, ended_us, settings_key, self.threshold)
 
     def result(self, start, until, boundary) -> dict:
         self.close()
@@ -205,7 +230,8 @@ class _Builder:
             raise ValueError('За период нет свипов: заключение не строится')
         if type(boundary) is not int or boundary < 0:
             raise ValueError('Граница поступления должна быть целым неотрицательным числом')
-        conditions = _conditions(self.first, self.last, self.total, self.runs, start, until, boundary)
+        conditions = _conditions(self.first, self.last, self.total, self.runs, start, until, boundary,
+                                 ended_at=self.max_ended_at)
         # The part of the period a run covers: its timing is judged inside its own time.
         duration = conditions['duration_seconds']
         runs = [dict(run, period_share=run['duration_seconds'] / duration if duration else 1.0) for run in self.runs]
@@ -246,20 +272,22 @@ def build_period(items, threshold_dbm, durations_seconds, *, start=None, until=N
     return builder.result(start, until, boundary)
 
 
-def _conditions(first: dict, last: dict, total: int, runs: list, start, until, boundary: int) -> dict:
+def _conditions(first: dict, last: dict, total: int, runs: list, start, until, boundary: int, *,
+                ended_at: str | None = None) -> dict:
     begin, end = period_bounds(start, until)
-    started, ended = parse_time(first['interval']['started_at']), parse_time(last['interval']['ended_at'])
+    final_ended_at = last['interval']['ended_at'] if ended_at is None else ended_at
+    started, ended = parse_time(first['interval']['started_at']), parse_time(final_ended_at)
     return {
         'session_id': first['session_id'],
         'stream_id': first['stream_id'],
         'from': None if begin is None else format_time(begin),
         'until': None if end is None else format_time(end),
         'started_at': first['interval']['started_at'],
-        'ended_at': last['interval']['ended_at'],
+        'ended_at': final_ended_at,
         # Whole microseconds, as the estimates are: the period has the resolution of the record.
         'duration_seconds': ((ended - started) // MICROSECOND) / 1_000_000,
-        'before_seconds': None if begin is None else ((started - begin) // MICROSECOND) / 1_000_000,
-        'after_seconds': None if end is None else ((end - ended) // MICROSECOND) / 1_000_000,
+        'before_seconds': None if begin is None else max(0, (started - begin) // MICROSECOND) / 1_000_000,
+        'after_seconds': None if end is None else max(0, (end - ended) // MICROSECOND) / 1_000_000,
         'sweeps': total,
         'runs': len(runs),
         'boundary': boundary,
@@ -286,9 +314,9 @@ def _period_peak(runs: list) -> dict:
 def _edges(before, after) -> str:
     """The ends of the period without a sweep: one of them or both."""
     ends = []
-    if before:
+    if before is not None and before > 0:
         ends.append(f'до первого свипа {decimal_text(before)} с')
-    if after:
+    if after is not None and after > 0:
         ends.append(f'после последнего {decimal_text(after)} с')
     return ' и '.join(ends)
 
@@ -307,7 +335,7 @@ def _limits(runs: list, before, after) -> list:
               *level_limits('с одним порогом')]
     if exceeding:
         limits.append({'code': 'identification', 'text': IDENTIFICATION_TEXT})
-    if before or after:
+    if (before is not None and before > 0) or (after is not None and after > 0):
         limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(before, after))})
     if len(runs) > 1:
         limits.append({'code': 'several_runs', 'text': RUNS_TEXT})

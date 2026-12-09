@@ -16,9 +16,10 @@ from bisect import bisect_left, bisect_right
 from datetime import timedelta
 from decimal import Decimal
 import hashlib
+import math
 from statistics import median
 
-from .archive_reader import LIFECYCLE, SWEEP_EVENT
+from .archive_reader import LIFECYCLE, SWEEP_EVENT, _UtcClock
 from .contracts import format_time, parse_time
 from .period_conclusion import _conditions, _period_text
 from .report_text import EVENTS, SWEEPS, decimal_text, percent_text, plain_text, plural, shown
@@ -52,7 +53,11 @@ def gap_microseconds(max_gap_seconds) -> int:
         return None
     if isinstance(max_gap_seconds, bool) or not isinstance(max_gap_seconds, (int, float)):
         raise ValueError('Порог разрыва задаётся одним числом в секундах')
-    if not 0 < max_gap_seconds < float('inf'):
+    try:
+        valid = math.isfinite(max_gap_seconds) and max_gap_seconds > 0
+    except OverflowError:
+        valid = False
+    if not valid:
         raise ValueError('Порог разрыва должен быть числом больше нуля')
     # The decimal the person gave, not the binary expansion: 2.675 s is 2 675 000 microseconds.
     value = int(Decimal(str(max_gap_seconds)) * 1_000_000)
@@ -65,24 +70,35 @@ class _Record:
     """The sweeps of the period as far as the continuity needs them, in the order of the record."""
 
     def __init__(self) -> None:
+        self.clock = _UtcClock()
         self.first = None
         self.last = None
+        self.max_ended_us = 0
+        self.max_ended_at = ''
         self.total = 0
         self.record = hashlib.sha256()
         self.moments: list = []
 
     def add(self, item: dict) -> None:
-        started, ended = parse_time(item['interval']['started_at']), parse_time(item['interval']['ended_at'])
-        key = (started, item['id'].encode('utf-8'))
+        interval = item['interval']
+        started_us, started_str = self.clock.parse(interval['started_at'])
+        ended_us, ended_str = self.clock.parse(interval['ended_at'])
+        identifier = item['id']
+        key = (started_us, identifier.encode('utf-8'))
         if self.moments:
             previous = self.moments[-1]
             if key <= (previous[0], previous[2].encode('utf-8')):
                 raise ValueError('Свипы периода должны идти в порядке времени начала')
         if self.first is None:
             self.first = item
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
         elif (item['session_id'], item['stream_id']) != (self.first['session_id'], self.first['stream_id']):
             raise ValueError('Свипы периода принадлежат разным сеансам или потокам')
-        self.moments.append((started, ended, item['id']))
+        elif ended_us >= self.max_ended_us:
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
+        self.moments.append((started_us, ended_us, identifier, started_str, ended_str))
         self.record.update(item['sha256'])
         self.last = item
         self.total += 1
@@ -98,7 +114,8 @@ def event_text(event: dict) -> str:
 
 def _with_events(largest: list, events: list) -> list:
     """The kept breaks in the order of the list, each with the events that happened inside it."""
-    placed = sorted(((parse_time(event['occurred_at']), event['sequence'], event) for event in events),
+    clock = _UtcClock()
+    placed = sorted(((clock.parse(event['occurred_at'])[0], event['sequence'], event) for event in events),
                     key=lambda row: row[:2])
     moments = [row[0] for row in placed]
     result = []
@@ -107,8 +124,8 @@ def _with_events(largest: list, events: list) -> list:
         # Both ends of the break count as inside it: an event at the very end of the sweep before speaks of it.
         low, high = bisect_left(moments, earlier[1]), bisect_right(moments, later[0])
         result.append({
-            'after_sweep_id': earlier[2], 'before_sweep_id': later[2], 'from': format_time(earlier[1]),
-            'until': format_time(later[0]), 'seconds': entry[0] / 1_000_000,
+            'after_sweep_id': earlier[2], 'before_sweep_id': later[2], 'from': earlier[4],
+            'until': later[3], 'seconds': entry[0] / 1_000_000,
             'events': [row[2] for row in placed[low:high]],
         })
     return result
@@ -120,6 +137,10 @@ def record_cycles(moments: list) -> list:
     Every element of ``moments`` starts with the start of its sweep, as the
     rows of the journal and of the dossier of a candidate do.
     """
+    if not moments:
+        return []
+    if type(moments[0][0]) is int:
+        return [later[0] - earlier[0] for earlier, later in zip(moments, moments[1:])]
     return [(later[0] - earlier[0]) // MICROSECOND for earlier, later in zip(moments, moments[1:])]
 
 
@@ -143,7 +164,7 @@ def _continuity(record: _Record, events: list, threshold) -> tuple:
     count, total, largest = 0, 0, []
     middle, threshold = break_limit(record_cycles(record.moments), threshold)
     for position, (earlier, later) in enumerate(zip(record.moments, record.moments[1:])):
-        idle = (later[0] - earlier[1]) // MICROSECOND
+        idle = later[0] - earlier[1]
         if threshold is None or idle <= threshold:
             continue
         count += 1
@@ -178,7 +199,8 @@ def build_journal(items, journal: dict, *, max_gap_seconds=None, start=None, unt
         raise ValueError('За период нет свипов: журнал не строится')
     if type(boundary) is not int or boundary < 0 or type(sweeps_boundary) is not int or sweeps_boundary < 0:
         raise ValueError('Граница поступления должна быть целым неотрицательным числом')
-    conditions = dict(_conditions(record.first, record.last, record.total, [], start, until, boundary),
+    conditions = dict(_conditions(record.first, record.last, record.total, [], start, until, boundary,
+                                  ended_at=record.max_ended_at),
                       sweeps_boundary=sweeps_boundary)
     del conditions['runs']
     breaks, middle, limit = _continuity(record, journal['events'], threshold)
@@ -250,7 +272,8 @@ def _events_text(journal: dict) -> list:
     hidden = len(events) - MAX_SHOWN_EVENTS
     if hidden > 0:
         lines.append(f"Ещё {plural(hidden, *EVENTS)} не показаны; их данные — в артефакте журнала (--json).")
-    others = ', '.join(f"{kind} — {count}" for kind, count in journal['counts'].items() if kind not in LIFECYCLE)
+    others = ', '.join(f"{plain_text(kind)} — {count}" for kind, count in journal['counts'].items()
+                       if kind not in LIFECYCLE)
     if others:
         lines.append(f'События других типов за период: {others}. Они не перечисляются: событие {SWEEP_EVENT} — '
                      'это сам свип, остальные типы журнал только считает.')

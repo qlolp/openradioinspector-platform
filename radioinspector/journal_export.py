@@ -14,7 +14,7 @@ from .intercept_export import DURATION_TEXT, read_envelope
 from .occupancy_export import MAX_ARTIFACT_BYTES, readable_refusal
 from .period_export import render_listings
 from .report_text import EVENTS, SWEEPS, plural
-from .session_journal import build_journal, render_journal
+from .session_journal import build_journal, gap_microseconds, render_journal
 from .sweep_settings import same_json
 
 FORMAT = 'openradioinspector-session-journal'
@@ -49,7 +49,10 @@ def _recorded(raw: bytes) -> dict:
     _require(all(isinstance(source[key], str) and len(source[key]) == 64 and set(source[key]) <= HEX
                  for key in ('record_sha256', 'journal_sha256')), DAMAGED)
     gap = data['max_gap_seconds']
-    _require(gap is None or (type(gap) in (int, float) and 0 < gap < float('inf')), DAMAGED)
+    try:
+        _require(gap is None or gap_microseconds(gap) >= 1, DAMAGED)
+    except (ValueError, TypeError, OverflowError) as exc:
+        raise ValueError(DAMAGED) from exc
     return data
 
 
