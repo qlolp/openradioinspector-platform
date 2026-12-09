@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { rfExplorerSession } from '../src/rf-explorer';
-import { Api, ResourceScope, historyQuery, receiveSession } from '../src/api';
+import { Api, ResourceScope, historyQuery, readNodeWorkers, receiveSession } from '../src/api';
+import { responseValue } from '../src/wire';
 
 describe('v1 client boundary', () => {
   it('keeps IDs in one URL segment and passes original envelopes through the transport', async () => {
@@ -243,4 +244,68 @@ it('preserves a requested tinySA single-window step when every endpoint fits the
   });
   for (const invalid of [{ stopHz: 101001000 }, { stopHz: 111000000 }])
     expect(() => receiveSession({ ...f, ...invalid })).toThrow();
+});
+
+it('falls back from /workers to /workers/counts only on worker_summary_limit_exceeded and validates counts strictly', async () => {
+  const seen: string[] = [];
+  const overflowApi = new Api({
+    request: async (path) => {
+      seen.push(path);
+      if (path === '/api/v1/workers') {
+        return {
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          error: {
+            code: 'worker_summary_limit_exceeded',
+            message: 'Global worker summary exceeded 1000 sessions',
+          },
+        };
+      }
+      return responseValue(
+        path,
+        JSON.stringify({
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          data: { sessions: 1001, workers: 1, alive: 1, states: { running: 1 } },
+        }),
+      );
+    },
+  });
+  await expect(readNodeWorkers(overflowApi)).resolves.toEqual({
+    kind: 'counts',
+    counts: { sessions: 1001, workers: 1, alive: 1, states: { running: 1 } },
+  });
+  expect(seen).toEqual(['/api/v1/workers', '/api/v1/workers/counts']);
+
+  const overloadedApi = new Api({
+    request: async (path) => {
+      if (path === '/api/v1/workers') {
+        return {
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          error: { code: 'device_queue_full', message: 'Worker limit reached' },
+        };
+      }
+      throw new Error('Unexpected fallback call');
+    },
+  });
+  await expect(readNodeWorkers(overloadedApi)).rejects.toThrow('Worker limit reached');
+
+  for (const bad of [
+    { sessions: -1, workers: 0, alive: 0, states: {} },
+    { sessions: 1, workers: 1, alive: 2, states: { running: 1 } },
+    { sessions: 1, workers: 2, alive: 1, states: { running: 1 } },
+    { sessions: 1, workers: 0, alive: 0, states: {}, extra: true },
+  ]) {
+    expect(() =>
+      responseValue(
+        '/api/v1/workers/counts',
+        JSON.stringify({
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          data: bad,
+        }),
+      ),
+    ).toThrow();
+  }
 });

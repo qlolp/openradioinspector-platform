@@ -8,7 +8,13 @@ public struct PlatformExactID: RawRepresentable, Hashable, Comparable, Sendable,
     public init(rawValue: String) { self.rawValue = rawValue }
     public init(stringLiteral value: String) { rawValue = value }
     public static func == (left: Self, right: Self) -> Bool { left.rawValue.utf8.elementsEqual(right.rawValue.utf8) }
-    public func hash(into hasher: inout Hasher) { hasher.combine(Data(rawValue.utf8)) }
+    public func hash(into hasher: inout Hasher) {
+        var copy = rawValue
+        copy.withUTF8 { buffer in
+            hasher.combine(buffer.count)
+            hasher.combine(bytes: UnsafeRawBufferPointer(buffer))
+        }
+    }
     public static func < (left: Self, right: Self) -> Bool { left.rawValue.utf8.lexicographicallyPrecedes(right.rawValue.utf8) }
     public static func same(_ left: String?, _ right: String?) -> Bool {
         switch (left, right) {

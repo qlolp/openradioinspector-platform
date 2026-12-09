@@ -332,3 +332,133 @@ async fn explicit_recovery_requires_a_drained_worker_and_restarts_only_that_stre
     );
     server.stop().await;
 }
+
+#[tokio::test]
+async fn global_workers_summary_enforces_1000_session_bound_distinct_from_queue_overload() {
+    let directory = tempfile::tempdir().unwrap();
+    // Bootstrap the canonical SQLite schema through Core once, then seed 1000
+    // synthetic sessions in one transaction so the boundary test stays fast.
+    Server::start(CoreConfig::replay(directory.path()))
+        .await
+        .stop()
+        .await;
+
+    {
+        let mut conn =
+            rusqlite::Connection::open(directory.path().join("sessions.sqlite3")).unwrap();
+        let tx = conn.transaction().unwrap();
+        let mut insert_session = tx
+            .prepare(
+                "INSERT INTO sessions(id, contract_version, name, state, created_at, started_at, ended_at, metadata_json)
+                 VALUES(?1, 1, ?2, 'draft', ?3, NULL, NULL, '{}')",
+            )
+            .unwrap();
+        let mut insert_stream = tx
+            .prepare(
+                "INSERT INTO streams(id, session_id, device, role, level_unit, label, port, model, serial_number, firmware, state, capabilities_json, settings_json)
+                 VALUES(?1, ?2, 'Synthetic tinySA', 'spectrum_analyzer', 'dBm', 'analyzer', NULL, NULL, NULL, NULL, 'idle', '[]', ?3)",
+            )
+            .unwrap();
+        let settings = r#"{"adapter":"tinysa-sim","start_hz":100,"stop_hz":110,"points":3,"noise_sigma_db":0,"emitters":[],"period_s":0.01}"#;
+        for index in 0..1000usize {
+            let sid = format!("s-{index:04}");
+            let stream_id = format!("st-{index:04}");
+            let created_at = format!("2026-11-11T00:{:02}:{:02}.000000Z", index / 60, index % 60);
+            insert_session
+                .execute(rusqlite::params![
+                    sid,
+                    format!("Seeded {index}"),
+                    created_at
+                ])
+                .unwrap();
+            insert_stream
+                .execute(rusqlite::params![stream_id, sid, settings])
+                .unwrap();
+        }
+        drop(insert_stream);
+        drop(insert_session);
+        tx.commit().unwrap();
+    }
+
+    let mut config = CoreConfig::replay(directory.path());
+    config.devices.max_workers = 1;
+    let server = Server::start(config).await;
+
+    // Boundary: exactly 1000 sessions still returns the legacy 200 array shape.
+    let (status, at_limit) = server.request("GET", "/api/v1/workers", None).await;
+    assert_eq!(status, 200, "{at_limit}");
+    assert_eq!(at_limit["data"].as_array().unwrap().len(), 1000);
+    let (status, counts) = server.request("GET", "/api/v1/workers/counts", None).await;
+    assert_eq!(status, 200, "{counts}");
+    assert_eq!(counts["data"]["sessions"], json!(1000));
+    assert_eq!(counts["data"]["workers"], json!(0));
+
+    // 1001st session exceeds the bounded global summary page.
+    let mut last = fixture("s-1000");
+    last["streams"][0]["id"] = json!("st-1000-a");
+    last["streams"][1]["id"] = json!("st-1000-r");
+    setup(&server, last).await;
+
+    let (status, overflow) = server.request("GET", "/api/v1/workers", None).await;
+    assert_eq!(status, 413, "{overflow}");
+    assert_eq!(overflow["error"]["code"], "worker_summary_limit_exceeded");
+    assert!(
+        overflow["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("/api/v1/sessions/{id}/workers"),
+        "{overflow}"
+    );
+    assert_ne!(overflow["error"]["code"], "device_queue_full");
+
+    // The bounded aggregate stays available beyond the summary bound.
+    let (status, counts) = server.request("GET", "/api/v1/workers/counts", None).await;
+    assert_eq!(status, 200, "{counts}");
+    assert_eq!(counts["data"]["sessions"], json!(1001));
+    assert_eq!(counts["data"]["workers"], json!(0));
+    assert_eq!(counts["data"]["alive"], json!(0));
+    assert_eq!(counts["data"]["states"], json!({}));
+    let (status, rejected) = server
+        .request("GET", "/api/v1/workers/counts?limit=10", None)
+        .await;
+    assert_eq!(status, 400, "{rejected}");
+    assert_eq!(rejected["error"]["code"], "invalid_request");
+
+    // Scoped lookup for the 1001st session remains available and returns its streams.
+    let (status, scoped) = server
+        .request("GET", "/api/v1/sessions/s-1000/workers", None)
+        .await;
+    assert_eq!(status, 200, "{scoped}");
+    let scoped_ids: Vec<&str> = scoped["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|w| w["stream_id"].as_str())
+        .collect();
+    assert_eq!(scoped_ids, vec!["st-1000-a", "st-1000-r"]);
+
+    // Real worker overload still returns 503 device_queue_full, distinct from 413 summary overflow.
+    let (status, started) = server
+        .request(
+            "POST",
+            "/api/v1/sessions/s-1000/streams/st-1000-a/start",
+            Some(&json!({})),
+        )
+        .await;
+    assert_eq!(status, 200, "{started}");
+    let (status, live_counts) = server.request("GET", "/api/v1/workers/counts", None).await;
+    assert_eq!(status, 200, "{live_counts}");
+    assert_eq!(live_counts["data"]["workers"], json!(1));
+    assert_eq!(live_counts["data"]["alive"], json!(1));
+    let (status, overloaded) = server
+        .request(
+            "POST",
+            "/api/v1/sessions/s-1000/streams/st-1000-r/start",
+            Some(&json!({})),
+        )
+        .await;
+    assert_eq!(status, 503, "{overloaded}");
+    assert_eq!(overloaded["error"]["code"], "device_queue_full");
+
+    server.stop().await;
+}

@@ -30397,6 +30397,166 @@
         "x-ori-runtime-support": "feature-gated"
       }
     },
+    "/api/v1/sessions/{id}/sweep-intercept": {
+      "post": {
+        "operationId": "post_api_v1_sessions_id_sweep_intercept",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONObject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/JSONObject"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-body-deadline-seconds": 10.0,
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "sweep_intercept"
+        ],
+        "x-ori-max-request-bytes": 8192,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
     "/api/v1/sessions/{id}/sweep-mask-analysis": {
       "post": {
         "operationId": "post_api_v1_sessions_id_sweep_mask_analysis",
@@ -30891,20 +31051,10 @@
           },
           {
             "in": "query",
-            "name": "limit",
+            "name": "stream_id",
             "required": false,
             "schema": {
-              "minimum": 0,
-              "type": "integer"
-            }
-          },
-          {
-            "in": "query",
-            "name": "offset",
-            "required": false,
-            "schema": {
-              "minimum": 0,
-              "type": "integer"
+              "type": "string"
             }
           }
         ],
@@ -33757,6 +33907,7 @@
     },
     "/api/v1/workers": {
       "get": {
+        "description": "Bounded global worker summary (up to 1000 sessions). Beyond the bound it fails with HTTP 413 worker_summary_limit_exceeded; use /api/v1/workers/counts for the aggregate or /api/v1/sessions/{id}/workers for one session.",
         "operationId": "get_api_v1_workers",
         "parameters": [],
         "responses": {
@@ -33927,6 +34078,174 @@
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"
       }
+    },
+    "/api/v1/workers/counts": {
+      "get": {
+        "description": "Bounded aggregate of the live worker registry and the archive session total. Stays available when the global /workers summary exceeds its 1000-session bound.",
+        "operationId": "get_api_v1_workers_counts",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "additionalProperties": true,
+                          "properties": {
+                            "alive": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "sessions": {
+                              "minimum": 0,
+                              "type": "integer"
+                            },
+                            "states": {
+                              "additionalProperties": {
+                                "minimum": 0,
+                                "type": "integer"
+                              },
+                              "type": "object"
+                            },
+                            "workers": {
+                              "minimum": 0,
+                              "type": "integer"
+                            }
+                          },
+                          "required": [
+                            "sessions",
+                            "workers",
+                            "alive",
+                            "states"
+                          ],
+                          "type": "object"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "independent_worker_commands"
+        ],
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
     }
   },
   "security": [
@@ -33950,7 +34269,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "85d6d096b7f1bb72c03d216bdf050ae21556f01b7687652e65bc70e5dbc36bb5",
+  "x-ori-baseline-schema-sha256": "a5a52f4987ba1afabbd8d525917b551007c046ee508659c438aff3ced506a8b1",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,

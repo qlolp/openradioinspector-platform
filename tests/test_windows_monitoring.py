@@ -22,7 +22,7 @@ EVENT = dict(id='e1', project_id='p1', kind='new_signal', center_frequency_hz=10
              analysis=dict(state='observed', audio=dict(session_id='s', stream_id='r', id='wav1')))
 
 
-def _run_tk_until(root, predicate, *, timeout_seconds=2):
+def _run_tk_until(root, predicate, *, timeout_seconds=5):
     """Drive the real event loop until a condition, without requiring an empty queue."""
     deadline = time.monotonic() + timeout_seconds
     ready, failure, timer = False, None, None
@@ -569,13 +569,25 @@ class MonitoringTkTests(unittest.TestCase):
             diagnostic.phase('after-deiconify')
             diagnostic.phase('before-update')
             previous_layout = None
+            def scrollregion_bottom():
+                raw = self.panel.scroll_canvas.cget('scrollregion')
+                if not raw:
+                    return 0
+                parts = self.panel.scroll_canvas.tk.splitlist(raw)
+                return int(float(parts[3])) if len(parts) == 4 else 0
+
             def visible_layout():
                 nonlocal previous_layout
-                layout = (self.panel.scroll_canvas.winfo_height(), self.panel.content.winfo_reqheight(),
-                          self.panel.waterfall_canvas.winfo_height())
+                layout = (self.panel.scroll_canvas.winfo_height(),
+                          self.panel.content.winfo_height(),
+                          self.panel.content.winfo_reqheight(),
+                          self.panel.waterfall_canvas.winfo_height(),
+                          scrollregion_bottom())
                 stable = previous_layout == layout
                 previous_layout = layout
-                return (stable and min(layout) > 1 and self.root.winfo_ismapped()
+                return (stable and min(layout) > 1
+                        and layout[4] > layout[0]
+                        and self.root.winfo_ismapped()
                         and self.panel.scroll_canvas.winfo_ismapped()
                         and self.panel.waterfall_canvas.winfo_ismapped())
             if busy:
@@ -593,8 +605,13 @@ class MonitoringTkTests(unittest.TestCase):
                 _run_tk_until(self.root, visible_layout)
                 diagnostic.phase('after-update')
                 self.assertLess(self.panel.scroll_canvas.winfo_height(), self.panel.content.winfo_reqheight())
+                def scrolled_to_bottom():
+                    if abs(self.panel.scroll_canvas.yview()[1] - 1) < 0.005:
+                        return True
+                    self.panel.scroll_canvas.yview_moveto(1)
+                    return abs(self.panel.scroll_canvas.yview()[1] - 1) < 0.005
                 self.panel.scroll_canvas.yview_moveto(1)
-                _run_tk_until(self.root, lambda: abs(self.panel.scroll_canvas.yview()[1] - 1) < 0.005)
+                _run_tk_until(self.root, scrolled_to_bottom)
                 self.assertAlmostEqual(self.panel.scroll_canvas.yview()[1], 1, places=2)
                 self.assertGreater(self.panel.waterfall_canvas.winfo_height(), 50)
                 if busy:

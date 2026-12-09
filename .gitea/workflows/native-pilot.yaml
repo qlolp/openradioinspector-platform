@@ -7,6 +7,12 @@ on:
         required: true
         default: 1acc0d1b5249c5ece7ed27a1b566d66f6d820951
   pull_request:
+  schedule:
+    - cron: '0 3 * * *'
+
+concurrency:
+  group: native-pilot-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
 
 jobs:
   native:
@@ -24,7 +30,9 @@ jobs:
           SERVER: ${{ github.server_url }}
           REPO: ${{ github.repository }}
           CONTROL: ${{ github.workflow_sha }}
-          SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha }}
+          SOURCE: ${{ github.event.pull_request.head.sha || github.event.inputs.source_sha || github.sha }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          EVENT: ${{ github.event_name }}
           LANE: ${{ matrix.lane }}
           JOB_TOKEN: ${{ github.token }}
         run: |
@@ -76,6 +84,10 @@ jobs:
           GIT_CONFIG_VALUE_0="Authorization: Basic $(printf 'x-access-token:%s' "$JOB_TOKEN" | base64 | tr -d '\r\n')"
           export GIT_CONFIG_VALUE_0
           GIT_TERMINAL_PROMPT=0 git -C "$work/repository" fetch --quiet --no-tags --depth=1 "$url" "$CONTROL" "$SOURCE"
+          if [[ "$EVENT" == "pull_request" && "$BASE" =~ ^[0-9a-f]{40}$ ]]; then
+            GIT_TERMINAL_PROMPT=0 git -C "$work/repository" fetch --quiet --no-tags --depth=1 "$url" "$BASE"
+            git -C "$work/repository" diff --name-only -z "$BASE" "$SOURCE" > "$work/changed-files.z"
+          fi
           unset JOB_TOKEN GIT_CONFIG_VALUE_0 GIT_CONFIG_COUNT
           git -C "$work/repository" worktree add --quiet --detach "$work/source" "$SOURCE"
           git -C "$work/repository" show "$CONTROL:tools/ci/gitea_native.py" > "$work/driver.py"
@@ -99,6 +111,7 @@ jobs:
           reports="$(mktemp -d "$ORI_CI_REPORTS/${GITHUB_RUN_ID}-$LANE-XXXXXXXX")"
           export ORI_PILOT_WORKFLOW_SHA="$CONTROL"
           python -B "$work/driver.py" --lane "$LANE" --source "$work/source" \
-            --revision "$SOURCE" --report-dir "$reports/results"
+            --revision "$SOURCE" --report-dir "$reports/results" \
+            --changed-files "$work/changed-files.z"
           '''
           subprocess.run([shell, "--noprofile", "--norc", "-c", script], check=True)

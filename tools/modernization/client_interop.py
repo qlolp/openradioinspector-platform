@@ -181,6 +181,98 @@ def verify_swift_proof(case, proof):
     }
 
 
+def verify_context_switch_proof(case, proof, *, client):
+    require(isinstance(proof, dict), f"{client} context-switch proof must be an object")
+    require(
+        client in ("web", "swift"),
+        "Context-switch proof client must be web or swift",
+    )
+    expected_sequences = case["expected_sequences"]
+    require(
+        proof.get("applied_sequences") == expected_sequences,
+        f"{client} context-switch applied cursor sequence differs",
+    )
+    require(
+        proof.get("active_session_state") == "running",
+        f"{client} selecting archived source stopped or changed the running session",
+    )
+
+    def check_source(label, actual, expected_sweep, expected_bits, expected_seq):
+        require(
+            isinstance(actual, dict),
+            f"{client} context-switch missing {label} source proof",
+        )
+        require(
+            actual.get("sequence") == expected_seq,
+            f"{client} context-switch {label} cursor mismatch",
+        )
+        if client == "swift":
+            require(
+                actual.get("session_id_utf8")
+                == list(expected_sweep["session_id"].encode("utf-8"))
+                and actual.get("stream_id_utf8")
+                == list(expected_sweep["stream_id"].encode("utf-8"))
+                and actual.get("source_id_utf8")
+                == list(expected_sweep["id"].encode("utf-8")),
+                f"Swift context-switch {label} exact UTF-8 identifiers differ",
+            )
+        else:
+            require(
+                actual.get("session_id") == expected_sweep["session_id"]
+                and actual.get("stream_id") == expected_sweep["stream_id"]
+                and actual.get("id") == expected_sweep["id"],
+                f"Web context-switch {label} exact identifiers differ",
+            )
+        require(
+            actual.get("frequencies") == expected_sweep["frequencies_hz"]
+            and actual.get("bits") == expected_bits
+            and actual.get("interval") == expected_sweep["interval"]
+            and actual.get("unit") == expected_sweep["level_unit"],
+            f"{client} context-switch {label} source payload differs",
+        )
+
+    check_source(
+        "active",
+        proof.get("active_selected"),
+        case["expected_active"],
+        case["active_level_bits"],
+        expected_sequences[0],
+    )
+    check_source(
+        "archive",
+        proof.get("archive_selected"),
+        case["expected_archive"],
+        case["archive_level_bits"],
+        expected_sequences[1],
+    )
+    if client == "web":
+        require(
+            proof.get("rendered_active_id") == case["expected_active"]["id"]
+            and proof.get("rendered_archive_id") == case["expected_archive"]["id"],
+            "Web context-switch did not render the exact active and archived source IDs",
+        )
+        require(
+            proof.get("acks") == expected_sequences,
+            "Web context-switch ACKs did not cover both sources in order",
+        )
+    else:
+        require(
+            proof.get("archive_opened_id_utf8")
+            == list(case["expected_archive"]["id"].encode("utf-8")),
+            "Swift context-switch archived original ID differs",
+        )
+        require(
+            proof.get("preceding_acks_proven_by_sentinel") is True,
+            "Swift context-switch sentinel did not prove preceding ACKs",
+        )
+    return {
+        "state": "passed",
+        "applied_sequences": expected_sequences,
+        "exact_sources": True,
+        "active_session_remained_running": True,
+    }
+
+
 def verify_summary(value, *, swift):
     require(
         isinstance(value, dict)
@@ -261,6 +353,32 @@ def verify_summary(value, *, swift):
             require(
                 proof == {"state": "not_requested"},
                 "Unexpected partial Swift proof in Web-only gate",
+            )
+    context_switch = value.get("context_switch")
+    require(
+        isinstance(context_switch, dict)
+        and set(context_switch) == {"web", "swift"},
+        "Cross-client context-switch proof is missing",
+    )
+    for name, required in (("web", True), ("swift", swift)):
+        proof = context_switch[name]
+        require(isinstance(proof, dict), f"Context-switch {name} state is missing")
+        if required:
+            seqs = proof.get("applied_sequences")
+            require(
+                proof.get("state") == "passed"
+                and isinstance(seqs, list)
+                and len(seqs) == 2
+                and all(isinstance(item, str) for item in seqs)
+                and sequence(seqs[0]) < sequence(seqs[1])
+                and proof.get("exact_sources") is True
+                and proof.get("active_session_remained_running") is True,
+                f"Context-switch {name} proof is incomplete",
+            )
+        else:
+            require(
+                proof == {"state": "not_requested"},
+                "Unexpected partial Swift context-switch proof in Web-only gate",
             )
 
 
@@ -404,6 +522,14 @@ def main(argv=None):
                 else "not_requested"
             },
             "swift_resumed": {
+                "state": "not_run"
+                if args.swift_client or args.swift_builder
+                else "not_requested"
+            },
+        },
+        "context_switch": {
+            "web": {"state": "not_run"},
+            "swift": {
                 "state": "not_run"
                 if args.swift_client or args.swift_builder
                 else "not_requested"
@@ -606,6 +732,158 @@ def main(argv=None):
             else:
                 details["swift"] = {"state": "not_requested"}
             report["committed_sweeps"] = len(sweeps) + (2 if swift_client else 1)
+
+            def create_context_session(label, *, start):
+                created_ctx = core.request(
+                    "POST",
+                    "/api/v1/sessions",
+                    {
+                        "name": label,
+                        "streams": [
+                            {
+                                key: value
+                                for key, value in item.items()
+                                if key not in ("id", "session_id", "state")
+                            }
+                            for item in source["streams"]
+                        ],
+                    },
+                )
+                require(created_ctx.status == 201, f"Core rejected {label} session")
+                ctx_session = created_ctx.json()["data"]
+                if start:
+                    started = core.request(
+                        "POST", f"/api/v1/sessions/{ctx_session['id']}/start", {}
+                    )
+                    require(started.status == 200, f"Core rejected {label} start")
+                ctx_project = core.request(
+                    "POST",
+                    "/api/v1/monitoring-projects",
+                    {
+                        "name": label,
+                        "session_id": ctx_session["id"],
+                        "site": "Synthetic context-switch fixture",
+                    },
+                )
+                require(ctx_project.status == 201, f"Core rejected {label} project")
+                ctx_stream = next(
+                    item
+                    for item in ctx_session["streams"]
+                    if item["role"] == "spectrum_analyzer"
+                )
+                return ctx_session, ctx_stream, ctx_project.json()["data"]
+
+            ctx_active, ctx_active_stream, ctx_active_project = create_context_session(
+                "Context switch active session", start=True
+            )
+            ctx_archive, ctx_archive_stream, ctx_archive_project = (
+                create_context_session("Context switch archive session", start=False)
+            )
+            ctx_after = core.request("GET", "/api/v1/health").json()["data"][
+                "last_event_id"
+            ]
+            active_levels = [-75.5, -42.25, -88.0]
+            archive_levels = [-63.25, -51.5, -91.0]
+            active_sweep = dict(
+                fixture["sweep"],
+                id="ctx-active-e\u0301",
+                stream_id=ctx_active_stream["id"],
+                frequencies_hz=[101000000, 101000001, 101000002],
+                levels=active_levels,
+                settings={"synthetic": True, "context": "active"},
+            )
+            active_sweep.pop("session_id", None)
+            archive_sweep = dict(
+                fixture["sweep"],
+                id="ctx-archive-é",
+                stream_id=ctx_archive_stream["id"],
+                frequencies_hz=[102000000, 102000001, 102000002],
+                levels=archive_levels,
+                settings={"synthetic": True, "context": "archive"},
+            )
+            archive_sweep.pop("session_id", None)
+            ctx_case = {
+                "url": core.url,
+                "after": str(ctx_after),
+                "renderer_profile": args.renderer,
+                "active_session_id": ctx_active["id"],
+                "active_stream_id": ctx_active_stream["id"],
+                "active_project_id": ctx_active_project["id"],
+                "archive_session_id": ctx_archive["id"],
+                "archive_stream_id": ctx_archive_stream["id"],
+                "archive_project_id": ctx_archive_project["id"],
+                "active_sweep": active_sweep,
+                "archive_sweep": archive_sweep,
+                "expected_active": to_primitive(
+                    Sweep.from_dict(dict(active_sweep, session_id=ctx_active["id"]))
+                ),
+                "expected_archive": to_primitive(
+                    Sweep.from_dict(dict(archive_sweep, session_id=ctx_archive["id"]))
+                ),
+                "active_level_bits": [
+                    struct.pack(">d", value).hex() for value in active_levels
+                ],
+                "archive_level_bits": [
+                    struct.pack(">d", value).hex() for value in archive_levels
+                ],
+                "expected_sequences": [str(ctx_after + 1), str(ctx_after + 2)],
+                "sentinel_sequence": str(ctx_after + 3),
+            }
+            ctx_vectors = directory / "context-switch-vectors.json"
+            ctx_vectors.write_text(
+                json.dumps(ctx_case, ensure_ascii=False, allow_nan=False),
+                encoding="utf-8",
+            )
+            report["context_switch"]["web"] = {"state": "running"}
+            run_logged(
+                [
+                    str(node),
+                    str(ROOT / "tools/modernization/client_interop_web.mjs"),
+                    "--context-switch",
+                    str(ctx_vectors),
+                    str(directory),
+                ],
+                name="web-context-switch",
+                environment=environment,
+                directory=directory,
+                timeout=60,
+            )
+            web_ctx_proof = json.loads(
+                (directory / "web-context-switch.json").read_text(encoding="utf-8")
+            )
+            details["web_context_switch"] = web_ctx_proof
+            report["context_switch"]["web"] = verify_context_switch_proof(
+                ctx_case, web_ctx_proof, client="web"
+            )
+            if swift_client:
+                ctx_sentinel = dict(active_sweep, id="ctx-sentinel")
+                appended_ctx = core.request(
+                    "POST",
+                    f"/api/v1/sessions/{ctx_active['id']}/sweeps",
+                    ctx_sentinel,
+                )
+                require(
+                    appended_ctx.status == 201,
+                    "Core rejected the context-switch ACK sentinel",
+                )
+                report["context_switch"]["swift"] = {"state": "running"}
+                swift_ctx = run_logged(
+                    [str(swift_client), "--context-switch", str(ctx_vectors)],
+                    name="swift-context-switch",
+                    environment=environment,
+                    directory=directory,
+                    timeout=FUNCTIONAL_DEADLINE_SECONDS,
+                )
+                swift_ctx_proof = json.loads(swift_ctx)
+                details["swift_context_switch"] = swift_ctx_proof
+                report["context_switch"]["swift"] = verify_context_switch_proof(
+                    ctx_case, swift_ctx_proof, client="swift"
+                )
+                (directory / "swift-context-switch.json").write_text(
+                    swift_ctx, encoding="utf-8"
+                )
+            else:
+                details["swift_context_switch"] = {"state": "not_requested"}
         require(core.joined, "Owned Core did not join")
         require(
             file_sha256(binary) == digest, "Core candidate changed during client proof"

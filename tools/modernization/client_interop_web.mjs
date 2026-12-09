@@ -8,7 +8,9 @@ import path from "node:path";
 import { hardwareIdentityForRealGLTests } from "../../clients/web/e2e/graphics-fixture.mjs";
 import { installRenderDiagnostics } from "./client_render_diagnostics.mjs";
 
-const [vectors, directory] = process.argv.slice(2);
+const rawArgs = process.argv.slice(2);
+const contextSwitchMode = rawArgs[0] === "--context-switch";
+const [vectors, directory] = contextSwitchMode ? rawArgs.slice(1) : rawArgs;
 const fixture = JSON.parse(await readFile(vectors, "utf8"));
 const rendererProfile = fixture.renderer_profile;
 if (!["canvas", "webgl2"].includes(rendererProfile))
@@ -47,7 +49,7 @@ try {
   const errors = [];
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.addInitScript(
-    ({ after, rendererProfile }) => {
+    ({ after, rendererProfile, contextSwitchMode }) => {
       localStorage.setItem("ori-modern-locale", "en");
       const proof = {
         time_origin_ms: performance.timeOrigin,
@@ -88,7 +90,7 @@ try {
           socket.addEventListener("message", (event) => {
             if (event.data instanceof ArrayBuffer) proof.binary_frames++;
             proof.timings.received.push(performance.now());
-            if (!proof.disconnected && proof.sources.length === 16) {
+            if (!contextSwitchMode && !proof.disconnected && proof.sources.length === 16) {
               proof.disconnected = true;
               socket.close();
             }
@@ -126,7 +128,8 @@ try {
                 const source = event.data.frame?.sweep;
                 const callback = performance.now();
                 handler.call(worker, event);
-                if (source?.id.startsWith("interop-")) {
+                const prefix = contextSwitchMode ? "ctx-" : "interop-";
+                if (source?.id.startsWith(prefix)) {
                   proof.timings.callback.push(callback);
                   proof.timings.applied.push(performance.now());
                   const bits = [...source.levels].map((value) => {
@@ -137,13 +140,19 @@ try {
                       .toString(16)
                       .padStart(16, "0");
                   });
-                  proof.sources.push({
+                  const row = {
                     id: source.id,
                     frequencies: [...source.frequencies_hz],
                     bits,
                     interval: source.interval,
                     unit: source.level_unit,
-                  });
+                  };
+                  if (contextSwitchMode) {
+                    row.sequence = String(event.data.frame.sequence);
+                    row.session_id = source.session_id;
+                    row.stream_id = source.stream_id;
+                  }
+                  proof.sources.push(row);
                   proof.applied_sequences.push(
                     String(event.data.frame.sequence),
                   );
@@ -155,85 +164,170 @@ try {
         },
       });
     },
-    { after: fixture.after, rendererProfile },
+    { after: fixture.after, rendererProfile, contextSwitchMode },
   );
   await page.goto(fixture.url + "/modern/");
   await page.getByTestId("legacy-compatibility-consent").check();
   await page.getByTestId("legacy-compatibility-continue").click();
-  await page.getByTestId("project-select").selectOption(fixture.project_id);
-  await expect
-    .poll(() => page.evaluate(() => window.__interop.opened), {
-      timeout: 10000,
-    })
-    .toBeGreaterThan(0);
-  if (process.env.ORI_CLIENT_INTEROP_DIAGNOSTICS === "1") {
-    profiler = await page.context().newCDPSession(page);
-    await profiler.send("Profiler.enable");
-    await profiler.send("Profiler.start");
-  }
-  for (const body of fixture.request_bodies) {
-    const response = await fetch(
-      fixture.url + "/api/v1/sessions/" + fixture.session_id + "/sweeps/batch",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body,
-      },
+  if (contextSwitchMode) {
+    await page
+      .getByTestId("project-select")
+      .selectOption(fixture.active_project_id);
+    await expect
+      .poll(() => page.evaluate(() => window.__interop.opened), {
+        timeout: 10000,
+      })
+      .toBeGreaterThan(0);
+    for (const item of [
+      { sessionId: fixture.active_session_id, sweep: fixture.active_sweep },
+      { sessionId: fixture.archive_session_id, sweep: fixture.archive_sweep },
+    ]) {
+      const response = await fetch(
+        fixture.url + "/api/v1/sessions/" + item.sessionId + "/sweeps",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(item.sweep),
+        },
+      );
+      expect(response.status, await response.text()).toBe(201);
+    }
+    await expect
+      .poll(() => page.evaluate(() => window.__interop.acks.at(-1)), {
+        timeout: 30000,
+      })
+      .toBe(fixture.expected_sequences.at(-1));
+    await expect(page.locator("canvas.spectrum").first()).toHaveAttribute(
+      "data-sweep-id",
+      fixture.active_sweep.id,
     );
-    expect(response.status, await response.text()).toBe(201);
-  }
-  const final = (
-    BigInt(fixture.after) + BigInt(fixture.sweeps.length)
-  ).toString();
-  await expect
-    .poll(() => page.evaluate(() => window.__interop.acks.at(-1)), {
-      timeout: 30000,
-    })
-    .toBe(final);
-  await expect(page.locator("canvas.spectrum").first()).toHaveAttribute(
-    "data-sweep-id",
-    fixture.sweeps.at(-1).id,
-  );
-  const proof = await page.evaluate(() => window.__interop);
-  proof.render_timing = await page.evaluate(() => window.__oriRenderDiagnostics);
-  proof.renderers = {
-    spectrum: await page
-      .getByTestId("spectrum-renderer-state")
+    const renderedActiveId = await page
+      .locator("canvas.spectrum")
       .first()
-      .textContent(),
-    waterfall: await page.getByTestId("renderer-state").first().textContent(),
-  };
-  proof.renderer_identity_fixture = await page.evaluate(
-    () => window.__oriTestHardwareIdentityFixture ?? null,
-  );
-  expect(proof.sources.map((source) => source.id)).toEqual(
-    fixture.sweeps.map((source) => source.id),
-  );
-  expect(proof.sources.map((source) => source.bits)).toEqual(
-    fixture.sweeps.map(() => fixture.level_bits),
-  );
-  expect(proof.sources.map((source) => source.frequencies)).toEqual(
-    fixture.sweeps.map((source) => source.frequencies_hz),
-  );
-  for (let index = 0; index < proof.sources.length; index++) {
-    expect(
-      proof.sources[index].interval,
-      "producer UTC interval for source " + index,
-    ).toEqual(fixture.expected_sweeps[index].interval);
-    expect(proof.sources[index].unit, "original unit for source " + index).toBe(
-      fixture.expected_sweeps[index].level_unit,
+      .getAttribute("data-sweep-id");
+    await page
+      .getByTestId("project-select")
+      .selectOption(fixture.archive_project_id);
+    await expect(page.locator("canvas.spectrum").first()).toHaveAttribute(
+      "data-sweep-id",
+      fixture.archive_sweep.id,
+    );
+    const renderedArchiveId = await page
+      .locator("canvas.spectrum")
+      .first()
+      .getAttribute("data-sweep-id");
+    const sessionResp = await fetch(
+      fixture.url + "/api/v1/sessions/" + fixture.active_session_id,
+    );
+    expect(sessionResp.status).toBe(200);
+    const activeSessionState = (await sessionResp.json()).data.state;
+    const rawProof = await page.evaluate(() => window.__interop);
+    const activeSelected = rawProof.sources.find(
+      (s) =>
+        s.session_id === fixture.active_session_id &&
+        s.stream_id === fixture.active_stream_id,
+    );
+    const archiveSelected = rawProof.sources.find(
+      (s) =>
+        s.session_id === fixture.archive_session_id &&
+        s.stream_id === fixture.archive_stream_id,
+    );
+    expect(errors).toEqual([]);
+    await writeFile(
+      path.join(directory, "web-context-switch.json"),
+      JSON.stringify(
+        {
+          applied_sequences: rawProof.applied_sequences,
+          acks: rawProof.acks,
+          active_selected: activeSelected ?? null,
+          archive_selected: archiveSelected ?? null,
+          rendered_active_id: renderedActiveId,
+          rendered_archive_id: renderedArchiveId,
+          active_session_state: activeSessionState,
+        },
+        null,
+        2,
+      ) + "\n",
+    );
+  } else {
+    await page.getByTestId("project-select").selectOption(fixture.project_id);
+    await expect
+      .poll(() => page.evaluate(() => window.__interop.opened), {
+        timeout: 10000,
+      })
+      .toBeGreaterThan(0);
+    if (process.env.ORI_CLIENT_INTEROP_DIAGNOSTICS === "1") {
+      profiler = await page.context().newCDPSession(page);
+      await profiler.send("Profiler.enable");
+      await profiler.send("Profiler.start");
+    }
+    for (const body of fixture.request_bodies) {
+      const response = await fetch(
+        fixture.url + "/api/v1/sessions/" + fixture.session_id + "/sweeps/batch",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body,
+        },
+      );
+      expect(response.status, await response.text()).toBe(201);
+    }
+    const final = (
+      BigInt(fixture.after) + BigInt(fixture.sweeps.length)
+    ).toString();
+    await expect
+      .poll(() => page.evaluate(() => window.__interop.acks.at(-1)), {
+        timeout: 30000,
+      })
+      .toBe(final);
+    await expect(page.locator("canvas.spectrum").first()).toHaveAttribute(
+      "data-sweep-id",
+      fixture.sweeps.at(-1).id,
+    );
+    const proof = await page.evaluate(() => window.__interop);
+    proof.render_timing = await page.evaluate(
+      () => window.__oriRenderDiagnostics,
+    );
+    proof.renderers = {
+      spectrum: await page
+        .getByTestId("spectrum-renderer-state")
+        .first()
+        .textContent(),
+      waterfall: await page.getByTestId("renderer-state").first().textContent(),
+    };
+    proof.renderer_identity_fixture = await page.evaluate(
+      () => window.__oriTestHardwareIdentityFixture ?? null,
+    );
+    expect(proof.sources.map((source) => source.id)).toEqual(
+      fixture.sweeps.map((source) => source.id),
+    );
+    expect(proof.sources.map((source) => source.bits)).toEqual(
+      fixture.sweeps.map(() => fixture.level_bits),
+    );
+    expect(proof.sources.map((source) => source.frequencies)).toEqual(
+      fixture.sweeps.map((source) => source.frequencies_hz),
+    );
+    for (let index = 0; index < proof.sources.length; index++) {
+      expect(
+        proof.sources[index].interval,
+        "producer UTC interval for source " + index,
+      ).toEqual(fixture.expected_sweeps[index].interval);
+      expect(
+        proof.sources[index].unit,
+        "original unit for source " + index,
+      ).toBe(fixture.expected_sweeps[index].level_unit);
+    }
+    if (fixture.sweeps.length > 17) {
+      expect(proof.disconnected).toBe(true);
+      expect(proof.opened).toBeGreaterThanOrEqual(2);
+    }
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: path.join(directory, "web.png") });
+    await writeFile(
+      path.join(directory, "web.json"),
+      JSON.stringify(proof, null, 2) + "\n",
     );
   }
-  if (fixture.sweeps.length > 17) {
-    expect(proof.disconnected).toBe(true);
-    expect(proof.opened).toBeGreaterThanOrEqual(2);
-  }
-  expect(errors).toEqual([]);
-  await page.screenshot({ path: path.join(directory, "web.png") });
-  await writeFile(
-    path.join(directory, "web.json"),
-    JSON.stringify(proof, null, 2) + "\n",
-  );
 } finally {
   if (profiler) {
     const { profile } = await profiler.send("Profiler.stop");

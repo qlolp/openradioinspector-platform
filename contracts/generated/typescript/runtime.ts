@@ -7590,6 +7590,25 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "sweep_intercept"
+    ],
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_sweep_intercept",
+    "path": "/api/v1/sessions/{id}/sweep-intercept",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "spectral_mask_analysis"
     ],
     "max_request_bytes": 524288,
@@ -7657,8 +7676,7 @@ export const runtimeOperations = [
       "id"
     ],
     "query": [
-      "limit",
-      "offset"
+      "stream_id"
     ],
     "request_features": []
   },
@@ -8011,6 +8029,23 @@ export const runtimeOperations = [
     "method": "GET",
     "operation_id": "get_api_v1_workers",
     "path": "/api/v1/workers",
+    "path_parameters": [],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "independent_worker_commands"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_workers_counts",
+    "path": "/api/v1/workers/counts",
     "path_parameters": [],
     "query": [],
     "request_features": []

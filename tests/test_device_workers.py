@@ -513,6 +513,26 @@ class WorkerHttpApiTests(unittest.TestCase):
         self.assertEqual(status, 400)
         self.assertIn("не принадлежит", error["error"]["message"])
 
+    def test_worker_counts_uses_lightweight_session_count_and_worker_summary(self) -> None:
+        from unittest.mock import patch
+
+        status, created = self.request("POST", "/api/v1/sessions", simulated_session_payload())
+        self.assertEqual(status, 201)
+        session_id = created["data"]["id"]
+        self.request("POST", f"/api/v1/sessions/{session_id}/start", {})
+        self.request("POST", f"/api/v1/sessions/{session_id}/workers/start", {})
+        with patch.object(
+            self.server.session_service,
+            "list_sessions",
+            side_effect=AssertionError("worker_counts must not materialize all sessions"),
+        ):
+            status, counts = self.request("GET", "/api/v1/workers/counts")
+        self.assertEqual(status, 200)
+        self.assertEqual(counts["data"]["sessions"], 1)
+        self.assertEqual(counts["data"]["workers"], 2)
+        self.assertEqual(counts["data"]["alive"], 2)
+        self.request("POST", f"/api/v1/sessions/{session_id}/stop", {})
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

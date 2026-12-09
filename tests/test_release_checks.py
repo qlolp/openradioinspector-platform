@@ -531,6 +531,8 @@ class OwnedProcessTests(unittest.TestCase):
         # Real Windows interpreters can take more than five seconds to become
         # ready on a busy runner. Timeout assertions use their own short limits.
         self.process_start_timeout = 30 if sys.platform == "win32" else 5
+        self.shutdown_timeout = 15 if sys.platform == "win32" else 2
+        self.fixture_close_timeout = 30 if sys.platform == "win32" else 5
         self.environment = release.child_environment()
         self.environment.update({key: str(self.directory) for key in ("TMPDIR", "TEMP", "TMP")})
 
@@ -540,7 +542,7 @@ class OwnedProcessTests(unittest.TestCase):
         def reap():
             if fixture.process.poll() is None:
                 fixture.process.kill()
-            fixture.process.wait(timeout=5)
+            fixture.process.wait(timeout=self.shutdown_timeout)
             if fixture.process.stdin:
                 fixture.process.stdin.close()
             fixture.log.close()
@@ -558,7 +560,7 @@ class OwnedProcessTests(unittest.TestCase):
         fixture = self.fixture(self.good_body())
         self.assertEqual(fixture.ready(self.process_start_timeout), "http://127.0.0.1:49152")
         with redirect_stdout(io.StringIO()) as output:
-            fixture.close(5)
+            fixture.close(self.fixture_close_timeout)
         self.assertEqual(fixture.process.returncode, 0)
         self.assertIn("archive unchanged", output.getvalue())
         self.assertTrue(fixture.log.closed)
@@ -597,6 +599,14 @@ class OwnedProcessTests(unittest.TestCase):
             fixture.close(0.02)
         stop.assert_called_once_with(fixture.process, 0.02, fixture.job)
 
+    def test_fixture_close_separates_graceful_timeout_from_forced_reap_budget(self):
+        fixture = self.exited_fixture_with_mock_job()
+        fixture.job.active.return_value = 1
+        with patch.object(release, "_stop_command") as stop, redirect_stdout(io.StringIO()), self.assertRaisesRegex(
+                release.ReleaseCheckError, "forced cleanup"):
+            fixture.close(0.02, stop_timeout=15)
+        stop.assert_called_once_with(fixture.process, 15, fixture.job)
+
     def test_startup_exit_timeout_bad_json_and_nonlocal_url_fail(self):
         bodies = ["raise SystemExit(7)", "import time; time.sleep(30)",
                   "import sys; print('not json', flush=True); sys.stdin.read()",
@@ -608,7 +618,7 @@ class OwnedProcessTests(unittest.TestCase):
                 with self.assertRaises(release.ReleaseCheckError):
                     fixture.ready(0.15 if number == 1 else self.process_start_timeout)
                 with self.assertRaises(release.ReleaseCheckError):
-                    fixture.close(0.15)
+                    fixture.close(0.15, stop_timeout=self.shutdown_timeout)
                 self.assertIsNotNone(fixture.process.poll())
 
     def test_mismatched_hash_false_flag_missing_record_and_nonzero_exit_fail_cleanup(self):
@@ -618,21 +628,21 @@ class OwnedProcessTests(unittest.TestCase):
                 fixture = self.fixture(self.good_body(final), f"mismatch-{number}")
                 fixture.ready(self.process_start_timeout)
                 with self.assertRaisesRegex(release.ReleaseCheckError, "verification failed"):
-                    fixture.close(5)
+                    fixture.close(self.fixture_close_timeout)
         fixture = self.fixture(self.good_body() + "; sys.exit(2)", "nonzero")
         fixture.ready(self.process_start_timeout)
         with self.assertRaises(release.ReleaseCheckError):
-            fixture.close(5)
+            fixture.close(self.fixture_close_timeout)
 
     def test_timeout_kills_only_owned_fixture_and_never_claims_archive_unchanged(self):
         unrelated = subprocess.Popen([sys.executable, "-c", "import sys; sys.stdin.read()"], stdin=subprocess.PIPE,
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: unrelated.wait(timeout=5))
+        self.addCleanup(lambda: unrelated.wait(timeout=self.process_start_timeout))
         self.addCleanup(unrelated.stdin.close)
         fixture = self.fixture(self.good_body() + "; import time; time.sleep(30)")
         fixture.ready(self.process_start_timeout)
         with redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, "forced cleanup; archive integrity unverified"):
-            fixture.close(0.15)
+            fixture.close(0.15, stop_timeout=self.shutdown_timeout)
         self.assertEqual(output.getvalue(), "")
         self.assertIsNone(unrelated.poll())
         self.assertIsNotNone(fixture.process.poll())
@@ -653,12 +663,12 @@ class OwnedProcessTests(unittest.TestCase):
                 with self.subTest(status=status), redirect_stdout(io.StringIO()) as output, self.assertRaisesRegex(release.ReleaseCheckError, f"status {status}$"):
                     release.run_command([sys.executable, "-c", body], name="dword-exit",
                                         environment=self.environment, directory=self.directory,
-                                        timeout=self.process_start_timeout, shutdown_timeout=2)
+                                        timeout=self.process_start_timeout, shutdown_timeout=self.shutdown_timeout)
                 self.assertIn(f"decimal={status} hex=0x{status:08X}", output.getvalue())
         with redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
             release.run_command([sys.executable, "-c", "import time; time.sleep(30)"],
                                 name="timeout", environment=self.environment, directory=self.directory,
-                                timeout=0.15, shutdown_timeout=2)
+                                timeout=0.15, shutdown_timeout=self.shutdown_timeout)
 
     def test_real_watchdog_dumps_owned_python_stack_then_cancels(self):
         body = """
@@ -716,12 +726,13 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         unrelated = subprocess.Popen([sys.executable, "-c", "from pathlib import Path; import time; time.sleep(1); "
                                       f"Path({str(unrelated_done)!r}).write_text('done')"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        self.addCleanup(lambda: unrelated.wait(timeout=5))
+        self.addCleanup(lambda: unrelated.wait(timeout=self.process_start_timeout))
         wait_target = release.process_ownership.OwnedCommand if os.name == "posix" else subprocess.Popen
         original_wait = wait_target.wait
+        descendant_start_timeout = 45 if sys.platform == "win32" else 8
         def wait_after_child_start(process, timeout=None):
             if timeout == 0.7:
-                deadline = time.monotonic() + 8
+                deadline = time.monotonic() + descendant_start_timeout
                 while not ready.exists() and time.monotonic() < deadline:
                     time.sleep(.005)
                 self.assertTrue(ready.exists(), "owned descendant did not become ready")
@@ -730,11 +741,11 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         with patch.object(wait_target, "wait", wait_after_child_start), redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
             release.run_command([sys.executable, "-c", parent], name="descendant-timeout",
                                 environment=self.environment, directory=self.directory,
-                                timeout=0.7, shutdown_timeout=2)
+                                timeout=0.7, shutdown_timeout=self.shutdown_timeout)
         self.assertTrue(ready.exists(), "the regression must actually start a descendant")
         time.sleep(1.3)
         self.assertFalse(leaked.exists(), "an owned descendant survived command cleanup")
-        unrelated.wait(timeout=5)
+        unrelated.wait(timeout=self.process_start_timeout)
         self.assertEqual(unrelated.returncode, 0)
         self.assertTrue(unrelated_done.exists())
 
@@ -747,17 +758,19 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         leaked = self.directory / "nested-leaked"
         child = (f"from pathlib import Path; import time; Path({str(ready)!r}).write_text('ready'); "
                  f"time.sleep(1.4); Path({str(leaked)!r}).write_text('leaked')")
+        inner_timeout = 60 if sys.platform == "win32" else 30
         parent = ("from tests.run_release_checks import run_command; from pathlib import Path; import os,sys; "
                   f"run_command([sys.executable, '-c', {child!r}], name='inner', environment=dict(os.environ), "
-                  f"directory=Path({str(self.directory)!r}), timeout=30)")
+                  f"directory=Path({str(self.directory)!r}), timeout={inner_timeout})")
         # Exercise a real wait timeout after the nested session has started.
         # The old 0.8s launch budget raced four Python/supervisor startups under
         # load and sometimes never reached the cleanup scenario being tested.
         wait_target = release.process_ownership.OwnedCommand if os.name == "posix" else subprocess.Popen
         original_wait = wait_target.wait
+        nested_start_timeout = 60 if sys.platform == "win32" else 8
         def wait_after_nested_start(process, timeout=None):
             if timeout == 10:
-                deadline = time.monotonic() + 8
+                deadline = time.monotonic() + nested_start_timeout
                 while not ready.exists() and time.monotonic() < deadline:
                     time.sleep(0.005)
                 self.assertTrue(ready.exists(), 'nested child did not start')
@@ -766,13 +779,13 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         with patch.object(wait_target, 'wait', wait_after_nested_start), redirect_stdout(io.StringIO()), self.assertRaises(subprocess.TimeoutExpired):
             release.run_command([sys.executable, "-c", parent], name="outer-timeout",
                                 environment=self.environment, directory=self.directory,
-                                timeout=10, shutdown_timeout=2)
+                                timeout=10, shutdown_timeout=self.shutdown_timeout)
         self.assertTrue(ready.exists())
         time.sleep(1.5)
         self.assertFalse(leaked.exists(), "a detached nested session outlived its owner")
         self.assertIsNone(sibling.process.poll(), "nested cleanup stopped a sibling's group")
         with redirect_stdout(io.StringIO()):
-            sibling.close(5)
+            sibling.close(self.fixture_close_timeout)
 
     def test_successful_command_with_running_descendant_fails_and_cleans_it(self):
         ready = self.directory / "success-child-started"
@@ -782,7 +795,7 @@ with trace.open('w') as log, patch.object(release.sys, '__stderr__', log):
         with redirect_stdout(io.StringIO()), self.assertRaisesRegex(release.ReleaseCheckError, "^leaked-success: command left an active owned descendant$"):
             release.run_command([sys.executable, "-c", parent], name="leaked-success",
                                 environment=self.environment, directory=self.directory,
-                                timeout=self.process_start_timeout, shutdown_timeout=2)
+                                timeout=self.process_start_timeout, shutdown_timeout=self.shutdown_timeout)
         self.assertTrue(ready.is_file())
         (self.directory / "leaked-success.log").unlink()
 
@@ -1069,6 +1082,8 @@ class IsolatedTkHarnessTests(unittest.TestCase):
                       "original = subprocess.run; "
                       f"r.subprocess.run = lambda command, **kwargs: original([sys.executable, '-c', {child!r}], **kwargs); "
                       f"r.IsolatedTkTest({self.case_id!r}).runTest()")
+            startup_budget = 45 if sys.platform == "win32" else 20
+            shutdown_budget = 15 if sys.platform == "win32" else 2
             popen = subprocess.Popen
             def start(*args, **kwargs):
                 process = popen(*args, **kwargs)
@@ -1078,7 +1093,7 @@ class IsolatedTkHarnessTests(unittest.TestCase):
                     nonlocal first_wait
                     if first_wait:
                         first_wait = False
-                        deadline = time.monotonic() + 20
+                        deadline = time.monotonic() + startup_budget
                         while not ready.exists() and process.poll() is None:
                             if time.monotonic() >= deadline:
                                 self.fail("synthetic child did not become ready within startup allowance")
@@ -1090,7 +1105,7 @@ class IsolatedTkHarnessTests(unittest.TestCase):
                 return process
             original_owner_wait = release.process_ownership.OwnedCommand.wait
             def owner_wait_after_ready(owner, timeout):
-                deadline = time.monotonic() + 20
+                deadline = time.monotonic() + startup_budget
                 while not ready.exists():
                     if time.monotonic() >= deadline:
                         self.fail("synthetic child did not become ready within startup allowance")
@@ -1107,7 +1122,7 @@ class IsolatedTkHarnessTests(unittest.TestCase):
                     redirect_stdout(io.StringIO()) as output, self.assertRaises(subprocess.TimeoutExpired):
                 release.run_command([sys.executable, "-c", parent], name="isolated-outer-timeout",
                                     environment=release.child_environment(), directory=root,
-                                    timeout=20, shutdown_timeout=2)
+                                    timeout=startup_budget, shutdown_timeout=shutdown_budget)
             self.assertTrue(ready.exists())
             self.assertIn("CHILD_STDOUT", output.getvalue())
             self.assertIn("CHILD_STDERR", output.getvalue())

@@ -178,7 +178,7 @@ impl Archive {
         let maximum = self.inner.config.max_response_bytes;
         self.inner.read(move|db|{
             let mut arguments=Vec::new();let clause=if let Some(after)=after{arguments.push(SqlValue::Text(validate::utc(&after.started_at)?));arguments.push(SqlValue::Blob(after.id.as_bytes().to_vec()));"AND (context_utc(created_at),context_utf8(id))>(?,?)"}else{""};arguments.push(SqlValue::Integer(limit as i64));
-            let mut statement=db.prepare(&format!("SELECT * FROM investigations WHERE state IN ('queued','tuning','listening','decoding') {clause} ORDER BY context_utc(created_at),context_utf8(id) LIMIT ?"))?;let mut rows=statement.query(params_from_iter(arguments.iter()))?;let mut remaining=maximum;let mut output=Vec::new();while let Some(row)=rows.next()?{let value=rows::investigation(row)?;let bytes=serde_json::to_vec(&value)?.len();if bytes>remaining{return Err(ArchiveError::QueryBudget);}remaining-=bytes;output.push((row.get("session_id")?,value));}Ok(output)
+            let mut statement=db.prepare_cached(&format!("SELECT * FROM investigations WHERE state IN ('queued','tuning','listening','decoding') {clause} ORDER BY context_utc(created_at),context_utf8(id) LIMIT ?"))?;let mut rows=statement.query(params_from_iter(arguments.iter()))?;let mut remaining=maximum;let mut output=Vec::new();while let Some(row)=rows.next()?{let value=rows::investigation(row)?;let bytes=crate::actor::check_response_size(&value,remaining)?;remaining-=bytes;output.push((row.get("session_id")?,value));}Ok(output)
         }).await
     }
     pub fn runtime_reset_mutations(&self) -> Vec<Mutation> {

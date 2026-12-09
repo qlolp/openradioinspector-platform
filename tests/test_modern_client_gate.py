@@ -62,6 +62,24 @@ def summary(*, swift=False):
         "hardware_validation": "not_run",
         "performance_acceptance": "not_run",
         "clients": {"web": web, "swift": native, "swift_resumed": resumed},
+        "context_switch": {
+            "web": {
+                "state": "passed",
+                "applied_sequences": ["1300", "1301"],
+                "exact_sources": True,
+                "active_session_remained_running": True,
+            },
+            "swift": (
+                {
+                    "state": "passed",
+                    "applied_sequences": ["1300", "1301"],
+                    "exact_sources": True,
+                    "active_session_remained_running": True,
+                }
+                if swift
+                else {"state": "not_requested"}
+            ),
+        },
     }
 
 
@@ -196,6 +214,13 @@ class ModernClientPlanTests(unittest.TestCase):
                     lambda value: value["clients"]["web"]["renderers"].update(
                         waterfall="WebGL2 · incremental rows"
                     ),
+                    lambda value: value.pop("context_switch"),
+                    lambda value: value["context_switch"]["web"].update(
+                        active_session_remained_running=False
+                    ),
+                    lambda value: value["context_switch"]["web"].update(
+                        applied_sequences=["1301", "1300"]
+                    ),
                 ]
                 if swift:
                     changes += [
@@ -204,6 +229,9 @@ class ModernClientPlanTests(unittest.TestCase):
                         ),
                         lambda value: value["clients"]["swift_resumed"].update(
                             sentinel_ack=False
+                        ),
+                        lambda value: value["context_switch"].update(
+                            swift={"state": "not_requested"}
                         ),
                     ]
                 for change in changes:
@@ -568,6 +596,119 @@ class ClientHarnessPreparationTests(unittest.TestCase):
                     self.assertRaises(ValueError),
                 ):
                     client_interop.build_swift_client(Path(sys.executable), root, {})
+
+    def test_context_switch_proof_validates_cursors_exact_sources_and_running_session(self):
+        interval = {
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:01Z",
+        }
+        active_levels = [-75.5, -42.25, -88.0]
+        archive_levels = [-63.25, -51.5, -91.0]
+        ctx_case = {
+            "expected_sequences": ["50", "51"],
+            "expected_active": {
+                "id": "ctx-active-e\u0301",
+                "session_id": "sess-active",
+                "stream_id": "stream-active",
+                "frequencies_hz": [101000000, 101000001, 101000002],
+                "interval": interval,
+                "level_unit": "dBm",
+            },
+            "expected_archive": {
+                "id": "ctx-archive-\u00e9",
+                "session_id": "sess-archive",
+                "stream_id": "stream-archive",
+                "frequencies_hz": [102000000, 102000001, 102000002],
+                "interval": interval,
+                "level_unit": "dBm",
+            },
+            "active_level_bits": [struct.pack(">d", v).hex() for v in active_levels],
+            "archive_level_bits": [struct.pack(">d", v).hex() for v in archive_levels],
+        }
+        good_web = {
+            "applied_sequences": ["50", "51"],
+            "acks": ["50", "51"],
+            "active_selected": {
+                "sequence": "50",
+                "session_id": "sess-active",
+                "stream_id": "stream-active",
+                "id": "ctx-active-e\u0301",
+                "frequencies": [101000000, 101000001, 101000002],
+                "bits": ctx_case["active_level_bits"],
+                "interval": interval,
+                "unit": "dBm",
+            },
+            "archive_selected": {
+                "sequence": "51",
+                "session_id": "sess-archive",
+                "stream_id": "stream-archive",
+                "id": "ctx-archive-\u00e9",
+                "frequencies": [102000000, 102000001, 102000002],
+                "bits": ctx_case["archive_level_bits"],
+                "interval": interval,
+                "unit": "dBm",
+            },
+            "rendered_active_id": "ctx-active-e\u0301",
+            "rendered_archive_id": "ctx-archive-\u00e9",
+            "active_session_state": "running",
+        }
+        good_swift = {
+            "applied_sequences": ["50", "51"],
+            "active_selected": {
+                "sequence": "50",
+                "session_id_utf8": list(b"sess-active"),
+                "stream_id_utf8": list(b"stream-active"),
+                "source_id_utf8": list("ctx-active-e\u0301".encode("utf-8")),
+                "frequencies": [101000000, 101000001, 101000002],
+                "bits": ctx_case["active_level_bits"],
+                "interval": interval,
+                "unit": "dBm",
+            },
+            "archive_selected": {
+                "sequence": "51",
+                "session_id_utf8": list(b"sess-archive"),
+                "stream_id_utf8": list(b"stream-archive"),
+                "source_id_utf8": list("ctx-archive-\u00e9".encode("utf-8")),
+                "frequencies": [102000000, 102000001, 102000002],
+                "bits": ctx_case["archive_level_bits"],
+                "interval": interval,
+                "unit": "dBm",
+            },
+            "archive_opened_id_utf8": list("ctx-archive-\u00e9".encode("utf-8")),
+            "active_session_state": "running",
+            "preceding_acks_proven_by_sentinel": True,
+        }
+        for client_name, proof in (("web", good_web), ("swift", good_swift)):
+            result = client_interop.verify_context_switch_proof(
+                ctx_case, proof, client=client_name
+            )
+            self.assertEqual(result["state"], "passed")
+            self.assertTrue(result["active_session_remained_running"])
+        for mutate in (
+            lambda v: v.update(active_session_state="stopped"),
+            lambda v: v.update(applied_sequences=["50"]),
+            lambda v: v["active_selected"].update(sequence="51"),
+            lambda v: v.update(rendered_archive_id="ctx-active-e\u0301"),
+            lambda v: v["active_selected"].update(id="ctx-active-\u00e9"),
+        ):
+            bad = deepcopy(good_web)
+            mutate(bad)
+            with self.assertRaises(ValueError):
+                client_interop.verify_context_switch_proof(ctx_case, bad, client="web")
+        for mutate in (
+            lambda v: v.update(active_session_state="draft"),
+            lambda v: v.update(preceding_acks_proven_by_sentinel=False),
+            lambda v: v.update(
+                archive_opened_id_utf8=list("ctx-archive-e\u0301".encode("utf-8"))
+            ),
+            lambda v: v["archive_selected"].update(
+                stream_id_utf8=list(b"stream-active")
+            ),
+        ):
+            bad = deepcopy(good_swift)
+            mutate(bad)
+            with self.assertRaises(ValueError):
+                client_interop.verify_context_switch_proof(ctx_case, bad, client="swift")
 
 
 if __name__ == "__main__":

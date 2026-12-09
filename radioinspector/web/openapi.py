@@ -29,7 +29,8 @@ from ..signal_list import MAX_IMPORT_REQUEST_BYTES
 
 ANALYSIS_BUDGETS = {
     'sweep-quality': MAX_QUALITY_REQUEST_BYTES, 'sweep-context': MAX_CONTEXT_REQUEST_BYTES,
-    'sweep-occupancy': MAX_CONTEXT_REQUEST_BYTES, 'sweep-average-comparison': MAX_AVERAGE_REQUEST_BYTES,
+    'sweep-occupancy': MAX_CONTEXT_REQUEST_BYTES, 'sweep-intercept': MAX_CONTEXT_REQUEST_BYTES,
+    'sweep-average-comparison': MAX_AVERAGE_REQUEST_BYTES,
     'sweep-average-change-detection': MAX_AVERAGE_REQUEST_BYTES, 'sweep-mask-analysis': MAX_MASK_REQUEST_BYTES,
     'sweep-three-thresholds': MAX_THREE_THRESHOLDS_REQUEST_BYTES,
     'sweep-tolerance-envelope': MAX_RESEARCH_REQUEST_BYTES, 'rf-explorer-band-power': MAX_RESEARCH_REQUEST_BYTES,
@@ -396,7 +397,20 @@ def document():
         ('session_id', 'stream_id', 'alive'))
     stop_request = obj({'mode': {'type': 'string', 'enum': ['graceful', 'force'],
         'default': 'force', 'description': 'graceful finishes the current measurement asynchronously; force cancels I/O. Check features.graceful_device_stop before requesting graceful.'}})
+    worker_counts = obj({'sessions': {'type': 'integer', 'minimum': 0},
+        'workers': {'type': 'integer', 'minimum': 0},
+        'alive': {'type': 'integer', 'minimum': 0},
+        'states': {'type': 'object', 'additionalProperties': {'type': 'integer', 'minimum': 0}}},
+        ('sessions', 'workers', 'alive', 'states'))
     add('/workers', response=array(worker_status))
+    paths['/api/v1/workers']['get']['description'] = (
+        'Bounded global worker summary (up to 1000 sessions). Beyond the bound it fails with '
+        'HTTP 413 worker_summary_limit_exceeded; use /api/v1/workers/counts for the aggregate '
+        'or /api/v1/sessions/{id}/workers for one session.')
+    add('/workers/counts', response=worker_counts)
+    paths['/api/v1/workers/counts']['get']['description'] = (
+        'Bounded aggregate of the live worker registry and the archive session total. '
+        'Stays available when the global /workers summary exceeds its 1000-session bound.')
     add('/events/history', response=array(ref('SessionEvent')), queries=('after', 'limit'))
     add('/events', mime='text/event-stream', queries=('after',))
     base = '/sessions/{id}'
@@ -464,7 +478,7 @@ def document():
         add(base+'/'+policy, 'post', body=ref('JSONObject'))
     for analysis in ('candidate-frequency-rounding', 'sweep-average-comparison',
                      'sweep-average-change-detection', 'sweep-three-thresholds', 'sweep-context',
-                     'sweep-occupancy', 'frequency-rounding', 'sweep-quality', 'frequency-counter',
+                     'sweep-occupancy', 'sweep-intercept', 'frequency-rounding', 'sweep-quality', 'frequency-counter',
                      'dvb-evaluation', 'measurement-map', 'sweep-mask-analysis'):
         add(base+'/'+analysis, 'post', body=ref('JSONObject'))
     add(base+'/sweep-tolerance-envelope', 'post', ref('SweepToleranceResult'), body=ref('SweepToleranceRequest'))
@@ -472,7 +486,7 @@ def document():
     add(base+'/field-strength-rms-v2', 'post', ref('FieldStrengthResult'), body=ref('FieldStrengthRequest'))
     add(base+'/sweep-comparison', queries=('reference_id', 'target_id'))
     add(base+'/sweep-threshold', queries=('sweep_id', 'window_points', 'margin_db'))
-    add(base+'/sweep-references', queries=('limit', 'offset'))
+    add(base+'/sweep-references', queries=('stream_id',))
     add(base+'/sweep-references', 'post', body=ref('JSONObject'), status=201)
     add(base+'/measurement-results', queries=('limit', 'methodology'))
     add(base+'/measurement-results', 'post', body=ref('JSONObject'), status=201)

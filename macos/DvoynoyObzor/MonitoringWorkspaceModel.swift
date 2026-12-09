@@ -256,6 +256,7 @@ final class MonitoringWorkspaceModel: ObservableObject {
     }
     var canPlay: Bool { !pending && !selectedEvent.isEmpty && event["analysis"]["audio"] != .null }
     var audioEvidenceAvailable: Bool { capabilities["features"]["audio_evidence_export"].bool == true }
+    var decodeCapabilities: NativeDecodeCapabilities { NativeDecodeCapabilities(capabilities: capabilities) }
     var storageForecastAvailable: Bool { capabilities["features"]["monitoring_storage_forecast"].bool == true }
     var scanPlansAvailable: Bool { capabilities["features"]["monitoring_scan_plans"].bool == true }
     var pairedRechecksAvailable: Bool {
@@ -733,6 +734,17 @@ final class MonitoringWorkspaceModel: ObservableObject {
         return revision == context && !Task.isCancelled
     }
 
+    func allowSignalBand(event: MonitoringValue) async {
+        guard let body = NativeSignalWorkbench.allowedRuleBody(for: event) else {
+            error = "Некорректные границы полосы события для каталога разрешённых."
+            return
+        }
+        await command("allowed", body: body, success: "Полоса события добавлена в разрешённые (с контролем изменений).")
+        if error.isEmpty {
+            knownSignalNotice = "Полоса события добавлена в разрешённые."
+        }
+    }
+
     func clearSignalError(_ request: NativeGuardSignalRequest) { signalErrors[request] = nil }
 
     private func cancelSignalRequests(_ requests: [NativeGuardSignalRequest]) {
@@ -831,6 +843,58 @@ final class MonitoringWorkspaceModel: ObservableObject {
             try await client.monitoringAddAudioMark(projectID: project, eventID: eventID, startFrame: selection.start, endFrame: selection.end, label: label, sourceArtifactID: selection.artifactID, sourceSHA256: hash)
         }) { _ in audioNotice = "Аудиоотметка сохранена; исходная запись не изменена." }
         if saved { await loadAudioEvidence() }
+    }
+
+    func playAudioClip(_ selection: MonitoringAudioRange) async {
+        guard let client, currentAudioRange(selection), !researchPending.contains("audio-clip-play") else { return }
+        stopAudio()
+        let generation = revision, projectID = selected, eventID = selectedEvent, token = UUID()
+        let playbackScope = playbackRevision
+        let hash = selection.sourceSHA256
+        researchRequests["audio-clip-play"] = token
+        researchPending.insert("audio-clip-play")
+        audioLoading = true
+        researchError = ""
+        defer {
+            if researchRequests["audio-clip-play"] == token {
+                researchRequests["audio-clip-play"] = nil
+                researchPending.remove("audio-clip-play")
+            }
+            if playbackRevision == playbackScope { audioLoading = false }
+        }
+        do {
+            let bytes = try await client.monitoringEventAudioClip(
+                projectID: projectID,
+                eventID: eventID,
+                startFrame: selection.start,
+                endFrame: selection.end,
+                sourceArtifactID: selection.artifactID,
+                sourceSHA256: hash
+            )
+            guard revision == generation,
+                  PlatformExactID.same(selected, projectID),
+                  PlatformExactID.same(selectedEvent, eventID),
+                  researchRequests["audio-clip-play"] == token,
+                  playbackRevision == playbackScope,
+                  currentAudioRange(selection),
+                  !Task.isCancelled else { return }
+            let playback = try AVAudioPlayer(data: bytes)
+            guard playback.prepareToPlay(), playback.play() else {
+                throw PlatformError.invalidResponse("Не удалось воспроизвести фрагмент WAV")
+            }
+            player = playback
+            hasPlayback = true
+            audioNotice = String(format: "Фрагмент WAV воспроизводится: %.2f с · %d байт", playback.duration, bytes.count)
+        } catch {
+            if revision == generation,
+               PlatformExactID.same(selected, projectID),
+               PlatformExactID.same(selectedEvent, eventID),
+               researchRequests["audio-clip-play"] == token,
+               playbackRevision == playbackScope,
+               !Task.isCancelled {
+                researchError = error.localizedDescription
+            }
+        }
     }
 
     func exportAudioClip(_ selection: MonitoringAudioRange, to destination: URL) async {

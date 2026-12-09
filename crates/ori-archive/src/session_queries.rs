@@ -25,7 +25,7 @@ impl Archive {
         let maximum = self.inner.config.max_response_bytes;
         self.inner
             .read(move |db| {
-                let mut statement = db.prepare(
+                let mut statement = db.prepare_cached(
                 "SELECT id FROM observations WHERE session_id=? AND stream_id=? AND frequency_hz=?
                  AND context_utc(started_at)>=? AND (? IS NULL OR mode=?)
                  ORDER BY context_utc(started_at),context_utf8(id) LIMIT ?",
@@ -37,10 +37,11 @@ impl Archive {
                 let mut remaining = maximum.saturating_sub(2);
                 while let Some(row) = rows.next()? {
                     let id: String = row.get(0)?;
-                    let bytes = serde_json::to_vec(&id)?.len() + usize::from(!output.is_empty());
-                    if bytes > remaining {
+                    let comma = usize::from(!output.is_empty());
+                    if comma > remaining {
                         return Err(ArchiveError::QueryBudget);
                     }
+                    let bytes = crate::actor::check_response_size(&id, remaining - comma)? + comma;
                     remaining -= bytes;
                     output.push(id);
                 }

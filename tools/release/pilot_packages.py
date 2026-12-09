@@ -22,19 +22,89 @@ PLATFORMS = {
 }
 
 
+SIGNING_MODES = ("engineering", "developer-id")
+
+
 def digest(path):
     with path.open("rb") as stream:
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def verify(directory, revision, target):
+def _expected_channel(signing):
+    if signing == "developer-id":
+        return "developer-id-pilot"
+    return "engineering-pilot"
+
+
+def _require_developer_id_env(env):
+    if not env.get("ORI_MAC_CERT_SHA1") or not env.get("ORI_MAC_TEAM_ID"):
+        raise ValueError(
+            "Developer ID signing requires ORI_MAC_CERT_SHA1 and ORI_MAC_TEAM_ID"
+        )
+    if env.get("ORI_MAC_P12"):
+        missing = [
+            key
+            for key in (
+                "ORI_MAC_P12_PASSWORD",
+                "ORI_NOTARY_P8",
+                "ORI_NOTARY_KEY_ID",
+                "ORI_NOTARY_ISSUER",
+            )
+            if not env.get(key)
+        ]
+        if missing:
+            raise ValueError(
+                "Ephemeral Developer ID keychain requires: " + ", ".join(missing)
+            )
+        return "ephemeral"
+    if not (env.get("ORI_HOSTED_NOTARY_PROFILE") or env.get("ORI_NOTARY_PROFILE")):
+        raise ValueError(
+            "Developer ID signing requires ORI_NOTARY_PROFILE or ephemeral ORI_MAC_P12 credentials"
+        )
+    return "preprovisioned"
+
+
+def _verify_frozen_developer_id(mac_out, dmg_path):
+    if dmg_path.name.endswith("-adhoc.dmg"):
+        raise ValueError("ad-hoc DMG cannot be staged as developer-id")
+    frozen = mac_out / "frozen" / "macos-manifest.json"
+    if frozen.is_symlink() or not frozen.is_file():
+        raise ValueError("missing frozen Developer ID manifest")
+    evidence = json.loads(frozen.read_text(encoding="utf-8"))
+    signing = evidence.get("signing")
+    if (
+        not isinstance(signing, dict)
+        or signing.get("kind") != "developer-id"
+        or signing.get("hardened_runtime") is not True
+        or signing.get("timestamp") is not True
+        or signing.get("stapled") is not True
+    ):
+        raise ValueError("frozen macOS evidence does not confirm stapled Developer ID signing")
+
+
+def verify(directory, revision, target, *, signing="engineering"):
+    if signing not in SIGNING_MODES:
+        raise ValueError("unsupported pilot signing mode")
+    if signing == "developer-id" and target != "macos":
+        raise ValueError("developer-id pilot signing is only supported for macos")
     manifest = directory / "pilot.json"
     if directory.is_symlink() or manifest.is_symlink() or not manifest.is_file():
         raise ValueError("missing private pilot manifest")
     data = json.loads(manifest.read_text(encoding="utf-8"))
+    expected_channel = _expected_channel(signing)
     if (not re.fullmatch(r"[0-9a-f]{40}", revision) or data["source_sha"] != revision
-            or data["platform"] != target or data["channel"] != "engineering-pilot"):
+            or data["platform"] != target or data["channel"] != expected_channel):
         raise ValueError("pilot identity mismatch")
+    if signing == "developer-id":
+        if data.get("signing") != "developer-id":
+            raise ValueError("pilot signing mismatch")
+    elif data.get("signing") == "adhoc" and target == "macos":
+        # Legacy ad-hoc macOS pilot convention: a self-signed DMG published as
+        # an engineering package. Reading is allowed, but the publisher applies
+        # its own require-signing policy on top of this manifest.
+        pass
+    elif data.get("signing") not in (None, "engineering"):
+        raise ValueError("pilot signing mismatch")
     entries = data["files"]
     expected = PLATFORMS[target][2]
     names = {entry["name"] for entry in entries}
@@ -45,6 +115,8 @@ def verify(directory, revision, target):
         name = entry["name"]
         if (not re.fullmatch(r"[A-Za-z0-9_.+ -]+", name) or not name.endswith(suffix)):
             raise ValueError("unexpected pilot filename")
+        if signing == "developer-id" and name.endswith("-adhoc.dmg"):
+            raise ValueError("ad-hoc DMG cannot pass developer-id verification")
         path = directory / name
         if (path.is_symlink() or not path.is_file() or path.stat().st_size == 0
                 or path.stat().st_size != entry["bytes"] or digest(path) != entry["sha256"]):
@@ -52,7 +124,11 @@ def verify(directory, revision, target):
     return data
 
 
-def stage(files, destination, revision, target):
+def stage(files, destination, revision, target, *, signing="engineering"):
+    if signing not in SIGNING_MODES:
+        raise ValueError("unsupported pilot signing mode")
+    if signing == "developer-id" and target != "macos":
+        raise ValueError("developer-id pilot signing is only supported for macos")
     destination.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=destination.parent) as tmp:
         staged = Path(tmp) / "packages"
@@ -64,18 +140,24 @@ def stage(files, destination, revision, target):
             dest = staged / src.name
             shutil.copyfile(src, dest)
             entries.append({"name": dest.name, "bytes": dest.stat().st_size, "sha256": digest(dest)})
-        manifest = {"channel": "engineering-pilot", "platform": target, "source_sha": revision,
-                    "files": entries}
+        manifest = {
+            "channel": _expected_channel(signing),
+            "platform": target,
+            "source_sha": revision,
+            "files": entries,
+        }
+        if signing == "developer-id":
+            manifest["signing"] = "developer-id"
         (staged / "pilot.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
-        verify(staged, revision, target)
+        verify(staged, revision, target, signing=signing)
         try:
             staged.rename(destination)
         except OSError:
             if not destination.exists():
                 raise
-            if verify(destination, revision, target) != manifest:
+            if verify(destination, revision, target, signing=signing) != manifest:
                 raise ValueError("different bytes already staged for this candidate")
-        return verify(destination, revision, target)
+        return verify(destination, revision, target, signing=signing)
 
 
 def one(directory, pattern):
@@ -85,7 +167,11 @@ def one(directory, pattern):
     return matches[0]
 
 
-def build(target, revision, destination):
+def build(target, revision, destination, *, signing="engineering"):
+    if signing not in SIGNING_MODES:
+        raise ValueError("unsupported pilot signing mode")
+    if signing == "developer-id" and target != "macos":
+        raise ValueError("developer-id pilot signing is only supported for macos")
     actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if (not re.fullmatch(r"[0-9a-f]{40}", revision) or actual != revision
             or subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT)):
@@ -96,11 +182,12 @@ def build(target, revision, destination):
     if destination.resolve().is_relative_to(ROOT):
         raise ValueError("use a private output directory outside the source tree")
     if destination.exists():
-        return verify(destination, revision, target)
+        return verify(destination, revision, target, signing=signing)
     env = dict(os.environ, ORI_BUILD_SOURCE_SHA=revision)
+    keychain_mode = _require_developer_id_env(env) if signing == "developer-id" else None
 
-    def run(*args, cwd=ROOT):
-        subprocess.run([str(arg) for arg in args], cwd=cwd, env=env, check=True)
+    def run(*args, cwd=ROOT, extra_env=None):
+        subprocess.run([str(arg) for arg in args], cwd=cwd, env=extra_env or env, check=True)
 
     with tempfile.TemporaryDirectory() as scratch:
         out = Path(scratch)
@@ -111,8 +198,56 @@ def build(target, revision, destination):
             from tools.release import pilot_toolchain
             pilot_toolchain.prepare_package_node(target, out, env)
         if target == "macos":
-            run(sys.executable, "packaging/macos/build_personal_rc.py", "--output-dir", out / "mac")
-            files = [one(out / "mac/packages", "*.dmg")]
+            mac_out = out / "mac"
+            if signing == "developer-id":
+                build_env = dict(env)
+                keychain_root = None
+                try:
+                    if keychain_mode == "ephemeral":
+                        keychain_root = out / "signing-keychain"
+                        keychain_root.mkdir(mode=0o700)
+                        env_file = keychain_root / "keychain.env"
+                        env_file.touch(mode=0o600)
+                        kc_env = dict(
+                            build_env,
+                            RUNNER_TEMP=str(keychain_root),
+                            GITHUB_ENV=str(env_file),
+                        )
+                        run(
+                            sys.executable,
+                            "packaging/macos/signing_keychain.py",
+                            "prepare",
+                            extra_env=kc_env,
+                        )
+                        for line in env_file.read_text(encoding="utf-8").splitlines():
+                            if "=" in line:
+                                key, value = line.split("=", 1)
+                                build_env[key] = value
+                    run(
+                        sys.executable,
+                        "packaging/macos/build_personal_rc.py",
+                        "--profile",
+                        "rc1",
+                        "--developer-id",
+                        "--output-dir",
+                        mac_out,
+                        extra_env=build_env,
+                    )
+                finally:
+                    if keychain_root is not None:
+                        cleanup_env = dict(env, RUNNER_TEMP=str(keychain_root))
+                        run(
+                            sys.executable,
+                            "packaging/macos/signing_keychain.py",
+                            "cleanup",
+                            extra_env=cleanup_env,
+                        )
+                dmg = one(mac_out / "packages", "*.dmg")
+                _verify_frozen_developer_id(mac_out, dmg)
+                files = [dmg]
+            else:
+                run(sys.executable, "packaging/macos/build_personal_rc.py", "--output-dir", mac_out)
+                files = [one(mac_out / "packages", "*.dmg")]
         elif target in ("pi", "linux-amd64"):
             run("npm", "ci", "--prefix", "clients/web", "--no-audit", "--no-fund")
             profile = "pi-arm64" if target == "pi" else "linux-amd64"
@@ -147,7 +282,7 @@ def build(target, revision, destination):
             bundle = out / "Field.xcarchive.zip"
             run("ditto", "-c", "-k", "--keepParent", archive, bundle)
             files = [bundle]
-        return stage(files, destination, revision, target)
+        return stage(files, destination, revision, target, signing=signing)
 
 
 def main():
@@ -156,11 +291,17 @@ def main():
     parser.add_argument("platform", choices=PLATFORMS)
     parser.add_argument("revision")
     parser.add_argument("directory", type=Path)
+    parser.add_argument(
+        "--signing",
+        choices=SIGNING_MODES,
+        default="engineering",
+        help="engineering (default ad-hoc/unsigned pilot) or developer-id (signed & notarized macOS)",
+    )
     args = parser.parse_args()
     if args.action == "build":
-        result = build(args.platform, args.revision, args.directory.absolute())
+        result = build(args.platform, args.revision, args.directory.absolute(), signing=args.signing)
     else:
-        result = verify(args.directory, args.revision, args.platform)
+        result = verify(args.directory, args.revision, args.platform, signing=args.signing)
     print(json.dumps(result, sort_keys=True))
 
 

@@ -53,13 +53,14 @@ pub(crate) fn event(row: &Row<'_>) -> Result<Value> {
     )
 }
 pub(crate) fn session(db: &Connection, id: &str) -> Result<Option<Value>> {
-    let mut stmt = db.prepare("SELECT * FROM sessions WHERE id=?")?;
+    let mut stmt = db.prepare_cached("SELECT * FROM sessions WHERE id=?")?;
     let mut rows = stmt.query([id])?;
     let Some(row) = rows.next()? else {
         return Ok(None);
     };
     let mut streams = Vec::new();
-    let mut streams_stmt = db.prepare("SELECT * FROM streams WHERE session_id=? ORDER BY rowid")?;
+    let mut streams_stmt =
+        db.prepare_cached("SELECT * FROM streams WHERE session_id=? ORDER BY rowid")?;
     let mut cursor = streams_stmt.query([id])?;
     while let Some(stream) = cursor.next()? {
         streams.push(json!({"id":stream.get::<_,String>("id")?,"session_id":stream.get::<_,String>("session_id")?,"device":stream.get::<_,String>("device")?,"role":stream.get::<_,String>("role")?,"level_unit":stream.get::<_,String>("level_unit")?,"label":stream.get::<_,String>("label")?,"port":stream.get::<_,Option<String>>("port")?,"model":stream.get::<_,Option<String>>("model")?,"serial_number":stream.get::<_,Option<String>>("serial_number")?,"firmware":stream.get::<_,Option<String>>("firmware")?,"state":stream.get::<_,String>("state")?,"capabilities":json_column(stream,"capabilities_json")?,"settings":object(stream.get("settings_json")?)?}));
@@ -69,12 +70,12 @@ pub(crate) fn session(db: &Connection, id: &str) -> Result<Option<Value>> {
     ))
 }
 pub(crate) fn get_sweep(db: &Connection, id: &str) -> Result<Option<Value>> {
-    let mut stmt = db.prepare("SELECT * FROM sweeps WHERE id=?")?;
+    let mut stmt = db.prepare_cached("SELECT * FROM sweeps WHERE id=?")?;
     let mut rows = stmt.query([id])?;
     rows.next()?.map(sweep).transpose()
 }
 pub(crate) fn get_observation(db: &Connection, id: &str) -> Result<Option<Value>> {
-    let mut stmt=db.prepare("SELECT o.*,p.level_bits_le FROM observations o LEFT JOIN ori_observation_level_bits p ON p.observation_id=o.id WHERE o.id=?")?;
+    let mut stmt = db.prepare_cached("SELECT o.*,p.level_bits_le FROM observations o LEFT JOIN ori_observation_level_bits p ON p.observation_id=o.id WHERE o.id=?")?;
     let mut rows = stmt.query([id])?;
     rows.next()?.map(observation).transpose()
 }

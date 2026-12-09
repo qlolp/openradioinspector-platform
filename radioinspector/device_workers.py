@@ -473,6 +473,10 @@ class DeviceWorker:
             raise WorkerError(str(request["error"]))
         return dict(request["result"] or {})
 
+    def summary_state(self) -> tuple[bool, str]:
+        with self._lock:
+            return bool(self._thread and self._thread.is_alive()), self._state.value
+
     def status(self) -> dict[str, Any]:
         with self._lock:
             return {
@@ -1059,6 +1063,23 @@ class DeviceWorkerManager:
                 worker = workers.get((session.id, stream.id))
                 results.append(worker.status() if worker else self._static_status(session, stream))
         return results
+
+    def worker_counts(self) -> dict[str, Any]:
+        """Bounded aggregate: live registry counts plus the archive session total.
+
+        Stays available when the global worker summary exceeds its session bound.
+        """
+        sessions = self.sessions.count_sessions()
+        with self._lock:
+            workers = list(self._workers.values())
+        alive = 0
+        states: dict[str, int] = {}
+        for worker in workers:
+            is_alive, state = worker.summary_state()
+            if is_alive:
+                alive += 1
+            states[state] = states.get(state, 0) + 1
+        return {"sessions": sessions, "workers": len(workers), "alive": alive, "states": states}
 
     @staticmethod
     def _static_status(

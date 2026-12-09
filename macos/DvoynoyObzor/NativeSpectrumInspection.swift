@@ -14,25 +14,100 @@ final class NativeSpectrumTimeCache {
             timeline = NativeSpectrumTimeline(sweeps, window: window)
         }
     }
-    private struct Key: Equatable {
-        let sweeps: [PlatformSweep]
-        let identities: [Data]
-        let seconds: Double
-        let end: Date?
-    }
-    private var previous: Key?
+    private var previousSweeps: [PlatformSweep] = []
+    private var previousSeconds: Double?
+    private var previousEnd: Date?
     private var value: Snapshot?
 
     func snapshot(_ sweeps: [PlatformSweep], seconds: Double, end: Date?) -> Snapshot {
-        let key = Key(sweeps: sweeps, identities: sweeps.flatMap {
-            [Data($0.id.utf8), Data($0.sessionId.utf8), Data($0.streamId.utf8)]
-        }, seconds: seconds, end: end)
-        if previous == key, let value, !sweeps.isEmpty || end != nil { return value }
+        if let value,
+           previousSeconds == seconds,
+           previousEnd == end,
+           (!sweeps.isEmpty || end != nil),
+           Self.sameSweeps(previousSweeps, sweeps) {
+            return value
+        }
         let anchor = end ?? (sweeps.isEmpty ? Date() : NativeSpectrumTimeline(sweeps).end)
         let window = NativeTimeWindow.range(end: anchor, seconds: seconds)
         let snapshot = Snapshot(window: window, sweeps: NativeTimeWindow.rows(sweeps, within: window))
-        previous = key; value = snapshot
+        previousSweeps = sweeps
+        previousSeconds = seconds
+        previousEnd = end
+        value = snapshot
         return snapshot
+    }
+
+    nonisolated static func sameSweep(_ a: PlatformSweep, _ b: PlatformSweep) -> Bool {
+        guard a.frequenciesHz.count == b.frequenciesHz.count,
+              a.levels.count == b.levels.count,
+              a.id.utf8.elementsEqual(b.id.utf8),
+              a.sessionId.utf8.elementsEqual(b.sessionId.utf8),
+              a.streamId.utf8.elementsEqual(b.streamId.utf8),
+              a.levelUnit.utf8.elementsEqual(b.levelUnit.utf8),
+              a.interval == b.interval else { return false }
+        let sameFreq = a.frequenciesHz.withUnsafeBufferPointer { ap in
+            b.frequenciesHz.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        let sameLevels = a.levels.withUnsafeBufferPointer { ap in
+            b.levels.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        guard (sameFreq || a.frequenciesHz == b.frequenciesHz),
+              (sameLevels || a.levels == b.levels) else { return false }
+        return sameSettings(a.settings, b.settings)
+    }
+
+    nonisolated static func sameSharedSweep(_ a: PlatformSweep, _ b: PlatformSweep) -> Bool {
+        guard a.frequenciesHz.count == b.frequenciesHz.count,
+              a.levels.count == b.levels.count,
+              a.id.utf8.elementsEqual(b.id.utf8),
+              a.sessionId.utf8.elementsEqual(b.sessionId.utf8),
+              a.streamId.utf8.elementsEqual(b.streamId.utf8),
+              a.levelUnit.utf8.elementsEqual(b.levelUnit.utf8),
+              a.interval == b.interval else { return false }
+        let sameFreq = a.frequenciesHz.withUnsafeBufferPointer { ap in
+            b.frequenciesHz.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        guard sameFreq else { return false }
+        let sameLevels = a.levels.withUnsafeBufferPointer { ap in
+            b.levels.withUnsafeBufferPointer { bp in ap.baseAddress != nil && ap.baseAddress == bp.baseAddress }
+        }
+        guard sameLevels else { return false }
+        return sameSettings(a.settings, b.settings)
+    }
+
+    nonisolated private static func sameSettings(
+        _ left: [String: PlatformComparisonSetting]?,
+        _ right: [String: PlatformComparisonSetting]?
+    ) -> Bool {
+        switch (left, right) {
+        case (nil, nil): return true
+        case let (a?, b?):
+            guard a.count == b.count else { return false }
+            for (key, value) in a {
+                guard let other = b[key], b.keys.contains(where: { $0.utf8.elementsEqual(key.utf8) }),
+                      sameSettingValue(value, other) else { return false }
+            }
+            return true
+        default: return false
+        }
+    }
+
+    nonisolated private static func sameSettingValue(_ left: PlatformComparisonSetting, _ right: PlatformComparisonSetting) -> Bool {
+        switch (left, right) {
+        case let (.string(a), .string(b)): return a.utf8.elementsEqual(b.utf8)
+        case let (.number(a), .number(b)): return a == b
+        case let (.boolean(a), .boolean(b)): return a == b
+        case (.null, .null): return true
+        case let (.array(a), .array(b)): return a.count == b.count && zip(a, b).allSatisfy(sameSettingValue)
+        case let (.object(a), .object(b)): return sameSettings(a, b)
+        default: return false
+        }
+    }
+
+    private static func sameSweeps(_ a: [PlatformSweep], _ b: [PlatformSweep]) -> Bool {
+        guard a.count == b.count else { return false }
+        for index in a.indices where !sameSweep(a[index], b[index]) { return false }
+        return true
     }
 }
 

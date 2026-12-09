@@ -225,3 +225,186 @@ extension PlatformClient {
         return result
     }
 }
+
+public struct PlatformInterceptSpread: Decodable, Equatable, Sendable {
+    public let min: Double?
+    public let median: Double?
+    public let max: Double?
+
+    fileprivate func isValid(active: Bool) -> Bool {
+        if !active { return min == nil && median == nil && max == nil }
+        guard let min, let median, let max,
+              min.isFinite, median.isFinite, max.isFinite,
+              min >= 0, min <= median + 1e-12, median <= max + 1e-12 else { return false }
+        return true
+    }
+}
+
+public struct PlatformInterceptGuaranteed: Decodable, Equatable, Sendable {
+    public let lower: Double?
+    public let sequential: Double?
+    public let upper: Double?
+
+    fileprivate func isValid(resolved: Bool) -> Bool {
+        if !resolved { return lower == nil && sequential == nil && upper == nil }
+        guard let lower, let sequential, let upper,
+              lower.isFinite, sequential.isFinite, upper.isFinite,
+              upper >= 0, upper <= sequential + 1e-12, sequential <= lower + 1e-12 else { return false }
+        return true
+    }
+}
+
+public struct PlatformInterceptRow: Decodable, Equatable, Sendable {
+    public let seconds: Double
+    public let lower: Double?
+    public let sequential: Double?
+    public let upper: Double?
+}
+
+/// Timing-only intercept bounds reported by the core; detection probability is explicitly unknown (nil).
+public struct PlatformInterceptSummary: Decodable, Equatable, Sendable {
+    public let method: String
+    public let durationsSeconds: [Double]
+    public let cycleCount: Int
+    public let cycleTimeSeconds: Double
+    public let coveredTimeSeconds: Double
+    public let coveredFraction: Double?
+    public let revisitSeconds: PlatformInterceptSpread
+    public let coveredCycleSeconds: PlatformInterceptSpread
+    public let blindSeconds: PlatformInterceptSpread
+    public let guaranteedSeconds: PlatformInterceptGuaranteed
+    public let intercept: [PlatformInterceptRow]
+
+    private enum CodingKeys: String, CodingKey, Sendable {
+        case method, durationsSeconds, cycleCount, cycleTimeSeconds, coveredTimeSeconds, coveredFraction
+        case revisitSeconds, coveredCycleSeconds, blindSeconds, guaranteedSeconds, intercept, detectionProbability
+    }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        method = try v.decode(String.self, forKey: .method)
+        durationsSeconds = try v.decode([Double].self, forKey: .durationsSeconds)
+        cycleCount = try v.decode(Int.self, forKey: .cycleCount)
+        cycleTimeSeconds = try v.decode(Double.self, forKey: .cycleTimeSeconds)
+        coveredTimeSeconds = try v.decode(Double.self, forKey: .coveredTimeSeconds)
+        coveredFraction = try v.decodeIfPresent(Double.self, forKey: .coveredFraction)
+        revisitSeconds = try v.decode(PlatformInterceptSpread.self, forKey: .revisitSeconds)
+        coveredCycleSeconds = try v.decode(PlatformInterceptSpread.self, forKey: .coveredCycleSeconds)
+        blindSeconds = try v.decode(PlatformInterceptSpread.self, forKey: .blindSeconds)
+        guaranteedSeconds = try v.decode(PlatformInterceptGuaranteed.self, forKey: .guaranteedSeconds)
+        intercept = try v.decode([PlatformInterceptRow].self, forKey: .intercept)
+        let resolved = cycleTimeSeconds > 0
+        guard try v.decodeNil(forKey: .detectionProbability),
+              method == "periodic_scan_bounds",
+              (1...16).contains(durationsSeconds.count),
+              durationsSeconds.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86_400 }),
+              zip(durationsSeconds, durationsSeconds.dropFirst()).allSatisfy({ $0 < $1 }),
+              (0...32).contains(cycleCount),
+              cycleTimeSeconds.isFinite, cycleTimeSeconds >= 0,
+              coveredTimeSeconds.isFinite, coveredTimeSeconds >= 0, coveredTimeSeconds <= cycleTimeSeconds + 1e-12,
+              revisitSeconds.isValid(active: cycleCount > 0),
+              coveredCycleSeconds.isValid(active: cycleCount > 0),
+              blindSeconds.isValid(active: cycleCount > 0),
+              guaranteedSeconds.isValid(resolved: resolved),
+              resolved ? (coveredFraction.map { $0.isFinite && $0 >= 0 && $0 <= 1 } == true) : (coveredFraction == nil),
+              intercept.count == durationsSeconds.count else {
+            throw PlatformError.invalidResponse("Некорректная сводка границ перехвата")
+        }
+        for (row, duration) in zip(intercept, durationsSeconds) {
+            guard row.seconds == duration else {
+                throw PlatformError.invalidResponse("Некорректная длительность в строке границ перехвата")
+            }
+            if resolved {
+                guard let lo = row.lower, let seq = row.sequential, let up = row.upper,
+                      [lo, seq, up].allSatisfy({ $0.isFinite && $0 >= 0 && $0 <= 1 }),
+                      lo <= seq + 1e-12, seq <= up + 1e-12 else {
+                    throw PlatformError.invalidResponse("Нарушен порядок оценок перехвата")
+                }
+            } else {
+                guard row.lower == nil, row.sequential == nil, row.upper == nil else {
+                    throw PlatformError.invalidResponse("Оценки без циклов должны отсутствовать")
+                }
+            }
+        }
+    }
+}
+
+public struct PlatformSweepIntercept: Decodable, Equatable, Sendable {
+    public let context: PlatformSweepContext
+    public let durationsSeconds: [Double]
+    public let intercept: PlatformInterceptSummary
+    private var exportPayload: Data?
+    private enum CodingKeys: String, CodingKey, Sendable { case durationsSeconds, intercept }
+
+    public init(from decoder: Decoder) throws {
+        context = try PlatformSweepContext(from: decoder)
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        durationsSeconds = try v.decode([Double].self, forKey: .durationsSeconds)
+        intercept = try v.decode(PlatformInterceptSummary.self, forKey: .intercept)
+        guard durationsSeconds == intercept.durationsSeconds,
+              intercept.cycleCount == context.items.count - 1 else {
+            throw PlatformError.invalidResponse("Границы перехвата не соответствуют архивному окну")
+        }
+    }
+    public static func == (a: Self, b: Self) -> Bool {
+        a.context == b.context && a.durationsSeconds == b.durationsSeconds && a.intercept == b.intercept
+    }
+
+    public static func validatedDurations(_ raw: [Double]) -> [Double]? {
+        guard (1...16).contains(raw.count),
+              raw.allSatisfy({ $0.isFinite && $0 > 0 && $0 <= 86_400 }) else { return nil }
+        let normalized = raw.map { $0 == 0 ? 0.0 : $0 }.sorted()
+        guard zip(normalized, normalized.dropFirst()).allSatisfy({ $0 < $1 }) else { return nil }
+        return normalized
+    }
+
+    public static func validatedResponse(_ bytes: Data) throws -> Self {
+        var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+        struct Response: Decodable, Sendable { let contract: String; let contractVersion: Int; let data: PlatformSweepIntercept }
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(Response.self, from: bytes)
+        guard response.contract == "openradioinspector-platform", response.contractVersion == 1 else {
+            throw PlatformError.invalidResponse("Неизвестный контракт границ перехвата")
+        }
+        var result = response.data
+        result.exportPayload = try platformRawPayload(bytes)
+        return result
+    }
+
+    public func exportData() throws -> Data {
+        guard let exportPayload else { throw PlatformError.invalidResponse("Отсутствует исходный ответ сервера для экспорта") }
+        var bytes = Data("{\"format\":\"openradioinspector-sweep-intercept\",\"format_version\":1,\"data\":".utf8)
+        bytes.append(exportPayload); bytes.append(contentsOf: "}\n".utf8)
+        return bytes
+    }
+}
+
+extension PlatformClient {
+    public func sweepIntercept(sessionID: String, sweepID: String, before: Int, after: Int, durationsSeconds: [Double]) async throws -> PlatformSweepIntercept {
+        struct Body: Encodable, Sendable { let sweepId: String; let before: Int; let after: Int; let durationsSeconds: [Double] }
+        guard contextScopeID(sessionID), contextSweepID(sweepID), PlatformContextCounts.valid(before),
+              PlatformContextCounts.valid(after),
+              let expectedDurations = PlatformSweepIntercept.validatedDurations(durationsSeconds) else {
+            throw PlatformError.invalidCommand("Нужны ID, N1/N2 от 0 до 16 и 1…16 различных длительностей (0, 86400] с")
+        }
+        let body = Body(sweepId: sweepID, before: before, after: after, durationsSeconds: expectedDurations)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard try encoder.encode(body).count <= 8192 else { throw PlatformError.invalidCommand("Запрос превышает 8192 байта") }
+        try Task.checkCancellation()
+        var wireResponse: Data?
+        let _: PlatformSweepIntercept = try await post("/sessions/\(Self.segment(sessionID))/sweep-intercept", body: body, expectedStatuses: [200], validateResponse: { bytes in
+            var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+            wireResponse = bytes
+        })
+        try Task.checkCancellation()
+        guard let wireResponse else { throw PlatformError.invalidResponse("Отсутствует ответ сервера") }
+        let result = try PlatformSweepIntercept.validatedResponse(wireResponse)
+        guard PlatformSweepContext.sameID(result.context.sessionId, sessionID),
+              PlatformSweepContext.sameID(result.context.anchorId, sweepID),
+              result.context.requested.before == before, result.context.requested.after == after,
+              result.durationsSeconds == expectedDurations else {
+            throw PlatformError.invalidResponse("Сервер вернул другое окно или длительности")
+        }
+        return result
+    }
+}

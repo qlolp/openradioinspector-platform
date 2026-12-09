@@ -2621,8 +2621,7 @@ export const operations = {
     "method": "GET",
     "path": "/api/v1/sessions/{id}/sweep-references",
     "query": [
-      "limit",
-      "offset"
+      "stream_id"
     ]
   },
   "get_api_v1_sessions_id_sweep_summaries": {
@@ -2680,6 +2679,12 @@ export const operations = {
     "max_request_bytes": null,
     "method": "GET",
     "path": "/api/v1/workers",
+    "query": []
+  },
+  "get_api_v1_workers_counts": {
+    "max_request_bytes": null,
+    "method": "GET",
+    "path": "/api/v1/workers/counts",
     "query": []
   },
   "post_api_v1_monitoring_projects": {
@@ -3046,6 +3051,12 @@ export const operations = {
     "max_request_bytes": 8192,
     "method": "POST",
     "path": "/api/v1/sessions/{id}/sweep-context",
+    "query": []
+  },
+  "post_api_v1_sessions_id_sweep_intercept": {
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/sweep-intercept",
     "query": []
   },
   "post_api_v1_sessions_id_sweep_mask_analysis": {

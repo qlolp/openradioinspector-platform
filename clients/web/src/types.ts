@@ -107,6 +107,14 @@ export interface WorkerStatus {
   last_measurement_at?: string;
   current: Record<string, unknown>;
 }
+export interface WorkerCounts {
+  sessions: number;
+  workers: number;
+  alive: number;
+  states: Record<string, number>;
+}
+export type NodeWorkerSummary =
+  { kind: 'workers'; workers: WorkerStatus[] } | { kind: 'counts'; counts: WorkerCounts };
 export type MeasurementQualification =
   import('../../../contracts/generated/typescript/runtime').MeasurementQualification;
 export interface BandCoverage {

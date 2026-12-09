@@ -70,6 +70,7 @@ from .sweep_comparison import compare_sweeps
 from .sweep_context import (
     calculate_sweep_context, select_context_neighbours, validate_context_request,
 )
+from .sweep_intercept import summarize_intercept, validate_intercept_request
 from .sweep_occupancy import summarize_occupancy, validate_occupancy_request
 from .sweep_average import (
     calculate_sweep_average_change_detection,
@@ -240,6 +241,7 @@ class SessionService:
                 "three_sweep_thresholds": True,
                 "sweep_context": True,
                 "sweep_occupancy": True,
+                "sweep_intercept": True,
                 "spectral_mask_analysis": True,
                 "sweep_tolerance_envelope": True,
                 "rf_explorer_band_power": True,
@@ -367,6 +369,12 @@ class SessionService:
             self._sessions[session.id] = session
             self._publish_event_locked(event)
             return copy.deepcopy(session)
+
+    def count_sessions(self) -> int:
+        with self._lock:
+            if self._store is not None:
+                return self._store.count_sessions()
+            return len(self._sessions)
 
     def list_sessions(self) -> list[MonitoringSession]:
         with self._lock:
@@ -775,6 +783,12 @@ class SessionService:
         request, threshold = validate_occupancy_request(payload)
         context = self.sweep_context(session_id, request)
         return {**context, "occupancy": summarize_occupancy(context, threshold)}
+
+    def sweep_intercept(self, session_id: str, payload: dict) -> dict[str, Any]:
+        """Summarize timing-only intercept bounds over one atomic archive snapshot without writes."""
+        request, durations = validate_intercept_request(payload)
+        context = self.sweep_context(session_id, request)
+        return {**context, "durations_seconds": durations, "intercept": summarize_intercept(context, durations)}
 
     def sweep_mask_analysis(self, session_id: str, payload: dict) -> dict[str, Any]:
         """Evaluate an imported mask against one exact ID, without persistence."""

@@ -33,7 +33,8 @@ API предназначен для Raspberry Pi WebUI, Windows GUI, macOS и д
 | `POST` | `/api/v1/sessions/{id}/workers/start` | Запуск поддерживаемых симуляторов всех потоков |
 | `POST` | `/api/v1/sessions/{id}/workers/stop` | Остановка исполнителей без изменения жизненного цикла сеанса |
 | `GET` | `/api/v1/sessions/{id}/workers` | Состояние исполнителей сеанса |
-| `GET` | `/api/v1/workers` | Состояние исполнителей всех сеансов |
+| `GET` | `/api/v1/workers` | Ограниченная общая сводка исполнителей (до 1000 сеансов; при превышении HTTP 413 `worker_summary_limit_exceeded`, для конкретного сеанса используйте `/api/v1/sessions/{id}/workers`) |
+| `GET` | `/api/v1/workers/counts` | Ограниченный агрегат без перечисления сеансов: `sessions` — всего сеансов в архиве, `workers`/`alive` — записи живого реестра исполнителей, `states` — гистограмма состояний. Доступен и за пределами 1000 сеансов; параметры запроса не принимаются |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/start` | Запуск одного исполнителя |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/stop` | Остановка одного исполнителя |
 | `POST` | `/api/v1/sessions/{id}/streams/{stream_id}/tune` | Команда перестройки приёмника через его очередь |
@@ -720,6 +721,19 @@ HTTP 507 `archive_capacity_exceeded`; весь пакет и его событи
 долю измерений строго выше порога по каждой точке, счётчики и разрывы
 интервалов сканирования. Это не RF airtime. Полный контракт:
 [sweep-occupancy.md](sweep-occupancy.md).
+
+## Границы перехвата архивного окна
+
+`features.sweep_intercept` включает read-only
+`POST /api/v1/sessions/{id}/sweep-intercept` с
+`{sweep_id, before, after, durations_seconds}` (`1…16` различных конечных
+длительностей в секундах `(0, 86400]`, бюджет запроса `8192` байта). Ответ
+содержит снимок N1/N2, отсортированные `durations_seconds` и объект `intercept`
+(`method: "periodic_scan_bounds"`, `detection_probability: null`) с оценками
+`lower`, `sequential`, `upper`, слепым временем и гарантированными
+длительностями по времени интервалов свипов без моделирования уровня, SNR и
+детектора. Полный контракт и экспорт:
+[sweep-intercept.md](sweep-intercept.md).
 
 ## Таблица округления частот
 

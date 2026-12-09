@@ -34,7 +34,7 @@
 | Задача | Документы |
 |---|---|
 | Установить, что именно прошло проверку | [Состояние поставки и ревизии испытанных пакетов](release/status.md) · [Условия 0.4.0](release/0.4.0.md) |
-| Проверить изменение без приборов | [Штатные синтетические проверки](release-validation.md) · [Проверки ядра и пультов](modernization-verification.md) · [Политика защищённых веток](release/branch-protection.md) |
+| Проверить изменение без приборов | [Штатные синтетические проверки](release-validation.md) · [Нативный пилот Gitea](ci-gitea-native.md) · [Планы ускорения и измерений CI](ci-speedup-plans.md) · [Проверки ядра и пультов](modernization-verification.md) · [Политика защищённых веток](release/branch-protection.md) |
 | Измерить расход CI и сравнить площадки на одном коммите | [Повторы GitHub Actions, пилот Azure и альтернативы](release/ci-cost-pilot.md) |
 | Воспроизвести нагрузку и принять пакеты | [Синтетическая нагрузка](modernization-concurrent-load.md) · [Стендовые проверки](release/hardware-acceptance.md) · [Полный протокол Mac](release/macos-post-test-comprehensive-acceptance.md) |
 | Подготовить установщик и публикацию | [Критерии для всех платформ и магазинов](release/all-platforms.md) · [Поставка по платформам](platform-architecture.md#сборка-и-поставка) · [Подпись и публикация](release/public-distribution.md) · [Происхождение и лицензии](release/provenance.md) |
@@ -58,7 +58,7 @@
 <details>
 <summary>Спектр, сравнение измерений и работа с архивом</summary>
 
-- Показ и исследование. [Представление спектра](spectrum-presentation.md) · [Инспектор](spectrum-inspection.md) · [История частоты](frequency-history.md) · [Качество свипа](sweep-quality.md) · [Спектральная маска](spectral-mask-analysis.md)
+- Показ и исследование. [Представление спектра](spectrum-presentation.md) · [Инспектор](spectrum-inspection.md) · [История частоты](frequency-history.md) · [Качество свипа](sweep-quality.md) · [Спектральная маска](spectral-mask-analysis.md) · [Границы перехвата](sweep-intercept.md) · [Заключение по окну](observation-conclusion.md) · [Метрики пилота](pilot-metrics.md) · [Репетиция пилота](pilot-rehearsal.md) · [События по порогу](event-export.md) · [Сравнение прогонов](pilot-comparison.md) · [Заключение за смену](shift-conclusion.md) · [Заключение за период](period-conclusion.md) · [Журнал сеанса](session-journal.md) · [Карточка кандидата](candidate-dossier.md) · [Отличия от эталона](baseline-difference.md) · [Относительный порог за период](relative-threshold.md) · [Маска по таблице за период](mask-period.md) · [Дорожная карта и статус](observation-roadmap.md)
 - Порог и эталон. [Адаптивный порог](adaptive-sweep-threshold.md) · [Три свипа](three-sweep-thresholds.md) · [Усреднённый эталон](averaged-sweep-reference.md) · [Обнаружение изменений](sweep-change-detection.md) · [Сравнение свипов](sweep-comparison.md) · [Экспорт усреднения](sweep-average-export.md)
 - Перенос источников. [Пакетный ввод](archive-ingest.md) · [Потоковый ввод](archive-stream.md) · [Потоковый экспорт](archive-export-stream.md) · [Поток аудио](audio-stream.md) · [Целостность SigMF](sigmf-integrity.md)
 
