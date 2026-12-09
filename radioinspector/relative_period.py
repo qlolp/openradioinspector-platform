@@ -15,13 +15,25 @@ archive of levels says.
 
 from __future__ import annotations
 
+import numpy as np
+from numpy.lib.stride_tricks import sliding_window_view
+
 from .archive_baseline import IN_RUNS, MAX_SHOWN_BINS, MAX_SHOWN_RUNS, OF_RUNS
+from .archive_reader import _UtcClock
 from .contracts import Sweep
-from .exceedance_period import MAX_KEPT_REGIONS, TRACK_TEXT, Builder, Voice, render
+from .exceedance_period import MAX_KEPT_REGIONS, TRACK_TEXT, Builder, Voice, _exact, render
 from .observation_conclusion import IDENTIFICATION_TEXT, level_limits
 from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _edges, _period_text, period_bounds
 from .report_text import BINS, SWEEPS, decimal_text, plural, shown
-from .sweep_threshold import ThresholdIncompatibleError, calculate_sweep_threshold, validate_threshold_parameters
+from .sweep_comparison import MAX_COMPARISON_POINTS
+from .sweep_settings import SettingsKeyCache
+from .sweep_threshold import (
+    ThresholdIncompatibleError,
+    _median,
+    calculate_sweep_threshold,
+    exceedance_regions,
+    validate_threshold_parameters,
+)
 
 METHOD = 'archive_relative_threshold_period'
 MAX_SHOWN_REGIONS = 20
@@ -53,6 +65,87 @@ def _threshold(item: dict, window_points: int, margin_db: float) -> dict:
         raise ValueError(UNFIT.format(sweep=shown(item['id']), reason=exc)) from exc
 
 
+class _FastRelativeKernel:
+    """Bit-exact fast path for calculate_sweep_threshold over archive sweep dicts."""
+
+    __slots__ = ('window_points', 'radius', 'margin_db', 'clock', 'settings_cache', '_last_grid')
+
+    def __init__(self, window_points: int, margin_db: float) -> None:
+        self.window_points = window_points
+        self.radius = window_points // 2
+        self.margin_db = margin_db
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
+        self._last_grid: list | None = None
+
+    def __call__(self, item: dict) -> dict:
+        try:
+            session_id = item['session_id']
+            stream_id = item['stream_id']
+            interval = item['interval']
+            grid = item['frequencies_hz']
+            levels = item['levels']
+            if not (isinstance(session_id, str) and session_id.strip() and session_id == session_id.strip()
+                    and isinstance(stream_id, str) and stream_id.strip()
+                    and item.get('level_unit') == 'dBm'
+                    and isinstance(interval, dict) and 'started_at' in interval and 'ended_at' in interval
+                    and isinstance(grid, (list, tuple)) and 3 <= len(grid) <= MAX_COMPARISON_POINTS
+                    and isinstance(levels, (list, tuple)) and len(levels) == len(grid)):
+                return _threshold(item, self.window_points, self.margin_db)
+            st_us, _ = self.clock.parse(interval['started_at'])
+            en_us, _ = self.clock.parse(interval['ended_at'])
+            if en_us < st_us:
+                return _threshold(item, self.window_points, self.margin_db)
+            if grid != self._last_grid:
+                if (any(isinstance(hz, bool) or not isinstance(hz, int) or hz < 0 for hz in grid)
+                        or any(b < a for a, b in zip(grid, grid[1:]))):
+                    return _threshold(item, self.window_points, self.margin_db)
+                self._last_grid = list(grid)
+            if not set(map(type, levels)) <= {int, float}:
+                return _threshold(item, self.window_points, self.margin_db)
+            levels_arr = np.asarray(levels, dtype=np.float64)
+            if not np.isfinite(levels_arr).all():
+                return _threshold(item, self.window_points, self.margin_db)
+            settings_key = self.settings_cache.key(item.get('settings'))
+        except Exception:
+            return _threshold(item, self.window_points, self.margin_db)
+
+        points = len(grid)
+        radius = self.radius
+        win = self.window_points
+        if points >= win:
+            baseline_arr = np.empty(points, dtype=np.float64)
+            for idx in range(radius):
+                baseline_arr[idx] = _median(levels[0:idx + radius + 1])
+            windows = sliding_window_view(levels_arr, win)
+            baseline_arr[radius:points - radius] = np.partition(windows, radius, axis=1)[:, radius]
+            for idx in range(points - radius, points):
+                baseline_arr[idx] = _median(levels[idx - radius:points])
+        else:
+            baseline_arr = np.asarray(
+                [_median(levels[max(0, idx - radius):min(points, idx + radius + 1)]) for idx in range(points)],
+                dtype=np.float64,
+            )
+        with np.errstate(over='ignore', invalid='ignore'):
+            threshold_arr = baseline_arr + self.margin_db
+            excess_arr = levels_arr - threshold_arr
+        if not (np.isfinite(baseline_arr).all() and np.isfinite(threshold_arr).all() and np.isfinite(excess_arr).all()):
+            return _threshold(item, self.window_points, self.margin_db)
+        bounds = (_exact(float(threshold_arr.min())), _exact(float(threshold_arr.max())))
+        if float(excess_arr.max()) <= 0.0:
+            return {
+                '_threshold_bounds': bounds, '_settings_key': settings_key,
+                'excess_levels': (), 'regions': (), 'exceedance_points': 0, 'region_count': 0,
+            }
+        excess_list = excess_arr.tolist()
+        regions = exceedance_regions(grid, excess_list)
+        return {
+            '_threshold_bounds': bounds, '_settings_key': settings_key,
+            'excess_levels': excess_list, 'regions': regions,
+            'exceedance_points': sum(r['points'] for r in regions), 'region_count': len(regions),
+        }
+
+
 def build_relative(items, *, window_points=DEFAULT_WINDOW_POINTS, margin_db=DEFAULT_MARGIN_DB, start=None, until=None,
                    boundary=None) -> dict:
     """Consume the sweeps of a period as ``archive_reader.period`` yields them; return what they show.
@@ -67,7 +160,7 @@ def build_relative(items, *, window_points=DEFAULT_WINDOW_POINTS, margin_db=DEFA
     period_bounds(start, until)
     if type(boundary) is not int or boundary < 0:
         raise ValueError('Граница поступления должна быть целым неотрицательным числом')
-    builder = Builder(lambda item: _threshold(item, window_points, margin_db), MAX_KEPT_REGIONS)
+    builder = Builder(_FastRelativeKernel(window_points, margin_db), MAX_KEPT_REGIONS)
     for item in items:
         builder.add(item)
     found = builder.found(start, until, boundary, NO_SWEEPS)
@@ -108,9 +201,9 @@ def _limits(conditions: dict, runs: list, registered: dict) -> list:
         where = (' и '.join(f'участка {number}' for number, _ in varied) if len(varied) <= 3
                  else plural(len(varied), *OF_RUNS))
         limits.append({'code': 'different_settings', 'text': SETTINGS_TEXT.format(where=where)})
-    if conditions['before_seconds'] or conditions['after_seconds']:
-        limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(
-            conditions['before_seconds'], conditions['after_seconds']))})
+    before, after = conditions['before_seconds'], conditions['after_seconds']
+    if (before is not None and before > 0) or (after is not None and after > 0):
+        limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(before, after))})
     if len(runs) > 1:
         limits.append({'code': 'several_runs', 'text': RUNS_TEXT})
     return limits

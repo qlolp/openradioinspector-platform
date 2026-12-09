@@ -186,7 +186,10 @@ def main(argv=None) -> int:
         with tempfile.NamedTemporaryFile(dir=args.output.parent, prefix='.occupancy-', delete=False) as target:
             temporary = target.name
             target.write(payload); target.flush(); os.fsync(target.fileno())
-        os.link(temporary, args.output)
+        try:
+            os.link(temporary, args.output)
+        except FileExistsError as exc:
+            raise ValueError(f'Не записываю: {args.output} уже существует; существующие файлы не заменяются') from exc
     except (OSError, ValueError) as exc:
         print(f'Ошибка экспорта: {exc}', file=sys.stderr)
         return 2

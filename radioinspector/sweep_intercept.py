@@ -118,6 +118,11 @@ def summarize_intercept(context: dict, durations_seconds: list[float]) -> dict:
     first = parse_time(items[0]["interval"]["started_at"]) if items else None
     starts = [(parse_time(item["interval"]["started_at"]) - first) // MICROSECOND for item in items]
     ends = [(parse_time(item["interval"]["ended_at"]) - first) // MICROSECOND for item in items]
+    return summarize_intercept_micros(starts, ends, durations_seconds)
+
+
+def summarize_intercept_micros(starts: list[int], ends: list[int], durations_seconds: list[float]) -> dict:
+    """Exact microsecond timing-only intercept bounds from relative start/end arrays."""
     revisits = [later - earlier for earlier, later in zip(starts, starts[1:])]
     lengths = [end - start for start, end in zip(starts, ends)]
     if min(revisits, default=0) < 0 or min(lengths, default=0) < 0:
