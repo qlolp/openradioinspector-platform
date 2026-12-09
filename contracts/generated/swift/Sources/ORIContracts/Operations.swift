@@ -126,6 +126,7 @@ public let operations: [String: OperationDescriptor] = [
     "post_api_v1_sessions_id_sweep_average_comparison": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-average-comparison", query: [], maxRequestBytes: 8192),
     "get_api_v1_sessions_id_sweep_comparison": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/sweep-comparison", query: ["reference_id", "target_id"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_sweep_context": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-context", query: [], maxRequestBytes: 8192),
+    "post_api_v1_sessions_id_sweep_intercept": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-intercept", query: [], maxRequestBytes: 8192),
     "post_api_v1_sessions_id_sweep_mask_analysis": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-mask-analysis", query: [], maxRequestBytes: 524288),
     "post_api_v1_sessions_id_sweep_occupancy": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-occupancy", query: [], maxRequestBytes: 8192),
     "post_api_v1_sessions_id_sweep_quality": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/sweep-quality", query: [], maxRequestBytes: 8192),

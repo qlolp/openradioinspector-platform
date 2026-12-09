@@ -41,8 +41,8 @@ function setup() {
     Object.defineProperty(result, 'innerHTML', { set() { throw new Error('Unsafe HTML rendering'); } });
     return result;
   }
-  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export']) dom[name] = element();
-  dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60';
+  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept']) dom[name] = element();
+  dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5';
   const window = { location: { origin: 'http://server-a' }, addEventListener(event, fn) { events[event] = fn; },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
   const context = vm.createContext({ window, document: { body: { appendChild() {} }, getElementById(id) { return dom[id.replace('context-', '')]; }, createElement: element },
@@ -348,6 +348,17 @@ async function httpSmoke(base) {
   assert.equal(artifact.data.items.length, 5); assert.equal(artifact.data.points, 101);
   assert.equal(artifact.data.occupancy.threshold_dbm, -90);
   console.log('Web HTTP occupancy smoke passed: exact sources, sample fractions, acquisition gaps');
+  app.dom.durations.value = '0.125, 1, 5';
+  await app.click('intercept-run');
+  assert.equal(calls.length, 5); assert.match(calls[4].url, /sweep-intercept$/);
+  assert.match(app.dom.intercept.textContent, /Циклов: 4 · время циклов: 40 с/);
+  assert.match(app.dom.intercept.textContent, /Вероятность обнаружения: unknown/);
+  app.click('intercept-export');
+  const interceptArtifact = JSON.parse(await app.blobs[1].text());
+  assert.equal(interceptArtifact.format, 'openradioinspector-sweep-intercept');
+  assert.deepEqual(interceptArtifact.data.durations_seconds, [0.125, 1, 5]);
+  assert.equal(interceptArtifact.data.intercept.detection_probability, null);
+  console.log('Web HTTP intercept smoke passed: exact sources, timing-only bounds, lossless export');
   app.update([], 'context-two', 'spectrum-two'); assert.equal(app.dom.run.disabled, true); assert.equal(app.dom.summary.textContent, '');
   console.log('Web HTTP context smoke passed: 5 × 101 raw bins, offsets -2..2, anchor 4, incomplete side, repeated load, edit, scope reset');
 }
@@ -423,8 +434,61 @@ async function sharedOccupancyFixture() {
   assert.ok(artifact.includes('9007199254740993'));
   assert.deepEqual(JSON.parse(artifact).data, data);
 }
+async function interceptAnalysisAndExport() {
+  const app = setup(); app.update();
+  app.dom.durations.value = '2, 0.5';
+  const response = payload();
+  response.durations_seconds = [0.5, 2];
+  response.intercept = {
+    method: 'periodic_scan_bounds', durations_seconds: [0.5, 2], cycle_count: 4,
+    cycle_time_seconds: 4, covered_time_seconds: 2, covered_fraction: 0.5,
+    revisit_seconds: { min: 1, median: 1, max: 1 },
+    covered_cycle_seconds: { min: 0.5, median: 0.5, max: 0.5 },
+    blind_seconds: { min: 0.5, median: 0.5, max: 0.5 },
+    guaranteed_seconds: { lower: 0.5, sequential: 0.5, upper: 0.5 },
+    intercept: [
+      { seconds: 0.5, lower: 1, sequential: 1, upper: 1 },
+      { seconds: 2, lower: 1, sequential: 1, upper: 1 },
+    ],
+    detection_probability: null,
+  };
+  response.items.forEach(item => { item.settings.large_counter = 9007199254740992; });
+  const all = sources(); all.forEach(item => { item.settings.large_counter = 9007199254740992; });
+  app.update(all);
+  const rawData = JSON.stringify(response).replaceAll('9007199254740992', '9007199254740993');
+  const raw = '{"contract":"openradioinspector-platform","contract_version":1,"data":' + rawData + '}';
+  const first = app.click('intercept-run');
+  assert.match(app.requests[0].url, /sweep-intercept$/);
+  assert.deepEqual(JSON.parse(app.requests[0].options.body).durations_seconds, [0.5, 2]);
+  app.requests[0].resolve(streamResponse([Buffer.from(raw)])); await first;
+  assert.match(app.dom.intercept.textContent, /циклов: 4/);
+  assert.equal(app.dom['intercept-export'].disabled, false);
+  app.click('intercept-export');
+  assert.deepEqual(app.downloads, ['sweep-intercept.json']);
+  const artifact = await app.blobs[0].text();
+  assert.ok(artifact.includes('9007199254740993'));
+  assert.equal(JSON.parse(artifact).format, 'openradioinspector-sweep-intercept');
+  app.dom.durations.listeners.input();
+  assert.equal(app.dom['intercept-export'].disabled, true);
+  assert.equal(app.dom.intercept.textContent, '');
+
+  for (const badInput of ['', '0', '-1', '86401', '1, 1', 'nan']) {
+    const invalid = setup(); invalid.update(); invalid.dom.durations.value = badInput;
+    await invalid.click('intercept-run'); assert.equal(invalid.requests.length, 0);
+  }
+  for (const change of [
+    { detection_probability: 0.5 },
+    { cycle_count: 3 },
+    { intercept: [{ seconds: 0.5, lower: 0.9, sequential: 0.5, upper: 1 }, { seconds: 2, lower: 1, sequential: 1, upper: 1 }] },
+  ]) {
+    const broken = setup(); broken.update(); broken.dom.durations.value = '0.5, 2';
+    const work = broken.click('intercept-run');
+    broken.respond(0, { ...response, intercept: { ...response.intercept, ...change } }); await work;
+    assert.equal(broken.dom.intercept.textContent, ''); assert.equal(broken.dom.canvas.hidden, true);
+  }
+}
 (async () => {
-  await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
+  await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
   await bodiesAndStatuses(); await fullDrawing(); await platformIntegration(); if (process.argv[4]) await httpSmoke(process.argv[4]);
   console.log('sweep-context behavior checks completed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

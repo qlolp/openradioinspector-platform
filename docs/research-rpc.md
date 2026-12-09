@@ -108,6 +108,7 @@ measurement-result writes, and all instrument actions.
 | `sweep_three_thresholds` | `sweep_id`, `levels_dbm` | Exact sweep |
 | `sweep_context` | `sweep_id`, `before`, `after` | Exact anchor and actual nearest same-stream neighbors |
 | `sweep_occupancy` | `sweep_id`, `before`, `after`, `threshold_dbm` | Same exact context snapshot |
+| `sweep_intercept` | `sweep_id`, `before`, `after`, `durations_seconds` | Same exact context snapshot |
 | `sweep_mask_analysis` | `sweep_id`, `mask_json` | Exact sweep |
 | `candidate_frequency_rounding` | `candidate_id`, `profile_json` | Exact candidate |
 | `frequency_rounding` | `candidate_ids`, `table_json` | Exact selected candidates, 1–256 |
