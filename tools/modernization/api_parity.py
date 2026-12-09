@@ -897,6 +897,19 @@ def public_cases():
     cases.append({'id':'field-rms-wrong-chain','method':'POST','path':route,'payload':wrong,
                   'status':409,'volatile_paths':[],'unchanged':True,
                   'operation':'POST /api/v1/sessions/{id}/field-strength-rms-v2'})
+    cases.append({'id':'sweep-intercept-bounds','method':'POST','path':base+'/sweep-intercept',
+                  'payload':{'sweep_id':'é','before':1,'after':0,'durations_seconds':[0.000001,0.5,5.0]},
+                  'status':200,'volatile_paths':[],'unchanged':True,
+                  'original_fields':{'/data/intercept/method':'periodic_scan_bounds','/data/intercept/detection_probability':None},
+                  'operation':'POST /api/v1/sessions/{id}/sweep-intercept'})
+    cases.append({'id':'sweep-intercept-incompatible-neighbour','method':'POST','path':base+'/sweep-intercept',
+                  'payload':{'sweep_id':'é','before':1,'after':1,'durations_seconds':[0.5]},
+                  'status':409,'volatile_paths':[],'unchanged':True,
+                  'operation':'POST /api/v1/sessions/{id}/sweep-intercept'})
+    cases.append({'id':'sweep-intercept-unknown-query','method':'POST','path':base+'/sweep-intercept?limit=1',
+                  'payload':{'sweep_id':'é','before':1,'after':1,'durations_seconds':[0.5]},
+                  'status':400,'volatile_paths':[],'unchanged':True,
+                  'operation':'POST /api/v1/sessions/{id}/sweep-intercept'})
     for suffix in ("export","export.ndjson"):
         cases.append({"id":"archive-source-"+suffix,"method":"GET","path":"/api/v1/sessions/session-%C3%A9/archive/"+suffix,
                       "payload":None,"status":200,"volatile_paths":[],"unchanged":False,"operation":"GET /api/v1/sessions/{id}/archive/"+suffix,

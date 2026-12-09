@@ -29,7 +29,8 @@ from ..signal_list import MAX_IMPORT_REQUEST_BYTES
 
 ANALYSIS_BUDGETS = {
     'sweep-quality': MAX_QUALITY_REQUEST_BYTES, 'sweep-context': MAX_CONTEXT_REQUEST_BYTES,
-    'sweep-occupancy': MAX_CONTEXT_REQUEST_BYTES, 'sweep-average-comparison': MAX_AVERAGE_REQUEST_BYTES,
+    'sweep-occupancy': MAX_CONTEXT_REQUEST_BYTES, 'sweep-intercept': MAX_CONTEXT_REQUEST_BYTES,
+    'sweep-average-comparison': MAX_AVERAGE_REQUEST_BYTES,
     'sweep-average-change-detection': MAX_AVERAGE_REQUEST_BYTES, 'sweep-mask-analysis': MAX_MASK_REQUEST_BYTES,
     'sweep-three-thresholds': MAX_THREE_THRESHOLDS_REQUEST_BYTES,
     'sweep-tolerance-envelope': MAX_RESEARCH_REQUEST_BYTES, 'rf-explorer-band-power': MAX_RESEARCH_REQUEST_BYTES,
@@ -477,7 +478,7 @@ def document():
         add(base+'/'+policy, 'post', body=ref('JSONObject'))
     for analysis in ('candidate-frequency-rounding', 'sweep-average-comparison',
                      'sweep-average-change-detection', 'sweep-three-thresholds', 'sweep-context',
-                     'sweep-occupancy', 'frequency-rounding', 'sweep-quality', 'frequency-counter',
+                     'sweep-occupancy', 'sweep-intercept', 'frequency-rounding', 'sweep-quality', 'frequency-counter',
                      'dvb-evaluation', 'measurement-map', 'sweep-mask-analysis'):
         add(base+'/'+analysis, 'post', body=ref('JSONObject'))
     add(base+'/sweep-tolerance-envelope', 'post', ref('SweepToleranceResult'), body=ref('SweepToleranceRequest'))

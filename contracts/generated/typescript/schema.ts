@@ -3053,6 +3053,12 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/sweep-context",
     "query": []
   },
+  "post_api_v1_sessions_id_sweep_intercept": {
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/sweep-intercept",
+    "query": []
+  },
   "post_api_v1_sessions_id_sweep_mask_analysis": {
     "max_request_bytes": 524288,
     "method": "POST",

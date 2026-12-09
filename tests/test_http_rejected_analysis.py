@@ -32,6 +32,7 @@ ANALYSIS_BUDGETS = (
     ("sweep-average-change-detection", 8_192),
     ("sweep-context", 8_192),
     ("sweep-occupancy", 8_192),
+    ("sweep-intercept", 8_192),
     ("candidate-frequency-rounding", 524_288),
     ("frequency-rounding", 524_288),
     ("frequency-counter", 8_192),

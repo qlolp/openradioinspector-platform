@@ -5,8 +5,12 @@ import unittest
 from copy import deepcopy
 from pathlib import Path
 from unittest.mock import Mock, patch
+from radioinspector.sweep_intercept import summarize_intercept
 from radioinspector.sweep_occupancy import summarize_occupancy
 from radioinspector.windows.client import AverageChangeResult, PlatformClient
+from radioinspector.windows.sweep_intercept import (
+    intercept_text, parse_durations_text, save_intercept_file, validate_intercept,
+)
 from radioinspector.windows.sweep_occupancy import validate_occupancy, save_occupancy_file, occupancy_text
 from tests.test_windows_sweep_context import panel
 
@@ -103,3 +107,85 @@ class OccupancyClientTests(unittest.TestCase):
                 p.export_result()
             self.assertEqual(json.loads(path.read_text())['data'], dict(p.data))
             self.assertIn(p.result_json, path.read_text())
+
+
+def intercept_result(durations=(0.125, 1.0, 5.0)):
+    data = result()
+    data.pop('occupancy', None)
+    ordered = sorted(float(x) for x in durations)
+    data['durations_seconds'] = ordered
+    data['intercept'] = summarize_intercept(data, ordered)
+    return data
+
+
+def loaded_intercept_panel():
+    p = panel(); p.durations = Mock(); p.durations.get.return_value = '5, 0.125, 1'
+    p.exporting = False; p.occupancy_button = Mock(); p.intercept_button = Mock(); p.export_button = Mock()
+    data = intercept_result(); p.app.snapshot.sweeps = [source(data)]
+    p.analyze_intercept()
+    raw_json = FIXTURE.read_text()
+    # Preserve large 64-bit integer settings token 9007199254740993 in wire JSON
+    raw_data_obj = json.loads(raw_json)['data']
+    raw_data_obj.pop('occupancy', None)
+    raw_data_obj['durations_seconds'] = data['durations_seconds']
+    raw_data_obj['intercept'] = data['intercept']
+    wire = json.dumps(raw_data_obj, ensure_ascii=False).replace('9007199254740992', '9007199254740993')
+    p.future.set_result(AverageChangeResult(data, wire))
+    p.finish(p.generation)
+    return p
+
+
+class InterceptClientTests(unittest.TestCase):
+    def test_golden_matches_core_and_validates_strictly(self):
+        self.assertEqual(parse_durations_text('5, 0.125, 1'), [0.125, 1.0, 5.0])
+        for bad in ('', '0', '-1', '86401', '1, 1', 'abc', ','.join(str(i) for i in range(1, 18))):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                parse_durations_text(bad)
+        data = intercept_result()
+        self.assertIs(validate_intercept(data, ('session', 's'), source(data), 2, 2, [5.0, 0.125, 1.0]), data)
+        text = intercept_text(data)
+        self.assertIn('циклов N=4', text)
+        self.assertIn('Вероятность обнаружения: unknown', text)
+        self.assertIn('τ = 0.125 с', text)
+
+    def test_malformed_intercept_summary_is_rejected(self):
+        for key, values in {
+            'method': ['sample_fraction'],
+            'durations_seconds': [[0.125, 1.0]],
+            'cycle_count': [True, 3],
+            'detection_probability': [0.5, 0],
+            'cycle_time_seconds': [-1, float('inf')],
+            'covered_time_seconds': [999.0],
+            'covered_fraction': [1.5, None],
+        }.items():
+            for value in values:
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    data = intercept_result()
+                    data['intercept'][key] = value
+                    validate_intercept(data, ('session', 's'), source(data), 2, 2, [0.125, 1.0, 5.0])
+
+    def test_client_endpoint_and_panel_lossless_export(self):
+        client = PlatformClient('http://localhost:8080')
+        with patch.object(client, '_request', return_value={}) as request:
+            client.sweep_intercept('a/b', 'sweep-3', 2, 2, [5.0, 0.125, 1.0])
+            self.assertEqual(request.call_args.args[:2], ('POST', '/sessions/a%2Fb/sweep-intercept'))
+            self.assertEqual(request.call_args.args[2]['durations_seconds'], [0.125, 1.0, 5.0])
+            self.assertTrue(request.call_args.kwargs['preserve_data_json'])
+            for bad in ([], [0], [True], [1.0, 1.0], [float('nan')]):
+                with self.assertRaises(ValueError):
+                    client.sweep_intercept('a', 'b', 2, 2, bad)
+        p = loaded_intercept_panel()
+        p.executor.submit.assert_called_once_with(
+            p.app.client.sweep_intercept, 'session', 'sweep-3', 2, 2, [0.125, 1.0, 5.0]
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'sweep-intercept.json'
+            with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)) as dialog:
+                p.export_result()
+            self.assertEqual(dialog.call_args.kwargs['initialfile'], 'sweep-intercept.json')
+            saved = path.read_text(encoding='utf-8')
+            self.assertIn('9007199254740993', saved)
+            parsed = json.loads(saved)
+            self.assertEqual(parsed['format'], 'openradioinspector-sweep-intercept')
+            self.assertEqual(parsed['format_version'], 1)
+            self.assertIsNone(parsed['data']['intercept']['detection_probability'])

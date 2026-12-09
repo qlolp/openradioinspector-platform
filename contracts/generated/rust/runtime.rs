@@ -4141,6 +4141,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_sweep_intercept",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/sweep-intercept",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["sweep_intercept"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: Some(8192),
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "post_api_v1_sessions_id_sweep_mask_analysis",
         method: "POST",
         path: "/api/v1/sessions/{id}/sweep-mask-analysis",

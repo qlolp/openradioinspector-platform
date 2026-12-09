@@ -409,6 +409,23 @@ class PlatformClient:
                              expected_statuses=(200,), strict_json=True, timeout=8.0,
                              exact_envelope=True, preserve_data_json=True)
 
+    def sweep_intercept(
+        self, session_id: str, sweep_id: str, before: int, after: int, durations_seconds: list[float],
+    ) -> dict[str, Any]:
+        from .sweep_average import identity
+        from .sweep_context import scope_identity, validate_counts
+        from .sweep_intercept import validate_durations_list
+        if not scope_identity(session_id) or not identity(sweep_id):
+            raise ValueError('Нужны корректные ID сеанса и свипа')
+        validate_counts(before, after)
+        durations = validate_durations_list(durations_seconds)
+        payload = {'sweep_id': sweep_id, 'before': before, 'after': after, 'durations_seconds': durations}
+        if len(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')) > 8192:
+            raise ValueError('Запрос превышает 8192 байта')
+        return self._request('POST', f"/sessions/{_segment(session_id, 'session_id')}/sweep-intercept", payload,
+                             expected_statuses=(200,), strict_json=True, timeout=8.0,
+                             exact_envelope=True, preserve_data_json=True)
+
     def sweep_three_thresholds(self, session_id: str, sweep_id: str, levels_dbm: list[float]) -> dict[str, Any]:
         from .sweep_average import identity
         from .sweep_three_thresholds import validate_levels

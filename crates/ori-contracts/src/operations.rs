@@ -886,6 +886,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(8192),
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_sweep_intercept",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/sweep-intercept",
+        query: &[],
+        max_request_bytes: Some(8192),
+    },
+    Operation {
         operation_id: "post_api_v1_sessions_id_sweep_mask_analysis",
         method: "POST",
         path: "/api/v1/sessions/{id}/sweep-mask-analysis",

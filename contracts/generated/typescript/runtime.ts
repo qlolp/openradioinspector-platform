@@ -7439,6 +7439,25 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "sweep_intercept"
+    ],
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_sweep_intercept",
+    "path": "/api/v1/sessions/{id}/sweep-intercept",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "spectral_mask_analysis"
     ],
     "max_request_bytes": 524288,

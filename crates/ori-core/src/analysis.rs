@@ -21,6 +21,7 @@ pub(crate) fn method(route: &str) -> Option<&'static str> {
         "sweep-three-thresholds" => "sweep_three_thresholds",
         "sweep-context" => "sweep_context",
         "sweep-occupancy" => "sweep_occupancy",
+        "sweep-intercept" => "sweep_intercept",
         "sweep-tolerance-envelope" => "sweep_tolerance_envelope",
         "rf-explorer-band-power" => "rf_explorer_band_power",
         "sweep-mask-analysis" => "sweep_mask_analysis",
@@ -207,7 +208,10 @@ async fn sources(
     payload: &Value,
 ) -> ApiResult<(Value, Vec<Value>, Vec<Value>)> {
     let archive = core.archive()?;
-    let context = if matches!(method, "sweep_context" | "sweep_occupancy") {
+    let context = if matches!(
+        method,
+        "sweep_context" | "sweep_occupancy" | "sweep_intercept"
+    ) {
         id(&payload["sweep_id"])
             .filter(|id| id.chars().count() <= 128)
             .zip(payload["before"].as_u64().filter(|v| *v <= 16))

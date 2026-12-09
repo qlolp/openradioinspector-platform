@@ -218,3 +218,40 @@ class OpenAPIContractTests(unittest.TestCase):
                 status, rejected = self.request('GET', path + bad_query)
                 self.assertEqual(status, 400, rejected)
                 self.assertEqual(rejected['error']['code'], 'invalid_request')
+
+    def test_sweep_intercept_contract_matches_live_requests(self):
+        spec = self.contract()
+        template = '/api/v1/sessions/{id}/sweep-intercept'
+        self.assertIn('post', spec['paths'][template])
+        query_params = [p for p in spec['paths'][template]['post'].get('parameters', []) if p['in'] == 'query']
+        self.assertEqual(query_params, [])
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        session = created['data']
+        stream_id = session['streams'][0]['id']
+        base = f"/api/v1/sessions/{session['id']}"
+        self.assertEqual(self.request('POST', base + '/start', {})[0], 200)
+        for index in range(3):
+            sweep = {
+                'id': f'sweep-{index}',
+                'stream_id': stream_id,
+                'interval': {
+                    'started_at': f'2026-11-11T12:00:0{index}.000000Z',
+                    'ended_at': f'2026-11-11T12:00:0{index}.500000Z',
+                },
+                'frequencies_hz': [100_000_000, 100_010_000],
+                'levels': [-90.0, -70.0 + index],
+                'level_unit': 'dBm',
+                'settings': {'rbw_hz': 10_000},
+            }
+            self.assertEqual(self.request('POST', base + '/sweeps', sweep)[0], 201)
+        path = template.replace('{id}', session['id'])
+        body = {'sweep_id': 'sweep-1', 'before': 1, 'after': 1, 'durations_seconds': [0.125, 0.5, 2.0]}
+        status, response = self.request('POST', path, body)
+        self.assertEqual(status, 200, response)
+        self.validate_response(spec, template, 'post', status, response)
+        self.assertEqual(response['data']['durations_seconds'], [0.125, 0.5, 2.0])
+        self.assertEqual(response['data']['intercept']['method'], 'periodic_scan_bounds')
+        self.assertIsNone(response['data']['intercept']['detection_probability'])
+        status, rejected = self.request('POST', path + '?limit=1', body)
+        self.assertEqual(status, 400, rejected)
+        self.assertEqual(rejected['error']['code'], 'invalid_request')

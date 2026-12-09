@@ -722,6 +722,19 @@ HTTP 507 `archive_capacity_exceeded`; весь пакет и его событи
 интервалов сканирования. Это не RF airtime. Полный контракт:
 [sweep-occupancy.md](sweep-occupancy.md).
 
+## Границы перехвата архивного окна
+
+`features.sweep_intercept` включает read-only
+`POST /api/v1/sessions/{id}/sweep-intercept` с
+`{sweep_id, before, after, durations_seconds}` (`1…16` различных конечных
+длительностей в секундах `(0, 86400]`, бюджет запроса `8192` байта). Ответ
+содержит снимок N1/N2, отсортированные `durations_seconds` и объект `intercept`
+(`method: "periodic_scan_bounds"`, `detection_probability: null`) с оценками
+`lower`, `sequential`, `upper`, слепым временем и гарантированными
+длительностями по времени интервалов свипов без моделирования уровня, SNR и
+детектора. Полный контракт и экспорт:
+[sweep-intercept.md](sweep-intercept.md).
+
 ## Таблица округления частот
 
 `features.candidate_frequency_rounding` включает read-only POST с
