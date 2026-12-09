@@ -8,9 +8,17 @@
 остальных типов считает, а каждый разрыв записи сопоставляет с событиями,
 которые произошли за его время.
 
-Расчёт делает ядро проекта — общая Python-часть. Выдаёт его команда
-`python -m radioinspector.journal_export`. Прибор и сервер не нужны, нужен сам
-архив сеансов; архив открывается только для чтения.
+Расчёт делает ядро проекта — общая Python-часть (`radioinspector.session_journal`)
+и побитово точный Rust-порт (`ori_monitoring::journal` + атомарное read-only
+чтение SQLite в `ori-archive` / `ori-core`). Доступен он как автономная команда
+`python -m radioinspector.journal_export` (без прибора и сервера, прямо по
+архиву сеансов только на чтение), а также через read-only маршрут
+`POST /api/v1/sessions/{id}/session-journal` (`features.session_journal`, тело
+JSON UTF-8 до 8192 байт `{stream_id, from, until, max_gap_seconds}`, без
+query-параметров) и выгрузку `openradioinspector-session-journal` v1
+(`session-journal.json`) без потерь в WebUI, Windows Tk и macOS SwiftUI
+(`SpektrKomandy` / `DvoynoyObzor`). Выгруженный клиентом JSON напрямую принимает
+и сверяет с архивом команда `python -m radioinspector.journal_export`.
 
 Что журнал даёт:
 
@@ -383,6 +391,11 @@ Python 3.15.1 — 29 тестов, без ошибок. В тот же день 
 Команда. Файлы совпадают с байтами библиотеки; существующий файл не
 заменяется, после ошибки записи ничего не остаётся.
 
-Непроверенное. Настоящий прибор здесь не участвовал: запись синтетическая.
-Архив настоящей записи команда не читала. Маршрут API, WebUI, нативные клиенты
-и Rust-порт не реализованы.
+Непроверенное (`hardware_tested: false`, проверено на оборудовании: нет).
+Настоящий прибор здесь не участвовал: запись синтетическая. Архив настоящей
+аппаратной записи ни команда, ни HTTP-маршрут не читали. Реализованы и проверены
+на синтетических данных маршрут `POST /api/v1/sessions/{id}/session-journal`
+(`features.session_journal`), Rust-порт `ori_monitoring::journal` с чтением
+архива в `ori-archive` / `ori-core`, генерация контрактов OpenAPI/TypeScript/Swift/Rust
+и выгрузка `openradioinspector-session-journal` v1 без потерь в WebUI, Windows Tk
+и macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`).

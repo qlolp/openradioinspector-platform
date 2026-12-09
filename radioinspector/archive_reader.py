@@ -272,8 +272,29 @@ class ArchiveReader:
         self.path = Path(path).expanduser()
         self._connection: Optional[sqlite3.Connection] = None
         self._tables = frozenset()
+        self._borrowed = False
+
+    @classmethod
+    def borrow_connection(cls, connection: sqlite3.Connection) -> ArchiveReader:
+        """Read through an already locked SQLite connection (such as `:memory:`) without closing it."""
+        reader = cls.__new__(cls)
+        reader.path = Path(':memory:')
+        reader._borrowed = True
+        try:
+            tables = {row[0] for row in connection.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+        except sqlite3.Error as exc:
+            raise ValueError(f'Архив не открывается для чтения: {exc}') from exc
+        if not CORE_TABLES <= tables:
+            raise ValueError(NOT_ARCHIVE)
+        if 'sweep_ingestion' not in tables:
+            raise ValueError(NO_ORDER)
+        reader._tables = frozenset(tables)
+        reader._connection = connection
+        return reader
 
     def __enter__(self) -> ArchiveReader:
+        if self._borrowed:
+            return self
         connection = None
         try:
             connection = sqlite3.connect(self.path.resolve().as_uri() + '?mode=ro', uri=True, timeout=5,
@@ -300,6 +321,8 @@ class ArchiveReader:
 
     def __exit__(self, *_exc) -> None:
         connection, self._connection = self._connection, None
+        if self._borrowed:
+            return
         if connection is not None:
             connection.rollback()
             connection.close()

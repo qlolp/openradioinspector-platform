@@ -15,9 +15,13 @@ final class SweepContextModel: ObservableObject {
     }
     @Published var thresholdText = "-80" { didSet { if thresholdText != oldValue { clear() } } }
     @Published var durationsText = "0.1, 0.5, 1, 5" { didSet { if durationsText != oldValue { clear() } } }
+    @Published var journalFromText = "" { didSet { if journalFromText != oldValue { clear() } } }
+    @Published var journalUntilText = "" { didSet { if journalUntilText != oldValue { clear() } } }
+    @Published var journalGapText = "" { didSet { if journalGapText != oldValue { clear() } } }
     @Published private(set) var occupancyResult: PlatformSweepOccupancy?
     @Published private(set) var interceptResult: PlatformSweepIntercept?
     @Published private(set) var conclusionResult: PlatformObservationConclusion?
+    @Published private(set) var journalResult: PlatformSessionJournal?
     @Published private(set) var exporting = false
     private var exportID: UUID?
     @Published var beforeText = "2" { didSet { if beforeText != oldValue { clear() } } }
@@ -41,6 +45,7 @@ final class SweepContextModel: ObservableObject {
     private let fetchOccupancy: (PlatformClient, String, String, Int, Int, Double) async throws -> PlatformSweepOccupancy
     private let fetchIntercept: (PlatformClient, String, String, Int, Int, [Double]) async throws -> PlatformSweepIntercept
     private let fetchConclusion: (PlatformClient, String, String, Int, Int, [Double], Double?) async throws -> PlatformObservationConclusion
+    private let fetchJournal: (PlatformClient, String, String?, String?, String?, Double?) async throws -> PlatformSessionJournal
 
     init(timeoutNanoseconds: UInt64 = 6_000_000_000,
          fetch: @escaping (PlatformClient, String, String, Int, Int) async throws -> PlatformSweepContext = {
@@ -54,8 +59,11 @@ final class SweepContextModel: ObservableObject {
          },
          fetchConclusion: @escaping (PlatformClient, String, String, Int, Int, [Double], Double?) async throws -> PlatformObservationConclusion = {
              try await $0.observationConclusion(sessionID: $1, sweepID: $2, before: $3, after: $4, durationsSeconds: $5, thresholdDbm: $6)
+         },
+         fetchJournal: @escaping (PlatformClient, String, String?, String?, String?, Double?) async throws -> PlatformSessionJournal = {
+             try await $0.sessionJournal(sessionID: $1, streamID: $2, from: $3, until: $4, maxGapSeconds: $5)
          }) {
-        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion
+        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion; self.fetchJournal = fetchJournal
     }
 
     private func count(_ text: String) -> Int? {
@@ -67,6 +75,7 @@ final class SweepContextModel: ObservableObject {
     var before: Int? { count(beforeText) }
     var after: Int? { count(afterText) }
     var canLoad: Bool { client != nil && scope != nil && anchor != nil }
+    var canLoadJournal: Bool { client != nil && scope != nil }
     var selectedItem: PlatformContextItem? { result?.items.first(where: { $0.offset == selectedOffset }) }
 
     func configure(client: PlatformClient?, scope: Scope?, sweeps: [PlatformSweep]) {
@@ -97,7 +106,7 @@ final class SweepContextModel: ObservableObject {
     func reset() { configure(client: nil, scope: nil, sweeps: []) }
     func clear() {
         revision += 1; request?.cancel(); timeout?.cancel(); request = nil; timeout = nil
-        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
+        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; journalResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
     }
     private func parsedDurations() -> [Double]? {
         let raw = durationsText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -178,14 +187,64 @@ final class SweepContextModel: ObservableObject {
             self.clear(); self.errorText = "Время ожидания архивного окна истекло. Можно повторить запрос."
         }
     }
-    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil) && !pending && !exporting }
+    func loadJournal() {
+        guard !pending, let client, let scope else { return }
+        clear()
+        let rawFrom = journalFromText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawUntil = journalUntilText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawGap = journalGapText.trimmingCharacters(in: .whitespacesAndNewlines)
+        var gapSeconds: Double?
+        if !rawGap.isEmpty {
+            guard rawGap.range(of: #"^[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
+                  let parsed = Double(rawGap), parsed.isFinite, parsed >= 1e-6 else {
+                errorText = "Введите положительный порог разрыва >= 0.000001 с или оставьте поле пустым."
+                return
+            }
+            gapSeconds = parsed
+        }
+        let fromArg = rawFrom.isEmpty ? nil : rawFrom
+        let untilArg = rawUntil.isEmpty ? nil : rawUntil
+        let token = revision; pending = true
+        request = Task { [weak self, fetchJournal] in
+            do {
+                let loaded = try await fetchJournal(client, scope.session, scope.stream, fromArg, untilArg, gapSeconds)
+                guard PlatformSweepContext.sameID(loaded.source.sessionId, scope.session),
+                      PlatformSweepContext.sameID(loaded.source.streamId, scope.stream),
+                      loaded.maxGapSeconds == gapSeconds else {
+                    throw PlatformError.invalidResponse("Другие параметры журнала сеанса")
+                }
+                guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
+                self.journalResult = loaded; self.finish()
+            } catch {
+                guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
+                switch error {
+                case PlatformError.http(status: 404, code: _, message: _):
+                    self.errorText = "Сеанс не найден либо сервер не поддерживает журнал сеанса (404)."
+                case PlatformError.http(status: 413, code: _, message: _):
+                    self.errorText = "Запрос превышает предел HTTP-тела сервера (413)."
+                default:
+                    self.errorText = describeSession(error)
+                }
+                self.finish()
+            }
+        }
+        timeout = Task { [weak self, timeoutNanoseconds] in
+            do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+            guard let self, self.matches(scope, client, token), self.pending else { return }
+            self.clear(); self.errorText = "Время ожидания журнала сеанса истекло. Можно повторить запрос."
+        }
+    }
+    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil) && !pending && !exporting }
     struct ExportTicket { let id: UUID; let revision: Int; let bytes: Data; let filename: String }
     func beginExport() -> ExportTicket? {
         guard !exporting, !pending else { return nil }
         do {
             let bytes: Data
             let filename: String
-            if let conclusionResult {
+            if let journalResult {
+                bytes = try journalResult.exportData()
+                filename = "session-journal.json"
+            } else if let conclusionResult {
                 bytes = try conclusionResult.exportData()
                 filename = "observation-conclusion.json"
             } else if let interceptResult {
@@ -204,7 +263,7 @@ final class SweepContextModel: ObservableObject {
     func finishExport(_ ticket: ExportTicket, to url: URL?) {
         guard exportID == ticket.id else { return }
         defer { exportID = nil; exporting = false }
-        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil) else { return }
+        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil) else { return }
         do { try ticket.bytes.write(to: url, options: .atomic) }
         catch { errorText = describeSession(error) }
     }
@@ -236,12 +295,26 @@ struct RemoteSweepContextPane: View {
                             .textFieldStyle(.roundedBorder).frame(width: 120).accessibilityLabel("Длительности, с")
                     }
                 }
+                HStack {
+                    HStack {
+                        Text("Журнал с UTC")
+                        TextField("необяз.", text: $model.journalFromText)
+                            .textFieldStyle(.roundedBorder).frame(width: 145).accessibilityLabel("Журнал с UTC")
+                    }
+                    HStack {
+                        Text("по UTC")
+                        TextField("необяз.", text: $model.journalUntilText)
+                            .textFieldStyle(.roundedBorder).frame(width: 145).accessibilityLabel("Журнал по UTC")
+                    }
+                    input("Разрыв, с", text: $model.journalGapText, placeholder: "3×мед")
+                }
                 Text("N1 = 2 и N2 = 2 — начальные примеры. Допустимо 0…16 с каждой стороны. Для соседей после опорного выберите более ранний свип.").foregroundStyle(.secondary)
                 HStack {
                     Button("Загрузить окно") { model.load() }.disabled(!model.canLoad || model.pending)
                     Button("Занятость") { model.load(withOccupancy: true) }.disabled(!model.canLoad || model.pending)
                     Button("Границы перехвата") { model.loadIntercept() }.disabled(!model.canLoad || model.pending)
                     Button("Заключение по окну") { model.loadConclusion() }.disabled(!model.canLoad || model.pending)
+                    Button("Журнал сеанса") { model.loadJournal() }.disabled(!model.canLoadJournal || model.pending)
                     Button("Экспорт JSON…") { exportFile() }.disabled(!model.canExport)
                     Button(model.pending ? "Отмена и очистка" : "Очистить окно") { model.clear() }
                     if model.pending { ProgressView().controlSize(.small) }
@@ -249,6 +322,7 @@ struct RemoteSweepContextPane: View {
                 if let analysis = model.occupancyResult { occupancyView(analysis) }
                 if let intercept = model.interceptResult { interceptView(intercept) }
                 if let conclusion = model.conclusionResult { conclusionView(conclusion) }
+                if let journal = model.journalResult { journalView(journal) }
                 if let result = model.result { resultView(result) }
                 ErrorLine(text: model.errorText)
                 Text("Только чтение архива по кнопке. Ближайшие свипы того же сеанса и потока упорядочены по UTC начала, затем точному ID. Опрос обновляет только варианты выбора. Выбранный свип и результат не меняются. Это основа N1/N2, не автоматический захват, не настройка ControlTask и не связь с кандидатом.")
@@ -261,6 +335,29 @@ struct RemoteSweepContextPane: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = ticket.filename
         panel.begin { response in model.finishExport(ticket, to: response == .OK ? panel.url : nil) }
+    }
+    private func journalView(_ analysis: PlatformSessionJournal) -> some View {
+        let j = analysis.journal
+        let c = j.conditions
+        let b = j.breaks
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Журнал сеанса по архиву (описывает запись, а не эфир)").fontWeight(.semibold)
+            Text("Сеанс: \(c.sessionId) · поток: \(c.streamId) · запись: \(c.startedAt) … \(c.endedAt) (\(c.durationSeconds) с, \(c.sweeps) свипов, событий за период: \(c.events))")
+            if let threshold = c.breakThresholdSeconds {
+                Text("Порог разрыва: > \(threshold) с (\(c.thresholdFrom == "option" ? "задан явно" : "3 медианных цикла")) · разрывов: \(b.count), всего \(b.totalSeconds) с (\((b.share * 100).formatted(.number.precision(.fractionLength(0...2)))) %)")
+            } else {
+                Text("В периоде один свип: промежутков между свипами нет, разрывы не оцениваются.")
+            }
+            Text("SHA-256 записи: \(analysis.source.recordSha256) · SHA-256 журнала: \(analysis.source.journalSha256)")
+                .monospacedDigit().foregroundStyle(.secondary)
+            DisclosureGroup("Что этим не доказано (\(j.notEstablished.count))") {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(j.notEstablished.indices, id: \.self) { index in
+                        Text("• \(j.notEstablished[index].text)").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
     private func conclusionView(_ analysis: PlatformObservationConclusion) -> some View {
         let c = analysis.conclusion

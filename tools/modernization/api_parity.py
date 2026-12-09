@@ -868,6 +868,45 @@ def public_cases():
     root=Path(__file__).resolve().parents[2]
     inventory=load_json((root/"contracts/fixtures/api-parity-inventory-v1.json").read_bytes())
     cases=source_cases()
+    jsid='journal-é';jstream='spectrum-j';jbase='/api/v1/sessions/'+quote(jsid,safe='')
+    jcases=[
+        {'id':'journal-session','method':'POST','path':'/api/v1/sessions',
+         'payload':{'id':jsid,'name':'Synthetic journal parity','streams':[
+             {'id':jstream,'device':'synthetic','role':'spectrum_analyzer','level_unit':'dBm'}]},
+         'status':201,'volatile_paths':['/data/created_at','/data/started_at','/data/ended_at'],
+         'unchanged':False,'operation':'POST /api/v1/sessions'},
+    ]
+    for jidx,jsec in enumerate((0,1,2,13),start=1):
+        jcases.append({
+            'id':f'journal-sweep-{jidx}','method':'POST','path':jbase+'/sweeps',
+            'payload':{
+                'id':f'j-{jidx}','stream_id':jstream,
+                'interval':{'started_at':f'2026-11-11T08:00:{jsec:02d}.100000Z',
+                            'ended_at':f'2026-11-11T08:00:{jsec:02d}.600000Z'},
+                'frequencies_hz':[100000000,100100000,100200000],
+                'levels':[-95.0,-90.0,-92.0],'level_unit':'dBm',
+                'settings':{'adapter':'synthetic','rbw_hz':10000},
+            },
+            'status':201,'volatile_paths':[],'unchanged':False,
+            'operation':'POST /api/v1/sessions/{id}/sweeps',
+        })
+    jcases.extend([
+        {'id':'session-journal-default-gap','method':'POST','path':jbase+'/session-journal',
+         'payload':{'until':'2026-11-12T00:00:00Z'},'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/max_gap_seconds':None,'/data/journal/method':'archive_session_journal',
+                            '/data/journal/breaks/count':1},
+         'operation':'POST /api/v1/sessions/{id}/session-journal'},
+        {'id':'session-journal-explicit-gap','method':'POST','path':jbase+'/session-journal',
+         'payload':{'stream_id':jstream,'until':'2026-11-12T00:00:00Z','max_gap_seconds':15.0},
+         'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/max_gap_seconds':15.0,'/data/journal/breaks/count':0},
+         'operation':'POST /api/v1/sessions/{id}/session-journal'},
+        {'id':'session-journal-unknown-query','method':'POST','path':jbase+'/session-journal?limit=1',
+         'payload':{},'status':400,'volatile_paths':[],'unchanged':True,
+         'operation':'POST /api/v1/sessions/{id}/session-journal'},
+    ])
+    insert_at=next(i for i,c in enumerate(cases) if c['id']=='receiver-hz-above-js-safe')
+    cases[insert_at:insert_at]=jcases
     # This is a spectrum fixture with explicit synthetic RMS/CW calibration,
     # not acquired IQ or evidence of hardware/metrological acceptance.
     fixture=load_json((root/'tests/fixtures/field-strength-rms-v2.json').read_bytes())

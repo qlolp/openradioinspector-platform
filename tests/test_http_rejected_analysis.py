@@ -34,6 +34,7 @@ ANALYSIS_BUDGETS = (
     ("sweep-occupancy", 8_192),
     ("sweep-intercept", 8_192),
     ("observation-conclusion", 8_192),
+    ("session-journal", 8_192),
     ("candidate-frequency-rounding", 524_288),
     ("frequency-rounding", 524_288),
     ("frequency-counter", 8_192),

@@ -70,13 +70,15 @@ test('runtime backend and request feature selection fails closed', () => {
     assert.deepEqual(runtimeOperations.find(op=>op.operation_id==='get_api_v1_events_ws')!.query,['after']);
     const ids=(backend:string,features:string[]=[],capabilities:string[]=[],request:any={})=>selectRuntimeOperations(backend,features,capabilities,request).map(op=>op.operation_id);
     assert.throws(()=>ids('unknown'));
-    assert.equal(ids('python-legacy').length,149);
+    assert.equal(ids('python-legacy').length,150);
     assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_field_strength_rms_v2'));
     assert.ok(ids('rust-candidate',['field_strength_rms_v2']).includes('post_api_v1_sessions_id_field_strength_rms_v2'));
     assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_sweep_intercept'));
     assert.ok(ids('rust-candidate',['sweep_intercept']).includes('post_api_v1_sessions_id_sweep_intercept'));
     assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_observation_conclusion'));
     assert.ok(ids('rust-candidate',['observation_conclusion']).includes('post_api_v1_sessions_id_observation_conclusion'));
+    assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_session_journal'));
+    assert.ok(ids('rust-candidate',['session_journal']).includes('post_api_v1_sessions_id_session_journal'));
     assert.ok(!ids('python-legacy').includes('get_api_v1_security_status'));
     assert.ok(ids('rust-candidate').includes('get_api_v1_security_status'));
     assert.ok(!ids('rust-candidate').includes('get_api_v1_sessions_id_sweep_summaries'));
