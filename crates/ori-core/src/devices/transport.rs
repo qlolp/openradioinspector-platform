@@ -25,6 +25,9 @@ pub type BoxTransport = Box<dyn Transport>;
 /// transport later; any already acquired handle must remain owned by that future.
 pub trait TransportFactory: Send + Sync + 'static {
     fn identity(&self, stream: &DeviceStream) -> DeviceResult<String>;
+    fn usb_identity(&self, _stream: &DeviceStream) -> Option<String> {
+        None
+    }
     fn open<'a>(&'a self, stream: &'a DeviceStream) -> DeviceFuture<'a, BoxTransport>;
 }
 
@@ -51,6 +54,9 @@ pub(super) fn baud(settings: &JSONObject) -> DeviceResult<u32> {
 pub struct NativeSerialFactory;
 #[cfg(feature = "serial")]
 impl TransportFactory for NativeSerialFactory {
+    fn usb_identity(&self, stream: &DeviceStream) -> Option<String> {
+        ori_instruments::serial::usb_identity(stream.port.as_deref()?)
+    }
     fn identity(&self, stream: &DeviceStream) -> DeviceResult<String> {
         let path = stream.port.as_deref().ok_or_else(|| {
             super::DeviceError::Worker(

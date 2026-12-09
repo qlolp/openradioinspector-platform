@@ -383,6 +383,28 @@ fn analyze(
     ))
 }
 
+// Neighbours exclude the selected bin and stay within the same instrument sweep.
+pub(crate) fn local_contrast(levels: &[Value], bin: usize) -> Option<(f64, usize, bool)> {
+    let center = levels.get(bin)?.as_f64()?;
+    let lo = bin.saturating_sub(8);
+    let hi = (bin + 9).min(levels.len());
+    let mut neighbors: Vec<f64> = (lo..hi)
+        .filter(|i| *i != bin)
+        .map(|i| levels[i].as_f64())
+        .collect::<Option<_>>()?;
+    if neighbors.is_empty() {
+        return None;
+    }
+    neighbors.sort_by(f64::total_cmp);
+    let n = neighbors.len();
+    let median = (neighbors[(n - 1) / 2] + neighbors[n / 2]) / 2.;
+    Some((
+        center - median,
+        n,
+        levels.iter().all(|v| v.as_f64() == Some(center)),
+    ))
+}
+
 struct Source {
     definition: Value,
     raw: Option<Value>,
@@ -490,6 +512,14 @@ impl Source {
             };
             out["bin_index"] = json!(i);
             out["level"] = raw["levels"][i].clone();
+            if self.eligible
+                && let Some(levels) = raw["levels"].as_array()
+                && let Some((excess, neighbors, flat)) = local_contrast(levels, i)
+            {
+                out["local_excess_db"] = json!(excess);
+                out["neighbor_bins"] = json!(neighbors);
+                out["flat_sweep"] = json!(flat);
+            }
             let mut candidate = false;
             if let Some(analysis) = &self.analysis {
                 out["baseline_p95_dbm"] = json!(analysis.baseline.p95_dbm[i]);

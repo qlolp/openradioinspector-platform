@@ -12,7 +12,7 @@ from uuid import uuid4
 
 from radioinspector.contracts import Sweep
 from radioinspector.three_source_duty import verified_rf_explorer_receive, verified_tinysa_receive
-from tools.receiver_grid import HIGH, LOW, STEP, Node, run_lock, save, session
+from tools.receiver_grid import HIGH, LOW, STEP, Node, cancellation, run_lock, save, session
 from tools.receiver_grid_compare import frequency_sample
 from tools.receiver_grid_report import check
 from tools.release.hardware_runs import receiver_identity, utc
@@ -110,66 +110,73 @@ def capture_focus(node, run, output, hz):
     def analyzer(stream, qualified, after=None):
         return latest(node, path, stream['id'], 'sweep', lambda r: qualified(Sweep.from_dict(r))
                       and (after is None or utc(r['interval']['started_at']) >= after))
-    node.request('/sessions', draft)
-    restore = False
-    restore_after = None
-    try:
-        node.request(path + '/start', {})
-        for s in (rf, tiny, ar):
-            node.request(path + '/streams/' + s['id'] + '/start', {})
-        evidence['anchor_before'] = receiver(anchor)
-        evidence['survey_before'] = analyzer(rf, verified_rf_explorer_receive)
-        evidence['wide_before'] = analyzer(tiny, verified_tinysa_receive)
-        restore_after = utc(evidence['anchor_before']['interval']['ended_at'])
-        restore = True
-        evidence['restore_required'] = True
-        save(output / 'focus.json', evidence)
-        node.request(tuning, dict(frequency_hz=hz, mode='FM'))
-        evidence['held'] = receiver(hz)
-        restore_after = utc(evidence['held']['interval']['ended_at'])
+    def run_focus():
+        node.request('/sessions', draft)
+        restore = False
+        restore_after = None
         try:
-            evidence['detail'] = narrow(node, path, tiny['id'], hz, output)
-            end = utc(evidence['detail']['interval']['ended_at'])
-            evidence['survey_after'] = analyzer(rf, verified_rf_explorer_receive, end)
-            evidence['held_after'] = receiver(hz, utc(evidence['survey_after']['interval']['ended_at']))
-            restore_after = utc(evidence['held_after']['interval']['ended_at'])
-        finally:
-            # A raw operation switches ZS405 into its control profile. Reopen only
-            # our tinySA worker and require a new original in the receive profile.
-            tiny_path = path + '/streams/' + tiny['id']
-            node.request(tiny_path + '/stop', {'mode': 'graceful'})
-            until = time.monotonic() + 10
-            while any(w['stream_id'] == tiny['id'] and w['alive'] for w in node.request(path + '/workers')):
-                if time.monotonic() >= until:
-                    node.request(tiny_path + '/stop', {'mode': 'force'})
-                    break
-                time.sleep(.1)
-            end = utc(evidence['wide_before']['interval']['ended_at'])
-            if 'detail' in evidence:
-                end = utc(evidence['detail']['interval']['ended_at'])
-            node.request(tiny_path + '/start', {})
-            evidence['wide_after'] = analyzer(tiny, verified_tinysa_receive, end)
-            check(evidence['wide_before']['id'] != evidence['wide_after']['id']
-                  and evidence['wide_before']['frequencies_hz'] == evidence['wide_after']['frequencies_hz'],
-                  'tinySA survey grid changed after narrow capture')
-            evidence['wide_restored'] = True
-    finally:
-        try:
-            if restore:
-                node.request(tuning, dict(frequency_hz=anchor, mode='FM'))
-                evidence['anchor_after'] = receiver(anchor, restore_after)
-                check(evidence['anchor_before']['id'] != evidence['anchor_after']['id']
-                      and utc(evidence['anchor_after']['interval']['started_at']) >
-                      utc(evidence['anchor_before']['interval']['ended_at']), 'restoration needs a fresh RX observation')
-                evidence['receiver_restored'] = True
-                evidence['restored'] = evidence.get('wide_restored', False)
-                evidence['restore_required'] = not evidence['restored']
-        finally:
+            node.request(path + '/start', {})
+            for s in (rf, tiny, ar):
+                node.request(path + '/streams/' + s['id'] + '/start', {})
+            evidence['anchor_before'] = receiver(anchor)
+            evidence['survey_before'] = analyzer(rf, verified_rf_explorer_receive)
+            evidence['wide_before'] = analyzer(tiny, verified_tinysa_receive)
+            restore_after = utc(evidence['anchor_before']['interval']['ended_at'])
+            restore = True
+            evidence['restore_required'] = True
             save(output / 'focus.json', evidence)
-            node.request(path + '/stop', {})
-            check(not any(w['alive'] for w in node.request(path + '/workers')), 'focus workers still active')
-            node.export(path, sid, output / 'originals.ndjson')
-    return sid
+            node.request(tuning, dict(frequency_hz=hz, mode='FM'))
+            evidence['held'] = receiver(hz)
+            restore_after = utc(evidence['held']['interval']['ended_at'])
+            try:
+                evidence['detail'] = narrow(node, path, tiny['id'], hz, output)
+                end = utc(evidence['detail']['interval']['ended_at'])
+                evidence['survey_after'] = analyzer(rf, verified_rf_explorer_receive, end)
+                evidence['held_after'] = receiver(hz, utc(evidence['survey_after']['interval']['ended_at']))
+                restore_after = utc(evidence['held_after']['interval']['ended_at'])
+            finally:
+                # A raw operation switches ZS405 into its control profile. Reopen only
+                # our tinySA worker and require a new original in the receive profile.
+                tiny_path = path + '/streams/' + tiny['id']
+                node.request(tiny_path + '/stop', {'mode': 'graceful'})
+                until = time.monotonic() + 10
+                while any(w['stream_id'] == tiny['id'] and w['alive'] for w in node.request(path + '/workers')):
+                    if time.monotonic() >= until:
+                        node.request(tiny_path + '/stop', {'mode': 'force'})
+                        break
+                    time.sleep(.1)
+                end = utc(evidence['wide_before']['interval']['ended_at'])
+                if 'detail' in evidence:
+                    end = utc(evidence['detail']['interval']['ended_at'])
+                node.request(tiny_path + '/start', {})
+                evidence['wide_after'] = analyzer(tiny, verified_tinysa_receive, end)
+                check(evidence['wide_before']['id'] != evidence['wide_after']['id']
+                      and evidence['wide_before']['frequencies_hz'] == evidence['wide_after']['frequencies_hz'],
+                      'tinySA survey grid changed after narrow capture')
+                evidence['wide_restored'] = True
+        finally:
+            try:
+                if restore:
+                    node.request(tuning, dict(frequency_hz=anchor, mode='FM'))
+                    evidence['anchor_after'] = receiver(anchor, restore_after)
+                    check(evidence['anchor_before']['id'] != evidence['anchor_after']['id']
+                          and utc(evidence['anchor_after']['interval']['started_at']) >
+                          utc(evidence['anchor_before']['interval']['ended_at']), 'restoration needs a fresh RX observation')
+                    evidence['receiver_restored'] = True
+                    evidence['restored'] = evidence.get('wide_restored', False)
+                    evidence['restore_required'] = not evidence['restored']
+            finally:
+                save(output / 'focus.json', evidence)
+                node.request(path + '/stop', {})
+                check(not any(w['alive'] for w in node.request(path + '/workers')), 'focus workers still active')
+                node.export(path, sid, output / 'originals.ndjson')
+        return sid
+
+    from tools.receiver_grid_restore import guarded
+    with guarded(node, ports[1], output) as usb:
+        rf['settings']['expected_usb_identity'] = usb
+        save(output / 'session.json', draft)
+        return run_focus()
 
 
 def recover(node, output):
@@ -212,6 +219,10 @@ def recover(node, output):
         check(not any(w['alive'] for w in node.request(path + '/workers')), 'focus still active')
         if not (output / 'originals.ndjson').exists():
             node.export(path, sid, output / 'originals.ndjson')
+        profile = output / 'rf-profile.json'
+        if profile.exists():
+            from tools.receiver_grid_restore import restore
+            restore(node, draft['streams'][1]['port'], profile)
         return dict(session_id=sid, restored=evidence['restored'])
 
 
@@ -230,4 +241,5 @@ if __name__ == '__main__':
     else:
         if args.run is None or args.frequency_hz is None:
             parser.error('provide the grid directory and a measured frequency')
-        print(focus(Node(args.node), args.run, args.output, args.frequency_hz))
+        with cancellation():
+            print(focus(Node(args.node), args.run, args.output, args.frequency_hz))

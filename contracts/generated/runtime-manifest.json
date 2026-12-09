@@ -1,7 +1,7 @@
 {
   "baseline_schema_sha256": "a5a52f4987ba1afabbd8d525917b551007c046ee508659c438aff3ced506a8b1",
-  "extension_sha256": "0c48eadcce8e3187f2d5c59e51c83cb8d7d80db4df098b686b22d82c2e23cd66",
+  "extension_sha256": "45b17e4c2dac848467fea760e53249262394e28965901e99a394fdf7a8192ec4",
   "extension_version": 1,
-  "runtime_schema_sha256": "e34fa2d1c9a288c9bd35c66257d0d628e0ad7baaaef0c4200474fabba007d1cd",
+  "runtime_schema_sha256": "8cbfea3265511bbde0520ebf811a95e2c81c87c5449678dcf693634105014a73",
   "variant": "rust-candidate"
 }

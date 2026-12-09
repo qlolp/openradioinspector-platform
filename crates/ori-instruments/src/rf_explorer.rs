@@ -89,6 +89,7 @@ pub struct RfExplorer<T> {
     acquisition: Acquisition,
     detector_policy: RfExplorerDetectorPolicy,
     config: Option<Configuration>,
+    restore: Option<Configuration>,
     silent_c0: bool,
     stats: latest::StreamStats,
 }
@@ -100,6 +101,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             connection: Connection::new(io, limits)?,
             acquisition: Acquisition::Window(window),
             config: None,
+            restore: None,
             silent_c0: false,
             stats: latest::StreamStats::default(),
             detector_policy: RfExplorerDetectorPolicy::FollowDevice,
@@ -117,10 +119,20 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
                 position: None,
             },
             config: None,
+            restore: None,
             silent_c0: false,
             stats: latest::StreamStats::default(),
             detector_policy: RfExplorerDetectorPolicy::FollowDevice,
         })
+    }
+
+    /// Restore a saved Standard C0 profile on an exclusively owned, identity-bound port.
+    pub fn new_restore(io: T, readback: &str, limits: IoLimits) -> Result<Self> {
+        let expected = Configuration::parse(readback)?;
+        expected.detector.command()?;
+        let mut driver = Self::new(io, None, limits)?;
+        driver.restore = Some(expected);
+        Ok(driver)
     }
 
     pub fn with_detector_policy(mut self, policy: RfExplorerDetectorPolicy) -> Self {
@@ -185,30 +197,50 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             .await;
         self.silent_c0 = waiting_for_first_byte && matches!(profile, Err(InstrumentError::Timeout));
         let mut config = profile?;
+        if let Some(saved) = &self.restore {
+            saved.require_compatible(&config)?;
+            if config.detector != saved.detector {
+                config = select_detector(&mut self.connection, &config, saved.detector).await?;
+            }
+            if saved != &config {
+                let (start, last_bin) = saved.window();
+                let window = (start, last_bin.div_ceil(1000) * 1000);
+                validate_rf_explorer_window(Some(window))?;
+                if !config.contains(window) {
+                    return Err(InstrumentError::InvalidRequest(
+                        "RF Explorer restore exceeds active input limits".into(),
+                    ));
+                }
+                config = self
+                    .connection
+                    .streaming(limits.text_timeout, async |io| {
+                        send(io, &saved.tune_command(window), &limits).await?;
+                        // Consume the setting ACK before issuing a separate identity/readback query.
+                        for _ in 0..MAX_INTERVENING_FRAMES {
+                            match next_frame(io, &limits).await? {
+                                Frame::Configuration(ack) => {
+                                    saved.verify_restoration(&ack)?;
+                                    send(io, b"#\x04C0", &limits).await?;
+                                    let first = io.read_u8().await?;
+                                    return read_profile(io, first, &limits, false).await;
+                                }
+                                Frame::Reset => return Err(reset_error()),
+                                Frame::LostBoundary(reason) => {
+                                    return Err(InstrumentError::Protocol(reason.into()));
+                                }
+                                _ => {}
+                            }
+                        }
+                        Err(missing_frame())
+                    })
+                    .await?;
+            }
+            saved.verify_restoration(&config)?;
+        }
         if self.detector_policy == RfExplorerDetectorPolicy::Normal
             && config.detector != Detector::NORMAL
         {
-            // The official Standard SDK's SendCommand_Realtime sends C+ with a
-            // binary zero. Demand a new C0 identity and configuration boundary
-            // before consuming any levels, including already queued sweeps.
-            let mut expected = config.clone();
-            expected.detector = Detector::NORMAL;
-            config = self
-                .connection
-                .streaming(limits.text_timeout, async |io| {
-                    send(io, b"#\x05C+\x00", &limits).await?;
-                    send(io, b"#\x04C0", &limits).await?;
-                    let first = io.read_u8().await?;
-                    let actual = read_profile(io, first, &limits, true).await?;
-                    if actual != expected {
-                        return Err(InstrumentError::Rejected(
-                            "RF Explorer changed other receive settings during Normal selection"
-                                .into(),
-                        ));
-                    }
-                    Ok(actual)
-                })
-                .await?;
+            config = select_detector(&mut self.connection, &config, Detector::NORMAL).await?;
         }
         if let Some(window) = acquisition.window() {
             tune_if_needed(&mut self.connection, &mut config, window).await?;
@@ -316,6 +348,14 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
             })
             .await?;
         let mut settings = config.settings();
+        // The wire snapshot is for follow-device/restore receipts. Survey
+        // geometry already has typed fields used by cross-tile comparators.
+        if surveying || fixed_window.is_some() {
+            settings
+                .as_object_mut()
+                .expect("settings object")
+                .remove("configuration_readback");
+        }
         if let Some(survey) = survey {
             settings["survey"] = survey.settings();
             survey.advance();
@@ -342,6 +382,28 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> RfExplorer<T> {
         }
         self.connection.close().await
     }
+}
+
+// The vendor Standard SDK selects Realtime with binary 0, MaxHold with binary 4.
+async fn select_detector<T: AsyncRead + AsyncWrite + Unpin + Send>(
+    connection: &mut Connection<T>,
+    current: &Configuration,
+    detector: Detector,
+) -> Result<Configuration> {
+    let limits = connection.limits.clone();
+    let command = detector.command()?;
+    let mut expected = current.clone();
+    expected.detector = detector;
+    connection
+        .streaming(limits.text_timeout, async |io| {
+            send(io, &command, &limits).await?;
+            send(io, b"#\x04C0", &limits).await?;
+            let first = io.read_u8().await?;
+            let actual = read_profile(io, first, &limits, detector == Detector::NORMAL).await?;
+            expected.verify_restoration(&actual)?;
+            Ok(actual)
+        })
+        .await
 }
 
 fn reset_error() -> InstrumentError {

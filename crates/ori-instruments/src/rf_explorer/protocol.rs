@@ -43,6 +43,15 @@ pub(super) struct Detector(u8);
 
 impl Detector {
     pub(super) const NORMAL: Self = Self(0);
+    pub(super) const MAX_HOLD: Self = Self(4);
+    pub(super) fn command(self) -> Result<[u8; 5]> {
+        if self != Self::NORMAL && self != Self::MAX_HOLD {
+            return Err(InstrumentError::UnsupportedProfile(
+                "RF Explorer calculator has no verified selection command".into(),
+            ));
+        }
+        Ok([b'#', 5, b'C', b'+', self.0])
+    }
     fn new(code: u64) -> Result<Self> {
         if code <= 5 {
             Ok(Self(code as u8))
@@ -86,7 +95,7 @@ pub(super) struct Configuration {
 }
 
 impl Configuration {
-    fn parse(fields: &str) -> Result<Self> {
+    pub(super) fn parse(fields: &str) -> Result<Self> {
         let fields = fields.strip_suffix(',').unwrap_or(fields);
         let parts: Vec<&str> = fields.split(',').collect();
         let [
@@ -208,6 +217,69 @@ impl Configuration {
         frame
     }
 
+    // A C0 configuration can contain a fractional-kHz last bin. Keep the
+    // device's bin step instead of serializing it as a nominal sweep endpoint.
+    fn readback_fields(&self) -> String {
+        format!(
+            "{:07},{:07},{:04},{:04},{:04},{},000,{:07},{:07},{:07},{:05},{:04},{:03}",
+            self.start_hz / 1000,
+            self.step_hz,
+            self.top_dbm,
+            self.bottom_dbm,
+            self.points,
+            u8::from(self.expansion),
+            self.min_hz / 1000,
+            self.max_hz / 1000,
+            self.max_span_hz / 1000,
+            self.rbw_hz / 1000,
+            self.offset_db,
+            self.detector.0
+        )
+    }
+
+    pub(super) fn require_compatible(&self, current: &Self) -> Result<()> {
+        let expected = self.settings();
+        let actual = current.settings();
+        for field in [
+            "active_board",
+            "board_min_hz",
+            "board_max_hz",
+            "board_max_span_hz",
+            "points",
+            "offset_db",
+        ] {
+            if expected[field] != actual[field] {
+                return Err(InstrumentError::Rejected(format!(
+                    "RF Explorer restore differs at {field}: expected {}, observed {}",
+                    expected[field], actual[field]
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn verify_restoration(&self, actual: &Self) -> Result<()> {
+        self.require_compatible(actual)?;
+        let expected = self.settings();
+        let observed = actual.settings();
+        for field in [
+            "detector_code",
+            "start_hz",
+            "step_hz",
+            "rbw_hz",
+            "amplitude_top_dbm",
+            "amplitude_bottom_dbm",
+        ] {
+            if expected[field] != observed[field] {
+                return Err(InstrumentError::Rejected(format!(
+                    "RF Explorer restore differs at {field}: expected {}, observed {}",
+                    expected[field], observed[field]
+                )));
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn settings(&self) -> Value {
         json!({
             "adapter": "rf-explorer-3g-serial",
@@ -224,7 +296,7 @@ impl Configuration {
             "offset_db": self.offset_db, "level_encoding": "dBm = offset_db - u8 / 2",
             "detector": self.detector.name(), "detector_code": self.detector.0,
             "artifact_kind": self.detector.kind(), "settings_source": "device_readback",
-            "settings_readback": true, "timing_source": "host_frame_read", "simulated": false
+            "configuration_readback": self.readback_fields(), "settings_readback": true, "timing_source": "host_frame_read", "simulated": false
         })
     }
 }

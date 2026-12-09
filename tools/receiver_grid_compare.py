@@ -34,7 +34,8 @@ def frequency_sample(run, hz):
             trace = [median(r.raw['levels'][j] for r in sweeps) for j in range(BINS)]
             neighbors = trace[max(0, index-8):index] + trace[index+1:index+9]
             stats[role] = dict(median_dbm=trace[index], local_excess_db=trace[index] - median(neighbors),
-                               sweeps=len(sweeps))
+                               sweeps=len(sweeps), flat_sweeps=sum(len(set(r.raw['levels'])) == 1 for r in sweeps),
+                               neighbor_bins=len(neighbors))
         streams = {s['id']: s for s in draft['streams']}
         parameters = {}
         for role in ROLES:
