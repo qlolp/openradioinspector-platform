@@ -3,6 +3,7 @@
 mod canonical;
 pub mod counts;
 mod detector;
+pub mod intercept;
 mod models;
 pub mod rfe;
 pub mod scan;
