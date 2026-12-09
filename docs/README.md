@@ -33,11 +33,11 @@
 
 | Задача | Документы |
 |---|---|
-| Установить, что именно прошло проверку | [Состояние поставки и ревизии испытанных пакетов](release/status.md) · [Условия 0.4.0](release/0.4.0.md) |
+| Установить, что именно прошло проверку | [Состояние поставки и ревизии испытанных пакетов](release/status.md) · [Условия 0.4.0](release/0.4.0.md) · [Дорожная карта](roadmap.md) |
 | Проверить изменение без приборов | [Штатные синтетические проверки](release-validation.md) · [Нативный пилот Gitea](ci-gitea-native.md) · [Планы ускорения и измерений CI](ci-speedup-plans.md) · [Проверки ядра и пультов](modernization-verification.md) · [Политика защищённых веток](release/branch-protection.md) |
 | Измерить расход CI и сравнить площадки на одном коммите | [Повторы GitHub Actions, пилот Azure и альтернативы](release/ci-cost-pilot.md) |
 | Воспроизвести нагрузку и принять пакеты | [Синтетическая нагрузка](modernization-concurrent-load.md) · [Стендовые проверки](release/hardware-acceptance.md) · [Полный протокол Mac](release/macos-post-test-comprehensive-acceptance.md) |
-| Подготовить установщик и публикацию | [Критерии для всех платформ и магазинов](release/all-platforms.md) · [Поставка по платформам](platform-architecture.md#сборка-и-поставка) · [Подпись и публикация](release/public-distribution.md) · [Происхождение и лицензии](release/provenance.md) |
+| Подготовить установщик и публикацию | [Критерии для всех платформ и магазинов](release/all-platforms.md) · [Поставка по платформам](platform-architecture.md#сборка-и-поставка) · [Публикация пилота в Gitea](release/gitea-pilot-release.md) · [Подпись и публикация](release/public-distribution.md) · [Происхождение и лицензии](release/provenance.md) |
 
 Локальные ссылки и заголовки во всех руководствах можно проверить из корня командой `python -m tools.audit.doc_links`. Для разбора GitHub Flavored Markdown нужен Pandoc. При упаковке отдельная проверка сверяет все снимки офлайн-руководства с их SHA-256. [Проверка ссылок](../tools/audit/doc_links.py) · [Сборка руководства](../tools/release/operator_manual.py) · [Ведомость снимков](operator-guide/captures.json)
 
@@ -48,7 +48,7 @@
 <details>
 <summary>Приборы, режимы приёма и качество измерений</summary>
 
-- Выбор прибора, команды и ограничения. [Поддерживаемые устройства](devices.md) · [Матрица AR-DV1 и источники](ardv1/README.md) · [Управление tinySA](tinysa-full-control.md) · [Обмен с приглашением tinySA](tinysa-prompt-integration.md) · [Команды SCPI](serial-scpi-setters.md) · [Жизненный цикл SoapySDR](SOAPY_LIFECYCLE.md)
+- Выбор прибора, команды и ограничения. [Поддерживаемые устройства](devices.md) · [Общий диапазон трёх приборов 15–800 МГц](receiver-grid.md) · [Проверка пика тремя приёмниками](receiver-peak-check.md) · [Сравнение визитов в помещение](room-surveys.md) · [Матрица AR-DV1 и источники](ardv1/README.md) · [Управление tinySA](tinysa-full-control.md) · [Обмен с приглашением tinySA](tinysa-prompt-integration.md) · [Команды SCPI](serial-scpi-setters.md) · [Жизненный цикл SoapySDR](SOAPY_LIFECYCLE.md)
 - Повторяемость приёма. [Непрерывный обзор](continuous-spectrum-monitoring.md) · [Проверка непрерывности](continuous-spectrum-validation.md) · [Возобновление приёма](receive-recovery.md) · [Остановка и новый запуск tinySA](tinysa-stop-restart.md) · [Сравнение прошивок](tinysa-firmware-ab.md)
 - Планы и единицы. [Частотный растр](frequency-raster.md) · [Округление](frequency-rounding.md) · [Напряжённость поля по RMS](field-strength-rms-v2.md) · [Нормативные документы](standards.md) · [Ограничения](limits.md)
 - Прикладные измерения. [Частотомер](frequency-counter.md) · [Параметры DVB](dvb-parameters.md) · [Карта](measurement-map.md) · [Результаты измерений](measurement-results.md) · [Список сигналов](signal-list.md) · [Фонограмма](phonogram.md)

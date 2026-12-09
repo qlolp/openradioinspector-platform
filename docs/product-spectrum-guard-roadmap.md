@@ -93,8 +93,7 @@ UI общего Web-пульта (Pi и Windows), затем выравнива�
 синтетический load без роста undrawn backlog; в описании различать
 «реализовано», «синтетика» и «железо».
 
-Статус среза в этом дереве: **реализовано на синтетических сценариях WebUI**;
-аппаратная приёмка не заявлена.
+Статус среза в этом дереве: **реализовано на синтетических сценариях в WebUI/Windows и нативном macOS `DvoynoyObzor`** (включая устранение самоотмен потокового рендера 10/60 Гц в `DvoynoyObzor` и переход на `/api/v1/workers/counts` при HTTP 413 `worker_summary_limit_exceeded`, `hardware_tested: false`); аппаратная приёмка не заявлена.
 
 ### Phase 2 — верстак идентификации (0.5–0.6)
 
@@ -115,7 +114,7 @@ API: расширять `/events/{id}/recognition` и связанные read-м
 Проверка: синтетические фикстуры recognition и e2e «от NewUnknown до
 known-signal» без оборудования.
 
-Статус среза в этом дереве: **реализовано на синтетике** (Workbench UI,
+Статус среза в этом дереве: **реализовано на синтетике в `ori-guard`, WebUI/Windows и нативном macOS `DvoynoyObzor`** (Workbench UI,
 аддитивные `interference_hypotheses` и `baseline_comparison` в
 `GET /api/v1/monitoring-projects/{id}/events/{event_id}/recognition`,
 клиентский паспорт сигнала и JSON-экспорт карточки `ori.event-card.v1`,
@@ -136,7 +135,7 @@ known-signal» без оборудования.
 
 Проверка: demo-архив и сценарии UI; аппаратные смены — отдельно.
 
-Статус среза в этом дереве: **реализовано на синтетике** (профиль объекта,
+Статус среза в этом дереве: **реализовано на синтетике в `ori-guard`, WebUI/Windows и нативном macOS `DvoynoyObzor`** (профиль объекта,
 применяемый шаблон обхода 10 кГц ≤ 1.3 ГГц + справочный черновик, чеклист,
 журнал смены с учётом `coverage_gaps` и JSON-экспортом `ori.shift-journal.v1`,
 `hardware_tested: false`); железо не проверено.
@@ -150,10 +149,10 @@ known-signal» без оборудования.
 4. Wi‑Fi helper как отдельный опциональный инвентарь 2.4/5 ГГц без смешения
    с Guard dBm без калибровки.
 
-Статус среза в этом дереве: **реализовано на синтетике** (быстрое inline-прослушивание
+Статус среза в этом дереве: **реализовано на синтетике в WebUI/Windows и нативном macOS `DvoynoyObzor`** (быстрое inline-прослушивание
 AF-фрагментов, пресеты окна, метки и WAV-экспорт в карточке события при
-`audio_evidence_export`, `decoded_mode` только при `frequency_readback`,
-fail-closed чтение `/api/v1/capabilities` в `DecodeCapabilitiesCard` и отдельный
+`audio_evidence_export`, `decoded_mode` / `confirmed_receiver_mode` только при `frequency_readback`,
+fail-closed чтение `/api/v1/capabilities` в `DecodeCapabilitiesCard` / `NativeDecodeCapabilities` и отдельный
 опциональный инвентарь Wi‑Fi 2,4/5 ГГц `ori.wifi-inventory.v1` без смешения
 некалиброванного RSSI с Guard dBm, `hardware_tested: false`); цифровые декодеры
 заполняют `IQ_REQUIREMENTS` по одному стандарту после профиля и аппаратных
