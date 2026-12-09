@@ -49,6 +49,11 @@ API предназначен для Raspberry Pi WebUI, Windows GUI, macOS и д
 | `POST` | `/api/v1/sessions/{id}/sweep-average-change-detection` | Read-only сравнение с усреднённым эталоном и области прироста по заданному порогу |
 | `POST` | `/api/v1/sessions/{id}/sweep-three-thresholds` | Read-only три горизонтальных порога одного архивного dBm свипа |
 | `POST` | `/api/v1/sessions/{id}/sweep-context` | Read-only ближайшие N1/N2 свипы вокруг точного архивного ID |
+| `POST` | `/api/v1/sessions/{id}/sweep-occupancy` | Read-only доля превышений порога и разрывы сбора в архивном окне N1/N2 (`features.sweep_occupancy`) |
+| `POST` | `/api/v1/sessions/{id}/sweep-intercept` | Read-only временные границы перехвата (`lower`/`sequential`/`upper`, слепое время) в архивном окне N1/N2 (`features.sweep_intercept`) |
+| `GET` | `/api/v1/sessions/{id}/duty-evidence?at=&frequency_hz=` | Read-only сопоставление исходников до трёх приборов на выбранный момент UTC и частоту (`features.duty_evidence`) |
+| `GET` | `/api/v1/sessions/{id}/room-comparison` | Read-only сравнение двух коротких архивных визитов в одно помещение с исходными измерениями (`features.room_comparison`) |
+| `POST`, `GET` | `/api/v1/sessions/{id}/peak-checks`, `/peak-checks/{check_id}`, `/peak-checks/{check_id}/cancel` | Независимая проверка архивного пика тремя приёмниками и верифицированный возврат аппаратного профиля (`features.peak_checks`, [receiver-peak-check.md](receiver-peak-check.md)) |
 | `POST` | `/api/v1/sessions/{id}/candidate-frequency-rounding` | Read-only округление частоты кандидата по переносимой таблице |
 | `POST` | `/api/v1/sessions/{id}/observations` | Приём наблюдения приёмника |
 | `POST` | `/api/v1/sessions/{id}/observations/batch` | Атомарный приём пакета наблюдений |
