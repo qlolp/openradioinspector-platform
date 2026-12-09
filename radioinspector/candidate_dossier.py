@@ -19,7 +19,7 @@ import json
 from statistics import median
 
 from .contracts import format_time, parse_time
-from .observation_conclusion import IDENTIFICATION_TEXT, LIMITS, threshold_value
+from .observation_conclusion import IDENTIFICATION_TEXT, level_limits, threshold_value
 from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _conditions, _edges, _period_text
 from .report_text import (
     BINS, LACKING, SAMPLES, SWEEPS, decimal_text, frequency_text, percent_text, plural, shown,
@@ -262,7 +262,7 @@ def build_dossier(items, frequency_hz, threshold_dbm, *, max_gap_seconds=None, s
 def _limits(conditions: dict, levels) -> list:
     """What no dossier of a candidate establishes, whatever it lists."""
     limits = [{'code': 'selection', 'text': SELECTION_TEXT},
-              *({'code': code, 'text': text} for code, text in LIMITS)]
+              *level_limits('с одним порогом')]
     if levels:
         limits.extend(({'code': 'identification', 'text': IDENTIFICATION_TEXT},
                        {'code': 'duration', 'text': EPISODE_DURATION_TEXT}, {'code': 'width', 'text': WIDTH_TEXT}))
