@@ -163,4 +163,109 @@ struct SweepOccupancyModelTests {
         model.durationsText = "1.0"
         #expect(model.interceptResult == nil && model.beginExport() == nil)
     }
+
+    private func conclusionFixture(threshold: Double? = -97.0) throws -> (PlatformObservationConclusion, PlatformSweep) {
+        let (interceptAnalysis, source) = try interceptFixture()
+        let exportedIntercept = try interceptAnalysis.exportData()
+        let exportedObj = try #require(JSONSerialization.jsonObject(with: exportedIntercept) as? [String: Any])
+        let windowObj = try #require(exportedObj["data"] as? [String: Any])
+        let windowData = try JSONSerialization.data(withJSONObject: windowObj)
+        let windowText = String(decoding: windowData, as: UTF8.self).replacingOccurrences(of: "9007199254740992", with: "9007199254740993")
+        let thresholdJSON = threshold.map { "\($0)" } ?? "null"
+        let registeredJSON: String
+        if let threshold {
+            registeredJSON = """
+            {
+              "threshold_dbm": \(threshold),
+              "comparison": "strictly_greater",
+              "exceeding_samples": 6,
+              "sample_count": 5,
+              "bins_with_exceedance": 3,
+              "bins": 3,
+              "exceedance_counts": [2, 2, 2],
+              "top_bins": [{"offset": 0, "frequency_hz": 100, "exceeding": 2, "samples": 5}]
+            }
+            """
+        } else {
+            registeredJSON = "null"
+        }
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "window": \(windowText),
+            "threshold_dbm": \(thresholdJSON),
+            "conclusion": {
+              "method": "window_observation_conclusion",
+              "conditions": {
+                "started_at": "2026-11-11T00:00:01.000000Z",
+                "ended_at": "2026-11-11T00:00:10.000000Z",
+                "duration_seconds": 9.0,
+                "min_hz": 100,
+                "max_hz": 102,
+                "points": 3,
+                "level_unit": "dBm",
+                "sweeps": 5,
+                "anchor_id": "sweep-3",
+                "stream_id": "s",
+                "session_id": "session",
+                "requested": {"before": 2, "after": 2},
+                "missing": {"before": 0, "after": 0},
+                "complete": true
+              },
+              "peak": {"level": -95.0, "frequency_hz": 100, "offset": 0, "sweep_id": "sweep-2"},
+              "registered": \(registeredJSON),
+              "timing": {
+                "cycle_count": 4,
+                "bounds": [
+                  {"seconds": 0.5, "at_least": 0.75, "sequential": 0.75, "at_most": 0.75},
+                  {"seconds": 2.0, "at_least": 1.0, "sequential": 1.0, "at_most": 1.0}
+                ],
+                "shortest_covering_seconds": 1.0,
+                "blind_median_seconds": 1.0,
+                "blind_max_seconds": 1.0
+              },
+              "detection_probability": null,
+              "not_established": [
+                {"code": "absence", "text": "«Не обнаружено» не означает «отсутствует»."},
+                {"code": "probability", "text": "Вероятность обнаружения не оценивалась."},
+                {"code": "missed_transmitter", "text": "Активный передатчик мог остаться незамеченным."},
+                {"code": "one_frequency", "text": "Оценки даны для одной частоты сетки."}
+              ]
+            }
+          }
+        }
+        """
+        let analysis = try PlatformObservationConclusion.validatedResponse(Data(envelope.utf8))
+        return (analysis, source)
+    }
+
+    @Test func conclusionLoadWithAndWithoutThresholdAndExactExport() async throws {
+        let (withThr, source) = try conclusionFixture(threshold: -97.0)
+        let (withoutThr, _) = try conclusionFixture(threshold: nil)
+        var observedThresholds: [Double?] = []
+        let model = SweepContextModel(fetchConclusion: { _, session, sweep, before, after, durations, threshold in
+            observedThresholds.append(threshold)
+            #expect(session == "session" && sweep == "sweep-3" && before == 2 && after == 2 && durations == [0.5, 2.0])
+            return threshold == nil ? withoutThr : withThr
+        })
+        _ = try configure(model, source: source)
+        model.durationsText = "2, 0.5"
+        model.thresholdText = "-97"
+        model.loadConclusion()
+        try await wait { !model.pending }
+        #expect(observedThresholds == [Optional(-97.0)] && model.conclusionResult == withThr)
+        let ticket = try #require(model.beginExport())
+        #expect(ticket.filename == "observation-conclusion.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.finishExport(ticket, to: url)
+        #expect(try Data(contentsOf: url) == withThr.exportData())
+
+        model.thresholdText = "   "
+        model.loadConclusion()
+        try await wait { !model.pending }
+        #expect(observedThresholds.count == 2 && observedThresholds[1] == nil && model.conclusionResult == withoutThr)
+    }
 }

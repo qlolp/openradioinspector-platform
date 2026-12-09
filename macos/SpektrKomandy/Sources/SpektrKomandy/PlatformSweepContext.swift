@@ -408,3 +408,231 @@ extension PlatformClient {
         return result
     }
 }
+
+public struct PlatformConclusionConditions: Decodable, Equatable, Sendable {
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let minHz: Int64
+    public let maxHz: Int64
+    public let points: Int
+    public let levelUnit: String
+    public let sweeps: Int
+    public let anchorId: String
+    public let streamId: String
+    public let sessionId: String
+    public let requested: PlatformContextCounts
+    public let missing: PlatformContextCounts
+    public let complete: Bool
+}
+
+public struct PlatformConclusionPeak: Decodable, Equatable, Sendable {
+    public let level: Double
+    public let frequencyHz: Int64
+    public let offset: Int
+    public let sweepId: String
+}
+
+public struct PlatformConclusionTopBin: Decodable, Equatable, Sendable {
+    public let offset: Int
+    public let frequencyHz: Int64
+    public let exceeding: Int
+    public let samples: Int
+}
+
+public struct PlatformConclusionRegistered: Decodable, Equatable, Sendable {
+    public let thresholdDbm: Double
+    public let comparison: String
+    public let exceedingSamples: Int
+    public let sampleCount: Int
+    public let binsWithExceedance: Int
+    public let bins: Int
+    public let exceedanceCounts: [Int]
+    public let topBins: [PlatformConclusionTopBin]
+}
+
+public struct PlatformConclusionTimingBound: Decodable, Equatable, Sendable {
+    public let seconds: Double
+    public let atLeast: Double?
+    public let sequential: Double?
+    public let atMost: Double?
+}
+
+public struct PlatformConclusionTiming: Decodable, Equatable, Sendable {
+    public let cycleCount: Int
+    public let bounds: [PlatformConclusionTimingBound]
+    public let shortestCoveringSeconds: Double?
+    public let blindMedianSeconds: Double?
+    public let blindMaxSeconds: Double?
+}
+
+public struct PlatformConclusionDisclaimer: Decodable, Equatable, Sendable {
+    public let code: String
+    public let text: String
+}
+
+public struct PlatformConclusionSummary: Decodable, Equatable, Sendable {
+    public let method: String
+    public let conditions: PlatformConclusionConditions
+    public let peak: PlatformConclusionPeak
+    public let registered: PlatformConclusionRegistered?
+    public let timing: PlatformConclusionTiming
+    public let notEstablished: [PlatformConclusionDisclaimer]
+
+    private enum CodingKeys: String, CodingKey, Sendable {
+        case method, conditions, peak, registered, timing, detectionProbability, notEstablished
+    }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        method = try v.decode(String.self, forKey: .method)
+        conditions = try v.decode(PlatformConclusionConditions.self, forKey: .conditions)
+        peak = try v.decode(PlatformConclusionPeak.self, forKey: .peak)
+        registered = try v.decodeIfPresent(PlatformConclusionRegistered.self, forKey: .registered)
+        timing = try v.decode(PlatformConclusionTiming.self, forKey: .timing)
+        notEstablished = try v.decode([PlatformConclusionDisclaimer].self, forKey: .notEstablished)
+        guard method == "window_observation_conclusion",
+              v.contains(.detectionProbability),
+              try v.decodeNil(forKey: .detectionProbability),
+              conditions.durationSeconds.isFinite, conditions.durationSeconds >= 0,
+              peak.level.isFinite,
+              notEstablished.count >= 4,
+              notEstablished.allSatisfy({ !$0.code.isEmpty && !$0.text.isEmpty }),
+              notEstablished.contains(where: { $0.code == "absence" }),
+              notEstablished.contains(where: { $0.code == "probability" }) else {
+            throw PlatformError.invalidResponse("Некорректная сводка заключения по окну наблюдения")
+        }
+    }
+}
+
+public struct PlatformObservationConclusion: Decodable, Equatable, Sendable {
+    public let window: PlatformSweepIntercept
+    public let thresholdDbm: Double?
+    public let conclusion: PlatformConclusionSummary
+    private var exportPayload: Data?
+    private enum CodingKeys: String, CodingKey, Sendable { case window, thresholdDbm, conclusion }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        window = try v.decode(PlatformSweepIntercept.self, forKey: .window)
+        guard v.contains(.thresholdDbm) else {
+            throw PlatformError.invalidResponse("Отсутствует поле threshold_dbm в заключении")
+        }
+        thresholdDbm = try v.decodeIfPresent(Double.self, forKey: .thresholdDbm)
+        if let thr = thresholdDbm, !thr.isFinite {
+            throw PlatformError.invalidResponse("Некорректный порог в заключении")
+        }
+        conclusion = try v.decode(PlatformConclusionSummary.self, forKey: .conclusion)
+        let ctx = window.context
+        guard conclusion.conditions.sessionId == ctx.sessionId,
+              conclusion.conditions.streamId == ctx.streamId,
+              conclusion.conditions.anchorId == ctx.anchorId,
+              conclusion.conditions.sweeps == ctx.items.count,
+              conclusion.conditions.points == ctx.points,
+              conclusion.conditions.complete == ctx.complete,
+              peakValid(conclusion.peak, context: ctx),
+              conclusion.timing.cycleCount == window.intercept.cycleCount,
+              conclusion.timing.bounds.count == window.durationsSeconds.count else {
+            throw PlatformError.invalidResponse("Заключение не согласовано с архивным окном")
+        }
+        if let thr = thresholdDbm {
+            guard let reg = conclusion.registered,
+                  reg.thresholdDbm == thr,
+                  reg.comparison == "strictly_greater",
+                  reg.sampleCount == ctx.items.count,
+                  reg.bins == ctx.points,
+                  reg.exceedanceCounts.count == ctx.points,
+                  reg.exceedingSamples >= 0,
+                  reg.topBins.count <= 5 else {
+                throw PlatformError.invalidResponse("Некорректная сводка превышений порога в заключении")
+            }
+        } else if conclusion.registered != nil {
+            throw PlatformError.invalidResponse("Заключение без порога не должно содержать превышений")
+        }
+    }
+
+    private func peakValid(_ peak: PlatformConclusionPeak, context: PlatformSweepContext) -> Bool {
+        peak.offset >= 0 && peak.offset < context.points && peak.frequencyHz == context.frequenciesHz[peak.offset]
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.window == b.window && a.thresholdDbm == b.thresholdDbm && a.conclusion == b.conclusion
+    }
+
+    public static func validatedResponse(_ bytes: Data) throws -> Self {
+        var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+        struct Response: Decodable, Sendable { let contract: String; let contractVersion: Int; let data: PlatformObservationConclusion }
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(Response.self, from: bytes)
+        guard response.contract == "openradioinspector-platform", response.contractVersion == 1 else {
+            throw PlatformError.invalidResponse("Неизвестный контракт заключения по окну наблюдения")
+        }
+        var result = response.data
+        result.exportPayload = try platformRawPayload(bytes)
+        return result
+    }
+
+    public func exportData() throws -> Data {
+        guard let exportPayload else { throw PlatformError.invalidResponse("Отсутствует исходный ответ сервера для экспорта") }
+        var bytes = Data("{\"format\":\"openradioinspector-observation-conclusion\",\"format_version\":1,\"data\":".utf8)
+        bytes.append(exportPayload); bytes.append(contentsOf: "}\n".utf8)
+        return bytes
+    }
+}
+
+extension PlatformClient {
+    public func observationConclusion(
+        sessionID: String,
+        sweepID: String,
+        before: Int,
+        after: Int,
+        durationsSeconds: [Double],
+        thresholdDbm: Double? = nil
+    ) async throws -> PlatformObservationConclusion {
+        struct Body: Encodable, Sendable {
+            let sweepId: String
+            let before: Int
+            let after: Int
+            let durationsSeconds: [Double]
+            let thresholdDbm: Double?
+            enum CodingKeys: String, CodingKey { case sweepId, before, after, durationsSeconds, thresholdDbm }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                try c.encode(sweepId, forKey: .sweepId)
+                try c.encode(before, forKey: .before)
+                try c.encode(after, forKey: .after)
+                try c.encode(durationsSeconds, forKey: .durationsSeconds)
+                if let thresholdDbm { try c.encode(thresholdDbm, forKey: .thresholdDbm) }
+                else { try c.encodeNil(forKey: .thresholdDbm) }
+            }
+        }
+        if let thr = thresholdDbm, !thr.isFinite {
+            throw PlatformError.invalidCommand("Порог заключения должен быть конечным числом dBm или nil")
+        }
+        guard contextScopeID(sessionID), contextSweepID(sweepID), PlatformContextCounts.valid(before),
+              PlatformContextCounts.valid(after),
+              let expectedDurations = PlatformSweepIntercept.validatedDurations(durationsSeconds) else {
+            throw PlatformError.invalidCommand("Нужны ID, N1/N2 от 0 до 16 и 1…16 различных длительностей (0, 86400] с")
+        }
+        let body = Body(sweepId: sweepID, before: before, after: after, durationsSeconds: expectedDurations, thresholdDbm: thresholdDbm)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard try encoder.encode(body).count <= 8192 else { throw PlatformError.invalidCommand("Запрос превышает 8192 байта") }
+        try Task.checkCancellation()
+        var wireResponse: Data?
+        let _: PlatformObservationConclusion = try await post("/sessions/\(Self.segment(sessionID))/observation-conclusion", body: body, expectedStatuses: [200], validateResponse: { bytes in
+            var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+            wireResponse = bytes
+        })
+        try Task.checkCancellation()
+        guard let wireResponse else { throw PlatformError.invalidResponse("Отсутствует ответ сервера") }
+        let result = try PlatformObservationConclusion.validatedResponse(wireResponse)
+        guard PlatformSweepContext.sameID(result.window.context.sessionId, sessionID),
+              PlatformSweepContext.sameID(result.window.context.anchorId, sweepID),
+              result.window.context.requested.before == before, result.window.context.requested.after == after,
+              result.window.durationsSeconds == expectedDurations,
+              result.thresholdDbm == thresholdDbm else {
+            throw PlatformError.invalidResponse("Сервер вернул другое окно, длительности или порог")
+        }
+        return result
+    }
+}

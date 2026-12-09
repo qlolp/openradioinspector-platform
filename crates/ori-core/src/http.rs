@@ -117,6 +117,7 @@ pub(crate) fn request_limit(path: &str) -> usize {
             | "sweep-context"
             | "sweep-occupancy"
             | "sweep-intercept"
+            | "observation-conclusion"
             | "sweep-quality"
             | "frequency-bookmarks"
             | "rf-explorer-band-power"
@@ -1009,6 +1010,7 @@ fn capabilities(core: &Core) -> Value {
         "sweep_context",
         "sweep_occupancy",
         "sweep_intercept",
+        "observation_conclusion",
         "spectral_mask_analysis",
         "averaged_sweep_reference",
         "averaged_sweep_change_detection",

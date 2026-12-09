@@ -23,6 +23,26 @@ READY = {"url": "http://127.0.0.1:49152/platform", "dump_sha256_before": BEFORE}
 AFTER = {"dump_sha256_after": BEFORE, "unchanged": True}
 
 
+class RequiredDependencyPreflightTests(unittest.TestCase):
+    def test_missing_contract_or_archive_dependency_fails_before_tk_or_suite(self):
+        compression = "compression.zstd" if sys.version_info >= (3, 14) else "zstandard"
+        for missing in ("jsonschema", compression):
+            imports = []
+            def import_module(name):
+                imports.append(name)
+                if name == missing:
+                    raise ImportError("synthetic missing dependency")
+                return Mock()
+            with self.subTest(missing=missing), \
+                    patch.object(release.shutil, "which", return_value="node"), \
+                    patch.object(release.importlib, "import_module", side_effect=import_module):
+                with self.assertRaisesRegex(release.ReleaseCheckError, missing.replace(".", r"\.")) as error:
+                    release.check_dependencies()
+                self.assertIn("requirements/core.lock", str(error.exception))
+                self.assertIn(sys.executable, str(error.exception))
+                self.assertNotIn("tkinter", imports)
+
+
 class ClientInteropDiagnosticRetentionTests(unittest.TestCase):
     diagnostic = b'{"requests":[[200,"/modern/"]],"body":"Synthetic fixture","state":{"sources":[]}}\n'
     png = bytes.fromhex(

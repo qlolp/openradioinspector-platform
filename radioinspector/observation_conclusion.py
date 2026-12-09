@@ -21,6 +21,7 @@ from .report_text import (
     BINS, LACKING, SAMPLES, SWEEPS, decimal_text, frequency_text, is_one, percent_text, plain_text, plural,
     settings_text, shown,
 )
+from .sweep_intercept import validate_intercept_request
 from .sweep_occupancy import summarize_occupancy
 
 METHOD = 'window_observation_conclusion'
@@ -75,6 +76,22 @@ def threshold_value(threshold: Any) -> float | None:
     if not valid:
         raise ValueError('Порог должен быть конечным числом dBm')
     return float(threshold)
+
+
+def validate_conclusion_request(payload: Any) -> tuple[dict[str, Any], list[float], float | None]:
+    """Validate a read-only window observation conclusion request."""
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос заключения по окну наблюдения')
+    required = {'sweep_id', 'before', 'after', 'durations_seconds'}
+    allowed = required | {'threshold_dbm'}
+    if not required <= set(payload) <= allowed:
+        raise ValueError(
+            'Запрос заключения принимает sweep_id, before, after, durations_seconds и необязательный threshold_dbm'
+        )
+    threshold = threshold_value(payload.get('threshold_dbm'))
+    intercept_payload = {key: payload[key] for key in ('sweep_id', 'before', 'after', 'durations_seconds')}
+    context_request, durations = validate_intercept_request(intercept_payload)
+    return context_request, durations, threshold
 
 
 def _peak(items: list[dict]) -> tuple[Any, int, str]:

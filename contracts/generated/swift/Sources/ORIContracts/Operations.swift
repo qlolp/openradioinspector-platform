@@ -89,6 +89,7 @@ public let operations: [String: OperationDescriptor] = [
     "post_api_v1_sessions_id_measurement_map": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/measurement-map", query: [], maxRequestBytes: 262144),
     "get_api_v1_sessions_id_measurement_results": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/measurement-results", query: ["limit", "methodology"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_measurement_results": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/measurement-results", query: [], maxRequestBytes: 65536),
+    "post_api_v1_sessions_id_observation_conclusion": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/observation-conclusion", query: [], maxRequestBytes: 8192),
     "get_api_v1_sessions_id_observations": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/observations", query: ["stream_id", "limit"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_observations": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/observations", query: [], maxRequestBytes: 16777216),
     "post_api_v1_sessions_id_observations_batch": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/observations/batch", query: [], maxRequestBytes: 16777216),
