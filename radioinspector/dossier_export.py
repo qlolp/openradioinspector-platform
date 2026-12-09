@@ -16,6 +16,7 @@ from .candidate_dossier import build_dossier, frequency_value, render_dossier
 from .conclusion_export import parse_threshold
 from .intercept_export import read_envelope
 from .journal_export import parse_gap
+from .observation_conclusion import threshold_value
 from .occupancy_export import MAX_ARTIFACT_BYTES, readable_refusal
 from .period_export import render_listings
 from .report_text import SWEEPS, plural
@@ -63,7 +64,7 @@ def _recorded(raw: bytes) -> dict:
     try:
         _require(source['frequency_hz'] == data['frequency_hz'], DAMAGED)
         _require(frequency_value(data['frequency_hz']) == source['frequency_hz'], DAMAGED)
-        _require(math.isfinite(data['threshold_dbm']), DAMAGED)
+        _require(threshold_value(data['threshold_dbm']) is not None, DAMAGED)
         gap = data['max_gap_seconds']
         _require(gap is None or gap_microseconds(gap) >= 1, DAMAGED)
     except (ValueError, TypeError, OverflowError) as exc:

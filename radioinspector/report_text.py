@@ -10,6 +10,7 @@ from __future__ import annotations
 
 from decimal import Decimal, ROUND_HALF_EVEN
 import json
+import math
 import re
 
 from .occupancy_export import MAX_MESSAGE_CHARS
@@ -49,6 +50,10 @@ def plural(count: int, one: str, few: str, many: str) -> str:
 
 def decimal_text(value: float) -> str:
     """A number as plain text, exact: six fractional digits when they read back as the same number."""
+    if not math.isfinite(value):
+        raise ValueError('Число отчёта должно быть конечным')
+    if value == 0:
+        value = 0.0
     text = f'{value:.6f}'
     if float(text) != value:
         return repr(value)
@@ -82,9 +87,15 @@ def shown(value: str) -> str:
 
     A long identifier is cut; the full one stays in the artifact.
     """
-    if len(json.dumps(value, ensure_ascii=False)) > MAX_SHOWN_ID_CHARS + 16:
-        value = value[:MAX_SHOWN_ID_CHARS] + '…'
-    return json.dumps(value, ensure_ascii=False)
+    limit = MAX_SHOWN_ID_CHARS + 16
+    dumped = json.dumps(value, ensure_ascii=False)
+    if len(dumped) > limit:
+        cut = min(len(value), MAX_SHOWN_ID_CHARS)
+        dumped = json.dumps(value[:cut] + '…', ensure_ascii=False)
+        while cut > 0 and len(dumped) > limit:
+            cut -= 1
+            dumped = json.dumps(value[:cut] + '…', ensure_ascii=False)
+    return dumped
 
 
 def plain_text(value: str) -> str:

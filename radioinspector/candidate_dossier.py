@@ -15,10 +15,9 @@ from bisect import bisect_left
 from datetime import timedelta
 import hashlib
 import heapq
-import json
 from statistics import median
 
-from .contracts import format_time, parse_time
+from .archive_reader import _UtcClock
 from .observation_conclusion import IDENTIFICATION_TEXT, level_limits, threshold_value
 from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _conditions, _edges, _period_text
 from .report_text import (
@@ -26,7 +25,8 @@ from .report_text import (
 )
 from .session_journal import BREAK_FACTOR, OPTION_TEXT, RULE_TEXT, break_limit, gap_microseconds, record_cycles
 from .sweep_context import MAX_FREQUENCY_HZ
-from .sweep_settings import acquisition_settings
+from .sweep_settings import SettingsKeyCache
+from .sweep_threshold import _median as _safe_float_median
 
 METHOD = 'archive_candidate_dossier'
 MICROSECOND = timedelta(microseconds=1)
@@ -77,42 +77,63 @@ class _Sweeps:
 
     def __init__(self, frequency_hz: int, threshold: float) -> None:
         self.frequency_hz, self.threshold = frequency_hz, threshold
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
         self.first = None
         self.last = None
+        self.max_ended_us = 0
+        self.max_ended_at = ''
         self.total = 0
         self.record = hashlib.sha256()
         self.covering = 0
         self.settings: set = set()
-        # (start, end, ID, level at the candidate or None, width of the excess or None) per sweep.
+        self._last_grid = None
+        self._last_offset = -1
+        # (start_us, end_us, ID, level or None, width or None, start_str, end_str) per sweep.
         self.rows: list = []
 
     def add(self, item: dict) -> None:
-        started, ended = parse_time(item['interval']['started_at']), parse_time(item['interval']['ended_at'])
+        interval = item['interval']
+        started_us, started_str = self.clock.parse(interval['started_at'])
+        ended_us, ended_str = self.clock.parse(interval['ended_at'])
         identifier = item['id']
-        if self.rows and (started, identifier.encode('utf-8')) <= (self.rows[-1][0], self.rows[-1][2].encode('utf-8')):
+        if self.rows and (started_us, identifier.encode('utf-8')) <= (self.rows[-1][0], self.rows[-1][2].encode('utf-8')):
             raise ValueError('Свипы периода должны идти в порядке времени начала')
         if self.first is None:
             self.first = item
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
         elif (item['session_id'], item['stream_id']) != (self.first['session_id'], self.first['stream_id']):
             raise ValueError('Свипы периода принадлежат разным сеансам или потокам')
+        elif ended_us >= self.max_ended_us:
+            self.max_ended_us = ended_us
+            self.max_ended_at = interval['ended_at']
         self.last = item
         self.record.update(item['sha256'])
         self.total += 1
         try:
-            settings = acquisition_settings(item['settings'])
+            settings_key = self.settings_cache.key(item['settings'])
         except ValueError as exc:
             raise ValueError(f'Настройки свипа {shown(identifier)} в архиве некорректны') from exc
         grid, levels = item['frequencies_hz'], item['levels']
-        row = [started, ended, identifier, None, None]
-        offset = bisect_left(grid, self.frequency_hz)
-        if offset < len(grid) and grid[offset] == self.frequency_hz:
+        if grid == self._last_grid:
+            offset = self._last_offset
+        else:
+            pos = bisect_left(grid, self.frequency_hz)
+            offset = pos if (pos < len(grid) and grid[pos] == self.frequency_hz) else -1
+            self._last_grid = list(grid)
+            self._last_offset = offset
+        level_val = None
+        width_val = None
+        if offset >= 0:
             # Per-sweep metadata is not a setting: it would make every sweep a variant of its own.
-            self.settings.add(json.dumps(settings, sort_keys=True, ensure_ascii=False))
+            self.settings.add(settings_key)
             self.covering += 1
-            if levels[offset] > self.threshold:
-                row[3] = levels[offset]
-                row[4] = _width(grid, levels, offset, self.threshold)
-        self.rows.append(row)
+            lv = levels[offset]
+            if lv > self.threshold:
+                level_val = lv
+                width_val = _width(grid, levels, offset, self.threshold)
+        self.rows.append((started_us, ended_us, identifier, level_val, width_val, started_str, ended_str))
 
 
 class _Episodes:
@@ -131,22 +152,25 @@ class _Episodes:
         self.levels: list = []
         self.starts: list = []
         self.peak = None
-        # A heap of (microseconds, minus the position, position, entry): the shortest of the kept goes first.
+        # A heap of (microseconds, minus the position, entry): the shortest of the kept goes first.
         self.kept: list = []
 
     def feed(self, rows: list) -> None:
         run = []
+        run_end_us = 0
         for row in rows:
             if row[3] is None:
                 self.close(run)
                 run = []
                 continue
             if run:
-                idle = (row[0] - run[-1][1]) // MICROSECOND
+                idle = row[0] - run_end_us
                 if self.limit is not None and idle > self.limit:
                     self.close(run)
                     self.breaks += 1
                     run = []
+            if not run or row[1] >= run_end_us:
+                run_end_us = row[1]
             run.append(row)
         self.close(run)
 
@@ -154,7 +178,8 @@ class _Episodes:
         if not run:
             return
         first, last = run[0], run[-1]
-        micros = (last[1] - first[0]) // MICROSECOND
+        end_row = max(run, key=lambda row: row[1])
+        micros = end_row[1] - first[0]
         # The first sweep of the record among equals, for the level and for the width alike.
         peak, widest = max(run, key=lambda row: row[3]), max(run, key=lambda row: row[4][0])
         bins, low, high, edge = widest[4]
@@ -167,7 +192,7 @@ class _Episodes:
         if self.peak is None or peak[3] > self.peak[0]:
             self.peak = (peak[3], peak[2])
         heapq.heappush(self.kept, (micros, -position, {
-            'from': format_time(first[0]), 'until': format_time(last[1]), 'seconds': micros / 1_000_000,
+            'from': first[5], 'until': end_row[6], 'seconds': micros / 1_000_000,
             'sweeps': len(run), 'first_sweep_id': first[2], 'last_sweep_id': last[2],
             'min_level': min(row[3] for row in run), 'max_level': peak[3], 'peak_sweep_id': peak[2],
             'width': {'bins': bins, 'min_hz': low, 'max_hz': high, 'sweep_id': widest[2], 'reaches_edge': edge},
@@ -187,7 +212,7 @@ def _schedule(starts: list) -> dict | None:
     """Intervals between the beginnings of the episodes: least, median and greatest, and how many leave the rhythm."""
     if len(starts) < 2:
         return None
-    intervals = [(later - earlier) // MICROSECOND for earlier, later in zip(starts, starts[1:])]
+    intervals = [later - earlier for earlier, later in zip(starts, starts[1:])]
     middle = median(intervals)
     # Whole numbers where the median is one: a tenth of the median compared without rounding.
     irregular = sum(100 * abs(value - middle) > TOLERANCE * middle for value in intervals)
@@ -224,7 +249,8 @@ def build_dossier(items, frequency_hz, threshold_dbm, *, max_gap_seconds=None, s
         raise ValueError('Граница поступления должна быть целым неотрицательным числом')
     if not sweeps.covering:
         raise ValueError(UNCOVERED.format(frequency=frequency))
-    conditions = dict(_conditions(sweeps.first, sweeps.last, sweeps.total, [], start, until, boundary))
+    conditions = dict(_conditions(sweeps.first, sweeps.last, sweeps.total, [], start, until, boundary,
+                                  ended_at=sweeps.max_ended_at))
     del conditions['runs']
     middle, limit = break_limit(record_cycles(sweeps.rows), rule)
     episodes = _Episodes(limit)
@@ -242,7 +268,7 @@ def build_dossier(items, frequency_hz, threshold_dbm, *, max_gap_seconds=None, s
     levels = None
     if episodes.levels:
         levels = {'exceeding_sweeps': len(episodes.levels), 'min': min(episodes.levels),
-                  'median': median(episodes.levels), 'max': episodes.peak[0],
+                  'median': _safe_float_median(tuple(episodes.levels)), 'max': episodes.peak[0],
                   'max_sweep_id': episodes.peak[1]}
     return {
         'method': METHOD,
@@ -272,7 +298,7 @@ def _limits(conditions: dict, levels) -> list:
     if conditions['sweeps'] > 1:
         limits.append({'code': 'rule', 'text': OPTION_TEXT if conditions['threshold_from'] == 'option' else RULE_TEXT})
     before, after = conditions['before_seconds'], conditions['after_seconds']
-    if before or after:
+    if (before is not None and before > 0) or (after is not None and after > 0):
         limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(before, after))})
     if conditions['settings_variants'] > 1:
         limits.append({'code': 'different_settings',

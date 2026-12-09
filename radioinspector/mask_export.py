@@ -39,7 +39,8 @@ def _require(condition, message=DAMAGED):
 
 def read_mask(path) -> dict:
     """The mask by table from its file, parsed by the core exactly as a client of the core parses it."""
-    raw = Path(path).read_bytes()
+    with Path(path).open('rb') as source:
+        raw = source.read(MAX_MASK_BYTES + 1)
     _require(len(raw) <= MAX_MASK_BYTES, 'Файл маски превышает 65 536 байт')
     try:
         return parse_spectral_mask(raw.decode('utf-8'))

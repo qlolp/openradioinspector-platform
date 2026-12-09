@@ -17,14 +17,19 @@ from __future__ import annotations
 
 import hashlib
 import json
+import numpy as np
 
 from .archive_baseline import IN_RUNS, MAX_SHOWN_BINS, MAX_SHOWN_RUNS, OF_RUNS
+from .archive_reader import _UtcClock
 from .contracts import Sweep
-from .exceedance_period import MAX_KEPT_REGIONS, TRACK_TEXT, Builder, Voice, render
+from .exceedance_period import MAX_KEPT_REGIONS, TRACK_TEXT, Builder, Voice, _exact, render
 from .observation_conclusion import IDENTIFICATION_TEXT, level_limits
 from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _edges, _period_text, period_bounds
 from .report_text import SWEEPS, decimal_text, plural, shown
-from .spectral_mask import MaskIncompatibleError, calculate_sweep_mask, parse_spectral_mask
+from .spectral_mask import MAX_FREQUENCY_HZ, MaskIncompatibleError, _interpolate, calculate_sweep_mask, parse_spectral_mask
+from .sweep_comparison import MAX_COMPARISON_POINTS
+from .sweep_settings import SettingsKeyCache
+from .sweep_threshold import exceedance_regions
 
 METHOD = 'archive_spectral_mask_period'
 MAX_SHOWN_REGIONS = 20
@@ -80,6 +85,88 @@ def _line(item: dict, text: str) -> dict:
         raise ValueError(UNFIT.format(sweep=shown(item['id']), reason=exc)) from exc
 
 
+class _FastMaskKernel:
+    """Bit-exact fast path for calculate_sweep_mask over archive sweep dicts with constant mask."""
+
+    __slots__ = (
+        'vertices', 'text', 'clock', 'settings_cache',
+        '_cached_grid', '_threshold_arr', '_bounds',
+    )
+
+    def __init__(self, checked: dict, text: str) -> None:
+        self.vertices = checked['vertices']
+        self.text = text
+        self.clock = _UtcClock()
+        self.settings_cache = SettingsKeyCache()
+        self._cached_grid: list | None = None
+        self._threshold_arr: np.ndarray | None = None
+        self._bounds: tuple[float, float] = (0.0, 0.0)
+
+    def __call__(self, item: dict) -> dict:
+        try:
+            session_id = item['session_id']
+            stream_id = item['stream_id']
+            interval = item['interval']
+            grid = item['frequencies_hz']
+            levels = item['levels']
+            if not (isinstance(session_id, str) and session_id.strip() and session_id == session_id.strip()
+                    and isinstance(stream_id, str) and stream_id.strip()
+                    and item.get('level_unit') == 'dBm'
+                    and isinstance(interval, dict) and 'started_at' in interval and 'ended_at' in interval
+                    and isinstance(grid, (list, tuple)) and 1 <= len(grid) <= MAX_COMPARISON_POINTS
+                    and isinstance(levels, (list, tuple)) and len(levels) == len(grid)):
+                return _line(item, self.text)
+            st_us, _ = self.clock.parse(interval['started_at'])
+            en_us, _ = self.clock.parse(interval['ended_at'])
+            if en_us < st_us:
+                return _line(item, self.text)
+            if not set(map(type, levels)) <= {int, float}:
+                return _line(item, self.text)
+            levels_arr = np.asarray(levels, dtype=np.float64)
+            if not np.isfinite(levels_arr).all():
+                return _line(item, self.text)
+            settings_key = self.settings_cache.key(item.get('settings'))
+            if grid != self._cached_grid:
+                vertices = self.vertices
+                if (any(type(hz) is not int or not 0 <= hz <= MAX_FREQUENCY_HZ for hz in grid)
+                        or any(b < a for a, b in zip(grid, grid[1:]))
+                        or grid[0] < vertices[0]['frequency_hz']
+                        or grid[-1] > vertices[-1]['frequency_hz']):
+                    return _line(item, self.text)
+                threshold = []
+                segment = 0
+                last_seg = len(vertices) - 2
+                for frequency in grid:
+                    while segment < last_seg and frequency > vertices[segment + 1]['frequency_hz']:
+                        segment += 1
+                    threshold.append(_interpolate(frequency, vertices[segment], vertices[segment + 1]))
+                threshold_arr = np.asarray(threshold, dtype=np.float64)
+                if not np.isfinite(threshold_arr).all():
+                    return _line(item, self.text)
+                self._cached_grid = list(grid)
+                self._threshold_arr = threshold_arr
+                self._bounds = (_exact(float(threshold_arr.min())), _exact(float(threshold_arr.max())))
+        except Exception:
+            return _line(item, self.text)
+
+        with np.errstate(over='ignore', invalid='ignore'):
+            excess_arr = levels_arr - self._threshold_arr
+        if not np.isfinite(excess_arr).all():
+            return _line(item, self.text)
+        if float(excess_arr.max()) <= 0.0:
+            return {
+                '_threshold_bounds': self._bounds, '_settings_key': settings_key,
+                'excess_levels': (), 'regions': (), 'exceedance_points': 0, 'region_count': 0,
+            }
+        excess_list = excess_arr.tolist()
+        regions = exceedance_regions(grid, excess_list)
+        return {
+            '_threshold_bounds': self._bounds, '_settings_key': settings_key,
+            'excess_levels': excess_list, 'regions': regions,
+            'exceedance_points': sum(r['points'] for r in regions), 'region_count': len(regions),
+        }
+
+
 def build_mask(items, mask, *, start=None, until=None, boundary=None) -> dict:
     """Consume the sweeps of a period as ``archive_reader.period`` yields them; return what they show against ``mask``.
 
@@ -97,7 +184,7 @@ def build_mask(items, mask, *, start=None, until=None, boundary=None) -> dict:
     period_bounds(start, until)
     if type(boundary) is not int or boundary < 0:
         raise ValueError('Граница поступления должна быть целым неотрицательным числом')
-    builder = Builder(lambda item: _line(item, text), MAX_KEPT_REGIONS)
+    builder = Builder(_FastMaskKernel(checked, text), MAX_KEPT_REGIONS)
     for item in items:
         builder.add(item)
     found = builder.found(start, until, boundary, NO_SWEEPS)
@@ -136,9 +223,9 @@ def _limits(conditions: dict, runs: list, registered: dict) -> list:
         where = (' и '.join(f'участка {number}' for number, _ in varied) if len(varied) <= 3
                  else plural(len(varied), *OF_RUNS))
         limits.append({'code': 'different_settings', 'text': SETTINGS_TEXT.format(where=where)})
-    if conditions['before_seconds'] or conditions['after_seconds']:
-        limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(
-            conditions['before_seconds'], conditions['after_seconds']))})
+    before, after = conditions['before_seconds'], conditions['after_seconds']
+    if (before is not None and before > 0) or (after is not None and after > 0):
+        limits.append({'code': 'period_edges', 'text': EDGES_TEXT.format(edges=_edges(before, after))})
     if len(runs) > 1:
         limits.append({'code': 'several_runs', 'text': RUNS_TEXT})
     return limits
