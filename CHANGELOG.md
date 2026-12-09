@@ -8,12 +8,30 @@ Workbench, объектный контроль РЧО и capability-gated раз
 заявляются. [Карта](docs/product-spectrum-guard-roadmap.md) · [Дорожная карта](docs/roadmap.md)
 
 - Документированы границы продукта и фазы 0.5–0.7.
-- Web-пульт: Settings hub, measurement-first компоновка, постоянная боковая
-  панель событий, realtime-баннер `NewUnknown`.
-- Signal ID Workbench v1: параметры, recognition, known/allowed, экспорт
-  карточки, чеклист disposition и журнал смены объекта.
-- Проверено на синтетических сценариях и клиентских тестах; аппаратная
-  приёмка не заявлена.
+- Web-пульт и нативный пульт macOS `DvoynoyObzor` (`SpektrKomandy`): Settings
+  hub, measurement-first компоновка, постоянная боковая панель событий,
+  realtime-баннер `NewUnknown`, переход на `GET /api/v1/workers/counts` при
+  HTTP 413 `worker_summary_limit_exceeded` и устранение самоотмен потокового
+  рендера 10/60 Гц на macOS.
+- Signal ID Workbench и объектный контроль РЧО (Phases 2–4 в `ori-guard`,
+  WebUI/Windows и macOS `DvoynoyObzor`): аддитивные `interference_hypotheses`
+  и `baseline_comparison` в `/events/{id}/recognition`, паспорт сигнала,
+  one-click в `known-signals`/`allowed`, экспорт карточки `ori.event-card.v1`,
+  шаблон обхода 10 кГц ≤ 1,3 ГГц, чеклист disposition, журнал смены
+  `ori.shift-journal.v1`, прослушивание AF-клипов с пресетами окна,
+  capability-gated `decoded_mode` и изолированный Wi‑Fi-инвентарь 2,4/5 ГГц
+  `ori.wifi-inventory.v1`.
+- Совместный приём трёх приборов на сетке 15–800 МГц с шагом 10 кГц
+  (`duty-evidence`) и независимая проверка архивного пика тремя приёмниками
+  (`peak-checks`) в WebUI/Windows и macOS `DvoynoyObzor` с атомарной фиксацией
+  исходного снимка, сбросом состояния при смене сеанса и верифицированным
+  возвратом аппаратного профиля RF Explorer (`Normal` / `Max Hold`).
+  [Общий диапазон](docs/receiver-grid.md) · [Проверка пика](docs/receiver-peak-check.md)
+- Ускорение горячих путей Rust `ori-monitoring` (`Detector::step`,
+  `build_baseline`), `ori-archive` и Python-отчётов границ наблюдения по архиву
+  при побитовом сохранении результатов и укреплённых fail-closed проверках.
+- Проверено на синтетических сценариях и клиентских тестах (`hardware_tested: false`);
+  аппаратная приёмка не заявлена.
 - Границы перехвата по интервалам свипов окна N1/N2: три оценки (`lower`,
   `sequential`, `upper`), слепое время и гарантированные длительности для
   передачи заданной длительности. Реализованы read-only маршрут
