@@ -29,48 +29,49 @@ def request(durations=(2.5, 0.05, 0.5), *, sweep_id="sweep-2", before=1, after=1
 
 class SweepInterceptServiceTests(unittest.TestCase):
     def test_capabilities_expose_sweep_intercept_and_service_is_read_only(self):
-        with tempfile.TemporaryDirectory() as directory:
-            database = Path(directory) / "sessions.sqlite3"
-            store = SQLiteSessionStore(str(database))
-            self.addCleanup(store.close)
-            service = SessionService(store=store)
-            self.addCleanup(service.close)
-            self.assertIs(service.capabilities()["features"]["sweep_intercept"], True)
-            session = create_session(service)
-            stream_id = session.streams[0].id
-            for index in (1, 2, 3):
-                service.ingest_sweep(measurement(session.id, stream_id, index))
-            before_events = copy.deepcopy(service.events())
-            before_bytes = database.read_bytes()
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        database = Path(temporary.name) / "sessions.sqlite3"
+        store = SQLiteSessionStore(str(database))
+        self.addCleanup(store.close)
+        service = SessionService(store=store)
+        self.addCleanup(service.close)
+        self.assertIs(service.capabilities()["features"]["sweep_intercept"], True)
+        session = create_session(service)
+        stream_id = session.streams[0].id
+        for index in (1, 2, 3):
+            service.ingest_sweep(measurement(session.id, stream_id, index))
+        before_events = copy.deepcopy(service.events())
+        before_bytes = database.read_bytes()
 
-            result = service.sweep_intercept(session.id, request())
-            self.assertEqual(result["durations_seconds"], [0.05, 0.5, 2.5])
-            expected = summarize_intercept(
-                service.sweep_context(session.id, {"sweep_id": "sweep-2", "before": 1, "after": 1}),
-                [0.05, 0.5, 2.5],
-            )
-            self.assertEqual(result["intercept"], expected)
-            self.assertIsNone(result["intercept"]["detection_probability"])
-            self.assertEqual(result["intercept"]["cycle_count"], 2)
+        result = service.sweep_intercept(session.id, request())
+        self.assertEqual(result["durations_seconds"], [0.05, 0.5, 2.5])
+        expected = summarize_intercept(
+            service.sweep_context(session.id, {"sweep_id": "sweep-2", "before": 1, "after": 1}),
+            [0.05, 0.5, 2.5],
+        )
+        self.assertEqual(result["intercept"], expected)
+        self.assertIsNone(result["intercept"]["detection_probability"])
+        self.assertEqual(result["intercept"]["cycle_count"], 2)
 
-            # Single-sweep window (0 cycles): bounds and guaranteed_seconds are None, never fabricated.
-            zero_cycle = service.sweep_intercept(
-                session.id, request([0.5, 2.0], sweep_id="sweep-2", before=0, after=0)
+        # Single-sweep window (0 cycles): bounds and guaranteed_seconds are None, never fabricated.
+        zero_cycle = service.sweep_intercept(
+            session.id, request([0.5, 2.0], sweep_id="sweep-2", before=0, after=0)
+        )
+        self.assertEqual(zero_cycle["intercept"]["cycle_count"], 0)
+        self.assertIsNone(zero_cycle["intercept"]["covered_fraction"])
+        self.assertEqual(
+            zero_cycle["intercept"]["guaranteed_seconds"],
+            {"lower": None, "sequential": None, "upper": None},
+        )
+        self.assertTrue(
+            all(
+                row["lower"] is None and row["sequential"] is None and row["upper"] is None
+                for row in zero_cycle["intercept"]["intercept"]
             )
-            self.assertEqual(zero_cycle["intercept"]["cycle_count"], 0)
-            self.assertIsNone(zero_cycle["intercept"]["covered_fraction"])
-            self.assertEqual(
-                zero_cycle["intercept"]["guaranteed_seconds"],
-                {"lower": None, "sequential": None, "upper": None},
-            )
-            self.assertTrue(
-                all(
-                    row["lower"] is None and row["sequential"] is None and row["upper"] is None
-                    for row in zero_cycle["intercept"]["intercept"]
-                )
-            )
-            self.assertEqual(service.events(), before_events)
-            self.assertEqual(database.read_bytes(), before_bytes)
+        )
+        self.assertEqual(service.events(), before_events)
+        self.assertEqual(database.read_bytes(), before_bytes)
 
     def test_rejects_invalid_requests_and_missing_targets(self):
         service = SessionService()
