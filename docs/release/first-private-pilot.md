@@ -5,9 +5,9 @@
 | Цель | Частный результат | Следующий этап |
 |---|---|---|
 | macos | Персональный ad-hoc DMG (`signing=engineering`) либо подписанный и нотарифицированный Developer ID DMG (`signing=developer-id`, Apple Silicon) | Реальная установка на MacBook Air и 8-часовая смена; для `developer-id` задайте переменные и секреты Apple (`MAC_CERTIFICATE_SHA1`, `MAC_TEAM_ID`, профиль `NOTARY_KEYCHAIN_PROFILE` либо `MAC_CERTIFICATE_P12_B64`/`MAC_CERTIFICATE_PASSWORD`/`NOTARY_PRIVATE_KEY_B64`/`NOTARY_KEY_ID`/`NOTARY_ISSUER`). |
-| windows | NSIS, Windows x64, локальный узел и WebView2 | Установка на Windows 11, затем сборка и приёмка окончательных файлов с Authenticode. |
-| pi | DEB для Raspberry Pi 5 arm64 | Приёмка установленного окончательного пакета на Pi с SSD. |
-| linux-amd64 | DEB для Debian x86-64 | Чистая установка окончательного DEB на Debian 12 и 13, аппаратная смена на Debian 13. |
+| windows | NSIS, Windows x64, локальный узел и WebView2 (`signing=engineering` или подписанный RFC 3161 `signing=authenticode`) | Установка на Windows 11, затем сборка и приёмка окончательных файлов с Authenticode (`WINDOWS_SIGNING_PROVIDER`, `WINDOWS_CERTIFICATE_SHA1` / `WINDOWS_CERT_SUBJECT`, `WINDOWS_TIMESTAMP_URL`). |
+| pi | DEB для Raspberry Pi 5 arm64 (`signing=engineering` или канонический `signing=distribution` 0.4.0) | Приёмка установленного окончательного пакета на Pi с SSD. |
+| linux-amd64 | DEB для Debian x86-64 (`signing=engineering` или канонический `signing=distribution` 0.4.0) | Чистая установка окончательного DEB на Debian 12 и 13, аппаратная смена на Debian 13. |
 | android | Инженерный APK и release AAB | Для внутреннего трека выбрать следующий свободный versionCode и подписать upload-ключом. Проверить на S22 Ultra. |
 | ios | Архив устройства Field.xcarchive.zip без подписи | Подписать и экспортировать принятую сборку на машине издателя, доставить через TestFlight и проверить на физическом iPhone. |
 

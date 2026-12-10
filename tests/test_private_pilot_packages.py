@@ -221,3 +221,92 @@ class PilotPackageTests(unittest.TestCase):
                         self.assertEqual(result["signing"], "developer-id")
                 actions = [c[0][2] for c in calls if "signing_keychain.py" in c[0][1]]
                 self.assertEqual(actions, ["prepare", "cleanup"])
+
+    def test_authenticode_and_distribution_signing_modes_and_fail_closed_checks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sha = "1" * 40
+            win_exe = root / "OpenRadioInspector-0.4.0-windows-x64.exe"
+            win_exe.write_bytes(b"signed-windows-nsis")
+            wrong_win = root / "OpenRadioInspector-0.4.0-rc1-windows.exe"
+            wrong_win.write_bytes(b"wrong-name")
+
+            with self.assertRaisesRegex(ValueError, "only supported for windows"):
+                pilot.stage([win_exe], root / "bad-target", sha, "macos", signing="authenticode")
+            with self.assertRaisesRegex(ValueError, "must be named"):
+                pilot.stage([wrong_win], root / "bad-name", sha, "windows", signing="authenticode")
+
+            win_dest = root / "win-auth"
+            win_manifest = pilot.stage([win_exe], win_dest, sha, "windows", signing="authenticode")
+            self.assertEqual(win_manifest["channel"], "authenticode-pilot")
+            self.assertEqual(win_manifest["signing"], "authenticode")
+            self.assertEqual(pilot.verify(win_dest, sha, "windows", signing="authenticode"), win_manifest)
+
+            for target, name in (
+                ("pi", "OpenRadioInspector-0.4.0-pi-arm64.deb"),
+                ("linux-amd64", "OpenRadioInspector-0.4.0-linux-amd64.deb"),
+            ):
+                deb = root / name
+                deb.write_bytes(b"deb-bytes-" + target.encode())
+                dest = root / f"dist-{target}"
+                m = pilot.stage([deb], dest, sha, target, signing="distribution")
+                self.assertEqual(m["channel"], "distribution-pilot")
+                self.assertEqual(m["signing"], "debian-sha256")
+                self.assertEqual(pilot.verify(dest, sha, target, signing="distribution"), m)
+
+    def test_authenticode_build_requires_credentials_and_verifies_frozen_manifest(self):
+        sha = "2" * 40
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp) / "win-out"
+            with patch.object(pilot.subprocess, "check_output", side_effect=[sha, ""]), \
+                    patch.object(pilot.platform, "system", return_value="Windows"), \
+                    patch.object(pilot.platform, "machine", return_value="AMD64"), \
+                    patch.dict(os.environ, {}, clear=True), \
+                    patch.object(pilot.subprocess, "run") as run_mock:
+                with self.assertRaisesRegex(ValueError, "ORI_WINDOWS_TIMESTAMP_URL"):
+                    pilot.build("windows", sha, dest, signing="authenticode")
+                run_mock.assert_not_called()
+
+            env = {
+                "ORI_WINDOWS_SIGNING_PROVIDER": "azure",
+                "ORI_WINDOWS_TIMESTAMP_URL": "http://timestamp.acs.microsoft.com",
+                "ORI_WINDOWS_CERT_SUBJECT": "CN=OpenRadioInspector",
+                "ORI_AZURE_SIGNING_ENDPOINT": "https://eus.codesigning.azure.net",
+                "ORI_AZURE_SIGNING_ACCOUNT": "ori-acct",
+                "ORI_AZURE_SIGNING_PROFILE": "ori-public",
+                "PATH": "/fake/bin",
+            }
+            calls = []
+
+            def fake_which(cmd, path=None):
+                return f"/fake/bin/{cmd}" if cmd in ("npm.cmd", "pwsh") else None
+
+            def fake_run(cmd, cwd=None, env=None, check=False):
+                calls.append(list(cmd))
+                if any("build_signed.ps1" in part for part in cmd):
+                    out_dir = Path(cmd[cmd.index("-Output") + 1])
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    (out_dir / "OpenRadioInspector-0.4.0-windows-x64.exe").write_bytes(b"authenticode-exe")
+                    (out_dir / "windows-manifest.json").write_text(
+                        json.dumps({
+                            "signing": {
+                                "kind": "authenticode",
+                                "certificate_sha1": "a" * 40,
+                                "timestamp": "RFC3161-SHA256",
+                                "verified": ["ori-core", "ori-supervisor", "ui", "nsis"],
+                            }
+                        }),
+                        encoding="utf-8",
+                    )
+
+            with patch.object(pilot.subprocess, "check_output", side_effect=[sha, ""]), \
+                    patch.object(pilot.platform, "system", return_value="Windows"), \
+                    patch.object(pilot.platform, "machine", return_value="AMD64"), \
+                    patch.object(pilot.shutil, "which", side_effect=fake_which), \
+                    patch.dict(os.environ, env, clear=True), \
+                    patch.object(pilot.subprocess, "run", side_effect=fake_run):
+                result = pilot.build("windows", sha, dest, signing="authenticode")
+                self.assertEqual(result["channel"], "authenticode-pilot")
+                self.assertEqual(result["signing"], "authenticode")
+                self.assertTrue(any("azure-signing.ps1" in " ".join(c) for c in calls))
+                self.assertTrue(any("build_signed.ps1" in " ".join(c) for c in calls))

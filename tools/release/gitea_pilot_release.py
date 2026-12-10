@@ -27,7 +27,7 @@ REPO_RE = re.compile(r"^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$")
 SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 FILENAME_RE = re.compile(r"^[A-Za-z0-9_.+ -]+$")
-SIGNING_MODES = ("adhoc", "engineering", "developer-id")
+SIGNING_MODES = ("adhoc", "engineering", "developer-id", "authenticode", "distribution")
 MAX_METADATA_BYTES = 1024 * 1024
 CHUNK_SIZE = 1024 * 1024
 DEFAULT_TIMEOUT = 60
@@ -135,14 +135,40 @@ def parse_sha256sums(raw: bytes) -> dict[str, str]:
     return result
 
 
+def _validate_require_signing_option(target: str, require_signing: str | None) -> None:
+    if require_signing is None:
+        return
+    if require_signing not in SIGNING_MODES:
+        raise GiteaReleaseError(f"unsupported signing mode: {require_signing}")
+    if require_signing in ("developer-id", "adhoc") and target != "macos":
+        raise GiteaReleaseError(f"--require-signing {require_signing!r} is only defined for macos targets")
+    if require_signing == "authenticode" and target != "windows":
+        raise GiteaReleaseError("--require-signing 'authenticode' is only defined for windows targets")
+    if require_signing == "distribution" and target not in ("pi", "linux-amd64"):
+        raise GiteaReleaseError("--require-signing 'distribution' is only defined for pi and linux-amd64 targets")
+
+
+def _pilot_mode_from_manifest(manifest: dict, target: str) -> str:
+    signing = manifest.get("signing")
+    if signing == "developer-id" and target == "macos":
+        return "developer-id"
+    if signing == "authenticode" and target == "windows":
+        return "authenticode"
+    if signing == "debian-sha256" and target in ("pi", "linux-amd64"):
+        return "distribution"
+    return "engineering"
+
+
 def _check_signing_policy(
     manifest: dict, target: str, require_signing: str | None
 ) -> str | None:
     signing = manifest.get("signing")
-    if target == "macos" and signing is not None and signing not in SIGNING_MODES:
+    allowed_manifest_signing = (None, "adhoc", "engineering", "developer-id", "authenticode", "debian-sha256")
+    if signing not in allowed_manifest_signing:
         raise GiteaReleaseError(f"unexpected signing metadata in pilot.json: {signing!r}")
     if require_signing is None:
         return signing
+    _validate_require_signing_option(target, require_signing)
     if require_signing == "developer-id":
         if signing != "developer-id" or manifest.get("channel") != "developer-id-pilot":
             raise GiteaReleaseError(
@@ -152,6 +178,24 @@ def _check_signing_policy(
             raise GiteaReleaseError(
                 "refusing to publish an ad-hoc DMG under --require-signing developer-id"
             )
+        return signing
+    if require_signing == "authenticode":
+        if signing != "authenticode" or manifest.get("channel") != "authenticode-pilot":
+            raise GiteaReleaseError(
+                f"pilot.json signing mode {signing!r} does not satisfy --require-signing 'authenticode'"
+            )
+        expected_name = pilot_packages.DISTRIBUTION_ARTIFACTS["windows"]
+        if [entry["name"] for entry in manifest["files"]] != [expected_name]:
+            raise GiteaReleaseError(f"Authenticode Windows release must stage {expected_name}")
+        return signing
+    if require_signing == "distribution":
+        if signing != "debian-sha256" or manifest.get("channel") != "distribution-pilot":
+            raise GiteaReleaseError(
+                f"pilot.json signing mode {signing!r} does not satisfy --require-signing 'distribution'"
+            )
+        expected_name = pilot_packages.DISTRIBUTION_ARTIFACTS[target]
+        if [entry["name"] for entry in manifest["files"]] != [expected_name]:
+            raise GiteaReleaseError(f"distribution {target} release must stage {expected_name}")
         return signing
     if manifest.get("channel") != "engineering-pilot" or signing not in (
         None,
@@ -187,23 +231,17 @@ def verify_local_inventory(
     validate_revision(revision)
     if target not in pilot_packages.PLATFORMS:
         raise GiteaReleaseError(f"unsupported pilot platform: {target}")
-    if require_signing is not None:
-        if target != "macos":
-            raise GiteaReleaseError("--require-signing is only defined for macos targets")
-        if require_signing not in SIGNING_MODES:
-            raise GiteaReleaseError(f"unsupported signing mode: {require_signing}")
-    declared = None
+    _validate_require_signing_option(target, require_signing)
+    parsed_manifest: dict = {}
     manifest_path = directory / "pilot.json"
     if manifest_path.is_file() and not manifest_path.is_symlink():
         try:
-            declared = json.loads(manifest_path.read_text(encoding="utf-8")).get("signing")
+            parsed_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError):
-            declared = None
+            parsed_manifest = {}
     try:
-        if declared == "developer-id" and target == "macos":
-            manifest = pilot_packages.verify(directory, revision, target, signing="developer-id")
-        else:
-            manifest = pilot_packages.verify(directory, revision, target)
+        mode = _pilot_mode_from_manifest(parsed_manifest, target) if isinstance(parsed_manifest, dict) else "engineering"
+        manifest = pilot_packages.verify(directory, revision, target, signing=mode)
     except (OSError, ValueError, KeyError, json.JSONDecodeError) as error:
         raise GiteaReleaseError(f"local pilot package verification failed: {error}") from error
 
@@ -542,8 +580,7 @@ def verify_remote_release(
     validate_tag(tag)
     if target not in pilot_packages.PLATFORMS:
         raise GiteaReleaseError(f"unsupported pilot platform: {target}")
-    if require_signing is not None and (target != "macos" or require_signing not in SIGNING_MODES):
-        raise GiteaReleaseError("invalid --require-signing combination")
+    _validate_require_signing_option(target, require_signing)
 
     client = GiteaClient(server, repo, token, allow_loopback_http=allow_loopback_http)
     release = client.request_json("GET", f"/releases/tags/{urllib.parse.quote(tag, safe='')}", allow_404=True)
@@ -574,7 +611,8 @@ def verify_remote_release(
     if manifest_raw is None or manifest_sha != expected_digests["pilot.json"] or manifest_size != assets_by_name["pilot.json"].get("size"):
         raise GiteaReleaseError("remote pilot.json digest differs from SHA256SUMS")
     manifest = json.loads(manifest_raw.decode("utf-8"))
-    expected_channel = "developer-id-pilot" if manifest.get("signing") == "developer-id" else "engineering-pilot"
+    mode = _pilot_mode_from_manifest(manifest, target)
+    expected_channel = pilot_packages._expected_channel(mode)
     if (manifest.get("source_sha") != revision or manifest.get("platform") != target
             or manifest.get("channel") != expected_channel):
         raise GiteaReleaseError("remote pilot.json identity mismatch")

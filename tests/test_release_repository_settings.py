@@ -173,6 +173,26 @@ class RepositorySettingsTests(unittest.TestCase):
                 self.assertEqual(policy.main(), 1)
                 gh.assert_called_once_with("GET", "repos/" + policy.REPOSITORY)
 
+    def test_storefront_configuration_applies_main_and_tag_rulesets_and_immutability(self):
+        api = FakeGitHub()
+        api.source_branches = {"main"}
+        self.assertTrue(policy.configure_storefront(api, apply=False))
+        self.assertEqual(api.writes, [])
+        self.assertEqual(policy.configure_storefront(api, apply=True), [])
+        api.writes.clear()
+        self.assertEqual(policy.configure_storefront(api, apply=False), [])
+        self.assertTrue(api.immutable)
+        branch_rule = api.rule("branch")
+        self.assertEqual(branch_rule["name"], policy.STOREFRONT_BRANCH_RULE)
+        self.assertEqual(branch_rule["conditions"]["ref_name"]["include"], ["refs/heads/main"])
+        tag_rule = api.rule("tag")
+        self.assertCountEqual(tag_rule["conditions"]["ref_name"]["include"], policy.RELEASE_TAG_REFS)
+
+        argv = ["repository_settings", "--repo", policy.STOREFRONT, "--apply"]
+        bad_repo = {"full_name": policy.STOREFRONT, "visibility": "private", "fork": False, "archived": False, "default_branch": "main"}
+        with patch("sys.argv", argv), patch.object(policy, "github", return_value=bad_repo), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(policy.main(), 1)
+
 
 class ReleaseAuthorizationTests(unittest.TestCase):
     def test_immutable_publication_requires_the_planned_tag_and_active_server_policies(self):
