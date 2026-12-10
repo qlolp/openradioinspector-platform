@@ -93,6 +93,7 @@ public let operations: [String: OperationDescriptor] = [
     "get_api_v1_sessions_id_observations": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/observations", query: ["stream_id", "limit"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_observations": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/observations", query: [], maxRequestBytes: 16777216),
     "post_api_v1_sessions_id_observations_batch": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/observations/batch", query: [], maxRequestBytes: 16777216),
+    "post_api_v1_sessions_id_period_conclusion": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/period-conclusion", query: [], maxRequestBytes: 65536),
     "post_api_v1_sessions_id_phonogram_frames": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/phonogram/frames", query: [], maxRequestBytes: 16777216),
     "post_api_v1_sessions_id_phonogram_start": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/phonogram/start", query: [], maxRequestBytes: 65536),
     "get_api_v1_sessions_id_phonogram_status": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/phonogram/status", query: ["stream_id"], maxRequestBytes: nil),

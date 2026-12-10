@@ -418,6 +418,8 @@
             <button id="context-conclusion-export" class="button" type="button" disabled>Экспорт заключения JSON</button>
             <button id="context-journal-run" class="button" type="button" disabled>Журнал сеанса</button>
             <button id="context-journal-export" class="button" type="button" disabled>Экспорт журнала JSON</button>
+            <button id="context-period-run" class="button" type="button" disabled>Заключение за период</button>
+            <button id="context-period-export" class="button" type="button" disabled>Экспорт периода JSON</button>
             <button id="context-clear" class="button" type="button">Снять якорь и окно</button>
           </div>
           <p>Начальные N1=2 и N2=2 — примеры. Новые свипы не меняют закреплённый якорь или результат; недостающие стороны показываются явно, без ожидания новых данных. Выбранный исходный свип сохраняется локально после ухода из полученного списка: повторная загрузка по кнопке проверит новое окно архива. Редактирование очищает результат; смена области и потеря соединения также сбрасывают сохранённый выбор. Выберите строку, чтобы увидеть все исходные точки её спектра в dBm на общей сетке частот, без интерполяции.</p>
@@ -432,6 +434,8 @@
           <pre id="context-conclusion" aria-live="polite"></pre>
           <p>Журнал сеанса по архиву — события сеанса и непрерывность записи выбранного потока (разрывы длиннее трёх медианных циклов либо заданного порога), со сверяемыми SHA-256 записи и журнала. Описывает запись, а не эфир.</p>
           <pre id="context-journal" aria-live="polite"></pre>
+          <p>Заключение за период по архиву — участки с постоянной сеткой частот за выбранный период UTC (или весь архив потока), превышения порога dBm, временные границы перехвата внутри каждого участка, промежутки между свипами и перечень того, что данные не доказывают («не обнаружено» не означает «отсутствует»).</p>
+          <pre id="context-period" aria-live="polite"></pre>
           <ol id="context-items" aria-label="Все свипы контекста с offset, ID, UTC и записанными настройками"></ol>
           <p id="context-selected"></p>
           <canvas id="context-canvas" width="960" height="280" role="img" aria-label="Исходный спектр выбранного свипа контекста, dBm" hidden></canvas>

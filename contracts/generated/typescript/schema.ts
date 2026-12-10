@@ -2951,6 +2951,12 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/observations/batch",
     "query": []
   },
+  "post_api_v1_sessions_id_period_conclusion": {
+    "max_request_bytes": 65536,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/period-conclusion",
+    "query": []
+  },
   "post_api_v1_sessions_id_phonogram_frames": {
     "max_request_bytes": 16777216,
     "method": "POST",

@@ -2,12 +2,12 @@
   "use strict";
 
   // Read-only archive presentation. Window selection and compatibility belong to the core.
-  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept", "conclusion-run", "conclusion-export", "conclusion", "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal"]
+  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept", "conclusion-run", "conclusion-export", "conclusion", "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal", "period-run", "period-export", "period"]
     .map(name => [name, document.getElementById(`context-${name}`)]));
   if (!dom.status) return;
   const MAX_RESPONSE_BYTES = 2000000;
   let scope = "", snapshot = {}, sweeps = [], pending = null, generation = 0, pinned = null, result = null, chosen = null;
-  let connected = true, suspended = false, resultJSON = null, interceptJSON = null, conclusionJSON = null, journalJSON = null;
+  let connected = true, suspended = false, resultJSON = null, interceptJSON = null, conclusionJSON = null, journalJSON = null, periodJSON = null;
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const finite = value => typeof value === "number" && Number.isFinite(value);
   const scopeIdentity = value => typeof value === "string" && value.trim().length > 0 &&
@@ -192,7 +192,8 @@
     if (dom.intercept) dom.intercept.textContent = "";
     if (dom.conclusion) dom.conclusion.textContent = "";
     if (dom.journal) dom.journal.textContent = "";
-    result = null; resultJSON = null; interceptJSON = null; conclusionJSON = null; journalJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
+    if (dom.period) dom.period.textContent = "";
+    result = null; resultJSON = null; interceptJSON = null; conclusionJSON = null; journalJSON = null; periodJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
     dom.canvas.hidden = true; dom.canvas.getContext("2d").clearRect(0, 0, dom.canvas.width, dom.canvas.height);
   }
   function candidate() { return chosen?.id === dom.anchor.value ? chosen : sweeps.find(item => item.id === dom.anchor.value); }
@@ -202,11 +203,14 @@
     dom["occupancy-run"].disabled = dom.run.disabled;
     if (dom["intercept-run"]) dom["intercept-run"].disabled = dom.run.disabled;
     if (dom["conclusion-run"]) dom["conclusion-run"].disabled = dom.run.disabled;
-    if (dom["journal-run"]) dom["journal-run"].disabled = suspended || !connected || Boolean(pending) || !snapshot.sessionId || !snapshot.streamId;
+    const archiveReady = !suspended && connected && !pending && Boolean(snapshot.sessionId) && Boolean(snapshot.streamId);
+    if (dom["journal-run"]) dom["journal-run"].disabled = !archiveReady;
+    if (dom["period-run"]) dom["period-run"].disabled = !archiveReady;
     if (dom.export) dom.export.disabled = suspended || !connected || Boolean(pending) || !resultJSON;
     if (dom["intercept-export"]) dom["intercept-export"].disabled = suspended || !connected || Boolean(pending) || !interceptJSON;
     if (dom["conclusion-export"]) dom["conclusion-export"].disabled = suspended || !connected || Boolean(pending) || !conclusionJSON;
     if (dom["journal-export"]) dom["journal-export"].disabled = suspended || !connected || Boolean(pending) || !journalJSON;
+    if (dom["period-export"]) dom["period-export"].disabled = suspended || !connected || Boolean(pending) || !periodJSON;
     dom.anchor.disabled = suspended || !connected || (!sweeps.length && !chosen);
     dom.source.textContent = source ? `Для следующей загрузки: ${source.id}. ${chosen ? "Выбор сохранён локально; повторная загрузка проверит текущее окно архива." : "Выберите любой полученный dBm свип этого потока."}` : "Нет полученного архивного dBm свипа выбранного потока.";
     dom.pinned.textContent = pinned ? `Зафиксированный якорь (offset 0): ${pinned.source.id}\nСеанс: ${pinned.sessionId} · поток: ${pinned.streamId}\nUTC: ${interval(pinned.source.interval)}\nЗаписанные настройки: ${JSON.stringify(pinned.source.settings)}` : "Якорь не закреплён.";
@@ -469,6 +473,123 @@
   function exportJournalResult() {
     downloadArtifact("openradioinspector-session-journal", journalJSON, "session-journal.json");
   }
+  function exportPeriodResult() {
+    downloadArtifact("openradioinspector-period-conclusion", periodJSON, "period-conclusion.json");
+  }
+  function validatePeriod(envelope, request) {
+    const hex64 = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+    if (!object(envelope) || Object.keys(envelope).length !== 4 ||
+        !Object.hasOwn(envelope, "source") || !Object.hasOwn(envelope, "threshold_dbm") ||
+        !Object.hasOwn(envelope, "durations_seconds") || !Object.hasOwn(envelope, "conclusion")) {
+      throw new Error("Некорректный конверт заключения за период");
+    }
+    if (envelope.threshold_dbm !== request.threshold || !equal(envelope.durations_seconds, request.durations)) {
+      throw new Error("Сервер вернул другой порог или длительности заключения за период");
+    }
+    const src = envelope.source, c = envelope.conclusion;
+    if (!object(src) || src.session_id !== request.sessionId || src.stream_id !== request.streamId ||
+        !Number.isSafeInteger(src.boundary) || src.boundary < 0 ||
+        !Number.isSafeInteger(src.sweeps) || src.sweeps < 1 || !hex64(src.record_sha256) ||
+        (request.from === null ? src.from !== null : typeof src.from !== "string" || !src.from) ||
+        (request.until === null ? src.until !== null : typeof src.until !== "string" || !src.until)) {
+      throw new Error("Некорректный источник заключения за период");
+    }
+    if (!object(c) || c.method !== "archive_period_observation_conclusion" || c.detection_probability !== null ||
+        !equal(c.source, src) || !equal(c.durations_seconds, request.durations) ||
+        !object(c.conditions) || c.conditions.session_id !== src.session_id || c.conditions.stream_id !== src.stream_id ||
+        c.conditions.sweeps !== src.sweeps || c.conditions.boundary !== src.boundary ||
+        !finite(c.conditions.duration_seconds) || c.conditions.duration_seconds < 0 ||
+        !Array.isArray(c.runs) || c.runs.length < 1 || c.conditions.runs !== c.runs.length ||
+        !c.runs.every(r => object(r) && Number.isSafeInteger(r.sweeps) && r.sweeps >= 1 &&
+          Number.isSafeInteger(r.points) && r.points >= 1 && Number.isSafeInteger(r.settings_variants) && r.settings_variants >= 1 &&
+          finite(r.duration_seconds) && r.duration_seconds >= 0 && finite(r.period_share) && r.period_share >= 0) ||
+        c.runs.reduce((a, r) => a + r.sweeps, 0) !== src.sweeps ||
+        !object(c.registered) || c.registered.threshold_dbm !== request.threshold || c.registered.comparison !== "strictly_greater" ||
+        !Number.isSafeInteger(c.registered.exceeding_samples) || c.registered.exceeding_samples < 0 ||
+        !Number.isSafeInteger(c.registered.samples) || c.registered.samples < src.sweeps ||
+        !object(c.peak) || !finite(c.peak.level) || !Number.isSafeInteger(c.peak.run) || c.peak.run < 1 || c.peak.run > c.runs.length ||
+        !object(c.between_sweeps) || c.between_sweeps.count !== src.sweeps - 1 ||
+        !finite(c.between_sweeps.total_seconds) || c.between_sweeps.total_seconds < 0 ||
+        !Array.isArray(c.between_sweeps.largest) || c.between_sweeps.largest.length > 5 ||
+        !Array.isArray(c.not_established) || c.not_established.length < 5 ||
+        !c.not_established.every(e => object(e) && typeof e.code === "string" && typeof e.text === "string" && e.text.length > 0) ||
+        !c.not_established.some(e => e.code === "selection") ||
+        !c.not_established.some(e => e.code === "absence") ||
+        !c.not_established.some(e => e.code === "probability")) {
+      throw new Error("Некорректный результат заключения за период");
+    }
+    return envelope;
+  }
+  function renderPeriod(envelope) {
+    if (!dom.period) return;
+    const c = envelope.conclusion, cond = c.conditions, reg = c.registered, bw = c.between_sweeps, src = envelope.source;
+    const runsLines = c.runs.slice(0, 10).map((r, i) =>
+      `Участок ${i + 1}: ${r.started_at} … ${r.ended_at} (${r.duration_seconds} с) · ${r.min_hz}…${r.max_hz} Гц (${r.points} точек, ${r.sweeps} свипов) · превышений: ${r.registered.exceeding_samples}/${r.sweeps * r.points} · пик ${r.peak.level} dBm на ${r.peak.frequency_hz} Гц (${r.peak.sweep_id})`
+    ).join("\n");
+    const limits = c.not_established.map(e => `- ${e.text}`).join("\n");
+    dom.period.textContent =
+      `Заключение за период по архиву сеанса (не является заключением об отсутствии устройств)\n` +
+      `Сеанс: ${cond.session_id} · поток: ${cond.stream_id} · запись: ${cond.started_at} … ${cond.ended_at} (${cond.duration_seconds} с, ${cond.sweeps} свипов в ${cond.runs} уч.)\n` +
+      `По порогу > ${reg.threshold_dbm} dBm: ${reg.exceeding_samples} из ${reg.samples} отсчётов (участков с превышением: ${reg.runs_with_exceedance}/${c.runs.length}). Пик периода: ${c.peak.level} dBm на ${c.peak.frequency_hz} Гц (${c.peak.sweep_id}, уч. ${c.peak.run})\n` +
+      `Промежутки между свипами: переходов ${bw.count}, всего ${bw.total_seconds} с · Вероятность обнаружения: unknown\n` +
+      `${runsLines}\nSHA-256 записи: ${src.record_sha256}\nЧто этим не доказано:\n${limits}`;
+  }
+  async function loadPeriod() {
+    if (suspended || !connected || pending || !snapshot.sessionId || !snapshot.streamId) return;
+    cancel(); discard(); pinned = null;
+    let request, body;
+    try {
+      if (!scopeIdentity(snapshot.sessionId) || !scopeIdentity(snapshot.streamId)) {
+        throw new Error("Некорректная область сеанса или потока");
+      }
+      const rawThr = (dom.threshold?.value || "").trim();
+      if (!rawThr || !finite(Number(rawThr))) throw new Error("Для заключения за период введите конечный порог dBm");
+      const threshold = Number(rawThr);
+      const durations = parseDurations();
+      const rawFrom = (dom["journal-from"]?.value || "").trim();
+      const rawUntil = (dom["journal-until"]?.value || "").trim();
+      request = {
+        sessionId: snapshot.sessionId,
+        streamId: snapshot.streamId,
+        from: rawFrom === "" ? null : rawFrom,
+        until: rawUntil === "" ? null : rawUntil,
+        threshold,
+        durations,
+      };
+      body = JSON.stringify({
+        stream_id: request.streamId,
+        from: request.from,
+        until: request.until,
+        threshold_dbm: request.threshold,
+        durations_seconds: request.durations,
+      });
+      if (new TextEncoder().encode(body).length > 8192) throw new Error("Запрос превышает предел 8192 байт UTF-8");
+    } catch (error) { dom.status.textContent = error.message; controls(); return; }
+    const current = generation, controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (current !== generation) return;
+      clear(); dom.status.textContent = "Заключение за период недоступно: таймаут 8 секунд. Повторите по кнопке.";
+    }, 8000);
+    pending = { controller, timer }; controls(); dom.status.textContent = "Запрос заключения за период по архиву…";
+    try {
+      const response = await fetch(`/api/v1/sessions/${encodeURIComponent(request.sessionId)}/period-conclusion`, {
+        method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, cache: "no-store", signal: controller.signal, body,
+      });
+      if (current !== generation) { if (response.body?.cancel) cancelReader(response.body); return; }
+      const received = await readPayload(response, controller, current);
+      const payload = received?.payload;
+      if (current !== generation) return;
+      if (payload?.contract !== "openradioinspector-platform" || payload.contract_version !== 1) throw new Error("Неподдерживаемый контракт API");
+      const validated = validatePeriod(payload.data, request);
+      renderPeriod(validated);
+      periodJSON = received.dataJSON;
+      dom.status.textContent = "Заключение за период зафиксировано как read-only снимок архива. Не является заключением об отсутствии устройств.";
+    } catch (error) {
+      if (current === generation) { discard(); dom.status.textContent = `Заключение за период недоступно: ${error.message}. Остальные панели продолжают работать.`; }
+    } finally {
+      window.clearTimeout(timer); if (current === generation) { pending = null; controls(); }
+    }
+  }
   function validateJournal(envelope, request) {
     const hex64 = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
     if (!object(envelope) || Object.keys(envelope).length !== 3 ||
@@ -673,11 +794,13 @@
   dom["intercept-export"]?.addEventListener("click", exportInterceptResult);
   dom["conclusion-export"]?.addEventListener("click", exportConclusionResult);
   dom["journal-export"]?.addEventListener("click", exportJournalResult);
+  dom["period-export"]?.addEventListener("click", exportPeriodResult);
   dom.run.addEventListener("click", () => load("context")); dom.clear.addEventListener("click", clear);
   dom["occupancy-run"].addEventListener("click", () => load("occupancy"));
   dom["intercept-run"]?.addEventListener("click", () => load("intercept"));
   dom["conclusion-run"]?.addEventListener("click", () => load("conclusion"));
   dom["journal-run"]?.addEventListener("click", loadJournal);
+  dom["period-run"]?.addEventListener("click", loadPeriod);
   for (const name of ["before", "after", "anchor", "threshold", "durations", "journal-from", "journal-until", "journal-gap"]) dom[name]?.addEventListener(name === "anchor" ? "change" : "input", () => {
     if (name === "anchor") {
       const source = sweeps.find(item => item.id === dom.anchor.value);

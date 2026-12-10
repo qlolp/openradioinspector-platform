@@ -22,6 +22,7 @@ final class SweepContextModel: ObservableObject {
     @Published private(set) var interceptResult: PlatformSweepIntercept?
     @Published private(set) var conclusionResult: PlatformObservationConclusion?
     @Published private(set) var journalResult: PlatformSessionJournal?
+    @Published private(set) var periodResult: PlatformPeriodConclusion?
     @Published private(set) var exporting = false
     private var exportID: UUID?
     @Published var beforeText = "2" { didSet { if beforeText != oldValue { clear() } } }
@@ -46,6 +47,7 @@ final class SweepContextModel: ObservableObject {
     private let fetchIntercept: (PlatformClient, String, String, Int, Int, [Double]) async throws -> PlatformSweepIntercept
     private let fetchConclusion: (PlatformClient, String, String, Int, Int, [Double], Double?) async throws -> PlatformObservationConclusion
     private let fetchJournal: (PlatformClient, String, String?, String?, String?, Double?) async throws -> PlatformSessionJournal
+    private let fetchPeriod: (PlatformClient, String, Double, [Double], String?, String?, String?) async throws -> PlatformPeriodConclusion
 
     init(timeoutNanoseconds: UInt64 = 6_000_000_000,
          fetch: @escaping (PlatformClient, String, String, Int, Int) async throws -> PlatformSweepContext = {
@@ -62,8 +64,11 @@ final class SweepContextModel: ObservableObject {
          },
          fetchJournal: @escaping (PlatformClient, String, String?, String?, String?, Double?) async throws -> PlatformSessionJournal = {
              try await $0.sessionJournal(sessionID: $1, streamID: $2, from: $3, until: $4, maxGapSeconds: $5)
+         },
+         fetchPeriod: @escaping (PlatformClient, String, Double, [Double], String?, String?, String?) async throws -> PlatformPeriodConclusion = {
+             try await $0.periodConclusion(sessionID: $1, thresholdDbm: $2, durationsSeconds: $3, streamID: $4, from: $5, until: $6)
          }) {
-        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion; self.fetchJournal = fetchJournal
+        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion; self.fetchJournal = fetchJournal; self.fetchPeriod = fetchPeriod
     }
 
     private func count(_ text: String) -> Int? {
@@ -106,7 +111,7 @@ final class SweepContextModel: ObservableObject {
     func reset() { configure(client: nil, scope: nil, sweeps: []) }
     func clear() {
         revision += 1; request?.cancel(); timeout?.cancel(); request = nil; timeout = nil
-        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; journalResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
+        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; journalResult = nil; periodResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
     }
     private func parsedDurations() -> [Double]? {
         let raw = durationsText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -234,14 +239,64 @@ final class SweepContextModel: ObservableObject {
             self.clear(); self.errorText = "Время ожидания журнала сеанса истекло. Можно повторить запрос."
         }
     }
-    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil) && !pending && !exporting }
+    func loadPeriod() {
+        guard !pending, let client, let scope else { return }
+        clear()
+        let rawThr = thresholdText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawThr.isEmpty, let thr = Double(rawThr), thr.isFinite else {
+            errorText = "Для заключения за период введите конечный порог dBm."
+            return
+        }
+        guard let durations = parsedDurations() else {
+            errorText = "Введите от 1 до 16 различных длительностей (0…86400 с) через запятую."
+            return
+        }
+        let rawFrom = journalFromText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawUntil = journalUntilText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let fromArg = rawFrom.isEmpty ? nil : rawFrom
+        let untilArg = rawUntil.isEmpty ? nil : rawUntil
+        let token = revision; pending = true
+        request = Task { [weak self, fetchPeriod] in
+            do {
+                let loaded = try await fetchPeriod(client, scope.session, thr, durations, scope.stream, fromArg, untilArg)
+                guard PlatformSweepContext.sameID(loaded.source.sessionId, scope.session),
+                      PlatformSweepContext.sameID(loaded.source.streamId, scope.stream),
+                      loaded.thresholdDbm == thr,
+                      loaded.durationsSeconds == durations else {
+                    throw PlatformError.invalidResponse("Другие параметры заключения за период")
+                }
+                guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
+                self.periodResult = loaded; self.finish()
+            } catch {
+                guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
+                switch error {
+                case PlatformError.http(status: 404, code: _, message: _):
+                    self.errorText = "Сеанс не найден либо сервер не поддерживает заключение за период (404)."
+                case PlatformError.http(status: 413, code: _, message: _):
+                    self.errorText = "Запрос превышает предел HTTP-тела сервера (413)."
+                default:
+                    self.errorText = describeSession(error)
+                }
+                self.finish()
+            }
+        }
+        timeout = Task { [weak self, timeoutNanoseconds] in
+            do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+            guard let self, self.matches(scope, client, token), self.pending else { return }
+            self.clear(); self.errorText = "Время ожидания заключения за период истекло. Можно повторить запрос."
+        }
+    }
+    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil || periodResult != nil) && !pending && !exporting }
     struct ExportTicket { let id: UUID; let revision: Int; let bytes: Data; let filename: String }
     func beginExport() -> ExportTicket? {
         guard !exporting, !pending else { return nil }
         do {
             let bytes: Data
             let filename: String
-            if let journalResult {
+            if let periodResult {
+                bytes = try periodResult.exportData()
+                filename = "period-conclusion.json"
+            } else if let journalResult {
                 bytes = try journalResult.exportData()
                 filename = "session-journal.json"
             } else if let conclusionResult {
@@ -263,7 +318,7 @@ final class SweepContextModel: ObservableObject {
     func finishExport(_ ticket: ExportTicket, to url: URL?) {
         guard exportID == ticket.id else { return }
         defer { exportID = nil; exporting = false }
-        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil) else { return }
+        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil || periodResult != nil) else { return }
         do { try ticket.bytes.write(to: url, options: .atomic) }
         catch { errorText = describeSession(error) }
     }
@@ -315,6 +370,7 @@ struct RemoteSweepContextPane: View {
                     Button("Границы перехвата") { model.loadIntercept() }.disabled(!model.canLoad || model.pending)
                     Button("Заключение по окну") { model.loadConclusion() }.disabled(!model.canLoad || model.pending)
                     Button("Журнал сеанса") { model.loadJournal() }.disabled(!model.canLoadJournal || model.pending)
+                    Button("Заключение за период") { model.loadPeriod() }.disabled(!model.canLoadJournal || model.pending)
                     Button("Экспорт JSON…") { exportFile() }.disabled(!model.canExport)
                     Button(model.pending ? "Отмена и очистка" : "Очистить окно") { model.clear() }
                     if model.pending { ProgressView().controlSize(.small) }
@@ -323,6 +379,7 @@ struct RemoteSweepContextPane: View {
                 if let intercept = model.interceptResult { interceptView(intercept) }
                 if let conclusion = model.conclusionResult { conclusionView(conclusion) }
                 if let journal = model.journalResult { journalView(journal) }
+                if let period = model.periodResult { periodView(period) }
                 if let result = model.result { resultView(result) }
                 ErrorLine(text: model.errorText)
                 Text("Только чтение архива по кнопке. Ближайшие свипы того же сеанса и потока упорядочены по UTC начала, затем точному ID. Опрос обновляет только варианты выбора. Выбранный свип и результат не меняются. Это основа N1/N2, не автоматический захват, не настройка ControlTask и не связь с кандидатом.")
@@ -335,6 +392,26 @@ struct RemoteSweepContextPane: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = ticket.filename
         panel.begin { response in model.finishExport(ticket, to: response == .OK ? panel.url : nil) }
+    }
+    private func periodView(_ analysis: PlatformPeriodConclusion) -> some View {
+        let c = analysis.conclusion
+        let cond = c.conditions
+        let reg = c.registered
+        let bw = c.betweenSweeps
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Заключение за период по архиву сеанса (не является заключением об отсутствии устройств)").fontWeight(.semibold)
+            Text("Сеанс: \(cond.sessionId) · поток: \(cond.streamId) · запись: \(cond.startedAt) … \(cond.endedAt) (\(cond.durationSeconds) с, \(cond.sweeps) свипов в \(cond.runs) уч.)")
+            Text("По порогу > \(reg.thresholdDbm) dBm: \(reg.exceedingSamples) из \(reg.samples) отсчётов (участков с превышением: \(reg.runsWithExceedance)/\(c.runs.count)) · пик периода \(c.peak.level) dBm на \(c.peak.frequencyHz) Гц (\(c.peak.sweepId), уч. \(c.peak.run))")
+            Text("Промежутки между свипами: переходов \(bw.count), всего \(bw.totalSeconds) с · Вероятность обнаружения: unknown")
+            Text("SHA-256 записи: \(analysis.source.recordSha256)").monospacedDigit().foregroundStyle(.secondary)
+            DisclosureGroup("Что этим не доказано (\(c.notEstablished.count))") {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(c.notEstablished.indices, id: \.self) { index in
+                        Text("• \(c.notEstablished[index].text)").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
     private func journalView(_ analysis: PlatformSessionJournal) -> some View {
         let j = analysis.journal
