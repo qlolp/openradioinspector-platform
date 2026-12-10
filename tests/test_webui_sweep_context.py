@@ -24,7 +24,8 @@ class WebSweepContextTests(unittest.TestCase):
         html = (static / "platform.html").read_text(encoding="utf-8")
         self.assertLess(html.index('src="/static/sweep-context.js"'), html.index('src="/static/platform.js"'))
         for name in ("anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas",
-                     "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal"):
+                     "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal",
+                     "period-run", "period-export", "period"):
             self.assertIn(f'id="context-{name}"', html)
         for name in ("spectrum-canvas", "waterfall-canvas", "comparison-canvas", "three-thresholds-canvas",
                      "threshold-canvas", "mask-canvas", "average-overlay", "average-delta"):

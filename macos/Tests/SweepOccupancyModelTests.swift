@@ -381,4 +381,156 @@ struct SweepOccupancyModelTests {
         try await wait { !model.pending }
         #expect(observedGaps.count == 2 && observedGaps[1] == nil && model.journalResult == withoutGap)
     }
+
+    private func periodFixture(threshold: Double = -91.0) throws -> PlatformPeriodConclusion {
+        let recordSha = String(repeating: "c", count: 64)
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": null,
+              "until": "2026-12-07T09:00:00Z",
+              "boundary": 4,
+              "sweeps": 3,
+              "record_sha256": "\(recordSha)"
+            },
+            "threshold_dbm": \(threshold),
+            "durations_seconds": [0.5, 2.0],
+            "conclusion": {
+              "method": "archive_period_observation_conclusion",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": null,
+                "until": "2026-12-07T09:00:00Z",
+                "boundary": 4,
+                "sweeps": 3,
+                "record_sha256": "\(recordSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "session_name": "Смена 1",
+                "from": null,
+                "until": "2026-12-07T09:00:00Z",
+                "started_at": "2026-12-07T08:00:00Z",
+                "ended_at": "2026-12-07T08:00:12.500000Z",
+                "duration_seconds": 12.5,
+                "before_seconds": null,
+                "after_seconds": 3587.5,
+                "sweeps": 3,
+                "runs": 1,
+                "boundary": 4,
+                "large_meta": 9007199254740993
+              },
+              "runs": [
+                {
+                  "started_at": "2026-12-07T08:00:00Z",
+                  "ended_at": "2026-12-07T08:00:12.500000Z",
+                  "duration_seconds": 12.5,
+                  "first_sweep_id": "sweep-1",
+                  "last_sweep_id": "sweep-3",
+                  "min_hz": 100000000,
+                  "max_hz": 100200000,
+                  "points": 3,
+                  "sweeps": 3,
+                  "settings_variants": 1,
+                  "registered": {
+                    "threshold_dbm": \(threshold),
+                    "comparison": "strictly_greater",
+                    "exceeding_samples": 3,
+                    "sample_count": 3,
+                    "bins_with_exceedance": 1,
+                    "bins": 3,
+                    "exceedance_counts": [0, 3, 0],
+                    "top_bins": [
+                      {"offset": 1, "frequency_hz": 100100000, "exceeding": 3, "samples": 3}
+                    ]
+                  },
+                  "peak": {
+                    "level": -90.0,
+                    "frequency_hz": 100100000,
+                    "offset": 1,
+                    "sweep_id": "sweep-1"
+                  },
+                  "timing": {
+                    "cycle_count": 2,
+                    "bounds": [
+                      {"seconds": 0.5, "at_least": 0.5, "sequential": 0.5, "at_most": 0.5},
+                      {"seconds": 2.0, "at_least": 0.5, "sequential": 0.5, "at_most": 0.5}
+                    ],
+                    "shortest_covering_seconds": 10.5,
+                    "blind_median_seconds": 5.25,
+                    "blind_max_seconds": 10.0
+                  },
+                  "period_share": 1.0
+                }
+              ],
+              "registered": {
+                "threshold_dbm": \(threshold),
+                "comparison": "strictly_greater",
+                "exceeding_samples": 3,
+                "samples": 9,
+                "runs_with_exceedance": 1
+              },
+              "peak": {
+                "level": -90.0,
+                "frequency_hz": 100100000,
+                "offset": 1,
+                "sweep_id": "sweep-1",
+                "run": 1
+              },
+              "between_sweeps": {
+                "count": 2,
+                "total_seconds": 10.5,
+                "largest": []
+              },
+              "durations_seconds": [0.5, 2.0],
+              "detection_probability": null,
+              "not_established": [
+                {"code": "selection", "text": "Заключение относится к свипам, записанным в архив к моменту чтения."},
+                {"code": "absence", "text": "«Не обнаружено» не означает «отсутствует»."},
+                {"code": "probability", "text": "Вероятность обнаружения не оценивалась."},
+                {"code": "missed_transmitter", "text": "Активный передатчик мог остаться незамеченным."},
+                {"code": "one_frequency", "text": "Оценки даны для одной частоты сетки."}
+              ]
+            }
+          }
+        }
+        """
+        return try PlatformPeriodConclusion.validatedResponse(Data(envelope.utf8))
+    }
+
+    @Test func periodLoadAndExactExport() async throws {
+        let (_, source) = try conclusionFixture(threshold: -97.0)
+        let fixture = try periodFixture(threshold: -91.0)
+        var calls = 0
+        let model = SweepContextModel(fetchPeriod: { _, session, threshold, durations, stream, from, until in
+            calls += 1
+            #expect(session == "session" && threshold == -91.0 && durations == [0.5, 2.0])
+            #expect(stream == "s" && from == nil && until == "2026-12-07T09:00:00Z")
+            return fixture
+        })
+        _ = try configure(model, source: source)
+        model.thresholdText = "   "
+        model.loadPeriod()
+        #expect(calls == 0 && model.errorText != nil)
+
+        model.thresholdText = "-91"
+        model.durationsText = "2.0, 0.5"
+        model.journalUntilText = "2026-12-07T09:00:00Z"
+        model.loadPeriod()
+        try await wait { !model.pending }
+        #expect(calls == 1 && model.periodResult == fixture)
+        let ticket = try #require(model.beginExport())
+        #expect(ticket.filename == "period-conclusion.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.finishExport(ticket, to: url)
+        #expect(try Data(contentsOf: url) == fixture.exportData())
+    }
 }

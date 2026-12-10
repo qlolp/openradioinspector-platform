@@ -904,6 +904,21 @@ def public_cases():
         {'id':'session-journal-unknown-query','method':'POST','path':jbase+'/session-journal?limit=1',
          'payload':{},'status':400,'volatile_paths':[],'unchanged':True,
          'operation':'POST /api/v1/sessions/{id}/session-journal'},
+        {'id':'period-conclusion-bounds','method':'POST','path':jbase+'/period-conclusion',
+         'payload':{'until':'2026-11-12T00:00:00Z','threshold_dbm':-91.0,'durations_seconds':[0.5,2.0]},
+         'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/threshold_dbm':-91.0,'/data/conclusion/method':'archive_period_observation_conclusion',
+                            '/data/conclusion/detection_probability':None,'/data/conclusion/registered/exceeding_samples':4},
+         'operation':'POST /api/v1/sessions/{id}/period-conclusion'},
+        {'id':'period-conclusion-edges','method':'POST','path':jbase+'/period-conclusion',
+         'payload':{'stream_id':jstream,'from':'2026-11-11T07:59:00Z','until':'2026-11-12T00:00:00Z',
+                    'threshold_dbm':-80.0,'durations_seconds':[1.0]},
+         'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/threshold_dbm':-80.0,'/data/conclusion/registered/exceeding_samples':0},
+         'operation':'POST /api/v1/sessions/{id}/period-conclusion'},
+        {'id':'period-conclusion-unknown-query','method':'POST','path':jbase+'/period-conclusion?limit=1',
+         'payload':{'threshold_dbm':-91.0,'durations_seconds':[0.5]},'status':400,'volatile_paths':[],'unchanged':True,
+         'operation':'POST /api/v1/sessions/{id}/period-conclusion'},
     ])
     insert_at=next(i for i,c in enumerate(cases) if c['id']=='receiver-hz-above-js-safe')
     cases[insert_at:insert_at]=jcases

@@ -18,6 +18,7 @@ mod json;
 mod model;
 mod outbox;
 mod panorama_events;
+mod period_conclusion;
 mod queries;
 mod query_indexes;
 mod receiver_panorama;

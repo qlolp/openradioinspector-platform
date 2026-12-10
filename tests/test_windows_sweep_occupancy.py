@@ -395,3 +395,153 @@ class SessionJournalClientTests(unittest.TestCase):
                 self.assertEqual(parsed['format_version'], 1)
                 self.assertEqual(parsed['data']['max_gap_seconds'], expected_gap)
                 self.assertEqual(parsed['data']['journal']['method'], 'archive_session_journal')
+
+
+def period_result(threshold=-80.0, durations=(0.5, 2.0)):
+    from radioinspector.windows.period_conclusion import period_text, validate_period  # noqa: F401
+    durs = sorted(float(d) for d in durations)
+    source_obj = {
+        'session_id': 'session',
+        'stream_id': 's',
+        'from': None,
+        'until': None,
+        'boundary': 3,
+        'sweeps': 3,
+        'record_sha256': 'c' * 64,
+    }
+    run_obj = {
+        'started_at': '2026-12-07T08:00:00Z',
+        'ended_at': '2026-12-07T08:00:02.500000Z',
+        'duration_seconds': 2.5,
+        'first_sweep_id': 'sweep-0',
+        'last_sweep_id': 'sweep-2',
+        'min_hz': 100_000_000,
+        'max_hz': 100_200_000,
+        'points': 3,
+        'sweeps': 3,
+        'settings_variants': 1,
+        'registered': {
+            'threshold_dbm': threshold,
+            'comparison': 'strictly_greater',
+            'exceeding_samples': 1,
+            'sample_count': 3,
+            'bins_with_exceedance': 1,
+            'bins': 3,
+            'exceedance_counts': [0, 1, 0],
+            'top_bins': [{'offset': 1, 'frequency_hz': 100_100_000, 'exceeding': 1, 'samples': 3}],
+        },
+        'peak': {'level': -70.0, 'frequency_hz': 100_100_000, 'offset': 1, 'sweep_id': 'sweep-1'},
+        'timing': {
+            'cycle_count': 2,
+            'bounds': [{'seconds': d, 'at_least': 0.5, 'sequential': 1.0, 'at_most': 1.0} for d in durs],
+            'shortest_covering_seconds': 1.5,
+            'blind_median_seconds': 0.5,
+            'blind_max_seconds': 0.5,
+        },
+        'period_share': 1.0,
+    }
+    conclusion = {
+        'method': 'archive_period_observation_conclusion',
+        'source': dict(source_obj),
+        'conditions': {
+            'session_id': 'session',
+            'stream_id': 's',
+            'from': None,
+            'until': None,
+            'started_at': '2026-12-07T08:00:00Z',
+            'ended_at': '2026-12-07T08:00:02.500000Z',
+            'duration_seconds': 2.5,
+            'before_seconds': None,
+            'after_seconds': None,
+            'sweeps': 3,
+            'runs': 1,
+            'boundary': 3,
+        },
+        'runs': [run_obj],
+        'registered': {
+            'threshold_dbm': threshold,
+            'comparison': 'strictly_greater',
+            'exceeding_samples': 1,
+            'samples': 9,
+            'runs_with_exceedance': 1,
+        },
+        'peak': {'level': -70.0, 'frequency_hz': 100_100_000, 'offset': 1, 'sweep_id': 'sweep-1', 'run': 1},
+        'between_sweeps': {'count': 2, 'total_seconds': 1.0, 'largest': []},
+        'durations_seconds': durs,
+        'detection_probability': None,
+        'not_established': [
+            {'code': 'selection', 'text': 'Заключение относится к свипам, записанным в архив к моменту чтения.'},
+            {'code': 'absence', 'text': '«Не обнаружено» не означает «отсутствует».'},
+            {'code': 'probability', 'text': 'Вероятность обнаружения не оценивалась.'},
+            {'code': 'missed_transmitter', 'text': 'Активный передатчик мог остаться незамеченным.'},
+            {'code': 'one_frequency', 'text': 'Оценки даны для одной частоты сетки.'},
+            {'code': 'identification', 'text': 'Превышение порога — не опознание источника.'},
+        ],
+    }
+    return {
+        'source': source_obj,
+        'threshold_dbm': threshold,
+        'durations_seconds': durs,
+        'conclusion': conclusion,
+    }
+
+
+class PeriodConclusionClientTests(unittest.TestCase):
+    def test_validation_rendering_and_tamper_rejection(self):
+        from radioinspector.windows.period_conclusion import period_text, validate_period
+        data = period_result(-80.0, [0.5, 2.0])
+        self.assertIs(
+            validate_period(data, ('session', 's'), threshold_dbm=-80.0, durations_seconds=[0.5, 2.0]),
+            data,
+        )
+        rendered = period_text(data)
+        self.assertIn('Заключение за период по архиву сеанса', rendered)
+        self.assertIn('c' * 64, rendered)
+
+        for mutator in (
+            lambda d: d['conclusion'].update(detection_probability=0.5),
+            lambda d: d['source'].update(record_sha256='z' * 64),
+            lambda d: d['conclusion'].update(not_established=[
+                e for e in d['conclusion']['not_established'] if e['code'] != 'absence'
+            ]),
+            lambda d: d.update(threshold_dbm=-60.0),
+        ):
+            bad = period_result(-80.0, [0.5, 2.0])
+            mutator(bad)
+            with self.assertRaises(ValueError):
+                validate_period(bad, ('session', 's'), threshold_dbm=-80.0, durations_seconds=[0.5, 2.0])
+
+    def test_client_endpoint_and_panel_lossless_export(self):
+        client = PlatformClient('http://localhost:8080')
+        with patch.object(client, '_request', return_value={}) as request:
+            client.period_conclusion('a/b', -80.0, [2.0, 0.5], stream_id='s-1')
+            self.assertEqual(request.call_args.args[:2], ('POST', '/sessions/a%2Fb/period-conclusion'))
+            self.assertEqual(request.call_args.args[2]['threshold_dbm'], -80.0)
+            self.assertEqual(request.call_args.args[2]['durations_seconds'], [0.5, 2.0])
+            self.assertTrue(request.call_args.kwargs['preserve_data_json'])
+
+        p = panel()
+        p.exporting = False; p.journal_button = Mock(); p.period_button = Mock(); p.export_button = Mock()
+        p.threshold = Mock(); p.threshold.get.return_value = '-80'
+        p.durations = Mock(); p.durations.get.return_value = '2, 0.5'
+        p.journal_from = Mock(); p.journal_from.get.return_value = ''
+        p.journal_until = Mock(); p.journal_until.get.return_value = ''
+        p.analyze_period()
+        p.executor.submit.assert_called_once_with(
+            p.app.client.period_conclusion, 'session',
+            -80.0, [0.5, 2.0], 's', None, None,
+        )
+        payload = period_result(-80.0, [0.5, 2.0])
+        raw_json = json.dumps(payload, ensure_ascii=False)
+        p.future.set_result(AverageChangeResult(payload, raw_json))
+        p.finish(p.generation)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'period-conclusion.json'
+            with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)) as dialog:
+                p.export_result()
+            self.assertEqual(dialog.call_args.kwargs['initialfile'], 'period-conclusion.json')
+            parsed = json.loads(path.read_text(encoding='utf-8'))
+            self.assertEqual(parsed['format'], 'openradioinspector-period-conclusion')
+            self.assertEqual(parsed['format_version'], 1)
+            self.assertEqual(parsed['data']['threshold_dbm'], -80.0)
+            self.assertEqual(parsed['data']['conclusion']['method'], 'archive_period_observation_conclusion')

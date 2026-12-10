@@ -261,6 +261,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/sessions/{id}/period-conclusion"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/sessions/{id}/frequency-rounding"
     },
     {
@@ -680,8 +684,8 @@
     "radioinspector-task-scheduler"
   ],
   "source_sha256": {
-    "radioinspector/web/server.py": "fa0bac1f912d0a0989f9b34cc0338695ea8ab1192ed0e595ced2cac082522fcd",
-    "radioinspector/web/openapi.py": "bf6fe4c724528c19df5599ff0a689704213cacbb9374783e3dbd0a1b0bb8fa8e",
+    "radioinspector/web/server.py": "2ee5dab3c10234cd73372486c7f19325ce40de940668edfad3eaba030b614808",
+    "radioinspector/web/openapi.py": "ddbffc03f612f916d1eb3325c7d81827a661c37381e8567831dfcafebb34bc9e",
     "radioinspector/monitoring/api.py": "ed2798a715ee1677b65b013ae02712a5459d3a716e0d21f03915af6b6656b88d",
     "radioinspector/tinysa/api.py": "57121e246829eeef1b0a082df447b31122083f6e897701c4de2284ee4db1a327",
     "radioinspector/cli.py": "4a9edce6aad51d00cc4ae0b156e550eb435f78ddda4ed9815acbb7ebcde8db70",
@@ -893,8 +897,8 @@
       "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
       "radioinspector/web/event_streams.py": "d5a0e4199b2812ad641cca0fadbd79d33fbc2d4319c01ecb0bb2ed447cf5d07c",
       "radioinspector/web/frequency_routes.py": "acf61aaaf17968e454fa7e1e50f0dc7ed314e8fa56a122c5e240b2f4718485ed",
-      "radioinspector/web/openapi.py": "bf6fe4c724528c19df5599ff0a689704213cacbb9374783e3dbd0a1b0bb8fa8e",
-      "radioinspector/web/server.py": "fa0bac1f912d0a0989f9b34cc0338695ea8ab1192ed0e595ced2cac082522fcd"
+      "radioinspector/web/openapi.py": "ddbffc03f612f916d1eb3325c7d81827a661c37381e8567831dfcafebb34bc9e",
+      "radioinspector/web/server.py": "2ee5dab3c10234cd73372486c7f19325ce40de940668edfad3eaba030b614808"
     }
   }
 }

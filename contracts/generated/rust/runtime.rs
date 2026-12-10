@@ -3737,6 +3737,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_period_conclusion",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/period-conclusion",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["period_conclusion"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: Some(65536),
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "post_api_v1_sessions_id_phonogram_frames",
         method: "POST",
         path: "/api/v1/sessions/{id}/phonogram/frames",
