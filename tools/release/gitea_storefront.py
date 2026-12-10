@@ -206,6 +206,10 @@ def fetch_verified_gitea_package(
                 if not chunk:
                     break
                 written += len(chunk)
+                # Stop reading as soon as the server exceeds the manifest size;
+                # the SHA-256 check below would refuse the package anyway.
+                if written > expected_pkg_bytes:
+                    raise ValueError(f"downloaded {canonical_name} bytes exceeded the Gitea manifest")
                 hasher.update(chunk)
                 out_stream.write(chunk)
     except (gitea.urllib.error.HTTPError, gitea.urllib.error.URLError) as error:
