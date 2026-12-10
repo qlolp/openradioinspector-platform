@@ -1,0 +1,1039 @@
+{
+  "schema_version": 1,
+  "source": "radioinspector.sweep_intercept and radioinspector.observation_conclusion at 65d7ba8",
+  "evidence": "authored_synthetic_replay",
+  "intercept_cases": [
+    {
+      "name": "regular_and_paused_cycles",
+      "starts_us": [0, 1000000, 2000000, 3000000, 4000000, 5000000, 6000000, 27000000, 28000000, 29000000, 30000000, 31000000],
+      "ends_us": [500000, 1500000, 2500000, 3500000, 4500000, 5500000, 6500000, 27500000, 28500000, 29500000, 30500000, 31500000],
+      "durations_seconds": [1.0, 0.3333333333333333, 21.5],
+      "expected": {
+        "method": "periodic_scan_bounds",
+        "durations_seconds": [0.3333333333333333, 1.0, 21.5],
+        "cycle_count": 11,
+        "cycle_time_seconds": 31.0,
+        "covered_time_seconds": 5.5,
+        "covered_fraction": 0.1774193548387097,
+        "revisit_seconds": {
+          "min": 1.0,
+          "median": 1.0,
+          "max": 21.0
+        },
+        "covered_cycle_seconds": {
+          "min": 0.5,
+          "median": 0.5,
+          "max": 0.5
+        },
+        "blind_seconds": {
+          "min": 0.5,
+          "median": 0.5,
+          "max": 20.5
+        },
+        "guaranteed_seconds": {
+          "lower": 21.5,
+          "sequential": 21.0,
+          "upper": 20.5
+        },
+        "intercept": [
+          {
+            "seconds": 0.3333333333333333,
+            "lower": 0.0,
+            "sequential": 0.11827956989247311,
+            "upper": 0.2956989247311828
+          },
+          {
+            "seconds": 1.0,
+            "lower": 0.1774193548387097,
+            "sequential": 0.3548387096774194,
+            "upper": 0.3709677419354839
+          },
+          {
+            "seconds": 21.5,
+            "lower": 1.0,
+            "sequential": 1.0,
+            "upper": 1.0
+          }
+        ],
+        "detection_probability": null
+      }
+    },
+    {
+      "name": "overlapping_sweeps_non_whole_dyadic_durations",
+      "starts_us": [0, 1000000, 4000000],
+      "ends_us": [3000000, 1500000, 4500000],
+      "durations_seconds": [1e-09, 0.1, 0.14285714285714285, 0.5, 2.5],
+      "expected": {
+        "method": "periodic_scan_bounds",
+        "durations_seconds": [1e-09, 0.1, 0.14285714285714285, 0.5, 2.5],
+        "cycle_count": 2,
+        "cycle_time_seconds": 4.0,
+        "covered_time_seconds": 3.0,
+        "covered_fraction": 0.75,
+        "revisit_seconds": {
+          "min": 1.0,
+          "median": 2.0,
+          "max": 3.0
+        },
+        "covered_cycle_seconds": {
+          "min": 1.0,
+          "median": 1.5,
+          "max": 2.0
+        },
+        "blind_seconds": {
+          "min": 0.0,
+          "median": 0.5,
+          "max": 1.0
+        },
+        "guaranteed_seconds": {
+          "lower": 3.5,
+          "sequential": 3.0,
+          "upper": 1.0
+        },
+        "intercept": [
+          {
+            "seconds": 1e-09,
+            "lower": 0.0,
+            "sequential": 5e-10,
+            "upper": 0.75000000025
+          },
+          {
+            "seconds": 0.1,
+            "lower": 0.0,
+            "sequential": 0.05,
+            "upper": 0.775
+          },
+          {
+            "seconds": 0.14285714285714285,
+            "lower": 0.0,
+            "sequential": 0.07142857142857142,
+            "upper": 0.7857142857142857
+          },
+          {
+            "seconds": 0.5,
+            "lower": 0.0,
+            "sequential": 0.25,
+            "upper": 0.875
+          },
+          {
+            "seconds": 2.5,
+            "lower": 0.75,
+            "sequential": 0.875,
+            "upper": 1.0
+          }
+        ],
+        "detection_probability": null
+      }
+    },
+    {
+      "name": "single_sweep_zero_cycle",
+      "starts_us": [0],
+      "ends_us": [500000],
+      "durations_seconds": [0.5],
+      "expected": {
+        "method": "periodic_scan_bounds",
+        "durations_seconds": [0.5],
+        "cycle_count": 0,
+        "cycle_time_seconds": 0,
+        "covered_time_seconds": 0,
+        "covered_fraction": null,
+        "revisit_seconds": {
+          "min": null,
+          "median": null,
+          "max": null
+        },
+        "covered_cycle_seconds": {
+          "min": null,
+          "median": null,
+          "max": null
+        },
+        "blind_seconds": {
+          "min": null,
+          "median": null,
+          "max": null
+        },
+        "guaranteed_seconds": {
+          "lower": null,
+          "sequential": null,
+          "upper": null
+        },
+        "intercept": [
+          {
+            "seconds": 0.5,
+            "lower": null,
+            "sequential": null,
+            "upper": null
+          }
+        ],
+        "detection_probability": null
+      }
+    },
+    {
+      "name": "zero_cycle_repeated_start",
+      "starts_us": [0, 0],
+      "ends_us": [100000, 100000],
+      "durations_seconds": [0.1],
+      "expected": {
+        "method": "periodic_scan_bounds",
+        "durations_seconds": [0.1],
+        "cycle_count": 1,
+        "cycle_time_seconds": 0.0,
+        "covered_time_seconds": 0.0,
+        "covered_fraction": null,
+        "revisit_seconds": {
+          "min": 0.0,
+          "median": 0.0,
+          "max": 0.0
+        },
+        "covered_cycle_seconds": {
+          "min": 0.0,
+          "median": 0.0,
+          "max": 0.0
+        },
+        "blind_seconds": {
+          "min": 0.0,
+          "median": 0.0,
+          "max": 0.0
+        },
+        "guaranteed_seconds": {
+          "lower": null,
+          "sequential": null,
+          "upper": null
+        },
+        "intercept": [
+          {
+            "seconds": 0.1,
+            "lower": null,
+            "sequential": null,
+            "upper": null
+          }
+        ],
+        "detection_probability": null
+      }
+    },
+    {
+      "name": "long_cycle_exact_ratio",
+      "starts_us": [0, 100000000000],
+      "ends_us": [50000000000, 150000000000],
+      "durations_seconds": [1.0, 86400.0],
+      "expected": {
+        "method": "periodic_scan_bounds",
+        "durations_seconds": [1.0, 86400.0],
+        "cycle_count": 1,
+        "cycle_time_seconds": 100000.0,
+        "covered_time_seconds": 50000.0,
+        "covered_fraction": 0.5,
+        "revisit_seconds": {
+          "min": 100000.0,
+          "median": 100000.0,
+          "max": 100000.0
+        },
+        "covered_cycle_seconds": {
+          "min": 50000.0,
+          "median": 50000.0,
+          "max": 50000.0
+        },
+        "blind_seconds": {
+          "min": 50000.0,
+          "median": 50000.0,
+          "max": 50000.0
+        },
+        "guaranteed_seconds": {
+          "lower": 150000.0,
+          "sequential": 100000.0,
+          "upper": 50000.0
+        },
+        "intercept": [
+          {
+            "seconds": 1.0,
+            "lower": 0.0,
+            "sequential": 1e-05,
+            "upper": 0.50001
+          },
+          {
+            "seconds": 86400.0,
+            "lower": 0.364,
+            "sequential": 0.864,
+            "upper": 1.0
+          }
+        ],
+        "detection_probability": null
+      }
+    },
+    {
+      "name": "sub_microsecond_durations",
+      "starts_us": [0, 1000000, 2000000],
+      "ends_us": [500000, 1500000, 2500000],
+      "durations_seconds": [5e-07, 4.999999999997e-07, 2.5e-07],
+      "expected": {
+        "method": "periodic_scan_bounds",
+        "durations_seconds": [2.5e-07, 4.999999999997e-07, 5e-07],
+        "cycle_count": 2,
+        "cycle_time_seconds": 2.0,
+        "covered_time_seconds": 1.0,
+        "covered_fraction": 0.5,
+        "revisit_seconds": {
+          "min": 1.0,
+          "median": 1.0,
+          "max": 1.0
+        },
+        "covered_cycle_seconds": {
+          "min": 0.5,
+          "median": 0.5,
+          "max": 0.5
+        },
+        "blind_seconds": {
+          "min": 0.5,
+          "median": 0.5,
+          "max": 0.5
+        },
+        "guaranteed_seconds": {
+          "lower": 1.5,
+          "sequential": 1.0,
+          "upper": 0.5
+        },
+        "intercept": [
+          {
+            "seconds": 2.5e-07,
+            "lower": 0.0,
+            "sequential": 2.5e-07,
+            "upper": 0.50000025
+          },
+          {
+            "seconds": 4.999999999997e-07,
+            "lower": 0.0,
+            "sequential": 4.999999999997e-07,
+            "upper": 0.5000005
+          },
+          {
+            "seconds": 5e-07,
+            "lower": 0.0,
+            "sequential": 5e-07,
+            "upper": 0.5000005
+          }
+        ],
+        "detection_probability": null
+      }
+    },
+    {
+      "name": "unordered_window_is_refused",
+      "starts_us": [10, 5],
+      "ends_us": [20, 25],
+      "durations_seconds": [1.0],
+      "expected_error": "\u0421\u0432\u0438\u043f\u044b \u043e\u043a\u043d\u0430 \u0434\u043e\u043b\u0436\u043d\u044b \u0431\u044b\u0442\u044c \u0443\u043f\u043e\u0440\u044f\u0434\u043e\u0447\u0435\u043d\u044b \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043d\u0430\u0447\u0430\u043b\u0430 \u0441 \u043a\u043e\u0440\u0440\u0435\u043a\u0442\u043d\u044b\u043c\u0438 \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u0430\u043c\u0438"
+    },
+    {
+      "name": "negative_length_is_refused",
+      "starts_us": [0],
+      "ends_us": [-1],
+      "durations_seconds": [1.0],
+      "expected_error": "\u0421\u0432\u0438\u043f\u044b \u043e\u043a\u043d\u0430 \u0434\u043e\u043b\u0436\u043d\u044b \u0431\u044b\u0442\u044c \u0443\u043f\u043e\u0440\u044f\u0434\u043e\u0447\u0435\u043d\u044b \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043d\u0430\u0447\u0430\u043b\u0430 \u0441 \u043a\u043e\u0440\u0440\u0435\u043a\u0442\u043d\u044b\u043c\u0438 \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u0430\u043c\u0438"
+    }
+  ],
+  "conclusion_cases": [
+    {
+      "name": "golden_window_with_threshold",
+      "durations_seconds": [0.125, 1.0, 2.5, 5.0],
+      "input": {
+        "session_id": "synthetic-session",
+        "stream_id": "analyzer/\u03b1",
+        "anchor_id": "sweep-4",
+        "level_unit": "dBm",
+        "frequencies_hz": [100000000, 100100000, 100200000, 100300000, 100400000],
+        "requested": {
+          "before": 0,
+          "after": 0
+        },
+        "missing": {
+          "before": 0,
+          "after": 0
+        },
+        "complete": true,
+        "items": [
+          {
+            "id": "sweep-1",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            }
+          },
+          {
+            "id": "sweep-2",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            }
+          },
+          {
+            "id": "sweep-3",
+            "started_at": "2026-11-11T12:00:08Z",
+            "ended_at": "2026-11-11T12:00:08.500000Z",
+            "levels": [-86.25, -71.0, -89.5, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            }
+          },
+          {
+            "id": "sweep-4",
+            "started_at": "2026-11-11T12:00:12Z",
+            "ended_at": "2026-11-11T12:00:12.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            }
+          }
+        ]
+      },
+      "threshold_dbm": -75.0,
+      "expected_conclusion": {
+        "method": "window_observation_conclusion",
+        "conditions": {
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:12.500000Z",
+          "duration_seconds": 12.5,
+          "min_hz": 100000000,
+          "max_hz": 100400000,
+          "points": 5,
+          "level_unit": "dBm",
+          "sweeps": 4,
+          "anchor_id": "sweep-4",
+          "stream_id": "analyzer/\u03b1",
+          "session_id": "synthetic-session",
+          "requested": {
+            "before": 0,
+            "after": 0
+          },
+          "missing": {
+            "before": 0,
+            "after": 0
+          },
+          "complete": true,
+          "settings": {
+            "adapter": "synthetic",
+            "rbw_hz": 10000,
+            "sequence": 4
+          }
+        },
+        "peak": {
+          "level": -71.0,
+          "frequency_hz": 100100000,
+          "offset": 1,
+          "sweep_id": "sweep-1"
+        },
+        "registered": {
+          "threshold_dbm": -75.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 4,
+          "sample_count": 4,
+          "bins_with_exceedance": 1,
+          "bins": 5,
+          "exceedance_counts": [0, 4, 0, 0, 0],
+          "top_bins": [
+            {
+              "offset": 1,
+              "frequency_hz": 100100000,
+              "exceeding": 4,
+              "samples": 4
+            }
+          ]
+        },
+        "timing": {
+          "cycle_count": 3,
+          "bounds": [
+            {
+              "seconds": 0.125,
+              "at_least": 0.0,
+              "sequential": 0.03125,
+              "at_most": 0.15625
+            },
+            {
+              "seconds": 1.0,
+              "at_least": 0.125,
+              "sequential": 0.25,
+              "at_most": 0.375
+            },
+            {
+              "seconds": 2.5,
+              "at_least": 0.5,
+              "sequential": 0.625,
+              "at_most": 0.75
+            },
+            {
+              "seconds": 5.0,
+              "at_least": 1.0,
+              "sequential": 1.0,
+              "at_most": 1.0
+            }
+          ],
+          "shortest_covering_seconds": 4.5,
+          "blind_median_seconds": 3.5,
+          "blind_max_seconds": 3.5
+        },
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u044b \u0441\u0432\u0438\u043f\u043e\u0432, \u0431\u0435\u0437 \u0443\u0440\u043e\u0432\u043d\u044f \u0441\u0438\u0433\u043d\u0430\u043b\u0430, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u044f \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440\u0430."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          },
+          {
+            "code": "identification",
+            "text": "\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u0438\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u2014 \u043d\u0435 \u043e\u043f\u043e\u0437\u043d\u0430\u043d\u0438\u0435 \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430: \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u0441\u0438\u0433\u043d\u0430\u043b \u043c\u043e\u0436\u0435\u0442 \u0431\u044b\u0442\u044c \u0438 \u043b\u0435\u0433\u0430\u043b\u044c\u043d\u044b\u043c, \u0438 \u0441\u0442\u043e\u0440\u043e\u043d\u043d\u0438\u043c; \u043e\u0442\u043e\u0436\u0434\u0435\u0441\u0442\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0434\u0435\u0441\u044c \u043d\u0435 \u0432\u044b\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f."
+          }
+        ]
+      }
+    },
+    {
+      "name": "golden_window_without_threshold",
+      "durations_seconds": [0.125, 1.0, 2.5, 5.0],
+      "input": {
+        "session_id": "synthetic-session",
+        "stream_id": "analyzer/\u03b1",
+        "anchor_id": "sweep-4",
+        "level_unit": "dBm",
+        "frequencies_hz": [100000000, 100100000, 100200000, 100300000, 100400000],
+        "requested": {
+          "before": 0,
+          "after": 0
+        },
+        "missing": {
+          "before": 0,
+          "after": 0
+        },
+        "complete": true,
+        "items": [
+          {
+            "id": "sweep-1",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            }
+          },
+          {
+            "id": "sweep-2",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            }
+          },
+          {
+            "id": "sweep-3",
+            "started_at": "2026-11-11T12:00:08Z",
+            "ended_at": "2026-11-11T12:00:08.500000Z",
+            "levels": [-86.25, -71.0, -89.5, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            }
+          },
+          {
+            "id": "sweep-4",
+            "started_at": "2026-11-11T12:00:12Z",
+            "ended_at": "2026-11-11T12:00:12.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            }
+          }
+        ]
+      },
+      "expected_conclusion": {
+        "method": "window_observation_conclusion",
+        "conditions": {
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:12.500000Z",
+          "duration_seconds": 12.5,
+          "min_hz": 100000000,
+          "max_hz": 100400000,
+          "points": 5,
+          "level_unit": "dBm",
+          "sweeps": 4,
+          "anchor_id": "sweep-4",
+          "stream_id": "analyzer/\u03b1",
+          "session_id": "synthetic-session",
+          "requested": {
+            "before": 0,
+            "after": 0
+          },
+          "missing": {
+            "before": 0,
+            "after": 0
+          },
+          "complete": true,
+          "settings": {
+            "adapter": "synthetic",
+            "rbw_hz": 10000,
+            "sequence": 4
+          }
+        },
+        "peak": {
+          "level": -71.0,
+          "frequency_hz": 100100000,
+          "offset": 1,
+          "sweep_id": "sweep-1"
+        },
+        "registered": null,
+        "timing": {
+          "cycle_count": 3,
+          "bounds": [
+            {
+              "seconds": 0.125,
+              "at_least": 0.0,
+              "sequential": 0.03125,
+              "at_most": 0.15625
+            },
+            {
+              "seconds": 1.0,
+              "at_least": 0.125,
+              "sequential": 0.25,
+              "at_most": 0.375
+            },
+            {
+              "seconds": 2.5,
+              "at_least": 0.5,
+              "sequential": 0.625,
+              "at_most": 0.75
+            },
+            {
+              "seconds": 5.0,
+              "at_least": 1.0,
+              "sequential": 1.0,
+              "at_most": 1.0
+            }
+          ],
+          "shortest_covering_seconds": 4.5,
+          "blind_median_seconds": 3.5,
+          "blind_max_seconds": 3.5
+        },
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u044b \u0441\u0432\u0438\u043f\u043e\u0432, \u0431\u0435\u0437 \u0443\u0440\u043e\u0432\u043d\u044f \u0441\u0438\u0433\u043d\u0430\u043b\u0430, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u044f \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440\u0430."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          }
+        ]
+      }
+    },
+    {
+      "name": "incomplete_window_reports_missing_counts",
+      "durations_seconds": [1.0],
+      "input": {
+        "session_id": "synthetic-session",
+        "stream_id": "analyzer/\u03b1",
+        "anchor_id": "sweep-4",
+        "level_unit": "dBm",
+        "frequencies_hz": [100000000, 100100000, 100200000, 100300000, 100400000],
+        "requested": {
+          "before": 3,
+          "after": 3
+        },
+        "missing": {
+          "before": 1,
+          "after": 2
+        },
+        "complete": false,
+        "items": [
+          {
+            "id": "sweep-1",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            }
+          },
+          {
+            "id": "sweep-2",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            }
+          },
+          {
+            "id": "sweep-3",
+            "started_at": "2026-11-11T12:00:08Z",
+            "ended_at": "2026-11-11T12:00:08.500000Z",
+            "levels": [-86.25, -71.0, -89.5, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            }
+          },
+          {
+            "id": "sweep-4",
+            "started_at": "2026-11-11T12:00:12Z",
+            "ended_at": "2026-11-11T12:00:12.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            }
+          }
+        ]
+      },
+      "threshold_dbm": -90.0,
+      "expected_conclusion": {
+        "method": "window_observation_conclusion",
+        "conditions": {
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:12.500000Z",
+          "duration_seconds": 12.5,
+          "min_hz": 100000000,
+          "max_hz": 100400000,
+          "points": 5,
+          "level_unit": "dBm",
+          "sweeps": 4,
+          "anchor_id": "sweep-4",
+          "stream_id": "analyzer/\u03b1",
+          "session_id": "synthetic-session",
+          "requested": {
+            "before": 3,
+            "after": 3
+          },
+          "missing": {
+            "before": 1,
+            "after": 2
+          },
+          "complete": false,
+          "settings": {
+            "adapter": "synthetic",
+            "rbw_hz": 10000,
+            "sequence": 4
+          }
+        },
+        "peak": {
+          "level": -71.0,
+          "frequency_hz": 100100000,
+          "offset": 1,
+          "sweep_id": "sweep-1"
+        },
+        "registered": {
+          "threshold_dbm": -90.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 6,
+          "sample_count": 4,
+          "bins_with_exceedance": 3,
+          "bins": 5,
+          "exceedance_counts": [1, 4, 1, 0, 0],
+          "top_bins": [
+            {
+              "offset": 1,
+              "frequency_hz": 100100000,
+              "exceeding": 4,
+              "samples": 4
+            },
+            {
+              "offset": 0,
+              "frequency_hz": 100000000,
+              "exceeding": 1,
+              "samples": 4
+            },
+            {
+              "offset": 2,
+              "frequency_hz": 100200000,
+              "exceeding": 1,
+              "samples": 4
+            }
+          ]
+        },
+        "timing": {
+          "cycle_count": 3,
+          "bounds": [
+            {
+              "seconds": 1.0,
+              "at_least": 0.125,
+              "sequential": 0.25,
+              "at_most": 0.375
+            }
+          ],
+          "shortest_covering_seconds": 4.5,
+          "blind_median_seconds": 3.5,
+          "blind_max_seconds": 3.5
+        },
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u044b \u0441\u0432\u0438\u043f\u043e\u0432, \u0431\u0435\u0437 \u0443\u0440\u043e\u0432\u043d\u044f \u0441\u0438\u0433\u043d\u0430\u043b\u0430, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u044f \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440\u0430."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          },
+          {
+            "code": "identification",
+            "text": "\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u0438\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u2014 \u043d\u0435 \u043e\u043f\u043e\u0437\u043d\u0430\u043d\u0438\u0435 \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430: \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u0441\u0438\u0433\u043d\u0430\u043b \u043c\u043e\u0436\u0435\u0442 \u0431\u044b\u0442\u044c \u0438 \u043b\u0435\u0433\u0430\u043b\u044c\u043d\u044b\u043c, \u0438 \u0441\u0442\u043e\u0440\u043e\u043d\u043d\u0438\u043c; \u043e\u0442\u043e\u0436\u0434\u0435\u0441\u0442\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0434\u0435\u0441\u044c \u043d\u0435 \u0432\u044b\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f."
+          },
+          {
+            "code": "incomplete_window",
+            "text": "\u041e\u043a\u043d\u043e \u043d\u0435\u043f\u043e\u043b\u043d\u043e\u0435: \u043d\u0435 \u0445\u0432\u0430\u0442\u0430\u0435\u0442 1 \u0441\u0432\u0438\u043f\u0430 \u0434\u043e \u0438 2 \u0441\u0432\u0438\u043f\u043e\u0432 \u043f\u043e\u0441\u043b\u0435 \u043e\u043f\u043e\u0440\u043d\u043e\u0433\u043e; \u043d\u0430\u0431\u043b\u044e\u0434\u0435\u043d\u0438\u0435 \u0432\u043d\u0435 \u043f\u043e\u043f\u0430\u0432\u0448\u0438\u0445 \u0432 \u043e\u043a\u043d\u043e \u0441\u0432\u0438\u043f\u043e\u0432 \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u043e\u0441\u044c."
+          }
+        ]
+      }
+    },
+    {
+      "name": "disagreeing_completeness_is_refused",
+      "durations_seconds": [1.0],
+      "input": {
+        "session_id": "synthetic-session",
+        "stream_id": "analyzer/\u03b1",
+        "anchor_id": "sweep-4",
+        "level_unit": "dBm",
+        "frequencies_hz": [100000000, 100100000, 100200000, 100300000, 100400000],
+        "requested": {
+          "before": 3,
+          "after": 3
+        },
+        "missing": {
+          "before": 1,
+          "after": 2
+        },
+        "complete": true,
+        "items": [
+          {
+            "id": "sweep-1",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            }
+          },
+          {
+            "id": "sweep-2",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            }
+          },
+          {
+            "id": "sweep-3",
+            "started_at": "2026-11-11T12:00:08Z",
+            "ended_at": "2026-11-11T12:00:08.500000Z",
+            "levels": [-86.25, -71.0, -89.5, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            }
+          },
+          {
+            "id": "sweep-4",
+            "started_at": "2026-11-11T12:00:12Z",
+            "ended_at": "2026-11-11T12:00:12.500000Z",
+            "levels": [-100.0, -71.0, -100.0, -100.0, -100.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            }
+          }
+        ]
+      },
+      "expected_error": "\u041e\u043a\u043d\u043e \u043d\u0430\u0431\u043b\u044e\u0434\u0435\u043d\u0438\u044f \u043d\u0435\u0441\u043e\u0433\u043b\u0430\u0441\u043e\u0432\u0430\u043d\u043e: \u0447\u0438\u0441\u043b\u043e \u0441\u0432\u0438\u043f\u043e\u0432 \u043d\u0435 \u0441\u043e\u043e\u0442\u0432\u0435\u0442\u0441\u0442\u0432\u0443\u0435\u0442 \u0437\u0430\u043f\u0440\u043e\u0441\u0443"
+    },
+    {
+      "name": "negative_zero_threshold_is_not_normalized",
+      "durations_seconds": [1.0],
+      "input": {
+        "session_id": "synthetic-session",
+        "stream_id": "analyzer/\u03b1",
+        "anchor_id": "sweep-3",
+        "level_unit": "dBm",
+        "frequencies_hz": [100000000, 100100000, 100200000, 100300000, 100400000],
+        "requested": {
+          "before": 0,
+          "after": 0
+        },
+        "missing": {
+          "before": 0,
+          "after": 0
+        },
+        "complete": true,
+        "items": [
+          {
+            "id": "sweep-1",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:01Z",
+            "levels": [-0.0, 0.0, -0.0, 0.0, -0.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            }
+          },
+          {
+            "id": "sweep-2",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:05Z",
+            "levels": [-0.0, 0.0, 0.0, 0.0, -0.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            }
+          },
+          {
+            "id": "sweep-3",
+            "started_at": "2026-11-11T12:00:08Z",
+            "ended_at": "2026-11-11T12:00:09Z",
+            "levels": [-0.0, 0.0, -0.0, 0.0, -0.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            }
+          }
+        ]
+      },
+      "threshold_dbm": -0.0,
+      "expected_conclusion": {
+        "method": "window_observation_conclusion",
+        "conditions": {
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:09Z",
+          "duration_seconds": 9.0,
+          "min_hz": 100000000,
+          "max_hz": 100400000,
+          "points": 5,
+          "level_unit": "dBm",
+          "sweeps": 3,
+          "anchor_id": "sweep-3",
+          "stream_id": "analyzer/\u03b1",
+          "session_id": "synthetic-session",
+          "requested": {
+            "before": 0,
+            "after": 0
+          },
+          "missing": {
+            "before": 0,
+            "after": 0
+          },
+          "complete": true,
+          "settings": {
+            "adapter": "synthetic",
+            "rbw_hz": 10000,
+            "sequence": 3
+          }
+        },
+        "peak": {
+          "level": -0.0,
+          "frequency_hz": 100000000,
+          "offset": 0,
+          "sweep_id": "sweep-1"
+        },
+        "registered": {
+          "threshold_dbm": -0.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 0,
+          "sample_count": 3,
+          "bins_with_exceedance": 0,
+          "bins": 5,
+          "exceedance_counts": [0, 0, 0, 0, 0],
+          "top_bins": []
+        },
+        "timing": {
+          "cycle_count": 2,
+          "bounds": [
+            {
+              "seconds": 1.0,
+              "at_least": 0.0,
+              "sequential": 0.25,
+              "at_most": 0.5
+            }
+          ],
+          "shortest_covering_seconds": 5.0,
+          "blind_median_seconds": 3.0,
+          "blind_max_seconds": 3.0
+        },
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0438\u0441\u043f\u043e\u043b\u044c\u0437\u0443\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u0438\u043d\u0442\u0435\u0440\u0432\u0430\u043b\u044b \u0441\u0432\u0438\u043f\u043e\u0432, \u0431\u0435\u0437 \u0443\u0440\u043e\u0432\u043d\u044f \u0441\u0438\u0433\u043d\u0430\u043b\u0430, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u044f \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440\u0430."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -75,6 +75,14 @@ numeric lexemes. Additional tests cover invalid restore data and a bounded
 500-step lifecycle.
 
 Regenerate with `python crates/ori-monitoring/tests/generate_fixtures.py`.
+
+The observation-limits ports carry their own oracle fixture:
+`contracts/fixtures/monitoring-observation-v1.json`, regenerated with
+`python crates/ori-monitoring/tests/generate_observation_fixtures.py` and
+asserted by `crates/ori-monitoring/tests/observation_parity.rs` against
+`radioinspector.sweep_intercept` and `radioinspector.observation_conclusion`.
+Threshold bits are preserved verbatim: the oracle keeps `-0.0` and the Rust
+port must not normalize it.
 In the integrated workspace run `cargo test -p ori-monitoring` and
 `cargo clippy -p ori-monitoring --all-targets -- -D warnings`.
 The final manifest uses portable `../ori-contracts`; a temporary ignored local
