@@ -285,18 +285,20 @@ pub fn build_conclusion(
         }
     }
 
+    // Python keeps the threshold bits as supplied: `registered.threshold_dbm` stays
+    // `-0.0` when requested, and every IEEE-754 comparison above is value-equal for
+    // `-0.0` and `0.0`. Normalizing here would break the bit-exact oracle contract.
     let registered = threshold_dbm.map(|thr| {
-        let normalized_thr = if thr == 0.0 { 0.0 } else { thr };
         let mut counts = vec![0usize; points];
         for item in &window.items {
             for (i, &lvl) in item.levels.iter().enumerate() {
-                if lvl > normalized_thr {
+                if lvl > thr {
                     counts[i] += 1;
                 }
             }
         }
         registered_summary(
-            normalized_thr,
+            thr,
             counts,
             &window.frequencies_hz,
             window.items.len(),
