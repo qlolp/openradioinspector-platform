@@ -655,6 +655,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(16777216),
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_period_conclusion",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/period-conclusion",
+        query: &[],
+        max_request_bytes: Some(65536),
+    },
+    Operation {
         operation_id: "post_api_v1_sessions_id_phonogram_frames",
         method: "POST",
         path: "/api/v1/sessions/{id}/phonogram/frames",

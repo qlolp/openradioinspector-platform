@@ -41,7 +41,7 @@ function setup() {
     Object.defineProperty(result, 'innerHTML', { set() { throw new Error('Unsafe HTML rendering'); } });
     return result;
   }
-  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal']) dom[name] = element();
+  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal', 'period-run', 'period-export', 'period']) dom[name] = element();
   dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5';
   const window = { location: { origin: 'http://server-a' }, addEventListener(event, fn) { events[event] = fn; },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
@@ -382,6 +382,18 @@ async function httpSmoke(base) {
   assert.equal(journalArtifact.data.max_gap_seconds, 15);
   assert.equal(journalArtifact.data.journal.method, 'archive_session_journal');
   console.log('Web HTTP session journal smoke passed: archive journal, SHA-256 digests, lossless export');
+  app.dom.threshold.value = '-90'; app.dom.durations.value = '0.5, 2';
+  await app.click('period-run');
+  assert.equal(calls.length, 8); assert.match(calls[7].url, /period-conclusion$/);
+  assert.match(app.dom.period.textContent, /Заключение за период по архиву сеанса/);
+  assert.match(app.dom.period.textContent, /Вероятность обнаружения: unknown/);
+  app.click('period-export');
+  const periodArtifact = JSON.parse(await app.blobs[4].text());
+  assert.equal(periodArtifact.format, 'openradioinspector-period-conclusion');
+  assert.equal(periodArtifact.data.threshold_dbm, -90);
+  assert.equal(periodArtifact.data.conclusion.method, 'archive_period_observation_conclusion');
+  assert.equal(periodArtifact.data.conclusion.detection_probability, null);
+  console.log('Web HTTP period conclusion smoke passed: archive period runs, disclaimers, lossless export');
   app.update([], 'context-two', 'spectrum-two'); assert.equal(app.dom.run.disabled, true); assert.equal(app.dom.summary.textContent, '');
   console.log('Web HTTP context smoke passed: 5 × 101 raw bins, offsets -2..2, anchor 4, incomplete side, repeated load, edit, scope reset');
 }
@@ -703,8 +715,96 @@ async function journalAnalysisAndExport() {
     assert.equal(broken.dom.journal.textContent, '');
   }
 }
+async function periodAnalysisAndExport() {
+  const makePeriodEnvelope = (threshold = -60, durations = [0.5, 2]) => {
+    const source = {
+      session_id: 'session/1', stream_id: 'tiny/1', from: null, until: null,
+      boundary: 3, sweeps: 3, record_sha256: 'c'.repeat(64),
+    };
+    const run = {
+      started_at: '2026-11-08T12:30:01.000001Z', ended_at: '2026-11-08T12:31:07.000002Z',
+      duration_seconds: 66.000001, first_sweep_id: 'source-1', last_sweep_id: 'source-3',
+      min_hz: 100, max_hz: 700, points: 7, sweeps: 3, settings_variants: 1,
+      registered: {
+        threshold_dbm: threshold, comparison: 'strictly_greater', exceeding_samples: 0,
+        sample_count: 3, bins_with_exceedance: 0, bins: 7,
+        exceedance_counts: Array(7).fill(0), top_bins: [],
+      },
+      peak: { level: -87, frequency_hz: 100, offset: 0, sweep_id: 'source-3' },
+      timing: {
+        cycle_count: 2,
+        bounds: durations.map(d => ({ seconds: d, at_least: 0.5, sequential: 1, at_most: 1 })),
+        shortest_covering_seconds: 1, blind_median_seconds: 0.5, blind_max_seconds: 0.5,
+      },
+      period_share: 1,
+      large_run_note: 9007199254740992,
+    };
+    const conclusion = {
+      method: 'archive_period_observation_conclusion',
+      source,
+      conditions: {
+        session_id: 'session/1', stream_id: 'tiny/1', from: null, until: null,
+        started_at: run.started_at, ended_at: run.ended_at, duration_seconds: run.duration_seconds,
+        before_seconds: null, after_seconds: null, sweeps: 3, runs: 1, boundary: 3,
+      },
+      runs: [run],
+      registered: {
+        threshold_dbm: threshold, comparison: 'strictly_greater', exceeding_samples: 0,
+        samples: 21, runs_with_exceedance: 0,
+      },
+      peak: { level: -87, frequency_hz: 100, offset: 0, sweep_id: 'source-3', run: 1 },
+      between_sweeps: { count: 2, total_seconds: 1, largest: [] },
+      durations_seconds: durations,
+      detection_probability: null,
+      not_established: [
+        { code: 'selection', text: 'Заключение относится к свипам, записанным в архив к моменту чтения.' },
+        { code: 'absence', text: '«Не обнаружено» не означает «отсутствует».' },
+        { code: 'probability', text: 'Вероятность обнаружения не оценивалась.' },
+        { code: 'missed_transmitter', text: 'Активный передатчик мог остаться незамеченным.' },
+        { code: 'one_frequency', text: 'Оценки даны для одной частоты сетки.' },
+      ],
+    };
+    return { source, threshold_dbm: threshold, durations_seconds: durations, conclusion };
+  };
+
+  const app = setup(); app.update();
+  app.dom.threshold.value = '-60'; app.dom.durations.value = '2, 0.5';
+  const env = makePeriodEnvelope(-60, [0.5, 2]);
+  const rawData = JSON.stringify(env).replaceAll('9007199254740992', '9007199254740993');
+  const raw = '{"contract":"openradioinspector-platform","contract_version":1,"data":' + rawData + '}';
+  const first = app.click('period-run');
+  assert.match(app.requests[0].url, /\/api\/v1\/sessions\/session%2F1\/period-conclusion$/);
+  assert.deepEqual(JSON.parse(app.requests[0].options.body), {
+    stream_id: 'tiny/1', from: null, until: null, threshold_dbm: -60, durations_seconds: [0.5, 2],
+  });
+  app.requests[0].resolve(streamResponse([Buffer.from(raw)])); await first;
+  assert.match(app.dom.period.textContent, /Заключение за период по архиву сеанса/);
+  assert.match(app.dom.period.textContent, new RegExp('c'.repeat(64)));
+  assert.equal(app.dom['period-export'].disabled, false);
+  app.click('period-export');
+  assert.deepEqual(app.downloads, ['period-conclusion.json']);
+  const artifact = await app.blobs[0].text();
+  assert.ok(artifact.includes('9007199254740993'));
+  assert.equal(JSON.parse(artifact).format, 'openradioinspector-period-conclusion');
+
+  // Empty threshold is rejected before sending for period-conclusion
+  const invalid = setup(); invalid.update(); invalid.dom.threshold.value = '  ';
+  await invalid.click('period-run'); assert.equal(invalid.requests.length, 0);
+
+  for (const mutate of [
+    d => d.conclusion.detection_probability = 0.5,
+    d => d.source.record_sha256 = 'z'.repeat(64),
+    d => d.conclusion.not_established = d.conclusion.not_established.filter(e => e.code !== 'absence'),
+  ]) {
+    const broken = setup(); broken.update(); broken.dom.threshold.value = '-60'; broken.dom.durations.value = '0.5, 2';
+    const work = broken.click('period-run');
+    const tampered = makePeriodEnvelope(-60, [0.5, 2]); mutate(tampered);
+    broken.respond(0, tampered); await work;
+    assert.equal(broken.dom.period.textContent, '');
+  }
+}
 (async () => {
-  await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
+  await periodAnalysisAndExport(); await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
   await bodiesAndStatuses(); await fullDrawing(); await platformIntegration(); if (process.argv[4]) await httpSmoke(process.argv[4]);
   console.log('sweep-context behavior checks completed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

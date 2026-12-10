@@ -113,6 +113,7 @@ _SESSION_ANALYSIS_BODY_LIMITS = {
     "sweep-intercept": MAX_CONTEXT_REQUEST_BYTES,
     "observation-conclusion": MAX_CONTEXT_REQUEST_BYTES,
     "session-journal": MAX_CONTEXT_REQUEST_BYTES,
+    "period-conclusion": MAX_CONTEXT_REQUEST_BYTES,
     "candidate-frequency-rounding": MAX_ROUNDING_REQUEST_BYTES,
     "frequency-rounding": MAX_RASTER_REQUEST_BYTES,
     "frequency-counter": MAX_COUNTER_REQUEST_BYTES,
@@ -1409,7 +1410,7 @@ class Handler(BaseHTTPRequestHandler):
                 and parts[:3] == ["api", "v1", "sessions"]
                 and parts[4] in (
                     "sweep-context", "sweep-occupancy", "sweep-intercept",
-                    "observation-conclusion", "session-journal",
+                    "observation-conclusion", "session-journal", "period-conclusion",
                 )
             ):
                 analyze = (
@@ -1417,6 +1418,7 @@ class Handler(BaseHTTPRequestHandler):
                     else self.sessions.sweep_intercept if parts[4] == "sweep-intercept"
                     else self.sessions.observation_conclusion if parts[4] == "observation-conclusion"
                     else self.sessions.session_journal if parts[4] == "session-journal"
+                    else self.sessions.period_conclusion if parts[4] == "period-conclusion"
                     else self.sessions.sweep_context
                 )
                 self._send_json(api_payload(analyze(parts[3], payload)))

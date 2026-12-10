@@ -336,3 +336,41 @@ class OpenAPIContractTests(unittest.TestCase):
         status, rejected = self.request('POST', path + '?limit=1', {})
         self.assertEqual(status, 400, rejected)
         self.assertEqual(rejected['error']['code'], 'invalid_request')
+
+    def test_period_conclusion_contract_matches_live_requests(self):
+        spec = self.contract()
+        template = '/api/v1/sessions/{id}/period-conclusion'
+        self.assertIn('post', spec['paths'][template])
+        query_params = [p for p in spec['paths'][template]['post'].get('parameters', []) if p['in'] == 'query']
+        self.assertEqual(query_params, [])
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        session = created['data']
+        stream_id = session['streams'][0]['id']
+        base = f"/api/v1/sessions/{session['id']}"
+        self.assertEqual(self.request('POST', base + '/start', {})[0], 200)
+        for index in range(3):
+            sweep = {
+                'id': f'sweep-{index}',
+                'stream_id': stream_id,
+                'interval': {
+                    'started_at': f'2026-11-11T12:00:0{index}.000000Z',
+                    'ended_at': f'2026-11-11T12:00:0{index}.500000Z',
+                },
+                'frequencies_hz': [100_000_000, 100_010_000],
+                'levels': [-90.0, -70.0 + index],
+                'level_unit': 'dBm',
+                'settings': {'rbw_hz': 10_000},
+            }
+            self.assertEqual(self.request('POST', base + '/sweeps', sweep)[0], 201)
+        path = template.replace('{id}', session['id'])
+        body = {'stream_id': stream_id, 'threshold_dbm': -75.0, 'durations_seconds': [0.5, 2.0]}
+        status, response = self.request('POST', path, body)
+        self.assertEqual(status, 200, response)
+        self.validate_response(spec, template, 'post', status, response)
+        self.assertEqual(response['data']['threshold_dbm'], -75.0)
+        self.assertEqual(response['data']['conclusion']['method'], 'archive_period_observation_conclusion')
+        self.assertIsNone(response['data']['conclusion']['detection_probability'])
+        self.assertEqual(response['data']['source']['sweeps'], 3)
+        status, rejected = self.request('POST', path + '?limit=1', body)
+        self.assertEqual(status, 400, rejected)
+        self.assertEqual(rejected['error']['code'], 'invalid_request')

@@ -406,4 +406,170 @@ struct SweepOccupancyTests {
             .replacingOccurrences(of: String(repeating: "a", count: 64), with: String(repeating: "z", count: 64))
         #expect(throws: (any Error).self) { try PlatformSessionJournal.validatedResponse(Data(badSha.utf8)) }
     }
+
+    private func periodFixture(threshold: Double = -91.0) -> Data {
+        let recordSha = String(repeating: "c", count: 64)
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": null,
+              "until": "2026-12-07T09:00:00Z",
+              "boundary": 4,
+              "sweeps": 3,
+              "record_sha256": "\(recordSha)"
+            },
+            "threshold_dbm": \(threshold),
+            "durations_seconds": [0.5, 2.0],
+            "conclusion": {
+              "method": "archive_period_observation_conclusion",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": null,
+                "until": "2026-12-07T09:00:00Z",
+                "boundary": 4,
+                "sweeps": 3,
+                "record_sha256": "\(recordSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "session_name": "Смена 1",
+                "from": null,
+                "until": "2026-12-07T09:00:00Z",
+                "started_at": "2026-12-07T08:00:00Z",
+                "ended_at": "2026-12-07T08:00:12.500000Z",
+                "duration_seconds": 12.5,
+                "before_seconds": null,
+                "after_seconds": 3587.5,
+                "sweeps": 3,
+                "runs": 1,
+                "boundary": 4,
+                "large_meta": 9007199254740993
+              },
+              "runs": [
+                {
+                  "started_at": "2026-12-07T08:00:00Z",
+                  "ended_at": "2026-12-07T08:00:12.500000Z",
+                  "duration_seconds": 12.5,
+                  "first_sweep_id": "sweep-1",
+                  "last_sweep_id": "sweep-3",
+                  "min_hz": 100000000,
+                  "max_hz": 100200000,
+                  "points": 3,
+                  "sweeps": 3,
+                  "settings_variants": 1,
+                  "registered": {
+                    "threshold_dbm": \(threshold),
+                    "comparison": "strictly_greater",
+                    "exceeding_samples": 3,
+                    "sample_count": 3,
+                    "bins_with_exceedance": 1,
+                    "bins": 3,
+                    "exceedance_counts": [0, 3, 0],
+                    "top_bins": [
+                      {"offset": 1, "frequency_hz": 100100000, "exceeding": 3, "samples": 3}
+                    ]
+                  },
+                  "peak": {
+                    "level": -90.0,
+                    "frequency_hz": 100100000,
+                    "offset": 1,
+                    "sweep_id": "sweep-1"
+                  },
+                  "timing": {
+                    "cycle_count": 2,
+                    "bounds": [
+                      {"seconds": 0.5, "at_least": 0.5, "sequential": 0.5, "at_most": 0.5},
+                      {"seconds": 2.0, "at_least": 0.5, "sequential": 0.5, "at_most": 0.5}
+                    ],
+                    "shortest_covering_seconds": 10.5,
+                    "blind_median_seconds": 5.25,
+                    "blind_max_seconds": 10.0
+                  },
+                  "period_share": 1.0
+                }
+              ],
+              "registered": {
+                "threshold_dbm": \(threshold),
+                "comparison": "strictly_greater",
+                "exceeding_samples": 3,
+                "samples": 9,
+                "runs_with_exceedance": 1
+              },
+              "peak": {
+                "level": -90.0,
+                "frequency_hz": 100100000,
+                "offset": 1,
+                "sweep_id": "sweep-1",
+                "run": 1
+              },
+              "between_sweeps": {
+                "count": 2,
+                "total_seconds": 10.5,
+                "largest": [
+                  {
+                    "after_sweep_id": "sweep-1",
+                    "before_sweep_id": "sweep-2",
+                    "from": "2026-12-07T08:00:01.500000Z",
+                    "until": "2026-12-07T08:00:11.500000Z",
+                    "seconds": 10.0
+                  }
+                ]
+              },
+              "durations_seconds": [0.5, 2.0],
+              "detection_probability": null,
+              "not_established": [
+                {"code": "selection", "text": "Заключение относится к свипам, записанным в архив к моменту чтения."},
+                {"code": "absence", "text": "«Не обнаружено» не означает «отсутствует»."},
+                {"code": "probability", "text": "Вероятность обнаружения не оценивалась."},
+                {"code": "missed_transmitter", "text": "Активный передатчик мог остаться незамеченным."},
+                {"code": "one_frequency", "text": "Оценки даны для одной частоты сетки."}
+              ]
+            }
+          }
+        }
+        """
+        return Data(envelope.utf8)
+    }
+
+    @Test func periodValidationLosslessExportAndClientEndpoint() async throws {
+        let bytes = periodFixture(threshold: -91.0)
+        let result = try PlatformPeriodConclusion.validatedResponse(bytes)
+        #expect(result.thresholdDbm == -91.0)
+        #expect(result.durationsSeconds == [0.5, 2.0])
+        #expect(result.conclusion.method == "archive_period_observation_conclusion")
+        #expect(result.source.recordSha256 == String(repeating: "c", count: 64))
+        let output = try result.exportData()
+        let text = String(decoding: output, as: UTF8.self)
+        #expect(text.contains("9007199254740993"))
+        let envelope = try #require(JSONSerialization.jsonObject(with: output) as? [String: Any])
+        #expect(envelope["format"] as? String == "openradioinspector-period-conclusion")
+        #expect(envelope["format_version"] as? Int == 1)
+
+        Stub.response = bytes; Stub.lastRequest = nil
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [Stub.self]
+        let client = try PlatformClient(baseURL: "https://example.test", session: URLSession(configuration: configuration))
+        let remote = try await client.periodConclusion(
+            sessionID: "session", thresholdDbm: -91.0, durationsSeconds: [2.0, 0.5], streamID: "s", from: nil, until: "2026-12-07T09:00:00Z"
+        )
+        #expect(Stub.lastRequest?.url?.path == "/api/v1/sessions/session/period-conclusion")
+        #expect(Stub.lastRequest?.httpMethod == "POST")
+        #expect(remote == result)
+
+        let missingAbsence = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"code\": \"absence\"", with: "\"code\": \"other\"")
+        #expect(throws: (any Error).self) { try PlatformPeriodConclusion.validatedResponse(Data(missingAbsence.utf8)) }
+        let nonNullProb = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"detection_probability\": null", with: "\"detection_probability\": 0.5")
+        #expect(throws: (any Error).self) { try PlatformPeriodConclusion.validatedResponse(Data(nonNullProb.utf8)) }
+        let badSha = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: String(repeating: "c", count: 64), with: String(repeating: "z", count: 64))
+        #expect(throws: (any Error).self) { try PlatformPeriodConclusion.validatedResponse(Data(badSha.utf8)) }
+    }
 }

@@ -7,9 +7,18 @@
 об окне. Окна выбирать не нужно: сутки, смена или любой другой период
 задаются границами по времени.
 
-Расчёт делает ядро проекта — общая Python-часть. Выдаёт его команда
-`python -m radioinspector.period_export`. Прибор и сервер не нужны, нужен сам
-архив сеансов; смена длиной в сутки — это один вызов команды.
+Расчёт делает ядро проекта — общая Python-часть (`radioinspector.period_conclusion`)
+и побитово точный потоковый Rust-порт (`ori_monitoring::period` + атомарное
+read-only чтение SQLite в `ori-archive` / `ori-core`). Доступен он как автономная
+команда `python -m radioinspector.period_export` (без прибора и сервера, прямо по
+архиву сеансов только на чтение; смена длиной в сутки — один вызов), а также через
+read-only маршрут `POST /api/v1/sessions/{id}/period-conclusion`
+(`features.period_conclusion`, тело JSON UTF-8 до 8192 байт
+`{stream_id, from, until, threshold_dbm, durations_seconds}`, без
+query-параметров) и выгрузку `openradioinspector-period-conclusion` v1
+(`period-conclusion.json`) без потерь в WebUI, Windows Tk и macOS SwiftUI
+(`SpektrKomandy` / `DvoynoyObzor`). Выгруженный клиентом JSON напрямую принимает
+и сверяет с архивом команда `python -m radioinspector.period_export`.
 
 Что заключение даёт:
 
@@ -405,6 +414,11 @@ Python 3.15.1 — 26 тестов, без ошибок. В тот же день 
 | 100 000 | 563 МБ | 7.5 с | 121 МБ |
 | 500 000 | 2.8 ГБ | 55 с | 457 МБ |
 
-Непроверенное. Настоящий прибор здесь не участвовал: запись синтетическая.
-Маршрут API, WebUI, нативные клиенты и Rust-порт не реализованы. На реальном
-архиве сеанса команда не запускалась.
+Непроверенное (`hardware_tested: false`, проверено на оборудовании: нет).
+Настоящий прибор здесь не участвовал: запись синтетическая. Архив настоящей
+аппаратной записи ни команда, ни HTTP-маршрут не читали. Реализованы и проверены
+на синтетических данных маршрут `POST /api/v1/sessions/{id}/period-conclusion`
+(`features.period_conclusion`), Rust-порт `ori_monitoring::period` с атомарным
+чтением архива в `ori-archive` / `ori-core`, генерация контрактов
+OpenAPI/TypeScript/Swift/Rust и выгрузка `openradioinspector-period-conclusion` v1
+без потерь в WebUI, Windows Tk и macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`).

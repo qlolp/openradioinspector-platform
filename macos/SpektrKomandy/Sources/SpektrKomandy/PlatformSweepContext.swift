@@ -840,3 +840,249 @@ extension PlatformClient {
         return result
     }
 }
+
+public struct PlatformPeriodSource: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let boundary: Int
+    public let sweeps: Int
+    public let recordSha256: String
+}
+
+public struct PlatformPeriodConditions: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let beforeSeconds: Double?
+    public let afterSeconds: Double?
+    public let sweeps: Int
+    public let runs: Int
+    public let boundary: Int
+}
+
+public struct PlatformPeriodRun: Decodable, Equatable, Sendable {
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let firstSweepId: String
+    public let lastSweepId: String
+    public let minHz: Int64
+    public let maxHz: Int64
+    public let points: Int
+    public let sweeps: Int
+    public let settingsVariants: Int
+    public let registered: PlatformConclusionRegistered
+    public let peak: PlatformConclusionPeak
+    public let timing: PlatformConclusionTiming
+    public let periodShare: Double
+}
+
+public struct PlatformPeriodRegisteredTotal: Decodable, Equatable, Sendable {
+    public let thresholdDbm: Double
+    public let comparison: String
+    public let exceedingSamples: Int
+    public let samples: Int
+    public let runsWithExceedance: Int
+}
+
+public struct PlatformPeriodPeak: Decodable, Equatable, Sendable {
+    public let level: Double
+    public let frequencyHz: Int64
+    public let offset: Int
+    public let sweepId: String
+    public let run: Int
+}
+
+public struct PlatformPeriodGapEntry: Decodable, Equatable, Sendable {
+    public let afterSweepId: String
+    public let beforeSweepId: String
+    public let from: String
+    public let until: String
+    public let seconds: Double
+}
+
+public struct PlatformPeriodBetweenSweeps: Decodable, Equatable, Sendable {
+    public let count: Int
+    public let totalSeconds: Double
+    public let largest: [PlatformPeriodGapEntry]
+}
+
+public struct PlatformPeriodSummary: Decodable, Equatable, Sendable {
+    public let method: String
+    public let source: PlatformPeriodSource
+    public let conditions: PlatformPeriodConditions
+    public let runs: [PlatformPeriodRun]
+    public let registered: PlatformPeriodRegisteredTotal
+    public let peak: PlatformPeriodPeak
+    public let betweenSweeps: PlatformPeriodBetweenSweeps
+    public let durationsSeconds: [Double]
+    public let notEstablished: [PlatformConclusionDisclaimer]
+
+    private enum CodingKeys: String, CodingKey, Sendable {
+        case method, source, conditions, runs, registered, peak, betweenSweeps, durationsSeconds, detectionProbability, notEstablished
+    }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        method = try v.decode(String.self, forKey: .method)
+        source = try v.decode(PlatformPeriodSource.self, forKey: .source)
+        conditions = try v.decode(PlatformPeriodConditions.self, forKey: .conditions)
+        runs = try v.decode([PlatformPeriodRun].self, forKey: .runs)
+        registered = try v.decode(PlatformPeriodRegisteredTotal.self, forKey: .registered)
+        peak = try v.decode(PlatformPeriodPeak.self, forKey: .peak)
+        betweenSweeps = try v.decode(PlatformPeriodBetweenSweeps.self, forKey: .betweenSweeps)
+        durationsSeconds = try v.decode([Double].self, forKey: .durationsSeconds)
+        notEstablished = try v.decode([PlatformConclusionDisclaimer].self, forKey: .notEstablished)
+        guard method == "archive_period_observation_conclusion",
+              v.contains(.detectionProbability),
+              try v.decodeNil(forKey: .detectionProbability) else {
+            throw PlatformError.invalidResponse("Некорректный метод или вероятность в заключении за период")
+        }
+    }
+}
+
+public struct PlatformPeriodConclusion: Decodable, Equatable, Sendable {
+    public let source: PlatformPeriodSource
+    public let thresholdDbm: Double
+    public let durationsSeconds: [Double]
+    public let conclusion: PlatformPeriodSummary
+    private var exportPayload: Data?
+    private enum CodingKeys: String, CodingKey, Sendable { case source, thresholdDbm, durationsSeconds, conclusion }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        source = try v.decode(PlatformPeriodSource.self, forKey: .source)
+        thresholdDbm = try v.decode(Double.self, forKey: .thresholdDbm)
+        durationsSeconds = try v.decode([Double].self, forKey: .durationsSeconds)
+        conclusion = try v.decode(PlatformPeriodSummary.self, forKey: .conclusion)
+        guard thresholdDbm.isFinite,
+              let expectedDurations = PlatformSweepIntercept.validatedDurations(durationsSeconds),
+              expectedDurations == durationsSeconds,
+              conclusion.source == source,
+              conclusion.durationsSeconds == durationsSeconds,
+              contextScopeID(source.sessionId),
+              contextScopeID(source.streamId),
+              source.boundary >= 0,
+              source.sweeps >= 1,
+              validHex64(source.recordSha256),
+              conclusion.conditions.sessionId == source.sessionId,
+              conclusion.conditions.streamId == source.streamId,
+              conclusion.conditions.from == source.from,
+              conclusion.conditions.until == source.until,
+              conclusion.conditions.sweeps == source.sweeps,
+              conclusion.conditions.boundary == source.boundary,
+              conclusion.conditions.durationSeconds.isFinite,
+              conclusion.conditions.durationSeconds >= 0,
+              !conclusion.runs.isEmpty,
+              conclusion.conditions.runs == conclusion.runs.count,
+              conclusion.runs.allSatisfy({ $0.sweeps >= 1 && $0.points >= 1 && $0.settingsVariants >= 1 && $0.durationSeconds.isFinite && $0.durationSeconds >= 0 && $0.periodShare.isFinite && $0.periodShare >= 0 }),
+              conclusion.runs.reduce(0, { $0 + $1.sweeps }) == source.sweeps,
+              conclusion.registered.thresholdDbm == thresholdDbm,
+              conclusion.registered.comparison == "strictly_greater",
+              conclusion.registered.exceedingSamples >= 0,
+              conclusion.registered.samples >= source.sweeps,
+              (0...conclusion.runs.count).contains(conclusion.registered.runsWithExceedance),
+              conclusion.peak.level.isFinite,
+              (1...conclusion.runs.count).contains(conclusion.peak.run),
+              conclusion.betweenSweeps.count == source.sweeps - 1,
+              conclusion.betweenSweeps.totalSeconds.isFinite,
+              conclusion.betweenSweeps.totalSeconds >= 0,
+              conclusion.betweenSweeps.largest.count <= 5,
+              conclusion.notEstablished.count >= 5,
+              conclusion.notEstablished.allSatisfy({ !$0.code.isEmpty && !$0.text.isEmpty }),
+              conclusion.notEstablished.contains(where: { $0.code == "selection" }),
+              conclusion.notEstablished.contains(where: { $0.code == "absence" }),
+              conclusion.notEstablished.contains(where: { $0.code == "probability" }) else {
+            throw PlatformError.invalidResponse("Некорректная или несогласованная сводка заключения за период")
+        }
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.source == b.source && a.thresholdDbm == b.thresholdDbm && a.durationsSeconds == b.durationsSeconds && a.conclusion == b.conclusion
+    }
+
+    public static func validatedResponse(_ bytes: Data) throws -> Self {
+        var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+        struct Response: Decodable, Sendable { let contract: String; let contractVersion: Int; let data: PlatformPeriodConclusion }
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(Response.self, from: bytes)
+        guard response.contract == "openradioinspector-platform", response.contractVersion == 1 else {
+            throw PlatformError.invalidResponse("Неизвестный контракт заключения за период")
+        }
+        var result = response.data
+        result.exportPayload = try platformRawPayload(bytes)
+        return result
+    }
+
+    public func exportData() throws -> Data {
+        guard let exportPayload else { throw PlatformError.invalidResponse("Отсутствует исходный ответ сервера для экспорта") }
+        var bytes = Data("{\"format\":\"openradioinspector-period-conclusion\",\"format_version\":1,\"data\":".utf8)
+        bytes.append(exportPayload); bytes.append(contentsOf: "}\n".utf8)
+        return bytes
+    }
+}
+
+extension PlatformClient {
+    public func periodConclusion(
+        sessionID: String,
+        thresholdDbm: Double,
+        durationsSeconds: [Double],
+        streamID: String? = nil,
+        from: String? = nil,
+        until: String? = nil
+    ) async throws -> PlatformPeriodConclusion {
+        struct Body: Encodable, Sendable {
+            let streamId: String?
+            let from: String?
+            let until: String?
+            let thresholdDbm: Double
+            let durationsSeconds: [Double]
+            enum CodingKeys: String, CodingKey { case streamId, from, until, thresholdDbm, durationsSeconds }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                if let streamId { try c.encode(streamId, forKey: .streamId) } else { try c.encodeNil(forKey: .streamId) }
+                if let from { try c.encode(from, forKey: .from) } else { try c.encodeNil(forKey: .from) }
+                if let until { try c.encode(until, forKey: .until) } else { try c.encodeNil(forKey: .until) }
+                try c.encode(thresholdDbm, forKey: .thresholdDbm)
+                try c.encode(durationsSeconds, forKey: .durationsSeconds)
+            }
+        }
+        guard contextScopeID(sessionID) else {
+            throw PlatformError.invalidCommand("Нужен корректный ID сеанса")
+        }
+        if let streamID, (!contextScopeID(streamID) || streamID.unicodeScalars.count > 128) {
+            throw PlatformError.invalidCommand("stream_id должен быть непустой строкой до 128 символов или nil")
+        }
+        guard thresholdDbm.isFinite else {
+            throw PlatformError.invalidCommand("Порог должен быть конечным числом dBm")
+        }
+        guard let expectedDurations = PlatformSweepIntercept.validatedDurations(durationsSeconds) else {
+            throw PlatformError.invalidCommand("Нужно от 1 до 16 различных длительностей в пределах (0, 86400] с")
+        }
+        let body = Body(streamId: streamID, from: from, until: until, thresholdDbm: thresholdDbm, durationsSeconds: expectedDurations)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard try encoder.encode(body).count <= 8192 else { throw PlatformError.invalidCommand("Запрос превышает 8192 байта") }
+        try Task.checkCancellation()
+        var wireResponse: Data?
+        let _: PlatformPeriodConclusion = try await post("/sessions/\(Self.segment(sessionID))/period-conclusion", body: body, expectedStatuses: [200], validateResponse: { bytes in
+            var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+            wireResponse = bytes
+        })
+        try Task.checkCancellation()
+        guard let wireResponse else { throw PlatformError.invalidResponse("Отсутствует ответ сервера") }
+        let result = try PlatformPeriodConclusion.validatedResponse(wireResponse)
+        guard PlatformSweepContext.sameID(result.source.sessionId, sessionID),
+              streamID == nil || PlatformSweepContext.sameID(result.source.streamId, streamID),
+              result.thresholdDbm == thresholdDbm,
+              result.durationsSeconds == expectedDurations else {
+            throw PlatformError.invalidResponse("Сервер вернул другой сеанс, поток, порог или длительности")
+        }
+        return result
+    }
+}

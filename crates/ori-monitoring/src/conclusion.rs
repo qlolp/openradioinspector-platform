@@ -72,7 +72,7 @@ pub struct TopBinExceedance {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RegisteredSummary {
     pub threshold_dbm: f64,
-    pub comparison: &'static str,
+    pub comparison: String,
     pub exceeding_samples: usize,
     pub sample_count: usize,
     pub bins_with_exceedance: usize,
@@ -194,7 +194,7 @@ pub fn registered_summary(
         .collect();
     RegisteredSummary {
         threshold_dbm,
-        comparison: "strictly_greater",
+        comparison: "strictly_greater".to_owned(),
         exceeding_samples,
         sample_count: samples,
         bins_with_exceedance,
