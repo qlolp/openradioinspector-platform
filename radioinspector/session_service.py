@@ -1110,7 +1110,7 @@ class SessionService:
                 )
             chosen = streams[0] if streams else None
         selected_sweeps = sorted(groups.get(chosen, []), key=lambda row: (row[0], row[1]))
-        if not selected_sweeps:
+        if not selected_sweeps or chosen is None:
             where = f"потоке {ar._shown(chosen)}" if chosen is not None else f"сеансе {ar._shown(session_id)}"
             raise ValueError(f"В {where}{ar._in_period(start, until)} нет свипов")
         items_list = [
@@ -1123,7 +1123,6 @@ class SessionService:
             ))
             for _us, _id, sw in selected_sweeps
         ]
-        assert chosen is not None
         return chosen, items_list
 
     def archive_baseline(self, session_id: str, payload: dict) -> dict[str, Any]:
