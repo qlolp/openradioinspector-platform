@@ -1,5 +1,6 @@
 import importlib.util
 import hashlib
+import re
 import json
 from pathlib import Path
 import subprocess
@@ -54,11 +55,19 @@ class PiReleaseTests(unittest.TestCase):
         with patch.object(package, 'capture', return_value=ELF):
             abi = package.inspect_elf(Path('ori-core'))
             self.assertEqual(abi['highest_required_glibc_symbol'], '2.34')
-        for output in (ELF.replace('AArch64', 'X86-64'), ELF.replace('ELF64', 'ELF32'),
-                       ELF.replace('2.34', '2.38'), ELF.replace('libc.so.6', 'libpython.so'),
-                       ELF + '(RUNPATH) [/opt/build]\n', ELF.replace('/lib/ld-linux-aarch64', '/opt/out/ld-linux-aarch64')):
-            with self.subTest(output=output), patch.object(package, 'capture', return_value=output), self.assertRaises(ValueError):
-                package.inspect_elf(Path('ori-core'))
+        cases = (
+            (ELF.replace('AArch64', 'X86-64'), 'expected Machine AArch64'),
+            (ELF.replace('ELF64', 'ELF32'), 'expected ELF64'),
+            (ELF.replace('2.34', '2.38'), 'highest GLIBC symbol 2.38 > 2.36'),
+            (ELF.replace('libc.so.6', 'libpython.so'), 'missing libc.so.6'),
+            (ELF + '(RUNPATH) [/opt/build]\n', 'contains RUNPATH'),
+            (ELF.replace('/lib/ld-linux-aarch64', '/opt/out/ld-linux-aarch64'),
+             "interpreter ['/opt/out/ld-linux-aarch64.so.1'] != ['/lib/ld-linux-aarch64.so.1']"),
+        )
+        for output, reason in cases:
+            with self.subTest(reason=reason), patch.object(package, 'capture', return_value=output):
+                with self.assertRaisesRegex(ValueError, re.escape(reason)):
+                    package.inspect_elf(Path('ori-core'))
 
     def test_amd64_uses_its_own_interpreter_libraries_and_debian_12_symbol_ceiling(self):
         amd64 = ELF.replace('AArch64', 'Advanced Micro Devices X86-64').replace(
@@ -66,14 +75,23 @@ class PiReleaseTests(unittest.TestCase):
         relr = amd64 + '  Name: GLIBC_ABI_DT_RELR\n'
         with patch.object(package, 'capture', return_value=relr):
             self.assertEqual(package.inspect_elf(Path('core'), package.AMD64)['highest_required_glibc_symbol'], '2.36')
-            with self.assertRaises(ValueError):
+            with self.assertRaisesRegex(ValueError, 'expected Machine AArch64'):
                 package.inspect_elf(Path('core'), package.PI)
-        for invalid in (ELF, amd64.replace('/lib64/', '/usr/local/lib64/'), amd64.replace('2.34', '2.37'),
-                        amd64.replace('little endian', 'big endian'), amd64.replace('ELF64', 'ELF32'),
-                        amd64 + ' (NEEDED) Shared library: [ld-linux-aarch64.so.1]',
-                        amd64 + ' Name: GLIBC_PRIVATE', amd64 + ' (RPATH) [/opt/lib]'):
-            with self.subTest(invalid=invalid), patch.object(package, 'capture', return_value=invalid):
-                with self.assertRaisesRegex(ValueError, 'amd64 Debian 12'):
+        cases = (
+            (ELF, 'expected Machine Advanced Micro Devices X86-64'),
+            (amd64.replace('/lib64/', '/usr/local/lib64/'),
+             "interpreter ['/usr/local/lib64/ld-linux-x86-64.so.2'] != ['/lib64/ld-linux-x86-64.so.2']"),
+            (amd64.replace('2.34', '2.37'), 'highest GLIBC symbol 2.37 > 2.36'),
+            (amd64.replace('little endian', 'big endian'), 'expected little endian'),
+            (amd64.replace('ELF64', 'ELF32'), 'expected ELF64'),
+            (amd64 + ' (NEEDED) Shared library: [ld-linux-aarch64.so.1]',
+             "unexpected libraries ['ld-linux-aarch64.so.1']"),
+            (amd64 + ' Name: GLIBC_PRIVATE', "unparsed GLIBC symbols ['PRIVATE']"),
+            (amd64 + ' (RPATH) [/opt/lib]', 'contains RPATH'),
+        )
+        for invalid, reason in cases:
+            with self.subTest(reason=reason), patch.object(package, 'capture', return_value=invalid):
+                with self.assertRaisesRegex(ValueError, 'amd64 Debian 12.*' + re.escape(reason)):
                     package.inspect_elf(Path('core'), package.AMD64)
 
     def test_amd64_rejects_crossed_build_identity(self):
