@@ -4,6 +4,7 @@ mod canonical;
 pub mod conclusion;
 pub mod counts;
 mod detector;
+pub mod dossier;
 pub mod intercept;
 pub mod journal;
 mod models;

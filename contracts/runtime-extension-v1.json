@@ -707,6 +707,12 @@
         "period_conclusion"
       ]
     },
+    "post_api_v1_sessions_id_candidate_dossier": {
+      "capabilities": [],
+      "features": [
+        "candidate_dossier"
+      ]
+    },
     "post_api_v1_sessions_id_session_journal": {
       "capabilities": [],
       "features": [

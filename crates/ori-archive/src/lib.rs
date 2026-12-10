@@ -3,6 +3,7 @@ mod actor;
 pub use actor::check_response_size;
 mod backup;
 mod bookmarks;
+mod candidate_dossier;
 mod candidate_precision;
 mod checkpoint;
 mod cold_source;

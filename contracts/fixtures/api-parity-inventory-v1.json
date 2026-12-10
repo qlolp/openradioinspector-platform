@@ -265,6 +265,10 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/sessions/{id}/candidate-dossier"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/sessions/{id}/frequency-rounding"
     },
     {
@@ -897,8 +901,8 @@
       "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
       "radioinspector/web/event_streams.py": "d5a0e4199b2812ad641cca0fadbd79d33fbc2d4319c01ecb0bb2ed447cf5d07c",
       "radioinspector/web/frequency_routes.py": "acf61aaaf17968e454fa7e1e50f0dc7ed314e8fa56a122c5e240b2f4718485ed",
-      "radioinspector/web/openapi.py": "ddbffc03f612f916d1eb3325c7d81827a661c37381e8567831dfcafebb34bc9e",
-      "radioinspector/web/server.py": "2ee5dab3c10234cd73372486c7f19325ce40de940668edfad3eaba030b614808"
+      "radioinspector/web/openapi.py": "d6c84ea3776eebcc592e2f2514b81a844f79da04051574fc77d7ce514320fa00",
+      "radioinspector/web/server.py": "d8dba88b504aa2fd72b1b0375fdf5c8584184da31c21e5625dde659f86f90c71"
     }
   }
 }
