@@ -68,6 +68,35 @@ def _durations(durations_seconds) -> list:
     return durations
 
 
+def validate_period_request(payload) -> tuple[str | None, str | None, str | None, float, list[float]]:
+    """Validate a read-only period observation conclusion HTTP/client request."""
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос заключения за период')
+    required = {'threshold_dbm', 'durations_seconds'}
+    allowed = required | {'stream_id', 'from', 'until'}
+    if not required <= set(payload) <= allowed:
+        raise ValueError(
+            'Запрос заключения за период принимает threshold_dbm, durations_seconds и необязательные stream_id, from, until'
+        )
+    threshold = threshold_value(payload.get('threshold_dbm'))
+    if threshold is None:
+        raise ValueError('Для заключения за период нужен порог dBm')
+    durations = _durations(payload.get('durations_seconds'))
+    stream_id = payload.get('stream_id')
+    if stream_id is not None:
+        if not isinstance(stream_id, str) or not stream_id.strip() or len(stream_id) > 128:
+            raise ValueError('stream_id должен быть непустой строкой до 128 символов или null')
+        try:
+            stream_id.encode('utf-8')
+        except UnicodeEncodeError as exc:
+            raise ValueError('stream_id содержит некорректные символы UTF-8') from exc
+    raw_from, raw_until = payload.get('from'), payload.get('until')
+    begin, end = period_bounds(raw_from, raw_until)
+    norm_from = None if begin is None else format_time(begin)
+    norm_until = None if end is None else format_time(end)
+    return stream_id, norm_from, norm_until, threshold, durations
+
+
 @dataclass
 class _Run:
     """What is kept of one run of a constant grid while the period streams through."""

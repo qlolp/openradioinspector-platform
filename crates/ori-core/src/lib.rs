@@ -30,6 +30,7 @@ pub use legacy::LegacyConfig;
 mod duty_evidence;
 mod manual_requests;
 mod media;
+mod period_conclusion;
 mod private_backup_status;
 mod private_worker;
 mod raw_export;

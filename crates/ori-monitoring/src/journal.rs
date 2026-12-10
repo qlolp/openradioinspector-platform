@@ -631,7 +631,7 @@ pub fn build_journal_envelope(
 
 // --- Russian report text rendering (bit-exact parity with `session_journal.render_journal`) ---
 
-fn is_one(count: usize) -> bool {
+pub fn is_one(count: usize) -> bool {
     count % 10 == 1 && count % 100 != 11
 }
 
@@ -779,8 +779,20 @@ fn parse_decimal_digits_and_scale(text: &str) -> Option<(Vec<u8>, i32)> {
     Some((digits, exp - frac_len))
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PercentRounding {
+    HalfEven,
+    Floor,
+    Ceiling,
+}
+
 /// Exact `ROUND_HALF_EVEN` percentage formatter matching `report_text.percent_text(share)`.
 pub fn percent_text(share: f64) -> String {
+    percent_text_rounded(share, PercentRounding::HalfEven)
+}
+
+/// Exact decimal percentage formatter supporting `ROUND_HALF_EVEN`, `ROUND_FLOOR`, and `ROUND_CEILING`.
+pub fn percent_text_rounded(share: f64, rounding: PercentRounding) -> String {
     let share = if share == 0.0 { 0.0 } else { share };
     let shortest = serde_json::to_string(&share).unwrap_or_else(|_| "0".to_owned());
     let negative = share.is_sign_negative() && share != 0.0;
@@ -795,14 +807,39 @@ pub fn percent_text(share: f64) -> String {
     // Check if abs(value) >= 0.01: msb exponent is (digits.len() - 1) + scale_pct >= -2
     let msb_exp = (digits.len() as i32 - 1) + scale_pct;
     let decimals: usize = if msb_exp >= -2 { 2 } else { 6 };
-    // Quantize digits * 10^(scale_pct + decimals) to nearest integer with ROUND_HALF_EVEN.
     let shift = scale_pct + (decimals as i32);
-    let rounded = round_half_even_digits(&digits, shift);
+    let rounded = round_decimal_digits(&digits, shift, negative, rounding);
     let formatted = format_scaled_uint(&rounded, decimals, negative);
     format!("{formatted} %")
 }
 
-fn round_half_even_digits(digits: &[u8], shift: i32) -> Vec<u8> {
+/// Exact whole-hertz frequency formatter matching `report_text.frequency_text(hz)`.
+pub fn frequency_text(hz: i64) -> String {
+    for (scale, decimals, unit) in [
+        (1_000_000_000_i64, 9_usize, "ГГц"),
+        (1_000_000_i64, 6_usize, "МГц"),
+        (1_000_i64, 3_usize, "кГц"),
+    ] {
+        if hz >= scale {
+            let whole = hz / scale;
+            let rem = hz % scale;
+            if rem == 0 {
+                return format!("{whole} {unit}");
+            }
+            let frac = format!("{rem:0width$}", width = decimals);
+            let frac = frac.trim_end_matches('0');
+            return format!("{whole}.{frac} {unit}");
+        }
+    }
+    format!("{hz} Гц")
+}
+
+fn round_decimal_digits(
+    digits: &[u8],
+    shift: i32,
+    negative: bool,
+    rounding: PercentRounding,
+) -> Vec<u8> {
     if shift >= 0 {
         let mut out = digits.to_vec();
         out.extend(std::iter::repeat_n(0u8, shift as usize));
@@ -810,7 +847,13 @@ fn round_half_even_digits(digits: &[u8], shift: i32) -> Vec<u8> {
     }
     let drop_count = (-shift) as usize;
     if drop_count > digits.len() {
-        return vec![0];
+        let any_nonzero = digits.iter().any(|&d| d != 0);
+        let inc = match rounding {
+            PercentRounding::HalfEven => false,
+            PercentRounding::Floor => negative && any_nonzero,
+            PercentRounding::Ceiling => !negative && any_nonzero,
+        };
+        return if inc { vec![1] } else { vec![0] };
     }
     let split = digits.len() - drop_count;
     let mut kept = if split == 0 {
@@ -820,16 +863,23 @@ fn round_half_even_digits(digits: &[u8], shift: i32) -> Vec<u8> {
     };
     let first_dropped = digits[split];
     let tail_nonzero = digits[split + 1..].iter().any(|&d| d != 0);
-    let round_up = if first_dropped > 5 {
-        true
-    } else if first_dropped < 5 {
-        false
-    } else if tail_nonzero {
-        true
-    } else {
-        kept.last().copied().unwrap_or(0) % 2 == 1
+    let dropped_nonzero = first_dropped > 0 || tail_nonzero;
+    let round_up_magnitude = match rounding {
+        PercentRounding::HalfEven => {
+            if first_dropped > 5 {
+                true
+            } else if first_dropped < 5 {
+                false
+            } else if tail_nonzero {
+                true
+            } else {
+                kept.last().copied().unwrap_or(0) % 2 == 1
+            }
+        }
+        PercentRounding::Floor => negative && dropped_nonzero,
+        PercentRounding::Ceiling => !negative && dropped_nonzero,
     };
-    if round_up {
+    if round_up_magnitude {
         let mut carry = 1u8;
         for d in kept.iter_mut().rev() {
             let sum = *d + carry;

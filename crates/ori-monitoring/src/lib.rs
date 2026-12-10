@@ -7,6 +7,7 @@ mod detector;
 pub mod intercept;
 pub mod journal;
 mod models;
+pub mod period;
 pub mod rfe;
 pub mod scan;
 pub use canonical::{python_canonical_json, stable};
