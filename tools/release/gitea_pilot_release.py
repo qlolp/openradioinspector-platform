@@ -384,12 +384,28 @@ class GiteaClient:
         except urllib.error.URLError as error:
             raise GiteaReleaseError(f"Gitea asset upload error for {name!r}: {error.reason}") from None
 
-    def download_asset(self, download_url: str, *, expected_bytes: int | None = None) -> tuple[bytes | None, int, str]:
+    def resolve_asset_url(self, download_url: str) -> str:
         parsed = urllib.parse.urlsplit(download_url)
         base = urllib.parse.urlsplit(self.server)
-        if parsed.scheme != base.scheme or parsed.netloc != base.netloc:
+        if parsed.username is not None or parsed.password is not None:
+            raise GiteaReleaseError("refusing asset URL with embedded credentials")
+        base_prefix = base.path.rstrip("/") + "/"
+        if (parsed.hostname or "").lower() != (base.hostname or "").lower() or not (parsed.path + "/").startswith(base_prefix):
             raise GiteaReleaseError("refusing to download asset from an unexpected origin")
-        req = urllib.request.Request(download_url, headers=self._headers(), method="GET")
+        if parsed.scheme == base.scheme and parsed.netloc == base.netloc:
+            return download_url
+        if (
+            base.scheme == "https"
+            and parsed.scheme == "http"
+            and parsed.port in (None, 80)
+            and base.port in (None, 443)
+        ):
+            return parsed._replace(scheme="https", netloc=base.netloc).geturl()
+        raise GiteaReleaseError("refusing to download asset from an unexpected origin")
+
+    def download_asset(self, download_url: str, *, expected_bytes: int | None = None) -> tuple[bytes | None, int, str]:
+        resolved_url = self.resolve_asset_url(download_url)
+        req = urllib.request.Request(resolved_url, headers=self._headers(), method="GET")
         digest = hashlib.sha256()
         total = 0
         captured = bytearray() if (expected_bytes is None or expected_bytes <= MAX_METADATA_BYTES) else None
