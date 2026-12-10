@@ -1,15 +1,44 @@
 """Exercise release screening with synthetic assets, including renamed content."""
 
 import hashlib
+import io
 import subprocess
 import sys
 import tarfile
 import tempfile
 import unittest
+from unittest import mock
 import zipfile
 from pathlib import Path
 
 from tools.release import check_public_tree
+
+
+class ArchiveScannerLimitTests(unittest.TestCase):
+    def test_oversized_archive_member_is_refused_without_reading(self):
+        with tempfile.TemporaryDirectory() as root:
+            package = Path(root) / "bomb.zip"
+            with zipfile.ZipFile(package, "w") as archive:
+                archive.writestr("allowed/binary", b"synthetic")
+            limit = 4
+            with mock.patch.object(check_public_tree, "UNPACKED_MEMBER_LIMIT_BYTES", limit), \
+                    mock.patch.object(check_public_tree, "UNPACKED_ARCHIVE_LIMIT_BYTES", limit * 4), \
+                    self.assertRaisesRegex(ValueError, "beyond the scanner limit"):
+                check_public_tree.artifact_violations(package, set())
+
+    def test_archive_total_exceeding_the_scanner_limit_is_refused(self):
+        with tempfile.TemporaryDirectory() as root:
+            package = Path(root) / "total.tar"
+            with tarfile.open(package, "w") as archive:
+                for index in range(4):
+                    item = tarfile.TarInfo(f"allowed/binary-{index}")
+                    item.size = 8
+                    archive.addfile(item, io.BytesIO(b"synthetic" * 8))
+            limit = 12
+            with mock.patch.object(check_public_tree, "UNPACKED_MEMBER_LIMIT_BYTES", limit * 4), \
+                    mock.patch.object(check_public_tree, "UNPACKED_ARCHIVE_LIMIT_BYTES", limit), \
+                    self.assertRaisesRegex(ValueError, "beyond the scanner limit"):
+                check_public_tree.artifact_violations(package, set())
 
 
 class CandidateSourceTests(unittest.TestCase):
