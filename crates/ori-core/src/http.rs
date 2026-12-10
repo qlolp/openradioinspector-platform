@@ -118,6 +118,7 @@ pub(crate) fn request_limit(path: &str) -> usize {
             | "sweep-occupancy"
             | "sweep-intercept"
             | "observation-conclusion"
+            | "session-journal"
             | "sweep-quality"
             | "frequency-bookmarks"
             | "rf-explorer-band-power"
@@ -243,6 +244,9 @@ async fn dispatch(
     let frequency_history = parts.len() == 5
         && parts[..3] == ["api", "v1", "sessions"]
         && parts[4] == "frequency-history";
+    let session_journal = parts.len() == 5
+        && parts[..3] == ["api", "v1", "sessions"]
+        && parts[4] == "session-journal";
     let references = parts.len() == 5
         && parts[..3] == ["api", "v1", "sessions"]
         && parts[4] == "sweep-references";
@@ -252,7 +256,7 @@ async fn dispatch(
         ));
     }
     if method == Method::POST
-        && (scientific.is_some() || frequency_history)
+        && (scientific.is_some() || frequency_history || session_journal)
         && uri.query().is_some()
     {
         return Err(ApiError::invalid("Анализ не принимает параметры запроса"));
@@ -350,6 +354,7 @@ async fn dispatch(
         maximum,
         !measurement
             && !frequency_history
+            && !session_journal
             && scientific.is_none()
             && !(parts.len() == 2 && parts[0] == "api"),
         false,
@@ -1035,6 +1040,7 @@ fn capabilities(core: &Core) -> Value {
     }
     value["features"]["room_visit_comparison"] = Value::Bool(archived);
     value["features"]["duty_evidence"] = Value::Bool(archived);
+    value["features"]["session_journal"] = Value::Bool(archived);
     value["features"]["three_source_duty"] = Value::Bool(archived);
     let serial = archived && core.config.devices.transport.is_some();
     value["features"]["single_source_duty"] = Value::Bool(domains);
@@ -1268,6 +1274,10 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
         ["api", "v1", "sessions", id, "frequency-history"] => Ok(envelope(
             StatusCode::OK,
             crate::history::frequency_history(core, id, payload).await?,
+        )),
+        ["api", "v1", "sessions", id, "session-journal"] => Ok(envelope(
+            StatusCode::OK,
+            crate::session_journal::read(core, id, payload).await?,
         )),
         ["api", "v1", "archive", "location"] => Err(ApiError::new(
             StatusCode::METHOD_NOT_ALLOWED,

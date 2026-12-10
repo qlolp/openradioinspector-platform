@@ -31,6 +31,7 @@ from .contracts import (
     SessionEvent,
     SessionState,
     Sweep,
+    format_time,
     new_id,
     parse_time,
     to_primitive,
@@ -71,6 +72,7 @@ from .sweep_context import (
     calculate_sweep_context, select_context_neighbours, validate_context_request,
 )
 from .observation_conclusion import build_conclusion, validate_conclusion_request
+from .session_journal import build_journal, validate_journal_request
 from .sweep_intercept import summarize_intercept, validate_intercept_request
 from .sweep_occupancy import summarize_occupancy, validate_occupancy_request
 from .sweep_average import (
@@ -244,6 +246,7 @@ class SessionService:
                 "sweep_occupancy": True,
                 "sweep_intercept": True,
                 "observation_conclusion": True,
+                "session_journal": True,
                 "spectral_mask_analysis": True,
                 "sweep_tolerance_envelope": True,
                 "rf_explorer_band_power": True,
@@ -798,6 +801,120 @@ class SessionService:
         context = self.sweep_context(session_id, request)
         window = {**context, "durations_seconds": durations, "intercept": summarize_intercept(context, durations)}
         return {"window": window, "threshold_dbm": threshold, "conclusion": build_conclusion(window, threshold)}
+
+    def session_journal(self, session_id: str, payload: dict) -> dict[str, Any]:
+        """Build a read-only session journal and stream continuity report over one atomic archive snapshot."""
+        import hashlib
+        from . import archive_reader as ar
+        from .period_conclusion import period_bounds
+        from .report_text import plural
+        from .session_store import _archive_time, _json
+
+        stream_id, start, until, gap = validate_journal_request(payload)
+        if self._store is not None:
+            context_manager = (
+                ar.ArchiveReader(self._store.path)
+                if self._store.persistent
+                else ar.ArchiveReader.borrow_connection(self._store._connection)
+            )
+            lock = None if self._store.persistent else self._store._lock
+            if lock is not None:
+                lock.acquire()
+            try:
+                with context_manager as reader:
+                    if not reader.has_session(session_id):
+                        raise SessionNotFoundError(session_id)
+                    boundary = reader.journal_boundary(session_id)
+                    sweeps_boundary = reader.boundary(session_id)
+                    events = reader.events(session_id, boundary=boundary, start=start, until=until)
+                    items = reader.period(
+                        session_id, boundary=sweeps_boundary, stream_id=stream_id, start=start, until=until,
+                    )
+                    journal = build_journal(
+                        items, events, max_gap_seconds=gap, start=start, until=until,
+                        boundary=boundary, sweeps_boundary=sweeps_boundary,
+                    )
+            finally:
+                if lock is not None:
+                    lock.release()
+            return {"source": journal["source"], "max_gap_seconds": gap, "journal": journal}
+
+        with self._lock:
+            self._get_locked(session_id)
+            begin, end = period_bounds(start, until)
+            begin_us = None if begin is None else ar._to_micros(begin)
+            end_us = None if end is None else ar._to_micros(end)
+            ingestion = list(self._ingestion.get((session_id, None), []))
+            sweeps_boundary = ingestion[-1][0] if ingestion else 0
+            groups: dict[str, list[tuple[int, str, Sweep]]] = {}
+            for _seq, sw in ingestion:
+                if stream_id is not None and sw.stream_id != stream_id:
+                    continue
+                moment_us = ar._to_micros(sw.interval.started_at)
+                if (begin_us is None or begin_us <= moment_us) and (end_us is None or moment_us < end_us):
+                    groups.setdefault(sw.stream_id, []).append((moment_us, sw.id, sw))
+            total_sweeps = sum(len(entries) for entries in groups.values())
+            if total_sweeps > ar.MAX_PERIOD_SWEEPS:
+                raise ValueError(
+                    f"За период записано {total_sweeps} свипов, это больше {ar._with_spaces(ar.MAX_PERIOD_SWEEPS)}; "
+                    "разделите период ключами --from и --until или укажите один поток ключом --stream"
+                )
+            if stream_id is not None:
+                chosen = stream_id
+            else:
+                streams = sorted(groups)
+                if len(streams) > 1:
+                    raise ValueError(
+                        ar.SEVERAL_STREAMS.format(streams=plural(len(streams), "поток", "потока", "потоков"))
+                    )
+                chosen = streams[0] if streams else None
+            selected_sweeps = sorted(groups.get(chosen, []), key=lambda row: (row[0], row[1]))
+            if not selected_sweeps:
+                where = f"потоке {ar._shown(chosen)}" if chosen is not None else f"сеансе {ar._shown(session_id)}"
+                raise ValueError(f"В {where}{ar._in_period(start, until)} нет свипов")
+            items_list = [
+                ar.item((
+                    sw.id, sw.session_id, sw.stream_id,
+                    _archive_time(sw.interval.started_at), _archive_time(sw.interval.ended_at),
+                    json.dumps(sw.frequencies_hz, separators=(",", ":"), allow_nan=False),
+                    json.dumps(sw.levels, separators=(",", ":"), allow_nan=False),
+                    sw.level_unit, _json(sw.settings),
+                ))
+                for _us, _id, sw in selected_sweeps
+            ]
+            session_events = [ev for ev in self._events if ev.session_id == session_id]
+            boundary = session_events[-1].sequence if session_events else 0
+            listed, counts, digest, total_events = [], {}, hashlib.sha256(), 0
+            for ev in session_events:
+                happened_us = ar._to_micros(ev.occurred_at)
+                if not ((begin_us is None or begin_us <= happened_us) and (end_us is None or happened_us < end_us)):
+                    continue
+                total_events += 1
+                if total_events > ar.MAX_PERIOD_EVENTS:
+                    raise ValueError(ar.EVENTS_CAP.format(count=total_events, most=ar._with_spaces(ar.MAX_PERIOD_EVENTS)))
+                counts[ev.event_type] = counts.get(ev.event_type, 0) + 1
+                moment_raw = _archive_time(ev.occurred_at)
+                is_lifecycle = ev.event_type in ar.LIFECYCLE_SET
+                payload_raw = _json(ev.payload) if is_lifecycle else None
+                stored = f"{ev.sequence}|{ev.event_type}|{moment_raw}".encode("utf-8")
+                if payload_raw is not None:
+                    stored += b"|" + payload_raw.encode("utf-8")
+                digest.update(len(stored).to_bytes(8, "big") + stored)
+                if is_lifecycle:
+                    if len(listed) >= ar.MAX_JOURNAL_EVENTS:
+                        raise ValueError(
+                            ar.JOURNAL_CAP.format(count=len(listed) + 1, most=ar._with_spaces(ar.MAX_JOURNAL_EVENTS))
+                        )
+                    listed.append(ar._journal_event(ev.sequence, ev.event_type, format_time(ev.occurred_at), payload_raw))
+            events_dict = {
+                "events": listed, "counts": dict(sorted(counts.items())),
+                "total": total_events, "sha256": digest.hexdigest(),
+            }
+            journal = build_journal(
+                items_list, events_dict, max_gap_seconds=gap, start=start, until=until,
+                boundary=boundary, sweeps_boundary=sweeps_boundary,
+            )
+            return {"source": journal["source"], "max_gap_seconds": gap, "journal": journal}
 
     def sweep_mask_analysis(self, session_id: str, payload: dict) -> dict[str, Any]:
         """Evaluate an imported mask against one exact ID, without persistence."""

@@ -21,7 +21,7 @@ from statistics import median
 
 from .archive_reader import LIFECYCLE, SWEEP_EVENT, _UtcClock
 from .contracts import format_time, parse_time
-from .period_conclusion import _conditions, _period_text
+from .period_conclusion import _conditions, _period_text, period_bounds
 from .report_text import EVENTS, SWEEPS, decimal_text, percent_text, plain_text, plural, shown
 
 METHOD = 'archive_session_journal'
@@ -30,6 +30,7 @@ BREAK_FACTOR = 3
 MAX_LARGEST_BREAKS = 5
 MAX_SHOWN_EVENTS = 200
 MAX_SHOWN_IN_BREAK = 5
+MAX_GAP_MICROSECONDS = 3_153_600_000_000_000
 BREAKS = ('разрыв', 'разрыва', 'разрывов')
 STATES = {'disconnected': 'отключён', 'connecting': 'подключается', 'ready': 'готов', 'running': 'работает',
           'degraded': 'работает с ухудшением', 'error': 'ошибка'}
@@ -64,6 +65,33 @@ def gap_microseconds(max_gap_seconds) -> int:
     if value < 1:
         raise ValueError('Порог разрыва должен быть не меньше одной микросекунды')
     return value
+
+
+def validate_journal_request(payload) -> tuple[str | None, str | None, str | None, float | None]:
+    """Validate a read-only session journal HTTP/RPC request."""
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос журнала сеанса')
+    allowed = {'stream_id', 'from', 'until', 'max_gap_seconds'}
+    if not set(payload) <= allowed:
+        raise ValueError('Запрос журнала сеанса принимает необязательные stream_id, from, until и max_gap_seconds')
+    stream_id = payload.get('stream_id')
+    if stream_id is not None and (not isinstance(stream_id, str) or not stream_id.strip() or len(stream_id) > 128):
+        raise ValueError('stream_id должен быть непустой строкой не длиннее 128 символов или null')
+    raw_from = payload.get('from')
+    if raw_from is not None and not isinstance(raw_from, str):
+        raise ValueError('время начала периода должно быть ISO-строкой')
+    raw_until = payload.get('until')
+    if raw_until is not None and not isinstance(raw_until, str):
+        raise ValueError('время конца периода должно быть ISO-строкой')
+    begin, end = period_bounds(raw_from, raw_until)
+    norm_from = None if begin is None else format_time(begin)
+    norm_until = None if end is None else format_time(end)
+    raw_gap = payload.get('max_gap_seconds')
+    gap_us = gap_microseconds(raw_gap)
+    if gap_us is not None and gap_us > MAX_GAP_MICROSECONDS:
+        raise ValueError('Порог разрыва превышает допустимый предел')
+    norm_gap = None if raw_gap is None else (0.0 if float(raw_gap) == 0.0 else float(raw_gap))
+    return stream_id, norm_from, norm_until, norm_gap
 
 
 class _Record:

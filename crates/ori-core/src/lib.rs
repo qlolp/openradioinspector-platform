@@ -38,6 +38,7 @@ mod recovery;
 mod rf_explorer_history;
 mod room_visits;
 mod security;
+mod session_journal;
 pub mod task_execution;
 mod tasks;
 mod websocket;
