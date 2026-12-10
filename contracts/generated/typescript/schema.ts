@@ -2975,6 +2975,12 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/rf-explorer-band-power",
     "query": []
   },
+  "post_api_v1_sessions_id_session_journal": {
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/session-journal",
+    "query": []
+  },
   "post_api_v1_sessions_id_signal_list_import": {
     "max_request_bytes": 524288,
     "method": "POST",

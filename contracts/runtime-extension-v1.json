@@ -701,6 +701,12 @@
         "observation_conclusion"
       ]
     },
+    "post_api_v1_sessions_id_session_journal": {
+      "capabilities": [],
+      "features": [
+        "session_journal"
+      ]
+    },
     "post_api_v1_sessions_id_sweep_context": {
       "capabilities": [],
       "features": [

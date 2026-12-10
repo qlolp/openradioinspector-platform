@@ -697,6 +697,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(8192),
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_session_journal",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/session-journal",
+        query: &[],
+        max_request_bytes: Some(8192),
+    },
+    Operation {
         operation_id: "get_api_v1_sessions_id_signal_list_export",
         method: "GET",
         path: "/api/v1/sessions/{id}/signal-list/export",

@@ -458,6 +458,38 @@ class PlatformClient:
                              expected_statuses=(200,), strict_json=True, timeout=8.0,
                              exact_envelope=True, preserve_data_json=True)
 
+    def session_journal(
+        self,
+        session_id: str,
+        stream_id: str | None = None,
+        start: str | None = None,
+        until: str | None = None,
+        max_gap_seconds: float | None = None,
+    ) -> dict[str, Any]:
+        from ..session_journal import validate_journal_request
+        from .sweep_context import scope_identity
+        if not scope_identity(session_id):
+            raise ValueError('Нужен корректный ID сеанса')
+        if stream_id is not None and not scope_identity(stream_id):
+            raise ValueError('Нужен корректный ID потока')
+        norm_stream, norm_start, norm_until, norm_gap = validate_journal_request({
+            'stream_id': stream_id,
+            'from': start,
+            'until': until,
+            'max_gap_seconds': max_gap_seconds,
+        })
+        payload: dict[str, Any] = {
+            'stream_id': norm_stream,
+            'from': norm_start,
+            'until': norm_until,
+            'max_gap_seconds': norm_gap,
+        }
+        if len(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')) > 8192:
+            raise ValueError('Запрос превышает 8192 байта')
+        return self._request('POST', f"/sessions/{_segment(session_id, 'session_id')}/session-journal", payload,
+                             expected_statuses=(200,), strict_json=True, timeout=8.0,
+                             exact_envelope=True, preserve_data_json=True)
+
     def sweep_three_thresholds(self, session_id: str, sweep_id: str, levels_dbm: list[float]) -> dict[str, Any]:
         from .sweep_average import identity
         from .sweep_three_thresholds import validate_levels
