@@ -366,6 +366,33 @@ class GiteaStorefrontBridgeTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_download_larger_than_the_gitea_manifest_stops_reading(self):
+        state = _BridgeGiteaState()
+        srv, url = _start_bridge_gitea(state)
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                mac_sums, mac_bytes = self._seed_gitea_release(root, url, "macos", "developer-id", "pilot-mac-big")
+                canonical = pilot_packages.DISTRIBUTION_ARTIFACTS["macos"]
+                release = next(rel for rel in state.releases.values() if rel["tag_name"] == "pilot-mac-big")
+                pkg_asset = next(row for row in release["assets"] if row["name"] == canonical)
+                pkg_asset["size"] = len(mac_bytes)
+                state.assets[(release["id"], canonical)] = mac_bytes + b"EXTRA!"
+
+                client = gitea_pub.GiteaClient(url, REPO, TOKEN, allow_loopback_http=True)
+                with self.assertRaisesRegex(ValueError, "exceeded the Gitea manifest"):
+                    bridge.fetch_verified_gitea_package(
+                        client,
+                        platform="macos",
+                        gitea_tag="pilot-mac-big",
+                        source_revision=REV,
+                        approved_sums_sha256=mac_sums,
+                        work_dir=root,
+                    )
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
     def test_android_bundle_projection_and_denylist_scan_and_history_separation(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

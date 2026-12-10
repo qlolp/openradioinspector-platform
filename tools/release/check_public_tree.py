@@ -9,6 +9,11 @@ from pathlib import Path
 
 FORBIDDEN = ('CD Ligtht 32314', 'docs/commercial-help-texts.md', 'docs/images/rinspectorrt-light')
 
+# Decompression-bomb guards: screening reads archive members into memory, so
+# both a single member and the archive total must stay within explicit limits.
+UNPACKED_MEMBER_LIMIT_BYTES = 512 * 1024 * 1024
+UNPACKED_ARCHIVE_LIMIT_BYTES = 2 * 1024 * 1024 * 1024
+
 
 def violations(repository, blocked, history=False, revision='HEAD', history_from=None):
     def git(*args):
@@ -47,18 +52,36 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
 
 def artifact_violations(path, blocked):
     bad = []
+    unpacked = 0
+
     def check(name, data=None):
+        nonlocal unpacked
+        if data is not None:
+            unpacked += len(data)
+            if unpacked > UNPACKED_ARCHIVE_LIMIT_BYTES:
+                raise ValueError('archive unpacks beyond the scanner limit; refusing to screen it')
         oid = "" if data is None else hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
         normalized = "/" + name.strip("/")
         if oid in blocked or any(normalized.endswith("/" + p) or "/" + p + "/" in normalized for p in FORBIDDEN):
             bad.append((oid, name))
+
     if zipfile.is_zipfile(path):
         with zipfile.ZipFile(path) as archive:
             for member in archive.infolist():
+                if not member.is_dir() and (
+                    unpacked + member.file_size > UNPACKED_ARCHIVE_LIMIT_BYTES
+                    or member.file_size > UNPACKED_MEMBER_LIMIT_BYTES
+                ):
+                    raise ValueError('archive unpacks beyond the scanner limit; refusing to screen it')
                 check(member.filename, None if member.is_dir() else archive.read(member))
     else:
         with tarfile.open(path) as archive:
             for member in archive:
+                if member.isfile() and (
+                    unpacked + member.size > UNPACKED_ARCHIVE_LIMIT_BYTES
+                    or member.size > UNPACKED_MEMBER_LIMIT_BYTES
+                ):
+                    raise ValueError('archive unpacks beyond the scanner limit; refusing to screen it')
                 check(member.name, archive.extractfile(member).read() if member.isfile() else None)
     return bad
 
