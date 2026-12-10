@@ -191,12 +191,12 @@ def fetch_verified_gitea_package(
     require(isinstance(pkg_url, str) and bool(pkg_url), f"missing download URL for {canonical_name}")
 
     # Stream directly through GiteaClient's same-origin no-redirect opener to disk.
-    parsed = urllib.parse.urlsplit(pkg_url)
-    base = urllib.parse.urlsplit(client.server)
-    require(parsed.scheme == base.scheme and parsed.netloc == base.netloc,
-            "refusing to download Gitea package from an unexpected origin")
+    try:
+        resolved_pkg_url = client.resolve_asset_url(pkg_url)
+    except gitea.GiteaReleaseError as error:
+        raise ValueError("refusing to download Gitea package from an unexpected origin") from error
     pkg_dest = work_dir / canonical_name
-    req = gitea.urllib.request.Request(pkg_url, headers=client._headers(), method="GET")
+    req = gitea.urllib.request.Request(resolved_pkg_url, headers=client._headers(), method="GET")
     hasher = hashlib.sha256()
     written = 0
     try:

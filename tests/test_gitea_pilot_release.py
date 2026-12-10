@@ -386,6 +386,25 @@ class GiteaPilotReleaseTests(unittest.TestCase):
             self.assertEqual(bad_code, 1)
             self.assertIn("never GitHub", err2.getvalue())
 
+    def test_resolve_asset_url_upgrades_same_host_reverse_proxy_http_to_https_only(self):
+        client = publisher.GiteaClient("https://pi5.example.ts.net/git", REPO, TOKEN)
+        self.assertEqual(
+            client.resolve_asset_url("http://pi5.example.ts.net/git/evgeny/repo/releases/download/v1/pkg.dmg"),
+            "https://pi5.example.ts.net/git/evgeny/repo/releases/download/v1/pkg.dmg",
+        )
+        self.assertEqual(
+            client.resolve_asset_url("https://pi5.example.ts.net/git/evgeny/repo/releases/download/v1/pkg.dmg"),
+            "https://pi5.example.ts.net/git/evgeny/repo/releases/download/v1/pkg.dmg",
+        )
+        for bad in (
+            "http://evil.example.ts.net/git/evgeny/repo/releases/download/v1/pkg.dmg",
+            "http://pi5.example.ts.net/other/pkg.dmg",
+            "http://pi5.example.ts.net:3000/git/evgeny/repo/pkg.dmg",
+            "https://user:pass@pi5.example.ts.net/git/evgeny/repo/pkg.dmg",
+        ):
+            with self.assertRaisesRegex(publisher.GiteaReleaseError, "unexpected origin|embedded credentials"):
+                client.resolve_asset_url(bad)
+
 
 if __name__ == "__main__":
     unittest.main()
