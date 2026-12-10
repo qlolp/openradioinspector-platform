@@ -9,7 +9,7 @@
 - Перед созданием релиза проверяется, что репозиторий в Gitea имеет `private=true`, коммит `<SHA>` присутствует в этом репозитории, а тег ещё не существует.
 - Релиз сначала создаётся как **черновик (`draft=true`)**. Загружаются файлы пакета, `pilot.json`, опциональный JSON-протокол приёмки `--acceptance-receipt` и вычисленный `SHA256SUMS`.
 - Каждый загруженный файл скачивается обратно с того же origin и сверяется по размеру и SHA-256. Перевод из `draft` в опубликованный prerelease выполняется только после 100% совпадения контрольных сумм; при любом несовпадении релиз остаётся черновиком.
-- Для подписанного macOS-пилота флаг `--require-signing developer-id` отклоняет отсутствие `signing: "developer-id"` в `pilot.json` и любые `*-adhoc.dmg`.
+- Для подписанного macOS-пилота флаг `--require-signing developer-id` отклоняет отсутствие `signing: "developer-id"` в `pilot.json` и любые `*-adhoc.dmg`; для Windows флаг `--require-signing authenticode` требует `signing: "authenticode"` и каноническое имя `OpenRadioInspector-0.4.0-windows-x64.exe`; для `pi` и `linux-amd64` флаг `--require-signing distribution` требует `signing: "debian-sha256"` (`channel: "distribution-pilot"`) и канонический дистрибутивный DEB `0.4.0`. Продвижение проверенного приватного релиза Gitea в публичную витрину `qlolp/openradioinspector-releases` описано в [public-distribution.md](public-distribution.md#публичная-витрина) (`tools/release/gitea_storefront.py`).
 
 ## Команды
 
