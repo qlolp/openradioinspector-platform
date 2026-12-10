@@ -41,8 +41,8 @@ function setup() {
     Object.defineProperty(result, 'innerHTML', { set() { throw new Error('Unsafe HTML rendering'); } });
     return result;
   }
-  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal', 'period-run', 'period-export', 'period']) dom[name] = element();
-  dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5';
+  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal', 'period-run', 'period-export', 'period', 'dossier-frequency', 'dossier-run', 'dossier-export', 'dossier']) dom[name] = element();
+  dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5'; dom['dossier-frequency'].value = '100';
   const window = { location: { origin: 'http://server-a' }, addEventListener(event, fn) { events[event] = fn; },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
   const context = vm.createContext({ window, document: { body: { appendChild() {} }, getElementById(id) { return dom[id.replace('context-', '')]; }, createElement: element },
@@ -394,6 +394,18 @@ async function httpSmoke(base) {
   assert.equal(periodArtifact.data.conclusion.method, 'archive_period_observation_conclusion');
   assert.equal(periodArtifact.data.conclusion.detection_probability, null);
   console.log('Web HTTP period conclusion smoke passed: archive period runs, disclaimers, lossless export');
+  app.dom['dossier-frequency'].value = '100000000'; app.dom.threshold.value = '-95';
+  await app.click('dossier-run');
+  assert.equal(calls.length, 9); assert.match(calls[8].url, /candidate-dossier$/);
+  assert.match(app.dom.dossier.textContent, /Карточка кандидата по архиву сеанса/);
+  assert.match(app.dom.dossier.textContent, /SHA-256 записи:/);
+  app.click('dossier-export');
+  const dossierArtifact = JSON.parse(await app.blobs[5].text());
+  assert.equal(dossierArtifact.format, 'openradioinspector-candidate-dossier');
+  assert.equal(dossierArtifact.data.frequency_hz, 100000000);
+  assert.equal(dossierArtifact.data.threshold_dbm, -95);
+  assert.equal(dossierArtifact.data.dossier.method, 'archive_candidate_dossier');
+  console.log('Web HTTP candidate dossier smoke passed: archive episodes, SHA-256 digest, lossless export');
   app.update([], 'context-two', 'spectrum-two'); assert.equal(app.dom.run.disabled, true); assert.equal(app.dom.summary.textContent, '');
   console.log('Web HTTP context smoke passed: 5 × 101 raw bins, offsets -2..2, anchor 4, incomplete side, repeated load, edit, scope reset');
 }
@@ -803,8 +815,94 @@ async function periodAnalysisAndExport() {
     assert.equal(broken.dom.period.textContent, '');
   }
 }
+async function dossierAnalysisAndExport() {
+  const makeDossierEnvelope = (frequency = 100000000, threshold = -60, maxGap = null) => {
+    const source = {
+      session_id: 'session/1', stream_id: 'tiny/1', from: null, until: null,
+      boundary: 3, sweeps: 3, frequency_hz: frequency, record_sha256: 'd'.repeat(64),
+    };
+    const dossier = {
+      method: 'archive_candidate_dossier',
+      source,
+      conditions: {
+        session_id: 'session/1', stream_id: 'tiny/1', from: null, until: null,
+        started_at: '2026-11-08T12:30:01.000001Z', ended_at: '2026-11-08T12:31:07.000002Z',
+        duration_seconds: 66.000001, before_seconds: null, after_seconds: null,
+        sweeps: 3, boundary: 3, frequency_hz: frequency, threshold_dbm: threshold,
+        comparison: 'strictly_greater', median_cycle_seconds: 1,
+        break_threshold_seconds: maxGap ?? 3,
+        threshold_from: maxGap === null ? 'median_cycle' : 'option',
+        covering_sweeps: 3, settings_variants: 1, breaks: 0,
+        large_dossier_note: 9007199254740992,
+      },
+      levels: {
+        exceeding_sweeps: 2, min: -55, median: -50, max: -45, max_sweep_id: 'source-2',
+      },
+      episodes: {
+        count: 1, total_seconds: 2.5, single_sweep: 0, kept: 1, share: 2.5 / 66.000001,
+        list: [{
+          from: '2026-11-08T12:30:01.000001Z', until: '2026-11-08T12:30:03.500001Z',
+          seconds: 2.5, sweeps: 2, first_sweep_id: 'source-1', last_sweep_id: 'source-2',
+          min_level: -55, max_level: -45, peak_sweep_id: 'source-2',
+          width: { bins: 2, min_hz: frequency, max_hz: frequency + 100, sweep_id: 'source-2', reaches_edge: false },
+        }],
+      },
+      schedule: null,
+      not_established: [
+        { code: 'selection', text: 'Карточка относится к свипам, записанным в архив к моменту чтения.' },
+        { code: 'identification', text: 'Превышение порога на частоте не опознаёт источник.' },
+        { code: 'absence', text: 'Отсутствие превышений не означает отсутствия передатчика.' },
+        { code: 'probability', text: 'Короткие передачи между свипами могли остаться незамеченными.' },
+        { code: 'width', text: 'Ширина посчитана по отсчётам сетки строго выше того же порога.' },
+      ],
+    };
+    return { source, frequency_hz: frequency, threshold_dbm: threshold, max_gap_seconds: maxGap, dossier };
+  };
+
+  const app = setup(); app.update();
+  app.dom['dossier-frequency'].value = '100000000'; app.dom.threshold.value = '-60';
+  const env = makeDossierEnvelope(100000000, -60, null);
+  const rawData = JSON.stringify(env).replaceAll('9007199254740992', '9007199254740993');
+  const raw = '{"contract":"openradioinspector-platform","contract_version":1,"data":' + rawData + '}';
+  const first = app.click('dossier-run');
+  assert.match(app.requests[0].url, /\/api\/v1\/sessions\/session%2F1\/candidate-dossier$/);
+  assert.deepEqual(JSON.parse(app.requests[0].options.body), {
+    stream_id: 'tiny/1', from: null, until: null, frequency_hz: 100000000, threshold_dbm: -60, max_gap_seconds: null,
+  });
+  app.requests[0].resolve(streamResponse([Buffer.from(raw)])); await first;
+  assert.match(app.dom.dossier.textContent, /Карточка кандидата по архиву сеанса/);
+  assert.match(app.dom.dossier.textContent, new RegExp('d'.repeat(64)));
+  assert.equal(app.dom['dossier-export'].disabled, false);
+  app.click('dossier-export');
+  assert.deepEqual(app.downloads, ['candidate-dossier.json']);
+  const artifact = await app.blobs[0].text();
+  assert.ok(artifact.includes('9007199254740993'));
+  assert.equal(JSON.parse(artifact).format, 'openradioinspector-candidate-dossier');
+
+  app.dom['dossier-frequency'].value = '100100000'; app.dom['dossier-frequency'].listeners.input();
+  assert.equal(app.dom['dossier-export'].disabled, true);
+  assert.equal(app.dom.dossier.textContent, '');
+
+  for (const badFreq of ['', '  ', '100.5', '-1', '1e8', '9007199254740992']) {
+    const invalid = setup(); invalid.update(); invalid.dom['dossier-frequency'].value = badFreq;
+    await invalid.click('dossier-run'); assert.equal(invalid.requests.length, 0);
+  }
+  for (const mutate of [
+    d => d.frequency_hz = 200000000,
+    d => d.source.record_sha256 = 'z'.repeat(64),
+    d => d.dossier.method = 'wrong',
+    d => d.dossier.not_established = d.dossier.not_established.filter(e => e.code !== 'absence'),
+  ]) {
+    const broken = setup(); broken.update();
+    broken.dom['dossier-frequency'].value = '100000000'; broken.dom.threshold.value = '-60';
+    const work = broken.click('dossier-run');
+    const tampered = makeDossierEnvelope(100000000, -60, null); mutate(tampered);
+    broken.respond(0, tampered); await work;
+    assert.equal(broken.dom.dossier.textContent, '');
+  }
+}
 (async () => {
-  await periodAnalysisAndExport(); await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
+  await dossierAnalysisAndExport(); await periodAnalysisAndExport(); await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
   await bodiesAndStatuses(); await fullDrawing(); await platformIntegration(); if (process.argv[4]) await httpSmoke(process.argv[4]);
   console.log('sweep-context behavior checks completed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

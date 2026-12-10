@@ -533,4 +533,141 @@ struct SweepOccupancyModelTests {
         model.finishExport(ticket, to: url)
         #expect(try Data(contentsOf: url) == fixture.exportData())
     }
+
+    private func dossierFixture(frequency: Int64 = 100_100_000, threshold: Double = -91.0, maxGap: Double? = nil) throws -> PlatformCandidateDossier {
+        let recordSha = String(repeating: "d", count: 64)
+        let gapJSON = maxGap.map { "\($0)" } ?? "null"
+        let thresholdFrom = maxGap == nil ? "median_cycle" : "option"
+        let breakThreshold = maxGap ?? 3.0
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": null,
+              "until": "2026-12-07T09:00:00Z",
+              "boundary": 4,
+              "sweeps": 3,
+              "frequency_hz": \(frequency),
+              "record_sha256": "\(recordSha)"
+            },
+            "frequency_hz": \(frequency),
+            "threshold_dbm": \(threshold),
+            "max_gap_seconds": \(gapJSON),
+            "dossier": {
+              "method": "archive_candidate_dossier",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": null,
+                "until": "2026-12-07T09:00:00Z",
+                "boundary": 4,
+                "sweeps": 3,
+                "frequency_hz": \(frequency),
+                "record_sha256": "\(recordSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": null,
+                "until": "2026-12-07T09:00:00Z",
+                "started_at": "2026-12-07T08:00:00Z",
+                "ended_at": "2026-12-07T08:00:12.500000Z",
+                "duration_seconds": 12.5,
+                "before_seconds": null,
+                "after_seconds": 3587.5,
+                "sweeps": 3,
+                "boundary": 4,
+                "frequency_hz": \(frequency),
+                "threshold_dbm": \(threshold),
+                "comparison": "strictly_greater",
+                "median_cycle_seconds": 1.0,
+                "break_threshold_seconds": \(breakThreshold),
+                "threshold_from": "\(thresholdFrom)",
+                "covering_sweeps": 3,
+                "settings_variants": 1,
+                "breaks": 0,
+                "large_meta": 9007199254740993
+              },
+              "levels": {
+                "exceeding_sweeps": 2,
+                "min": -88.0,
+                "median": -85.0,
+                "max": -82.0,
+                "max_sweep_id": "sweep-2"
+              },
+              "episodes": {
+                "count": 1,
+                "total_seconds": 1.5,
+                "single_sweep": 0,
+                "kept": 1,
+                "share": 0.12,
+                "list": [
+                  {
+                    "from": "2026-12-07T08:00:00Z",
+                    "until": "2026-12-07T08:00:01.500000Z",
+                    "seconds": 1.5,
+                    "sweeps": 2,
+                    "first_sweep_id": "sweep-1",
+                    "last_sweep_id": "sweep-2",
+                    "min_level": -88.0,
+                    "max_level": -82.0,
+                    "peak_sweep_id": "sweep-2",
+                    "width": {
+                      "bins": 2,
+                      "min_hz": \(frequency),
+                      "max_hz": \(frequency + 100_000),
+                      "sweep_id": "sweep-2",
+                      "reaches_edge": false
+                    }
+                  }
+                ]
+              },
+              "schedule": null,
+              "not_established": [
+                {"code": "selection", "text": "Карточка относится к свипам, записанным в архив к моменту чтения."},
+                {"code": "identification", "text": "Превышение порога на частоте не опознаёт источник."},
+                {"code": "absence", "text": "Отсутствие превышений не означает отсутствия передатчика."},
+                {"code": "probability", "text": "Короткие передачи между свипами могли остаться незамеченными."},
+                {"code": "width", "text": "Ширина посчитана по отсчётам сетки строго выше того же порога."}
+              ]
+            }
+          }
+        }
+        """
+        return try PlatformCandidateDossier.validatedResponse(Data(envelope.utf8))
+    }
+
+    @Test func dossierLoadAndExactExport() async throws {
+        let (_, source) = try conclusionFixture(threshold: -97.0)
+        let fixture = try dossierFixture(frequency: 100_100_000, threshold: -91.0, maxGap: 2.5)
+        var calls = 0
+        let model = SweepContextModel(fetchDossier: { _, session, frequency, threshold, stream, from, until, gap in
+            calls += 1
+            #expect(session == "session" && frequency == 100_100_000 && threshold == -91.0)
+            #expect(stream == "s" && from == nil && until == "2026-12-07T09:00:00Z" && gap == 2.5)
+            return fixture
+        })
+        _ = try configure(model, source: source)
+        model.dossierFrequencyText = "100.5"
+        model.thresholdText = "-91"
+        model.loadDossier()
+        #expect(calls == 0 && model.errorText != nil)
+
+        model.dossierFrequencyText = "100100000"
+        model.journalUntilText = "2026-12-07T09:00:00Z"
+        model.journalGapText = "2.5"
+        model.loadDossier()
+        try await wait { !model.pending }
+        #expect(calls == 1 && model.dossierResult == fixture)
+        let ticket = try #require(model.beginExport())
+        #expect(ticket.filename == "candidate-dossier.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.finishExport(ticket, to: url)
+        #expect(try Data(contentsOf: url) == fixture.exportData())
+    }
 }

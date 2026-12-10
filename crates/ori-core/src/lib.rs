@@ -11,6 +11,7 @@ mod audio_http;
 pub use audio::AudioOptions;
 mod automation_binding;
 mod background;
+mod candidate_dossier;
 mod checkpoint_budget;
 mod cold_history;
 mod core_backup;

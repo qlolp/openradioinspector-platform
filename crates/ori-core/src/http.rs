@@ -120,6 +120,7 @@ pub(crate) fn request_limit(path: &str) -> usize {
             | "observation-conclusion"
             | "session-journal"
             | "period-conclusion"
+            | "candidate-dossier"
             | "sweep-quality"
             | "frequency-bookmarks"
             | "rf-explorer-band-power"
@@ -247,7 +248,10 @@ async fn dispatch(
         && parts[4] == "frequency-history";
     let archive_analysis = parts.len() == 5
         && parts[..3] == ["api", "v1", "sessions"]
-        && matches!(parts[4].as_str(), "session-journal" | "period-conclusion");
+        && matches!(
+            parts[4].as_str(),
+            "session-journal" | "period-conclusion" | "candidate-dossier"
+        );
     let references = parts.len() == 5
         && parts[..3] == ["api", "v1", "sessions"]
         && parts[4] == "sweep-references";
@@ -1043,6 +1047,7 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["duty_evidence"] = Value::Bool(archived);
     value["features"]["session_journal"] = Value::Bool(archived);
     value["features"]["period_conclusion"] = Value::Bool(archived);
+    value["features"]["candidate_dossier"] = Value::Bool(archived);
     value["features"]["three_source_duty"] = Value::Bool(archived);
     let serial = archived && core.config.devices.transport.is_some();
     value["features"]["single_source_duty"] = Value::Bool(domains);
@@ -1284,6 +1289,10 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
         ["api", "v1", "sessions", id, "period-conclusion"] => Ok(envelope(
             StatusCode::OK,
             crate::period_conclusion::read(core, id, payload).await?,
+        )),
+        ["api", "v1", "sessions", id, "candidate-dossier"] => Ok(envelope(
+            StatusCode::OK,
+            crate::candidate_dossier::read(core, id, payload).await?,
         )),
         ["api", "v1", "archive", "location"] => Err(ApiError::new(
             StatusCode::METHOD_NOT_ALLOWED,
