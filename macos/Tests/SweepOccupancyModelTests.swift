@@ -670,4 +670,144 @@ struct SweepOccupancyModelTests {
         model.finishExport(ticket, to: url)
         #expect(try Data(contentsOf: url) == fixture.exportData())
     }
+
+    private func baselineFixture(increase: Double = 6.0) throws -> PlatformArchiveBaseline {
+        let recordSha = String(repeating: "e", count: 64)
+        let baselineSha = String(repeating: "f", count: 64)
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": "2026-12-07T08:00:12Z",
+              "until": null,
+              "baseline_from": null,
+              "baseline_until": "2026-12-07T08:00:12Z",
+              "boundary": 6,
+              "sweeps": 3,
+              "baseline_sweeps": 3,
+              "record_sha256": "\(recordSha)",
+              "baseline_sha256": "\(baselineSha)"
+            },
+            "increase_db": \(increase),
+            "difference": {
+              "method": "archive_baseline_difference",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": "2026-12-07T08:00:12Z",
+                "until": null,
+                "baseline_from": null,
+                "baseline_until": "2026-12-07T08:00:12Z",
+                "boundary": 6,
+                "sweeps": 3,
+                "baseline_sweeps": 3,
+                "record_sha256": "\(recordSha)",
+                "baseline_sha256": "\(baselineSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": "2026-12-07T08:00:12Z",
+                "until": null,
+                "started_at": "2026-12-07T08:00:12Z",
+                "ended_at": "2026-12-07T08:00:14.500000Z",
+                "duration_seconds": 2.5,
+                "before_seconds": 0.0,
+                "after_seconds": null,
+                "sweeps": 3,
+                "boundary": 6,
+                "increase_db": \(increase),
+                "comparison": "at_least",
+                "baseline": {
+                  "from": null,
+                  "until": "2026-12-07T08:00:12Z",
+                  "started_at": "2026-12-07T08:00:00Z",
+                  "ended_at": "2026-12-07T08:00:02.500000Z",
+                  "duration_seconds": 2.5,
+                  "before_seconds": null,
+                  "after_seconds": 9.5,
+                  "sweeps": 3
+                },
+                "between_seconds": 9.5,
+                "large_meta": 9007199254740993
+              },
+              "runs": [
+                {
+                  "started_at": "2026-12-07T08:00:12Z",
+                  "ended_at": "2026-12-07T08:00:14.500000Z",
+                  "duration_seconds": 2.5,
+                  "first_sweep_id": "sweep-3",
+                  "last_sweep_id": "sweep-5",
+                  "min_hz": 100000000,
+                  "max_hz": 100200000,
+                  "points": 3,
+                  "sweeps": 3,
+                  "compared": true,
+                  "baseline_sweeps": 3,
+                  "settings_variants": 1,
+                  "registered": {
+                    "increase_db": \(increase),
+                    "comparison": "at_least",
+                    "exceeding_samples": 2,
+                    "samples": 9,
+                    "bins_with_exceedance": 1
+                  },
+                  "baseline_levels": [-90.0, -91.0, -92.0],
+                  "bins": []
+                }
+              ],
+              "registered": {
+                "increase_db": \(increase),
+                "comparison": "at_least",
+                "exceeding_samples": 0,
+                "samples": 9,
+                "runs_compared": 1,
+                "runs_without_baseline": 0
+              },
+              "peak": null,
+              "not_established": [
+                {"code": "selection", "text": "Заключение относится к свипам, записанным в архив к моменту чтения."},
+                {"code": "absence", "text": "«Не обнаружено» не означает «отсутствует»."},
+                {"code": "probability", "text": "Вероятность обнаружения не оценивалась."},
+                {"code": "missed_transmitter", "text": "Активный передатчик мог остаться незамеченным."},
+                {"code": "polluted", "text": "Эталон — медиана по свипам эталонного периода."},
+                {"code": "stale", "text": "Эталон мог устареть."}
+              ]
+            }
+          }
+        }
+        """
+        return try PlatformArchiveBaseline.validatedResponse(Data(envelope.utf8))
+    }
+
+    @Test func baselineLoadAndExactExport() async throws {
+        let (_, source) = try conclusionFixture(threshold: -97.0)
+        let fixture = try baselineFixture(increase: 6.0)
+        var calls = 0
+        let model = SweepContextModel(fetchBaseline: { _, session, increase, stream, bFrom, bUntil, from, until in
+            calls += 1
+            #expect(session == "session" && increase == 6.0 && stream == "s")
+            #expect(bFrom == nil && bUntil == "2026-12-07T08:00:12Z" && from == nil && until == nil)
+            return fixture
+        })
+        _ = try configure(model, source: source)
+        model.loadBaseline()
+        #expect(calls == 0 && model.errorText != nil)
+
+        model.baselineUntilText = "2026-12-07T08:00:12Z"
+        model.baselineIncreaseText = "6"
+        model.loadBaseline()
+        try await wait { !model.pending }
+        #expect(calls == 1 && model.baselineResult == fixture)
+        let ticket = try #require(model.beginExport())
+        #expect(ticket.filename == "archive-baseline.json")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".json")
+        defer { try? FileManager.default.removeItem(at: url) }
+        model.finishExport(ticket, to: url)
+        #expect(try Data(contentsOf: url) == fixture.exportData())
+    }
 }

@@ -698,3 +698,176 @@ class CandidateDossierClientTests(unittest.TestCase):
             self.assertEqual(parsed['format_version'], 1)
             self.assertEqual(parsed['data']['frequency_hz'], 100_000_000)
             self.assertEqual(parsed['data']['dossier']['method'], 'archive_candidate_dossier')
+
+
+def baseline_result(increase=6.0):
+    source_obj = {
+        'session_id': 'session',
+        'stream_id': 's',
+        'from': '2026-12-07T08:00:12Z',
+        'until': None,
+        'baseline_from': None,
+        'baseline_until': '2026-12-07T08:00:12Z',
+        'boundary': 6,
+        'sweeps': 3,
+        'baseline_sweeps': 3,
+        'record_sha256': 'e' * 64,
+        'baseline_sha256': 'f' * 64,
+    }
+    bin_entry = {
+        'offset': 0,
+        'frequency_hz': 100_000_000,
+        'baseline_dbm': -90.0,
+        'exceeding': 2,
+        'samples': 3,
+        'increase_db': 35.0,
+        'level_dbm': -55.0,
+        'sweep_id': 'sweep-4',
+        'first_at': '2026-12-07T08:00:12Z',
+        'last_at': '2026-12-07T08:00:13Z',
+    }
+    difference = {
+        'method': 'archive_baseline_difference',
+        'source': dict(source_obj),
+        'conditions': {
+            'session_id': 'session',
+            'stream_id': 's',
+            'from': '2026-12-07T08:00:12Z',
+            'until': None,
+            'started_at': '2026-12-07T08:00:12Z',
+            'ended_at': '2026-12-07T08:00:14.500000Z',
+            'duration_seconds': 2.5,
+            'before_seconds': 0.0,
+            'after_seconds': None,
+            'sweeps': 3,
+            'boundary': 6,
+            'increase_db': increase,
+            'comparison': 'at_least',
+            'baseline': {
+                'from': None,
+                'until': '2026-12-07T08:00:12Z',
+                'started_at': '2026-12-07T08:00:00Z',
+                'ended_at': '2026-12-07T08:00:02.500000Z',
+                'duration_seconds': 2.5,
+                'before_seconds': None,
+                'after_seconds': 9.5,
+                'sweeps': 3,
+            },
+            'between_seconds': 9.5,
+        },
+        'runs': [{
+            'started_at': '2026-12-07T08:00:12Z',
+            'ended_at': '2026-12-07T08:00:14.500000Z',
+            'duration_seconds': 2.5,
+            'first_sweep_id': 'sweep-3',
+            'last_sweep_id': 'sweep-5',
+            'min_hz': 100_000_000,
+            'max_hz': 100_200_000,
+            'points': 3,
+            'sweeps': 3,
+            'compared': True,
+            'baseline_sweeps': 3,
+            'settings_variants': 1,
+            'registered': {
+                'increase_db': increase,
+                'comparison': 'at_least',
+                'exceeding_samples': 2,
+                'samples': 9,
+                'bins_with_exceedance': 1,
+            },
+            'baseline_levels': [-90.0, -91.0, -92.0],
+            'bins': [bin_entry],
+        }],
+        'registered': {
+            'increase_db': increase,
+            'comparison': 'at_least',
+            'exceeding_samples': 2,
+            'samples': 9,
+            'runs_compared': 1,
+            'runs_without_baseline': 0,
+        },
+        'peak': dict(bin_entry, run=1),
+        'not_established': [
+            {'code': 'selection', 'text': 'Заключение относится к свипам, записанным в архив к моменту чтения.'},
+            {'code': 'absence', 'text': '«Не обнаружено» не означает «отсутствует».'},
+            {'code': 'probability', 'text': 'Вероятность обнаружения не оценивалась.'},
+            {'code': 'missed_transmitter', 'text': 'Активный передатчик мог остаться незамеченным.'},
+            {'code': 'polluted', 'text': 'Эталон — медиана по свипам эталонного периода.'},
+            {'code': 'stale', 'text': 'Эталон мог устареть.'},
+        ],
+    }
+    return {'source': source_obj, 'increase_db': increase, 'difference': difference}
+
+
+class ArchiveBaselineClientTests(unittest.TestCase):
+    def test_validation_rendering_and_tamper_rejection(self):
+        from radioinspector.windows.archive_baseline import baseline_text, validate_baseline
+        data = baseline_result(6.0)
+        self.assertIs(
+            validate_baseline(
+                data, ('session', 's'), increase_db=6.0, baseline_until='2026-12-07T08:00:12Z',
+            ),
+            data,
+        )
+        rendered = baseline_text(data)
+        self.assertIn('Отличия от эталона по архиву сеанса', rendered)
+        self.assertIn('f' * 64, rendered)
+
+        for mutator in (
+            lambda d: d['difference'].update(method='wrong'),
+            lambda d: d['source'].update(baseline_sha256='z' * 64),
+            lambda d: d['difference'].update(not_established=[
+                e for e in d['difference']['not_established'] if e['code'] != 'polluted'
+            ]),
+            lambda d: d.update(increase_db=12.0),
+        ):
+            bad = baseline_result(6.0)
+            mutator(bad)
+            with self.assertRaises(ValueError):
+                validate_baseline(
+                    bad, ('session', 's'), increase_db=6.0, baseline_until='2026-12-07T08:00:12Z',
+                )
+
+    def test_client_endpoint_and_panel_lossless_export(self):
+        client = PlatformClient('http://localhost:8080')
+        with patch.object(client, '_request', return_value={}) as request:
+            client.archive_baseline(
+                'a/b', 6.0, stream_id='s-1', baseline_until='2026-12-07T08:00:12Z',
+            )
+            self.assertEqual(request.call_args.args[:2], ('POST', '/sessions/a%2Fb/archive-baseline'))
+            self.assertEqual(request.call_args.args[2]['increase_db'], 6.0)
+            self.assertEqual(request.call_args.args[2]['baseline_until'], '2026-12-07T08:00:12Z')
+            self.assertEqual(request.call_args.args[2]['from'], '2026-12-07T08:00:12Z')
+            self.assertTrue(request.call_args.kwargs['preserve_data_json'])
+
+        p = panel()
+        p.exporting = False
+        p.journal_button = Mock(); p.period_button = Mock(); p.dossier_button = Mock()
+        p.baseline_button = Mock(); p.export_button = Mock()
+        p.baseline_from = Mock(); p.baseline_from.get.return_value = ''
+        p.baseline_until = Mock(); p.baseline_until.get.return_value = '2026-12-07T08:00:12Z'
+        p.baseline_increase = Mock(); p.baseline_increase.get.return_value = '6'
+        p.journal_from = Mock(); p.journal_from.get.return_value = ''
+        p.journal_until = Mock(); p.journal_until.get.return_value = ''
+        p.analyze_baseline()
+        p.executor.submit.assert_called_once_with(
+            p.app.client.archive_baseline, 'session',
+            6.0, 's', None, '2026-12-07T08:00:12Z', '2026-12-07T08:00:12Z', None,
+        )
+        payload = baseline_result(6.0)
+        payload['difference']['conditions']['large_meta'] = 9007199254740993
+        raw_json = json.dumps(payload, ensure_ascii=False)
+        p.future.set_result(AverageChangeResult(payload, raw_json))
+        p.finish(p.generation)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'archive-baseline.json'
+            with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)) as dialog:
+                p.export_result()
+            self.assertEqual(dialog.call_args.kwargs['initialfile'], 'archive-baseline.json')
+            raw_saved = path.read_text(encoding='utf-8')
+            self.assertIn('9007199254740993', raw_saved)
+            parsed = json.loads(raw_saved)
+            self.assertEqual(parsed['format'], 'openradioinspector-baseline-difference')
+            self.assertEqual(parsed['format_version'], 1)
+            self.assertEqual(parsed['data']['increase_db'], 6.0)
+            self.assertEqual(parsed['data']['difference']['method'], 'archive_baseline_difference')

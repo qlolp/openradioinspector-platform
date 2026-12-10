@@ -715,4 +715,174 @@ struct SweepOccupancyTests {
             .replacingOccurrences(of: String(repeating: "d", count: 64), with: String(repeating: "z", count: 64))
         #expect(throws: (any Error).self) { try PlatformCandidateDossier.validatedResponse(Data(badSha.utf8)) }
     }
+
+    private func baselineFixture(increase: Double = 6.0) -> Data {
+        let recordSha = String(repeating: "e", count: 64)
+        let baselineSha = String(repeating: "f", count: 64)
+        let envelope = """
+        {
+          "contract": "openradioinspector-platform",
+          "contract_version": 1,
+          "data": {
+            "source": {
+              "session_id": "session",
+              "stream_id": "s",
+              "from": "2026-12-07T08:00:12Z",
+              "until": null,
+              "baseline_from": null,
+              "baseline_until": "2026-12-07T08:00:12Z",
+              "boundary": 6,
+              "sweeps": 3,
+              "baseline_sweeps": 3,
+              "record_sha256": "\(recordSha)",
+              "baseline_sha256": "\(baselineSha)"
+            },
+            "increase_db": \(increase),
+            "difference": {
+              "method": "archive_baseline_difference",
+              "source": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": "2026-12-07T08:00:12Z",
+                "until": null,
+                "baseline_from": null,
+                "baseline_until": "2026-12-07T08:00:12Z",
+                "boundary": 6,
+                "sweeps": 3,
+                "baseline_sweeps": 3,
+                "record_sha256": "\(recordSha)",
+                "baseline_sha256": "\(baselineSha)"
+              },
+              "conditions": {
+                "session_id": "session",
+                "stream_id": "s",
+                "from": "2026-12-07T08:00:12Z",
+                "until": null,
+                "started_at": "2026-12-07T08:00:12Z",
+                "ended_at": "2026-12-07T08:00:14.500000Z",
+                "duration_seconds": 2.5,
+                "before_seconds": 0.0,
+                "after_seconds": null,
+                "sweeps": 3,
+                "boundary": 6,
+                "increase_db": \(increase),
+                "comparison": "at_least",
+                "baseline": {
+                  "from": null,
+                  "until": "2026-12-07T08:00:12Z",
+                  "started_at": "2026-12-07T08:00:00Z",
+                  "ended_at": "2026-12-07T08:00:02.500000Z",
+                  "duration_seconds": 2.5,
+                  "before_seconds": null,
+                  "after_seconds": 9.5,
+                  "sweeps": 3
+                },
+                "between_seconds": 9.5,
+                "large_meta": 9007199254740993
+              },
+              "runs": [
+                {
+                  "started_at": "2026-12-07T08:00:12Z",
+                  "ended_at": "2026-12-07T08:00:14.500000Z",
+                  "duration_seconds": 2.5,
+                  "first_sweep_id": "sweep-3",
+                  "last_sweep_id": "sweep-5",
+                  "min_hz": 100000000,
+                  "max_hz": 100200000,
+                  "points": 3,
+                  "sweeps": 3,
+                  "compared": true,
+                  "baseline_sweeps": 3,
+                  "settings_variants": 1,
+                  "registered": {
+                    "increase_db": \(increase),
+                    "comparison": "at_least",
+                    "exceeding_samples": 2,
+                    "samples": 9,
+                    "bins_with_exceedance": 1
+                  },
+                  "baseline_levels": [-90.0, -91.0, -92.0],
+                  "bins": [
+                    {
+                      "offset": 0,
+                      "frequency_hz": 100000000,
+                      "baseline_dbm": -90.0,
+                      "exceeding": 2,
+                      "samples": 3,
+                      "increase_db": 35.0,
+                      "level_dbm": -55.0,
+                      "sweep_id": "sweep-4",
+                      "first_at": "2026-12-07T08:00:12Z",
+                      "last_at": "2026-12-07T08:00:13Z"
+                    }
+                  ]
+                }
+              ],
+              "registered": {
+                "increase_db": \(increase),
+                "comparison": "at_least",
+                "exceeding_samples": 2,
+                "samples": 9,
+                "runs_compared": 1,
+                "runs_without_baseline": 0
+              },
+              "peak": {
+                "offset": 0,
+                "frequency_hz": 100000000,
+                "baseline_dbm": -90.0,
+                "exceeding": 2,
+                "samples": 3,
+                "increase_db": 35.0,
+                "level_dbm": -55.0,
+                "sweep_id": "sweep-4",
+                "first_at": "2026-12-07T08:00:12Z",
+                "last_at": "2026-12-07T08:00:13Z",
+                "run": 1
+              },
+              "not_established": [
+                {"code": "selection", "text": "Заключение относится к свипам, записанным в архив к моменту чтения."},
+                {"code": "absence", "text": "«Не обнаружено» не означает «отсутствует»."},
+                {"code": "probability", "text": "Вероятность обнаружения не оценивалась."},
+                {"code": "missed_transmitter", "text": "Активный передатчик мог остаться незамеченным."},
+                {"code": "polluted", "text": "Эталон — медиана по свипам эталонного периода."},
+                {"code": "stale", "text": "Эталон мог устареть."}
+              ]
+            }
+          }
+        }
+        """
+        return Data(envelope.utf8)
+    }
+
+    @Test func baselineValidationLosslessExportAndClientEndpoint() async throws {
+        let bytes = baselineFixture(increase: 6.0)
+        let result = try PlatformArchiveBaseline.validatedResponse(bytes)
+        #expect(result.increaseDb == 6.0)
+        #expect(result.difference.method == "archive_baseline_difference")
+        #expect(result.source.baselineSha256 == String(repeating: "f", count: 64))
+        let output = try result.exportData()
+        let text = String(decoding: output, as: UTF8.self)
+        #expect(text.contains("9007199254740993"))
+        let envelope = try #require(JSONSerialization.jsonObject(with: output) as? [String: Any])
+        #expect(envelope["format"] as? String == "openradioinspector-baseline-difference")
+        #expect(envelope["format_version"] as? Int == 1)
+
+        Stub.response = bytes; Stub.lastRequest = nil
+        let configuration = URLSessionConfiguration.ephemeral; configuration.protocolClasses = [Stub.self]
+        let client = try PlatformClient(baseURL: "https://example.test", session: URLSession(configuration: configuration))
+        let remote = try await client.archiveBaseline(
+            sessionID: "session", increaseDb: 6.0, streamID: "s",
+            baselineFrom: nil, baselineUntil: "2026-12-07T08:00:12Z", from: nil, until: nil
+        )
+        #expect(Stub.lastRequest?.url?.path == "/api/v1/sessions/session/archive-baseline")
+        #expect(Stub.lastRequest?.httpMethod == "POST")
+        #expect(remote == result)
+
+        let missingPolluted = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: "\"code\": \"polluted\"", with: "\"code\": \"other\"")
+        #expect(throws: (any Error).self) { try PlatformArchiveBaseline.validatedResponse(Data(missingPolluted.utf8)) }
+        let badSha = String(decoding: bytes, as: UTF8.self)
+            .replacingOccurrences(of: String(repeating: "f", count: 64), with: String(repeating: "z", count: 64))
+        #expect(throws: (any Error).self) { try PlatformArchiveBaseline.validatedResponse(Data(badSha.utf8)) }
+    }
 }

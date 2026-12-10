@@ -103,21 +103,10 @@ fn table_exists(db: &Connection, name: &str) -> Result<bool> {
         .is_some())
 }
 
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn stream_period_sweeps_tx<F>(
+pub(crate) fn read_session_boundary_tx(
     db: &Connection,
     session_id: &str,
-    stream_id: Option<&str>,
-    from: Option<&str>,
-    from_us: Option<i64>,
-    until: Option<&str>,
-    until_us: Option<i64>,
-    unscheduled_message: &str,
-    mut on_sweep: F,
-) -> Result<std::result::Result<u64, String>>
-where
-    F: FnMut(&PeriodSweepInput<'_>) -> std::result::Result<(), String>,
-{
+) -> Result<std::result::Result<u64, String>> {
     if !table_exists(db, "sessions")? || !table_exists(db, "sweeps")? {
         return Ok(Err(NOT_ARCHIVE.to_owned()));
     }
@@ -144,7 +133,26 @@ where
             "Граница поступления должна быть целым неотрицательным числом".to_owned(),
         ));
     }
-    let boundary = boundary_i64 as u64;
+    Ok(Ok(boundary_i64 as u64))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stream_period_sweeps_at_boundary_tx<F>(
+    db: &Connection,
+    session_id: &str,
+    boundary: u64,
+    stream_id: Option<&str>,
+    from: Option<&str>,
+    from_us: Option<i64>,
+    until: Option<&str>,
+    until_us: Option<i64>,
+    unscheduled_message: &str,
+    mut on_sweep: F,
+) -> Result<std::result::Result<String, String>>
+where
+    F: FnMut(&PeriodSweepInput<'_>) -> std::result::Result<(), String>,
+{
+    let boundary_i64 = boundary as i64;
 
     let unscheduled = db
         .query_row(
@@ -343,7 +351,43 @@ where
         }
     }
 
-    Ok(Ok(boundary))
+    Ok(Ok(chosen.expect("non-empty keys require chosen stream")))
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stream_period_sweeps_tx<F>(
+    db: &Connection,
+    session_id: &str,
+    stream_id: Option<&str>,
+    from: Option<&str>,
+    from_us: Option<i64>,
+    until: Option<&str>,
+    until_us: Option<i64>,
+    unscheduled_message: &str,
+    on_sweep: F,
+) -> Result<std::result::Result<u64, String>>
+where
+    F: FnMut(&PeriodSweepInput<'_>) -> std::result::Result<(), String>,
+{
+    let boundary = match read_session_boundary_tx(db, session_id)? {
+        Ok(b) => b,
+        Err(err) => return Ok(Err(err)),
+    };
+    match stream_period_sweeps_at_boundary_tx(
+        db,
+        session_id,
+        boundary,
+        stream_id,
+        from,
+        from_us,
+        until,
+        until_us,
+        unscheduled_message,
+        on_sweep,
+    )? {
+        Ok(_chosen) => Ok(Ok(boundary)),
+        Err(err) => Ok(Err(err)),
+    }
 }
 
 fn read_period_tx(

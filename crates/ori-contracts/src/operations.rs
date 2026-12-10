@@ -361,6 +361,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: None,
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_archive_baseline",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/archive-baseline",
+        query: &[],
+        max_request_bytes: Some(8192),
+    },
+    Operation {
         operation_id: "get_api_v1_sessions_id_archive_export",
         method: "GET",
         path: "/api/v1/sessions/{id}/archive/export",
@@ -442,7 +449,7 @@ pub const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/sessions/{id}/candidate-dossier",
         query: &[],
-        max_request_bytes: Some(65536),
+        max_request_bytes: Some(8192),
     },
     Operation {
         operation_id: "post_api_v1_sessions_id_candidate_frequency_rounding",
@@ -666,7 +673,7 @@ pub const OPERATIONS: &[Operation] = &[
         method: "POST",
         path: "/api/v1/sessions/{id}/period-conclusion",
         query: &[],
-        max_request_bytes: Some(65536),
+        max_request_bytes: Some(8192),
     },
     Operation {
         operation_id: "post_api_v1_sessions_id_phonogram_frames",
