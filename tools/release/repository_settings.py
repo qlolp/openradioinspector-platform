@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 REPOSITORY = "qlolp/openradioinspector-app"
 STOREFRONT = "qlolp/openradioinspector-releases"
+STOREFRONT_BRANCH_RULE = "OpenRadioInspector storefront main"
 BRANCHES = ("main", "release/0.4.0")
 BRANCH_RULE = "OpenRadioInspector protected branches"
 BRANCH_POLICY = Path(__file__).resolve().parents[2] / "docs/release/main-protection.json"
@@ -77,6 +78,38 @@ def branch_ruleset():
 
 def tag_ruleset():
     return ruleset(RELEASE_TAG_RULE, "tag", RELEASE_TAG_REFS, [{"type": "update"}, {"type": "deletion"}])
+
+
+def storefront_branch_ruleset():
+    return ruleset(STOREFRONT_BRANCH_RULE, "branch", ["refs/heads/main"], [
+        {"type": "deletion"},
+        {"type": "non_fast_forward"},
+        {"type": "pull_request", "parameters": {
+            "dismiss_stale_reviews_on_push": True,
+            "require_code_owner_review": False,
+            "require_last_push_approval": False,
+            "required_approving_review_count": 1,
+            "required_review_thread_resolution": True,
+        }},
+    ])
+
+
+def configure_storefront(api, *, apply=False):
+    if api("GET", "branches/main").get("name") != "main":
+        return ["expected existing storefront branch main"]
+    issues = check_ruleset(api, storefront_branch_ruleset(), apply=apply)
+    if issues:
+        return issues
+    if api("GET", "branches/main").get("protected") is not True:
+        issues.append("expected protected branch main")
+        return issues
+    issues.extend(check_ruleset(api, tag_ruleset(), apply=apply))
+    if api("GET", "immutable-releases").get("enabled") is not True:
+        if apply:
+            api("PUT", "immutable-releases")
+        if not apply or api("GET", "immutable-releases").get("enabled") is not True:
+            issues.append("immutable releases disabled")
+    return issues
 
 
 def rule_matches(actual, wanted):
@@ -223,34 +256,45 @@ def verify_storefront():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repo", choices=[REPOSITORY], required=True, help="Public distribution repository")
-    parser.add_argument("--reviewer", required=True, help="GitHub login of the designated bench operator")
-    parser.add_argument("--apply", action="store_true", help="Initialize both branch protections, tags, immutability and deployment allowlists")
+    parser.add_argument("--repo", choices=[REPOSITORY, STOREFRONT], required=True, help="Distribution or public storefront repository")
+    parser.add_argument("--reviewer", required=False, help="GitHub login of the designated bench operator (required for private source repo)")
+    parser.add_argument("--apply", action="store_true", help="Initialize branch protections, tags, immutability and deployment allowlists")
     args = parser.parse_args()
-    if not re.fullmatch(r"[\w-]+", args.reviewer):
+    if args.repo == REPOSITORY and not args.reviewer:
+        parser.error("--reviewer is required for " + REPOSITORY)
+    if args.reviewer is not None and not re.fullmatch(r"[\w-]+", args.reviewer):
         parser.error("invalid GitHub reviewer")
     try:
         repository = github("GET", f"repos/{args.repo}")
-        if repository.get("full_name") != REPOSITORY or repository.get("fork") is not False or repository.get("default_branch") != "main":
-            raise ValueError("expected the standalone distribution repository with default branch main")
-        user = github("GET", f"users/{quote(args.reviewer)}")
-        if user.get("type") != "User" or type(user.get("id")) is not int or user["id"] <= 0:
-            raise ValueError("the release reviewer must be a user")
-
         def api(method, path, body=None):
             return github(method, f"repos/{args.repo}/{path}", body)
 
-        permission = api("GET", f"collaborators/{quote(args.reviewer)}/permission").get("permission")
-        if permission not in {"read", "triage", "write", "maintain", "admin"}:
-            raise ValueError("the release reviewer must have repository access")
-        issues = configure(api, user["id"], apply=args.apply)
+        if args.repo == STOREFRONT:
+            if (repository.get("full_name") != STOREFRONT or repository.get("visibility") != "public"
+                    or repository.get("fork") is not False or repository.get("archived") is not False
+                    or repository.get("default_branch") != "main"):
+                raise ValueError("expected the standalone public storefront with default branch main")
+            issues = configure_storefront(api, apply=args.apply)
+        else:
+            if repository.get("full_name") != REPOSITORY or repository.get("fork") is not False or repository.get("default_branch") != "main":
+                raise ValueError("expected the standalone distribution repository with default branch main")
+            user = github("GET", f"users/{quote(args.reviewer)}")
+            if user.get("type") != "User" or type(user.get("id")) is not int or user["id"] <= 0:
+                raise ValueError("the release reviewer must be a user")
+            permission = api("GET", f"collaborators/{quote(args.reviewer)}/permission").get("permission")
+            if permission not in {"read", "triage", "write", "maintain", "admin"}:
+                raise ValueError("the release reviewer must have repository access")
+            issues = configure(api, user["id"], apply=args.apply)
     except (RuntimeError, ValueError, OSError, KeyError) as exc:
         print(exc, file=sys.stderr)
         return 1
     if issues:
         print("\n".join(issues), file=sys.stderr)
         return 1
-    print(f"{args.repo}: both protected branches, required CI, immutable releases, tag protection and {len(ENVIRONMENTS)} release environments verified")
+    if args.repo == STOREFRONT:
+        print(f"{args.repo}: protected main, tag protection and immutable releases verified")
+    else:
+        print(f"{args.repo}: both protected branches, required CI, immutable releases, tag protection and {len(ENVIRONMENTS)} release environments verified")
     return 0
 
 
