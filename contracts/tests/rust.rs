@@ -385,7 +385,7 @@ fn runtime_backend_and_request_features_fail_closed() {
         select_operations("python-legacy", &[], &[], &empty)
             .unwrap()
             .len(),
-        151
+        152
     );
     let available = select_operations("rust-candidate", &[], &[], &empty).unwrap();
     for (feature, operation) in [
@@ -404,6 +404,10 @@ fn runtime_backend_and_request_features_fail_closed() {
         (
             "period_conclusion",
             "post_api_v1_sessions_id_period_conclusion",
+        ),
+        (
+            "candidate_dossier",
+            "post_api_v1_sessions_id_candidate_dossier",
         ),
     ] {
         assert!(!available.iter().any(|op| op.operation_id == operation));

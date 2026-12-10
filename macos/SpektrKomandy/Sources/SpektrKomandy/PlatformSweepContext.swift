@@ -1086,3 +1086,255 @@ extension PlatformClient {
         return result
     }
 }
+
+public struct PlatformDossierSource: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let boundary: Int
+    public let sweeps: Int
+    public let frequencyHz: Int64
+    public let recordSha256: String
+}
+
+public struct PlatformDossierConditions: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let beforeSeconds: Double?
+    public let afterSeconds: Double?
+    public let sweeps: Int
+    public let boundary: Int
+    public let frequencyHz: Int64
+    public let thresholdDbm: Double
+    public let comparison: String
+    public let medianCycleSeconds: Double?
+    public let breakThresholdSeconds: Double?
+    public let thresholdFrom: String
+    public let coveringSweeps: Int
+    public let settingsVariants: Int
+    public let breaks: Int
+}
+
+public struct PlatformDossierLevels: Decodable, Equatable, Sendable {
+    public let exceedingSweeps: Int
+    public let min: Double
+    public let median: Double
+    public let max: Double
+    public let maxSweepId: String
+}
+
+public struct PlatformDossierEpisodeWidth: Decodable, Equatable, Sendable {
+    public let bins: Int
+    public let minHz: Int64
+    public let maxHz: Int64
+    public let sweepId: String
+    public let reachesEdge: Bool
+}
+
+public struct PlatformDossierEpisodeEntry: Decodable, Equatable, Sendable {
+    public let from: String
+    public let until: String
+    public let seconds: Double
+    public let sweeps: Int
+    public let firstSweepId: String
+    public let lastSweepId: String
+    public let minLevel: Double
+    public let maxLevel: Double
+    public let peakSweepId: String
+    public let width: PlatformDossierEpisodeWidth
+}
+
+public struct PlatformDossierEpisodes: Decodable, Equatable, Sendable {
+    public let count: Int
+    public let totalSeconds: Double
+    public let singleSweep: Int
+    public let kept: Int
+    public let list: [PlatformDossierEpisodeEntry]
+    public let share: Double
+}
+
+public struct PlatformDossierSchedule: Decodable, Equatable, Sendable {
+    public let intervals: Int
+    public let minSeconds: Double
+    public let medianSeconds: Double
+    public let maxSeconds: Double
+    public let irregular: Int
+    public let tolerancePercent: Int
+}
+
+public struct PlatformDossierSummary: Decodable, Equatable, Sendable {
+    public let method: String
+    public let source: PlatformDossierSource
+    public let conditions: PlatformDossierConditions
+    public let levels: PlatformDossierLevels?
+    public let episodes: PlatformDossierEpisodes
+    public let schedule: PlatformDossierSchedule?
+    public let notEstablished: [PlatformConclusionDisclaimer]
+}
+
+public struct PlatformCandidateDossier: Decodable, Equatable, Sendable {
+    public let source: PlatformDossierSource
+    public let frequencyHz: Int64
+    public let thresholdDbm: Double
+    public let maxGapSeconds: Double?
+    public let dossier: PlatformDossierSummary
+    private var exportPayload: Data?
+    private enum CodingKeys: String, CodingKey, Sendable { case source, frequencyHz, thresholdDbm, maxGapSeconds, dossier }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        source = try v.decode(PlatformDossierSource.self, forKey: .source)
+        frequencyHz = try v.decode(Int64.self, forKey: .frequencyHz)
+        thresholdDbm = try v.decode(Double.self, forKey: .thresholdDbm)
+        guard v.contains(.maxGapSeconds) else {
+            throw PlatformError.invalidResponse("Отсутствует поле max_gap_seconds в карточке кандидата")
+        }
+        maxGapSeconds = try v.decodeIfPresent(Double.self, forKey: .maxGapSeconds)
+        if let gap = maxGapSeconds, (!gap.isFinite || gap < 1e-6) {
+            throw PlatformError.invalidResponse("Некорректный порог разрыва в карточке кандидата")
+        }
+        dossier = try v.decode(PlatformDossierSummary.self, forKey: .dossier)
+        guard (0...9_007_199_254_740_991).contains(frequencyHz),
+              thresholdDbm.isFinite,
+              source.frequencyHz == frequencyHz,
+              dossier.method == "archive_candidate_dossier",
+              dossier.source == source,
+              contextScopeID(source.sessionId),
+              contextScopeID(source.streamId),
+              source.boundary >= 0,
+              source.sweeps >= 1,
+              validHex64(source.recordSha256),
+              dossier.conditions.sessionId == source.sessionId,
+              dossier.conditions.streamId == source.streamId,
+              dossier.conditions.from == source.from,
+              dossier.conditions.until == source.until,
+              dossier.conditions.frequencyHz == frequencyHz,
+              dossier.conditions.thresholdDbm == thresholdDbm,
+              dossier.conditions.comparison == "strictly_greater",
+              dossier.conditions.sweeps == source.sweeps,
+              dossier.conditions.boundary == source.boundary,
+              (1...source.sweeps).contains(dossier.conditions.coveringSweeps),
+              dossier.conditions.settingsVariants >= 1,
+              dossier.conditions.breaks >= 0,
+              ["none", "option", "median_cycle"].contains(dossier.conditions.thresholdFrom),
+              dossier.conditions.durationSeconds.isFinite,
+              dossier.conditions.durationSeconds >= 0,
+              dossier.episodes.count >= 0,
+              (0...dossier.episodes.count).contains(dossier.episodes.singleSweep),
+              dossier.episodes.kept == dossier.episodes.list.count,
+              dossier.episodes.list.count <= 1_000,
+              dossier.episodes.totalSeconds.isFinite,
+              dossier.episodes.totalSeconds >= 0,
+              dossier.episodes.share.isFinite,
+              dossier.episodes.share >= 0,
+              (dossier.episodes.count == 0
+                  ? (dossier.levels == nil)
+                  : (dossier.levels.map { $0.exceedingSweeps >= 1 && $0.exceedingSweeps <= dossier.conditions.coveringSweeps && $0.min.isFinite && $0.median.isFinite && $0.max.isFinite && !$0.maxSweepId.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty } == true)),
+              (dossier.episodes.count < 2
+                  ? (dossier.schedule == nil)
+                  : (dossier.schedule.map { $0.intervals == dossier.episodes.count - 1 && $0.minSeconds.isFinite && $0.medianSeconds.isFinite && $0.maxSeconds.isFinite && (0...$0.intervals).contains($0.irregular) && $0.tolerancePercent == 10 } == true)),
+              dossier.notEstablished.count >= 5,
+              dossier.notEstablished.allSatisfy({ !$0.code.isEmpty && !$0.text.isEmpty }),
+              dossier.notEstablished.contains(where: { $0.code == "selection" }),
+              dossier.notEstablished.contains(where: { $0.code == "absence" }),
+              dossier.notEstablished.contains(where: { $0.code == "probability" }) else {
+            throw PlatformError.invalidResponse("Некорректная или несогласованная сводка карточки кандидата")
+        }
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.source == b.source && a.frequencyHz == b.frequencyHz && a.thresholdDbm == b.thresholdDbm && a.maxGapSeconds == b.maxGapSeconds && a.dossier == b.dossier
+    }
+
+    public static func validatedResponse(_ bytes: Data) throws -> Self {
+        var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+        struct Response: Decodable, Sendable { let contract: String; let contractVersion: Int; let data: PlatformCandidateDossier }
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(Response.self, from: bytes)
+        guard response.contract == "openradioinspector-platform", response.contractVersion == 1 else {
+            throw PlatformError.invalidResponse("Неизвестный контракт карточки кандидата")
+        }
+        var result = response.data
+        result.exportPayload = try platformRawPayload(bytes)
+        return result
+    }
+
+    public func exportData() throws -> Data {
+        guard let exportPayload else { throw PlatformError.invalidResponse("Отсутствует исходный ответ сервера для экспорта") }
+        var bytes = Data("{\"format\":\"openradioinspector-candidate-dossier\",\"format_version\":1,\"data\":".utf8)
+        bytes.append(exportPayload); bytes.append(contentsOf: "}\n".utf8)
+        return bytes
+    }
+}
+
+extension PlatformClient {
+    public func candidateDossier(
+        sessionID: String,
+        frequencyHz: Int64,
+        thresholdDbm: Double,
+        streamID: String? = nil,
+        from: String? = nil,
+        until: String? = nil,
+        maxGapSeconds: Double? = nil
+    ) async throws -> PlatformCandidateDossier {
+        struct Body: Encodable, Sendable {
+            let streamId: String?
+            let from: String?
+            let until: String?
+            let frequencyHz: Int64
+            let thresholdDbm: Double
+            let maxGapSeconds: Double?
+            enum CodingKeys: String, CodingKey { case streamId, from, until, frequencyHz, thresholdDbm, maxGapSeconds }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                if let streamId { try c.encode(streamId, forKey: .streamId) } else { try c.encodeNil(forKey: .streamId) }
+                if let from { try c.encode(from, forKey: .from) } else { try c.encodeNil(forKey: .from) }
+                if let until { try c.encode(until, forKey: .until) } else { try c.encodeNil(forKey: .until) }
+                try c.encode(frequencyHz, forKey: .frequencyHz)
+                try c.encode(thresholdDbm, forKey: .thresholdDbm)
+                if let maxGapSeconds { try c.encode(maxGapSeconds, forKey: .maxGapSeconds) } else { try c.encodeNil(forKey: .maxGapSeconds) }
+            }
+        }
+        guard contextScopeID(sessionID) else {
+            throw PlatformError.invalidCommand("Нужен корректный ID сеанса")
+        }
+        if let streamID, (!contextScopeID(streamID) || streamID.unicodeScalars.count > 128) {
+            throw PlatformError.invalidCommand("stream_id должен быть непустой строкой до 128 символов или nil")
+        }
+        guard (0...9_007_199_254_740_991).contains(frequencyHz) else {
+            throw PlatformError.invalidCommand("Частота кандидата должна быть целым числом герц от 0 до 9 007 199 254 740 991")
+        }
+        guard thresholdDbm.isFinite else {
+            throw PlatformError.invalidCommand("Порог должен быть конечным числом dBm")
+        }
+        if let gap = maxGapSeconds, (!gap.isFinite || gap < 1e-6) {
+            throw PlatformError.invalidCommand("Порог разрыва должен быть положительным числом >= 0.000001 с или nil")
+        }
+        let body = Body(streamId: streamID, from: from, until: until, frequencyHz: frequencyHz, thresholdDbm: thresholdDbm, maxGapSeconds: maxGapSeconds)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard try encoder.encode(body).count <= 8192 else { throw PlatformError.invalidCommand("Запрос превышает 8192 байта") }
+        try Task.checkCancellation()
+        var wireResponse: Data?
+        let _: PlatformCandidateDossier = try await post("/sessions/\(Self.segment(sessionID))/candidate-dossier", body: body, expectedStatuses: [200], validateResponse: { bytes in
+            var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+            wireResponse = bytes
+        })
+        try Task.checkCancellation()
+        guard let wireResponse else { throw PlatformError.invalidResponse("Отсутствует ответ сервера") }
+        let result = try PlatformCandidateDossier.validatedResponse(wireResponse)
+        guard PlatformSweepContext.sameID(result.source.sessionId, sessionID),
+              streamID == nil || PlatformSweepContext.sameID(result.source.streamId, streamID),
+              result.frequencyHz == frequencyHz,
+              result.thresholdDbm == thresholdDbm,
+              result.maxGapSeconds == maxGapSeconds else {
+            throw PlatformError.invalidResponse("Сервер вернул другой сеанс, поток, частоту, порог или порог разрыва")
+        }
+        return result
+    }
+}

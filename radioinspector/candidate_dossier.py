@@ -18,12 +18,15 @@ import heapq
 from statistics import median
 
 from .archive_reader import _UtcClock
+from .contracts import format_time
 from .observation_conclusion import IDENTIFICATION_TEXT, level_limits, threshold_value
-from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _conditions, _edges, _period_text
+from .period_conclusion import EDGES_TEXT, SELECTION_TEXT, _conditions, _edges, _period_text, period_bounds
 from .report_text import (
     BINS, LACKING, SAMPLES, SWEEPS, decimal_text, frequency_text, percent_text, plural, shown,
 )
-from .session_journal import BREAK_FACTOR, OPTION_TEXT, RULE_TEXT, break_limit, gap_microseconds, record_cycles
+from .session_journal import (
+    BREAK_FACTOR, MAX_GAP_MICROSECONDS, OPTION_TEXT, RULE_TEXT, break_limit, gap_microseconds, record_cycles,
+)
 from .sweep_context import MAX_FREQUENCY_HZ
 from .sweep_settings import SettingsKeyCache
 from .sweep_threshold import _median as _safe_float_median
@@ -60,6 +63,45 @@ def frequency_value(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= MAX_FREQUENCY_HZ:
         raise ValueError(FREQUENCY_TEXT)
     return value
+
+
+def validate_dossier_request(payload) -> tuple[str | None, str | None, str | None, int, float, float | None]:
+    """Validate a read-only candidate dossier HTTP/client request."""
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос карточки кандидата')
+    required = {'frequency_hz', 'threshold_dbm'}
+    allowed = required | {'stream_id', 'from', 'until', 'max_gap_seconds'}
+    if not required <= set(payload) <= allowed:
+        raise ValueError(
+            'Запрос карточки кандидата принимает frequency_hz, threshold_dbm и необязательные stream_id, from, until, max_gap_seconds'
+        )
+    frequency = frequency_value(payload.get('frequency_hz'))
+    threshold = threshold_value(payload.get('threshold_dbm'))
+    if threshold is None:
+        raise ValueError(NO_THRESHOLD)
+    stream_id = payload.get('stream_id')
+    if stream_id is not None:
+        if not isinstance(stream_id, str) or not stream_id.strip() or len(stream_id) > 128:
+            raise ValueError('stream_id должен быть непустой строкой до 128 символов или null')
+        try:
+            stream_id.encode('utf-8')
+        except UnicodeEncodeError as exc:
+            raise ValueError('stream_id содержит некорректные символы UTF-8') from exc
+    raw_from = payload.get('from')
+    if raw_from is not None and not isinstance(raw_from, str):
+        raise ValueError('время начала периода должно быть ISO-строкой')
+    raw_until = payload.get('until')
+    if raw_until is not None and not isinstance(raw_until, str):
+        raise ValueError('время конца периода должно быть ISO-строкой')
+    begin, end = period_bounds(raw_from, raw_until)
+    norm_from = None if begin is None else format_time(begin)
+    norm_until = None if end is None else format_time(end)
+    raw_gap = payload.get('max_gap_seconds')
+    gap_us = gap_microseconds(raw_gap)
+    if gap_us is not None and gap_us > MAX_GAP_MICROSECONDS:
+        raise ValueError('Порог разрыва превышает допустимый предел')
+    norm_gap = None if raw_gap is None else (0.0 if float(raw_gap) == 0.0 else float(raw_gap))
+    return stream_id, norm_from, norm_until, frequency, threshold, norm_gap
 
 
 def _width(grid: list, levels: list, offset: int, threshold: float) -> tuple:

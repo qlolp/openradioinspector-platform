@@ -919,6 +919,20 @@ def public_cases():
         {'id':'period-conclusion-unknown-query','method':'POST','path':jbase+'/period-conclusion?limit=1',
          'payload':{'threshold_dbm':-91.0,'durations_seconds':[0.5]},'status':400,'volatile_paths':[],'unchanged':True,
          'operation':'POST /api/v1/sessions/{id}/period-conclusion'},
+        {'id':'candidate-dossier-episodes','method':'POST','path':jbase+'/candidate-dossier',
+         'payload':{'until':'2026-11-12T00:00:00Z','frequency_hz':100100000,'threshold_dbm':-91.0},
+         'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/frequency_hz':100100000,'/data/threshold_dbm':-91.0,
+                            '/data/dossier/method':'archive_candidate_dossier',
+                            '/data/dossier/episodes/count':2,'/data/dossier/levels/exceeding_sweeps':4},
+         'operation':'POST /api/v1/sessions/{id}/candidate-dossier'},
+        {'id':'candidate-dossier-uncovered-frequency','method':'POST','path':jbase+'/candidate-dossier',
+         'payload':{'until':'2026-11-12T00:00:00Z','frequency_hz':100150000,'threshold_dbm':-91.0},
+         'status':400,'volatile_paths':[],'unchanged':True,
+         'operation':'POST /api/v1/sessions/{id}/candidate-dossier'},
+        {'id':'candidate-dossier-unknown-query','method':'POST','path':jbase+'/candidate-dossier?limit=1',
+         'payload':{'frequency_hz':100100000,'threshold_dbm':-91.0},'status':400,'volatile_paths':[],'unchanged':True,
+         'operation':'POST /api/v1/sessions/{id}/candidate-dossier'},
     ])
     insert_at=next(i for i,c in enumerate(cases) if c['id']=='receiver-hz-above-js-safe')
     cases[insert_at:insert_at]=jcases

@@ -545,3 +545,156 @@ class PeriodConclusionClientTests(unittest.TestCase):
             self.assertEqual(parsed['format_version'], 1)
             self.assertEqual(parsed['data']['threshold_dbm'], -80.0)
             self.assertEqual(parsed['data']['conclusion']['method'], 'archive_period_observation_conclusion')
+
+
+def dossier_result(frequency=100_000_000, threshold=-60.0, max_gap=None):
+    source_obj = {
+        'session_id': 'session',
+        'stream_id': 's',
+        'from': None,
+        'until': None,
+        'boundary': 3,
+        'sweeps': 3,
+        'frequency_hz': frequency,
+        'record_sha256': 'd' * 64,
+    }
+    dossier = {
+        'method': 'archive_candidate_dossier',
+        'source': dict(source_obj),
+        'conditions': {
+            'session_id': 'session',
+            'stream_id': 's',
+            'from': None,
+            'until': None,
+            'started_at': '2026-12-07T08:00:00Z',
+            'ended_at': '2026-12-07T08:00:02.500000Z',
+            'duration_seconds': 2.5,
+            'before_seconds': None,
+            'after_seconds': None,
+            'sweeps': 3,
+            'boundary': 3,
+            'frequency_hz': frequency,
+            'threshold_dbm': threshold,
+            'comparison': 'strictly_greater',
+            'median_cycle_seconds': 1.0,
+            'break_threshold_seconds': max_gap if max_gap is not None else 3.0,
+            'threshold_from': 'option' if max_gap is not None else 'median_cycle',
+            'covering_sweeps': 3,
+            'settings_variants': 1,
+            'breaks': 0,
+        },
+        'levels': {
+            'exceeding_sweeps': 2,
+            'min': -55.0,
+            'median': -50.0,
+            'max': -45.0,
+            'max_sweep_id': 'sweep-1',
+        },
+        'episodes': {
+            'count': 1,
+            'total_seconds': 1.5,
+            'single_sweep': 0,
+            'kept': 1,
+            'share': 0.6,
+            'list': [{
+                'from': '2026-12-07T08:00:00Z',
+                'until': '2026-12-07T08:00:01.500000Z',
+                'seconds': 1.5,
+                'sweeps': 2,
+                'first_sweep_id': 'sweep-0',
+                'last_sweep_id': 'sweep-1',
+                'min_level': -55.0,
+                'max_level': -45.0,
+                'peak_sweep_id': 'sweep-1',
+                'width': {
+                    'bins': 2,
+                    'min_hz': frequency,
+                    'max_hz': frequency + 10_000,
+                    'sweep_id': 'sweep-1',
+                    'reaches_edge': False,
+                },
+            }],
+        },
+        'schedule': None,
+        'not_established': [
+            {'code': 'selection', 'text': 'Карточка относится к свипам, записанным в архив к моменту чтения.'},
+            {'code': 'identification', 'text': 'Превышение порога на частоте не опознаёт источник.'},
+            {'code': 'absence', 'text': 'Отсутствие превышений не означает отсутствия передатчика.'},
+            {'code': 'probability', 'text': 'Короткие передачи между свипами могли остаться незамеченными.'},
+            {'code': 'width', 'text': 'Ширина посчитана по отсчётам сетки строго выше того же порога.'},
+        ],
+    }
+    return {
+        'source': source_obj,
+        'frequency_hz': frequency,
+        'threshold_dbm': threshold,
+        'max_gap_seconds': max_gap,
+        'dossier': dossier,
+    }
+
+
+class CandidateDossierClientTests(unittest.TestCase):
+    def test_validation_rendering_and_tamper_rejection(self):
+        from radioinspector.windows.candidate_dossier import dossier_text, validate_dossier
+        data = dossier_result(100_000_000, -60.0, None)
+        self.assertIs(
+            validate_dossier(data, ('session', 's'), frequency_hz=100_000_000, threshold_dbm=-60.0),
+            data,
+        )
+        rendered = dossier_text(data)
+        self.assertIn('Карточка кандидата по архиву сеанса', rendered)
+        self.assertIn('d' * 64, rendered)
+
+        for mutator in (
+            lambda d: d['dossier'].update(method='wrong'),
+            lambda d: d['source'].update(record_sha256='z' * 64),
+            lambda d: d['dossier'].update(not_established=[
+                e for e in d['dossier']['not_established'] if e['code'] != 'absence'
+            ]),
+            lambda d: d.update(frequency_hz=200_000_000),
+        ):
+            bad = dossier_result(100_000_000, -60.0, None)
+            mutator(bad)
+            with self.assertRaises(ValueError):
+                validate_dossier(bad, ('session', 's'), frequency_hz=100_000_000, threshold_dbm=-60.0)
+
+    def test_client_endpoint_and_panel_lossless_export(self):
+        client = PlatformClient('http://localhost:8080')
+        with patch.object(client, '_request', return_value={}) as request:
+            client.candidate_dossier('a/b', 100_000_000, -60.0, stream_id='s-1', max_gap_seconds=2.5)
+            self.assertEqual(request.call_args.args[:2], ('POST', '/sessions/a%2Fb/candidate-dossier'))
+            self.assertEqual(request.call_args.args[2]['frequency_hz'], 100_000_000)
+            self.assertEqual(request.call_args.args[2]['threshold_dbm'], -60.0)
+            self.assertEqual(request.call_args.args[2]['max_gap_seconds'], 2.5)
+            self.assertTrue(request.call_args.kwargs['preserve_data_json'])
+
+        p = panel()
+        p.exporting = False
+        p.journal_button = Mock(); p.period_button = Mock(); p.dossier_button = Mock(); p.export_button = Mock()
+        p.dossier_frequency = Mock(); p.dossier_frequency.get.return_value = '100000000'
+        p.threshold = Mock(); p.threshold.get.return_value = '-60'
+        p.journal_from = Mock(); p.journal_from.get.return_value = ''
+        p.journal_until = Mock(); p.journal_until.get.return_value = ''
+        p.journal_gap = Mock(); p.journal_gap.get.return_value = ''
+        p.analyze_dossier()
+        p.executor.submit.assert_called_once_with(
+            p.app.client.candidate_dossier, 'session',
+            100_000_000, -60.0, 's', None, None, None,
+        )
+        payload = dossier_result(100_000_000, -60.0, None)
+        payload['dossier']['conditions']['large_meta'] = 9007199254740993
+        raw_json = json.dumps(payload, ensure_ascii=False)
+        p.future.set_result(AverageChangeResult(payload, raw_json))
+        p.finish(p.generation)
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'candidate-dossier.json'
+            with patch('tkinter.filedialog.asksaveasfilename', return_value=str(path)) as dialog:
+                p.export_result()
+            self.assertEqual(dialog.call_args.kwargs['initialfile'], 'candidate-dossier.json')
+            raw_saved = path.read_text(encoding='utf-8')
+            self.assertIn('9007199254740993', raw_saved)
+            parsed = json.loads(raw_saved)
+            self.assertEqual(parsed['format'], 'openradioinspector-candidate-dossier')
+            self.assertEqual(parsed['format_version'], 1)
+            self.assertEqual(parsed['data']['frequency_hz'], 100_000_000)
+            self.assertEqual(parsed['data']['dossier']['method'], 'archive_candidate_dossier')

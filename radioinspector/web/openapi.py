@@ -480,8 +480,8 @@ def document():
     for analysis in ('candidate-frequency-rounding', 'sweep-average-comparison',
                      'sweep-average-change-detection', 'sweep-three-thresholds', 'sweep-context',
                      'sweep-occupancy', 'sweep-intercept', 'observation-conclusion', 'session-journal',
-                     'period-conclusion', 'frequency-rounding', 'sweep-quality', 'frequency-counter',
-                     'dvb-evaluation', 'measurement-map', 'sweep-mask-analysis'):
+                     'period-conclusion', 'candidate-dossier', 'frequency-rounding', 'sweep-quality',
+                     'frequency-counter', 'dvb-evaluation', 'measurement-map', 'sweep-mask-analysis'):
         add(base+'/'+analysis, 'post', body=ref('JSONObject'))
     add(base+'/sweep-tolerance-envelope', 'post', ref('SweepToleranceResult'), body=ref('SweepToleranceRequest'))
     add(base+'/rf-explorer-band-power', 'post', ref('RFExplorerBandPowerResult'), body=ref('RFExplorerBandPowerRequest'))

@@ -13,9 +13,17 @@
 период](relative-threshold.md), а где выше линии маски — [маска по таблице за
 период](mask-period.md).
 
-Расчёт делает ядро проекта — общая Python-часть. Выдаёт его команда
-`python -m radioinspector.dossier_export`. Прибор и сервер не нужны, нужен сам
-архив сеансов; архив открывается только для чтения.
+Расчёт делает ядро проекта — общая Python-часть (`radioinspector.candidate_dossier`)
+и побитово точный потоковый Rust-порт (`ori_monitoring::dossier` + атомарное
+read-only чтение SQLite в `ori-archive` / `ori-core`). Доступен он как автономная
+команда `python -m radioinspector.dossier_export` (прибор и сервер не нужны, нужен
+сам архив сеансов; архив открывается только для чтения), а также через read-only
+маршрут `POST /api/v1/sessions/{id}/candidate-dossier` (`features.candidate_dossier`,
+тело JSON UTF-8 до 8192 байт `{stream_id, from, until, frequency_hz, threshold_dbm, max_gap_seconds}`,
+без query-параметров) и выгрузку `openradioinspector-candidate-dossier` v1
+(`candidate-dossier.json`) без потерь в WebUI, Windows Tk и macOS SwiftUI
+(`SpektrKomandy` / `DvoynoyObzor`). Выгруженный клиентом JSON напрямую принимает
+и сверяет с архивом команда `python -m radioinspector.dossier_export`.
 
 Что карточка даёт:
 
@@ -432,6 +440,11 @@ Python 3.15.1 — 46 тестов, без ошибок. В тот же день 
 Команда. Файлы совпадают с байтами библиотеки; существующий файл не
 заменяется, после ошибки записи ничего не остаётся.
 
-Непроверенное. Настоящий прибор здесь не участвовал: запись синтетическая.
-Архив настоящей записи команда не читала. Маршрут API, WebUI, нативные клиенты
-и Rust-порт не реализованы.
+Непроверенное (`hardware_tested: false`, проверено на оборудовании: нет).
+Настоящий прибор здесь не участвовал: запись синтетическая. Архив настоящей
+аппаратной записи ни команда, ни HTTP-маршрут не читали. Реализованы и проверены
+на синтетических данных маршрут `POST /api/v1/sessions/{id}/candidate-dossier`
+(`features.candidate_dossier`), Rust-порт `ori_monitoring::dossier` с атомарным
+чтением архива в `ori-archive` / `ori-core`, генерация контрактов
+OpenAPI/TypeScript/Swift/Rust и выгрузка `openradioinspector-candidate-dossier` v1
+без потерь в WebUI, Windows Tk и macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`).

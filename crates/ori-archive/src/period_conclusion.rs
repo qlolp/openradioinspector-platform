@@ -103,11 +103,21 @@ fn table_exists(db: &Connection, name: &str) -> Result<bool> {
         .is_some())
 }
 
-fn read_period_tx(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn stream_period_sweeps_tx<F>(
     db: &Connection,
     session_id: &str,
-    request: &PeriodRequest,
-) -> Result<std::result::Result<PeriodConclusionEnvelope, String>> {
+    stream_id: Option<&str>,
+    from: Option<&str>,
+    from_us: Option<i64>,
+    until: Option<&str>,
+    until_us: Option<i64>,
+    unscheduled_message: &str,
+    mut on_sweep: F,
+) -> Result<std::result::Result<u64, String>>
+where
+    F: FnMut(&PeriodSweepInput<'_>) -> std::result::Result<(), String>,
+{
     if !table_exists(db, "sessions")? || !table_exists(db, "sweeps")? {
         return Ok(Err(NOT_ARCHIVE.to_owned()));
     }
@@ -147,13 +157,13 @@ fn read_period_tx(
         .optional()?
         .is_some();
     if unscheduled {
-        return Ok(Err(UNSCHEDULED.to_owned()));
+        return Ok(Err(unscheduled_message.to_owned()));
     }
 
     type SweepKey = (i64, String, i64, String);
     let mut groups: BTreeMap<String, Vec<SweepKey>> = BTreeMap::new();
     {
-        let sql = if request.stream_id.is_some() {
+        let sql = if stream_id.is_some() {
             "SELECT s.rowid, s.id, s.stream_id, s.session_id, s.started_at \
              FROM sweep_ingestion i JOIN sweeps s ON s.id = i.sweep_id \
              WHERE i.session_id = ?1 AND i.sequence <= ?2 AND i.stream_id = ?3"
@@ -175,9 +185,7 @@ fn read_period_tx(
             let Ok((moment_us, started_str)) = parse_python_utc(&started_raw, "started_at") else {
                 return Ok(Some(damaged_sweep(&sweep_id)));
             };
-            if request.from_us.is_none_or(|b| b <= moment_us)
-                && request.until_us.is_none_or(|u| moment_us < u)
-            {
+            if from_us.is_none_or(|b| b <= moment_us) && until_us.is_none_or(|u| moment_us < u) {
                 groups
                     .entry(owner)
                     .or_default()
@@ -185,7 +193,7 @@ fn read_period_tx(
             }
             Ok(None)
         };
-        if let Some(stream) = &request.stream_id {
+        if let Some(stream) = stream_id {
             let mut rows = stmt.query(rusqlite::params![session_id, boundary_i64, stream])?;
             while let Some(row) = rows.next()? {
                 if let Some(err) = handle_row(row)? {
@@ -210,8 +218,8 @@ fn read_period_tx(
         )));
     }
 
-    let chosen = if let Some(explicit) = &request.stream_id {
-        Some(explicit.clone())
+    let chosen = if let Some(explicit) = stream_id {
+        Some(explicit.to_owned())
     } else if groups.len() > 1 {
         return Ok(Err(format!(
             "В сеансе за период {} записи; перечислите их ключом --list и укажите один ключом --stream",
@@ -232,12 +240,11 @@ fn read_period_tx(
         };
         return Ok(Err(format!(
             "В {where_clause}{} нет свипов",
-            in_period(request.from.as_deref(), request.until.as_deref())
+            in_period(from, until)
         )));
     }
     keys.sort_by(|a, b| (a.0, a.1.as_bytes()).cmp(&(b.0, b.1.as_bytes())));
 
-    let mut builder = PeriodBuilder::new(request.threshold_dbm, request.durations_seconds.clone());
     let mut cached_freq_json = String::new();
     let mut cached_grid: Vec<i64> = Vec::new();
 
@@ -277,7 +284,7 @@ fn read_period_tx(
             let [
                 sweep_id,
                 row_session,
-                stream_id,
+                row_stream,
                 started_raw,
                 ended_raw,
                 freq_json,
@@ -310,7 +317,7 @@ fn read_period_tx(
             let digest = sweep_row_digest(&[
                 sweep_id,
                 row_session,
-                stream_id,
+                row_stream,
                 started_raw,
                 ended_raw,
                 freq_json,
@@ -318,10 +325,10 @@ fn read_period_tx(
                 level_unit,
                 settings_json,
             ]);
-            if let Err(err) = builder.add(&PeriodSweepInput {
+            if let Err(err) = on_sweep(&PeriodSweepInput {
                 id: sweep_id,
                 session_id: row_session,
-                stream_id,
+                stream_id: row_stream,
                 started_us: *started_us,
                 started_at: started_str,
                 ended_us,
@@ -336,7 +343,29 @@ fn read_period_tx(
         }
     }
 
-    Ok(builder.finish(request, boundary))
+    Ok(Ok(boundary))
+}
+
+fn read_period_tx(
+    db: &Connection,
+    session_id: &str,
+    request: &PeriodRequest,
+) -> Result<std::result::Result<PeriodConclusionEnvelope, String>> {
+    let mut builder = PeriodBuilder::new(request.threshold_dbm, request.durations_seconds.clone());
+    match stream_period_sweeps_tx(
+        db,
+        session_id,
+        request.stream_id.as_deref(),
+        request.from.as_deref(),
+        request.from_us,
+        request.until.as_deref(),
+        request.until_us,
+        UNSCHEDULED,
+        |sweep| builder.add(sweep),
+    )? {
+        Ok(boundary) => Ok(builder.finish(request, boundary)),
+        Err(err) => Ok(Err(err)),
+    }
 }
 
 impl Archive {
