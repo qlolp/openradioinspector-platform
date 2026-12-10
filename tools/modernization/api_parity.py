@@ -933,6 +933,22 @@ def public_cases():
         {'id':'candidate-dossier-unknown-query','method':'POST','path':jbase+'/candidate-dossier?limit=1',
          'payload':{'frequency_hz':100100000,'threshold_dbm':-91.0},'status':400,'volatile_paths':[],'unchanged':True,
          'operation':'POST /api/v1/sessions/{id}/candidate-dossier'},
+        {'id':'archive-baseline-difference','method':'POST','path':jbase+'/archive-baseline',
+         'payload':{'baseline_until':'2026-11-11T08:00:05Z','until':'2026-11-12T00:00:00Z','increase_db':0.0},
+         'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/increase_db':0.0,'/data/difference/method':'archive_baseline_difference',
+                            '/data/source/baseline_sweeps':3,'/data/source/sweeps':1,
+                            '/data/difference/registered/exceeding_samples':3},
+         'operation':'POST /api/v1/sessions/{id}/archive-baseline'},
+        {'id':'archive-baseline-no-exceedance','method':'POST','path':jbase+'/archive-baseline',
+         'payload':{'stream_id':jstream,'from':'2026-11-11T08:00:05Z','until':'2026-11-12T00:00:00Z','increase_db':1.0},
+         'status':200,'volatile_paths':[],'unchanged':True,
+         'original_fields':{'/data/increase_db':1.0,'/data/difference/registered/exceeding_samples':0,
+                            '/data/difference/peak':None},
+         'operation':'POST /api/v1/sessions/{id}/archive-baseline'},
+        {'id':'archive-baseline-unknown-query','method':'POST','path':jbase+'/archive-baseline?limit=1',
+         'payload':{'baseline_until':'2026-11-11T08:00:05Z','increase_db':6.0},'status':400,'volatile_paths':[],'unchanged':True,
+         'operation':'POST /api/v1/sessions/{id}/archive-baseline'},
     ])
     insert_at=next(i for i,c in enumerate(cases) if c['id']=='receiver-hz-above-js-safe')
     cases[insert_at:insert_at]=jcases

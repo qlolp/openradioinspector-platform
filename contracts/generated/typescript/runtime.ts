@@ -5888,6 +5888,25 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "archive_baseline"
+    ],
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_archive_baseline",
+    "path": "/api/v1/sessions/{id}/archive-baseline",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "session_archive_export"
     ],
     "max_request_bytes": null,
@@ -6127,7 +6146,7 @@ export const runtimeOperations = [
     "features": [
       "candidate_dossier"
     ],
-    "max_request_bytes": 65536,
+    "max_request_bytes": 8192,
     "method": "POST",
     "operation_id": "post_api_v1_sessions_id_candidate_dossier",
     "path": "/api/v1/sessions/{id}/candidate-dossier",
@@ -6835,7 +6854,7 @@ export const runtimeOperations = [
     "features": [
       "period_conclusion"
     ],
-    "max_request_bytes": 65536,
+    "max_request_bytes": 8192,
     "method": "POST",
     "operation_id": "post_api_v1_sessions_id_period_conclusion",
     "path": "/api/v1/sessions/{id}/period-conclusion",

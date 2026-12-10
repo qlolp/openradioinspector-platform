@@ -31,6 +31,8 @@ ANALYSIS_BUDGETS = {
     'sweep-quality': MAX_QUALITY_REQUEST_BYTES, 'sweep-context': MAX_CONTEXT_REQUEST_BYTES,
     'sweep-occupancy': MAX_CONTEXT_REQUEST_BYTES, 'sweep-intercept': MAX_CONTEXT_REQUEST_BYTES,
     'observation-conclusion': MAX_CONTEXT_REQUEST_BYTES, 'session-journal': MAX_CONTEXT_REQUEST_BYTES,
+    'period-conclusion': MAX_CONTEXT_REQUEST_BYTES, 'candidate-dossier': MAX_CONTEXT_REQUEST_BYTES,
+    'archive-baseline': MAX_CONTEXT_REQUEST_BYTES,
     'sweep-average-comparison': MAX_AVERAGE_REQUEST_BYTES,
     'sweep-average-change-detection': MAX_AVERAGE_REQUEST_BYTES, 'sweep-mask-analysis': MAX_MASK_REQUEST_BYTES,
     'sweep-three-thresholds': MAX_THREE_THRESHOLDS_REQUEST_BYTES,
@@ -480,8 +482,9 @@ def document():
     for analysis in ('candidate-frequency-rounding', 'sweep-average-comparison',
                      'sweep-average-change-detection', 'sweep-three-thresholds', 'sweep-context',
                      'sweep-occupancy', 'sweep-intercept', 'observation-conclusion', 'session-journal',
-                     'period-conclusion', 'candidate-dossier', 'frequency-rounding', 'sweep-quality',
-                     'frequency-counter', 'dvb-evaluation', 'measurement-map', 'sweep-mask-analysis'):
+                     'period-conclusion', 'candidate-dossier', 'archive-baseline', 'frequency-rounding',
+                     'sweep-quality', 'frequency-counter', 'dvb-evaluation', 'measurement-map',
+                     'sweep-mask-analysis'):
         add(base+'/'+analysis, 'post', body=ref('JSONObject'))
     add(base+'/sweep-tolerance-envelope', 'post', ref('SweepToleranceResult'), body=ref('SweepToleranceRequest'))
     add(base+'/rf-explorer-band-power', 'post', ref('RFExplorerBandPowerResult'), body=ref('RFExplorerBandPowerRequest'))

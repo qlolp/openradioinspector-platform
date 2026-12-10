@@ -713,6 +713,12 @@
         "candidate_dossier"
       ]
     },
+    "post_api_v1_sessions_id_archive_baseline": {
+      "capabilities": [],
+      "features": [
+        "archive_baseline"
+      ]
+    },
     "post_api_v1_sessions_id_session_journal": {
       "capabilities": [],
       "features": [

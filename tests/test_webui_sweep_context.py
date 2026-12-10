@@ -26,7 +26,8 @@ class WebSweepContextTests(unittest.TestCase):
         for name in ("anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas",
                      "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal",
                      "period-run", "period-export", "period",
-                     "dossier-frequency", "dossier-run", "dossier-export", "dossier"):
+                     "dossier-frequency", "dossier-run", "dossier-export", "dossier",
+                     "baseline-from", "baseline-until", "baseline-increase", "baseline-run", "baseline-export", "baseline"):
             self.assertIn(f'id="context-{name}"', html)
         for name in ("spectrum-canvas", "waterfall-canvas", "comparison-canvas", "three-thresholds-canvas",
                      "threshold-canvas", "mask-canvas", "average-overlay", "average-delta"):

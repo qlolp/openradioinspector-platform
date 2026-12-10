@@ -41,8 +41,8 @@ function setup() {
     Object.defineProperty(result, 'innerHTML', { set() { throw new Error('Unsafe HTML rendering'); } });
     return result;
   }
-  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal', 'period-run', 'period-export', 'period', 'dossier-frequency', 'dossier-run', 'dossier-export', 'dossier']) dom[name] = element();
-  dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5'; dom['dossier-frequency'].value = '100';
+  for (const name of ['anchor', 'before', 'after', 'run', 'clear', 'source', 'pinned', 'status', 'summary', 'items', 'selected', 'canvas', 'threshold', 'occupancy-run', 'occupancy', 'export', 'durations', 'intercept-run', 'intercept-export', 'intercept', 'conclusion-run', 'conclusion-export', 'conclusion', 'journal-from', 'journal-until', 'journal-gap', 'journal-run', 'journal-export', 'journal', 'period-run', 'period-export', 'period', 'dossier-frequency', 'dossier-run', 'dossier-export', 'dossier', 'baseline-from', 'baseline-until', 'baseline-increase', 'baseline-run', 'baseline-export', 'baseline']) dom[name] = element();
+  dom.before.value = dom.after.value = '2'; dom.threshold.value = '-60'; dom.durations.value = '0.1, 0.5, 1, 5'; dom['dossier-frequency'].value = '100'; dom['baseline-increase'].value = '6';
   const window = { location: { origin: 'http://server-a' }, addEventListener(event, fn) { events[event] = fn; },
     setTimeout(fn, ms) { const id = ++timerId; timers.set(id, { fn, ms }); return id; }, clearTimeout(id) { timers.delete(id); } };
   const context = vm.createContext({ window, document: { body: { appendChild() {} }, getElementById(id) { return dom[id.replace('context-', '')]; }, createElement: element },
@@ -406,6 +406,17 @@ async function httpSmoke(base) {
   assert.equal(dossierArtifact.data.threshold_dbm, -95);
   assert.equal(dossierArtifact.data.dossier.method, 'archive_candidate_dossier');
   console.log('Web HTTP candidate dossier smoke passed: archive episodes, SHA-256 digest, lossless export');
+  app.dom['baseline-until'].value = '2026-11-08T12:00:45Z'; app.dom['baseline-increase'].value = '2';
+  await app.click('baseline-run');
+  assert.equal(calls.length, 10); assert.match(calls[9].url, /archive-baseline$/);
+  assert.match(app.dom.baseline.textContent, /Отличия от эталона по архиву сеанса/);
+  assert.match(app.dom.baseline.textContent, /SHA-256 эталона:/);
+  app.click('baseline-export');
+  const baselineArtifact = JSON.parse(await app.blobs[6].text());
+  assert.equal(baselineArtifact.format, 'openradioinspector-baseline-difference');
+  assert.equal(baselineArtifact.data.increase_db, 2);
+  assert.equal(baselineArtifact.data.difference.method, 'archive_baseline_difference');
+  console.log('Web HTTP archive baseline smoke passed: two-period median baseline, SHA-256 digests, lossless export');
   app.update([], 'context-two', 'spectrum-two'); assert.equal(app.dom.run.disabled, true); assert.equal(app.dom.summary.textContent, '');
   console.log('Web HTTP context smoke passed: 5 × 101 raw bins, offsets -2..2, anchor 4, incomplete side, repeated load, edit, scope reset');
 }
@@ -901,8 +912,113 @@ async function dossierAnalysisAndExport() {
     assert.equal(broken.dom.dossier.textContent, '');
   }
 }
+async function baselineAnalysisAndExport() {
+  const makeBaselineEnvelope = (increase = 6) => {
+    const source = {
+      session_id: 'session/1', stream_id: 'tiny/1',
+      from: '2026-11-08T12:30:30Z', until: null,
+      baseline_from: null, baseline_until: '2026-11-08T12:30:30Z',
+      boundary: 6, sweeps: 3, baseline_sweeps: 3,
+      record_sha256: 'e'.repeat(64), baseline_sha256: 'f'.repeat(64),
+    };
+    const bin = {
+      offset: 0, frequency_hz: 100000000, baseline_dbm: -90,
+      exceeding: 2, samples: 3, increase_db: 35, level_dbm: -55,
+      sweep_id: 'source-5', first_at: '2026-11-08T12:30:31Z', last_at: '2026-11-08T12:30:32Z',
+    };
+    const difference = {
+      method: 'archive_baseline_difference',
+      source,
+      conditions: {
+        session_id: 'session/1', stream_id: 'tiny/1',
+        from: '2026-11-08T12:30:30Z', until: null,
+        started_at: '2026-11-08T12:30:31Z', ended_at: '2026-11-08T12:30:35Z',
+        duration_seconds: 4, before_seconds: 1, after_seconds: null,
+        sweeps: 3, boundary: 6, increase_db: increase, comparison: 'at_least',
+        baseline: {
+          from: null, until: '2026-11-08T12:30:30Z',
+          started_at: '2026-11-08T12:30:00Z', ended_at: '2026-11-08T12:30:05Z',
+          duration_seconds: 5, before_seconds: null, after_seconds: 25, sweeps: 3,
+        },
+        between_seconds: 26,
+        large_baseline_note: 9007199254740992,
+      },
+      runs: [{
+        started_at: '2026-11-08T12:30:31Z', ended_at: '2026-11-08T12:30:35Z',
+        duration_seconds: 4, first_sweep_id: 'source-4', last_sweep_id: 'source-6',
+        min_hz: 100000000, max_hz: 100200000, points: 3, sweeps: 3,
+        compared: true, baseline_sweeps: 3, settings_variants: 1,
+        registered: {
+          increase_db: increase, comparison: 'at_least',
+          exceeding_samples: 2, samples: 9, bins_with_exceedance: 1,
+        },
+        baseline_levels: [-90, -91, -92],
+        bins: [bin],
+      }],
+      registered: {
+        increase_db: increase, comparison: 'at_least',
+        exceeding_samples: 2, samples: 9, runs_compared: 1, runs_without_baseline: 0,
+      },
+      peak: { ...bin, run: 1 },
+      not_established: [
+        { code: 'selection', text: 'Заключение относится к свипам, записанным в архив к моменту чтения.' },
+        { code: 'absence', text: '«Не обнаружено» не означает «отсутствует».' },
+        { code: 'probability', text: 'Вероятность обнаружения не оценивалась.' },
+        { code: 'missed_transmitter', text: 'Активный передатчик мог остаться незамеченным.' },
+        { code: 'polluted', text: 'Эталон — медиана по свипам эталонного периода.' },
+        { code: 'stale', text: 'Эталон мог устареть.' },
+      ],
+    };
+    return { source, increase_db: increase, difference };
+  };
+
+  const app = setup(); app.update();
+  app.dom['baseline-until'].value = '2026-11-08T12:30:30Z'; app.dom['baseline-increase'].value = '6';
+  const env = makeBaselineEnvelope(6);
+  const rawData = JSON.stringify(env).replaceAll('9007199254740992', '9007199254740993');
+  const raw = '{"contract":"openradioinspector-platform","contract_version":1,"data":' + rawData + '}';
+  const first = app.click('baseline-run');
+  assert.match(app.requests[0].url, /\/api\/v1\/sessions\/session%2F1\/archive-baseline$/);
+  assert.deepEqual(JSON.parse(app.requests[0].options.body), {
+    stream_id: 'tiny/1', baseline_from: null, baseline_until: '2026-11-08T12:30:30Z',
+    from: null, until: null, increase_db: 6,
+  });
+  app.requests[0].resolve(streamResponse([Buffer.from(raw)])); await first;
+  assert.match(app.dom.baseline.textContent, /Отличия от эталона по архиву сеанса/);
+  assert.match(app.dom.baseline.textContent, new RegExp('f'.repeat(64)));
+  assert.equal(app.dom['baseline-export'].disabled, false);
+  app.click('baseline-export');
+  assert.deepEqual(app.downloads, ['archive-baseline.json']);
+  const artifact = await app.blobs[0].text();
+  assert.ok(artifact.includes('9007199254740993'));
+  assert.equal(JSON.parse(artifact).format, 'openradioinspector-baseline-difference');
+
+  // Neither baseline-until nor journal-from is rejected before fetch
+  const missingPeriods = setup(); missingPeriods.update();
+  await missingPeriods.click('baseline-run'); assert.equal(missingPeriods.requests.length, 0);
+
+  for (const badInc of ['', '  ', '-1', '120.5', 'nan']) {
+    const invalid = setup(); invalid.update();
+    invalid.dom['baseline-until'].value = '2026-11-08T12:30:30Z';
+    invalid.dom['baseline-increase'].value = badInc;
+    await invalid.click('baseline-run'); assert.equal(invalid.requests.length, 0);
+  }
+  for (const mutate of [
+    d => d.increase_db = 12,
+    d => d.source.baseline_sha256 = 'z'.repeat(64),
+    d => d.difference.method = 'wrong',
+    d => d.difference.not_established = d.difference.not_established.filter(e => e.code !== 'polluted'),
+  ]) {
+    const broken = setup(); broken.update();
+    broken.dom['baseline-until'].value = '2026-11-08T12:30:30Z'; broken.dom['baseline-increase'].value = '6';
+    const work = broken.click('baseline-run');
+    const tampered = makeBaselineEnvelope(6); mutate(tampered);
+    broken.respond(0, tampered); await work;
+    assert.equal(broken.dom.baseline.textContent, '');
+  }
+}
 (async () => {
-  await dossierAnalysisAndExport(); await periodAnalysisAndExport(); await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
+  await baselineAnalysisAndExport(); await dossierAnalysisAndExport(); await periodAnalysisAndExport(); await journalAnalysisAndExport(); await conclusionAnalysisAndExport(); await interceptAnalysisAndExport(); await sharedOccupancyFixture(); await occupancyExport(); await occupancyAnalysis(); await happyAndFrozen(); await inputBoundaries(); await corruptResponses(); await exactOrder(); await staleAndLifecycle(); await retainedAnchorReload();
   await bodiesAndStatuses(); await fullDrawing(); await platformIntegration(); if (process.argv[4]) await httpSmoke(process.argv[4]);
   console.log('sweep-context behavior checks completed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

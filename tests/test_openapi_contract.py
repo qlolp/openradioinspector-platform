@@ -104,7 +104,10 @@ class OpenAPIContractTests(unittest.TestCase):
 
     def test_documented_body_limits_match_actual_rejection_boundaries(self):
         spec = self.contract()
-        for suffix in ('sweep-quality', 'sweep-context', 'signal-list/import'):
+        for suffix in (
+            'sweep-quality', 'sweep-context', 'signal-list/import',
+            'period-conclusion', 'candidate-dossier', 'archive-baseline',
+        ):
             template = '/api/v1/sessions/{id}/' + suffix
             budget = spec['paths'][template]['post']['x-ori-max-request-bytes']
             body = b'{}' + b' '*(budget-2)
@@ -410,6 +413,45 @@ class OpenAPIContractTests(unittest.TestCase):
         self.assertEqual(response['data']['dossier']['method'], 'archive_candidate_dossier')
         self.assertEqual(response['data']['dossier']['levels']['exceeding_sweeps'], 3)
         self.assertEqual(response['data']['source']['sweeps'], 3)
+        status, rejected = self.request('POST', path + '?limit=1', body)
+        self.assertEqual(status, 400, rejected)
+        self.assertEqual(rejected['error']['code'], 'invalid_request')
+
+    def test_archive_baseline_contract_matches_live_requests(self):
+        spec = self.contract()
+        template = '/api/v1/sessions/{id}/archive-baseline'
+        self.assertIn('post', spec['paths'][template])
+        query_params = [p for p in spec['paths'][template]['post'].get('parameters', []) if p['in'] == 'query']
+        self.assertEqual(query_params, [])
+        _, created = self.request('POST', '/api/v1/sessions', session_payload())
+        session = created['data']
+        stream_id = session['streams'][0]['id']
+        base = f"/api/v1/sessions/{session['id']}"
+        self.assertEqual(self.request('POST', base + '/start', {})[0], 200)
+        for index in range(4):
+            sweep = {
+                'id': f'sweep-{index}',
+                'stream_id': stream_id,
+                'interval': {
+                    'started_at': f'2026-11-11T12:00:0{index}.000000Z',
+                    'ended_at': f'2026-11-11T12:00:0{index}.500000Z',
+                },
+                'frequencies_hz': [100_000_000, 100_010_000],
+                'levels': [-90.0, -70.0 if index >= 2 else -85.0],
+                'level_unit': 'dBm',
+                'settings': {'rbw_hz': 10_000},
+            }
+            self.assertEqual(self.request('POST', base + '/sweeps', sweep)[0], 201)
+        path = template.replace('{id}', session['id'])
+        body = {'stream_id': stream_id, 'baseline_until': '2026-11-11T12:00:02Z', 'increase_db': 6.0}
+        status, response = self.request('POST', path, body)
+        self.assertEqual(status, 200, response)
+        self.validate_response(spec, template, 'post', status, response)
+        self.assertEqual(response['data']['increase_db'], 6.0)
+        self.assertEqual(response['data']['difference']['method'], 'archive_baseline_difference')
+        self.assertEqual(response['data']['difference']['registered']['exceeding_samples'], 2)
+        self.assertEqual(response['data']['source']['baseline_sweeps'], 2)
+        self.assertEqual(response['data']['source']['sweeps'], 2)
         status, rejected = self.request('POST', path + '?limit=1', body)
         self.assertEqual(status, 400, rejected)
         self.assertEqual(rejected['error']['code'], 'invalid_request')

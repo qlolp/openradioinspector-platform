@@ -71,6 +71,7 @@ from .sweep_comparison import compare_sweeps
 from .sweep_context import (
     calculate_sweep_context, select_context_neighbours, validate_context_request,
 )
+from .archive_baseline import build_difference, validate_baseline_request
 from .candidate_dossier import build_dossier, validate_dossier_request
 from .observation_conclusion import build_conclusion, validate_conclusion_request
 from .period_conclusion import build_period, validate_period_request
@@ -251,6 +252,7 @@ class SessionService:
                 "session_journal": True,
                 "period_conclusion": True,
                 "candidate_dossier": True,
+                "archive_baseline": True,
                 "spectral_mask_analysis": True,
                 "sweep_tolerance_envelope": True,
                 "rf_explorer_band_power": True,
@@ -1014,9 +1016,6 @@ class SessionService:
     def candidate_dossier(self, session_id: str, payload: dict) -> dict[str, Any]:
         """Build a read-only candidate frequency dossier over one atomic archive snapshot."""
         from . import archive_reader as ar
-        from .period_conclusion import period_bounds
-        from .report_text import plural
-        from .session_store import _archive_time, _json
 
         stream_id, start, until, frequency_hz, threshold, gap = validate_dossier_request(payload)
         if self._store is not None:
@@ -1053,47 +1052,11 @@ class SessionService:
 
         with self._lock:
             self._get_locked(session_id)
-            begin, end = period_bounds(start, until)
-            begin_us = None if begin is None else ar._to_micros(begin)
-            end_us = None if end is None else ar._to_micros(end)
             ingestion = list(self._ingestion.get((session_id, None), []))
             boundary = ingestion[-1][0] if ingestion else 0
-            groups: dict[str, list[tuple[int, str, Sweep]]] = {}
-            for _seq, sw in ingestion:
-                if stream_id is not None and sw.stream_id != stream_id:
-                    continue
-                moment_us = ar._to_micros(sw.interval.started_at)
-                if (begin_us is None or begin_us <= moment_us) and (end_us is None or moment_us < end_us):
-                    groups.setdefault(sw.stream_id, []).append((moment_us, sw.id, sw))
-            total_sweeps = sum(len(entries) for entries in groups.values())
-            if total_sweeps > ar.MAX_PERIOD_SWEEPS:
-                raise ValueError(
-                    f"За период записано {total_sweeps} свипов, это больше {ar._with_spaces(ar.MAX_PERIOD_SWEEPS)}; "
-                    "разделите период ключами --from и --until или укажите один поток ключом --stream"
-                )
-            if stream_id is not None:
-                chosen = stream_id
-            else:
-                streams = sorted(groups)
-                if len(streams) > 1:
-                    raise ValueError(
-                        ar.SEVERAL_STREAMS.format(streams=plural(len(streams), "поток", "потока", "потоков"))
-                    )
-                chosen = streams[0] if streams else None
-            selected_sweeps = sorted(groups.get(chosen, []), key=lambda row: (row[0], row[1]))
-            if not selected_sweeps:
-                where = f"потоке {ar._shown(chosen)}" if chosen is not None else f"сеансе {ar._shown(session_id)}"
-                raise ValueError(f"В {where}{ar._in_period(start, until)} нет свипов")
-            items_list = [
-                ar.item((
-                    sw.id, sw.session_id, sw.stream_id,
-                    _archive_time(sw.interval.started_at), _archive_time(sw.interval.ended_at),
-                    json.dumps(sw.frequencies_hz, separators=(",", ":"), allow_nan=False),
-                    json.dumps(sw.levels, separators=(",", ":"), allow_nan=False),
-                    sw.level_unit, _json(sw.settings),
-                ))
-                for _us, _id, sw in selected_sweeps
-            ]
+            _, items_list = self._memory_period_items_locked(
+                session_id, stream_id=stream_id, start=start, until=until, ingestion=ingestion,
+            )
             dossier = build_dossier(
                 items_list, frequency_hz, threshold, max_gap_seconds=gap,
                 start=start, until=until, boundary=boundary,
@@ -1104,6 +1067,134 @@ class SessionService:
                 "threshold_dbm": dossier["conditions"]["threshold_dbm"],
                 "max_gap_seconds": gap,
                 "dossier": dossier,
+            }
+
+    def _memory_period_items_locked(
+        self,
+        session_id: str,
+        *,
+        stream_id: Optional[str],
+        start: Optional[str],
+        until: Optional[str],
+        ingestion: list[tuple[int, Sweep]],
+    ) -> tuple[str, list[dict[str, Any]]]:
+        """Select and validate one archive period from in-memory ingestion."""
+        from . import archive_reader as ar
+        from .period_conclusion import period_bounds
+        from .report_text import plural
+        from .session_store import _archive_time, _json
+
+        begin, end = period_bounds(start, until)
+        begin_us = None if begin is None else ar._to_micros(begin)
+        end_us = None if end is None else ar._to_micros(end)
+        groups: dict[str, list[tuple[int, str, Sweep]]] = {}
+        for _seq, sw in ingestion:
+            if stream_id is not None and sw.stream_id != stream_id:
+                continue
+            moment_us = ar._to_micros(sw.interval.started_at)
+            if (begin_us is None or begin_us <= moment_us) and (end_us is None or moment_us < end_us):
+                groups.setdefault(sw.stream_id, []).append((moment_us, sw.id, sw))
+        total_sweeps = sum(len(entries) for entries in groups.values())
+        if total_sweeps > ar.MAX_PERIOD_SWEEPS:
+            raise ValueError(
+                f"За период записано {total_sweeps} свипов, это больше {ar._with_spaces(ar.MAX_PERIOD_SWEEPS)}; "
+                "разделите период ключами --from и --until или укажите один поток ключом --stream"
+            )
+        if stream_id is not None:
+            chosen = stream_id
+        else:
+            streams = sorted(groups)
+            if len(streams) > 1:
+                raise ValueError(
+                    ar.SEVERAL_STREAMS.format(streams=plural(len(streams), "поток", "потока", "потоков"))
+                )
+            chosen = streams[0] if streams else None
+        selected_sweeps = sorted(groups.get(chosen, []), key=lambda row: (row[0], row[1]))
+        if not selected_sweeps or chosen is None:
+            where = f"потоке {ar._shown(chosen)}" if chosen is not None else f"сеансе {ar._shown(session_id)}"
+            raise ValueError(f"В {where}{ar._in_period(start, until)} нет свипов")
+        items_list = [
+            ar.item((
+                sw.id, sw.session_id, sw.stream_id,
+                _archive_time(sw.interval.started_at), _archive_time(sw.interval.ended_at),
+                json.dumps(sw.frequencies_hz, separators=(",", ":"), allow_nan=False),
+                json.dumps(sw.levels, separators=(",", ":"), allow_nan=False),
+                sw.level_unit, _json(sw.settings),
+            ))
+            for _us, _id, sw in selected_sweeps
+        ]
+        return chosen, items_list
+
+    def archive_baseline(self, session_id: str, payload: dict) -> dict[str, Any]:
+        """Read-only archive baseline difference for one stream across two periods."""
+        from . import archive_reader as ar
+
+        stream_id, base_from, base_until, start, until, increase = validate_baseline_request(payload)
+        if self._store is not None:
+            context_manager = (
+                ar.ArchiveReader(self._store.path)
+                if self._store.persistent
+                else ar.ArchiveReader.borrow_connection(self._store._connection)
+            )
+            lock = None if self._store.persistent else self._store._lock
+            if lock is not None:
+                lock.acquire()
+            try:
+                with context_manager as reader:
+                    if not reader.has_session(session_id):
+                        raise SessionNotFoundError(session_id)
+                    boundary = reader.boundary(session_id)
+                    streams: list[str] = []
+
+                    def baseline_items():
+                        for item in reader.period(
+                            session_id, boundary=boundary, stream_id=stream_id,
+                            start=base_from, until=base_until,
+                        ):
+                            if not streams:
+                                streams.append(item["stream_id"])
+                            yield item
+
+                    def observed_items():
+                        return reader.period(
+                            session_id, boundary=boundary,
+                            stream_id=stream_id or streams[0],
+                            start=start, until=until,
+                        )
+
+                    difference = build_difference(
+                        baseline_items(), observed_items, increase,
+                        baseline_start=base_from, baseline_until=base_until,
+                        start=start, until=until, boundary=boundary,
+                    )
+            finally:
+                if lock is not None:
+                    lock.release()
+            return {
+                "source": difference["source"],
+                "increase_db": difference["conditions"]["increase_db"],
+                "difference": difference,
+            }
+
+        with self._lock:
+            self._get_locked(session_id)
+            ingestion = list(self._ingestion.get((session_id, None), []))
+            boundary = ingestion[-1][0] if ingestion else 0
+            chosen, base_list = self._memory_period_items_locked(
+                session_id, stream_id=stream_id, start=base_from, until=base_until, ingestion=ingestion,
+            )
+            _, obs_list = self._memory_period_items_locked(
+                session_id, stream_id=stream_id or chosen, start=start, until=until, ingestion=ingestion,
+            )
+            difference = build_difference(
+                base_list, obs_list, increase,
+                baseline_start=base_from, baseline_until=base_until,
+                start=start, until=until, boundary=boundary,
+            )
+            return {
+                "source": difference["source"],
+                "increase_db": difference["conditions"]["increase_db"],
+                "difference": difference,
             }
 
     def sweep_mask_analysis(self, session_id: str, payload: dict) -> dict[str, Any]:
