@@ -109,6 +109,52 @@ def difference_bounds(baseline_start, baseline_until, start, until) -> tuple:
     return begin, end, observed_from, observed_until
 
 
+def validate_baseline_request(
+    payload,
+) -> tuple[str | None, str | None, str, str, str | None, float]:
+    """Validate a read-only archive baseline difference HTTP/client request."""
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос отличий от эталона')
+    required = {'increase_db'}
+    allowed = required | {'stream_id', 'baseline_from', 'baseline_until', 'from', 'until'}
+    if not required <= set(payload) <= allowed:
+        raise ValueError(
+            'Запрос отличий от эталона принимает increase_db и необязательные stream_id, baseline_from, baseline_until, from, until'
+        )
+    increase = increase_value(payload.get('increase_db'))
+    if increase is None:
+        raise ValueError(NO_INCREASE)
+    norm_increase = 0.0 if increase == 0.0 else increase
+    stream_id = payload.get('stream_id')
+    if stream_id is not None:
+        if not isinstance(stream_id, str) or not stream_id.strip() or len(stream_id) > 128:
+            raise ValueError('stream_id должен быть непустой строкой до 128 символов или null')
+        try:
+            stream_id.encode('utf-8')
+        except UnicodeEncodeError as exc:
+            raise ValueError('stream_id содержит некорректные символы UTF-8') from exc
+    raw_base_from = payload.get('baseline_from')
+    if raw_base_from is not None and not isinstance(raw_base_from, str):
+        raise ValueError('время начала эталона должно быть ISO-строкой')
+    raw_base_until = payload.get('baseline_until')
+    if raw_base_until is not None and not isinstance(raw_base_until, str):
+        raise ValueError('время конца эталона должно быть ISO-строкой')
+    raw_from = payload.get('from')
+    if raw_from is not None and not isinstance(raw_from, str):
+        raise ValueError('время начала периода должно быть ISO-строкой')
+    raw_until = payload.get('until')
+    if raw_until is not None and not isinstance(raw_until, str):
+        raise ValueError('время конца периода должно быть ISO-строкой')
+    begin_dt, end_dt, obs_from_dt, obs_until_dt = difference_bounds(
+        raw_base_from, raw_base_until, raw_from, raw_until,
+    )
+    norm_base_from = None if begin_dt is None else format_time(begin_dt)
+    norm_base_until = format_time(end_dt)
+    norm_from = format_time(obs_from_dt)
+    norm_until = None if obs_until_dt is None else format_time(obs_until_dt)
+    return stream_id, norm_base_from, norm_base_until, norm_from, norm_until, norm_increase
+
+
 def _settings(item: dict, cache: SettingsKeyCache | None = None) -> str:
     """The settings of a sweep without its per-sweep metadata, as the key of a variant; damaged settings are named."""
     try:

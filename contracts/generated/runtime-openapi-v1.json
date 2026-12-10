@@ -16571,6 +16571,166 @@
         "x-ori-runtime-support": "feature-gated"
       }
     },
+    "/api/v1/sessions/{id}/archive-baseline": {
+      "post": {
+        "operationId": "post_api_v1_sessions_id_archive_baseline",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/JSONObject"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/JSONObject"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Successful response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "408": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "413": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "415": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "500": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          },
+          "507": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Structured platform error"
+          }
+        },
+        "x-ori-backends": [
+          "python-legacy",
+          "rust-candidate"
+        ],
+        "x-ori-body-deadline-seconds": 10.0,
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "archive_baseline"
+        ],
+        "x-ori-max-request-bytes": 8192,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
     "/api/v1/sessions/{id}/archive/export": {
       "get": {
         "operationId": "get_api_v1_sessions_id_archive_export",
@@ -18664,7 +18824,7 @@
         "x-ori-feature-requirements": [
           "candidate_dossier"
         ],
-        "x-ori-max-request-bytes": 65536,
+        "x-ori-max-request-bytes": 8192,
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"
       }
@@ -24333,7 +24493,7 @@
         "x-ori-feature-requirements": [
           "period_conclusion"
         ],
-        "x-ori-max-request-bytes": 65536,
+        "x-ori-max-request-bytes": 8192,
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"
       }
@@ -34909,7 +35069,7 @@
     "reader": "The local operator selects the scope of each one-use code. A reader credential may access operations marked x-ori-reader-access. Other authenticated operations return 403 insufficient_scope. Require reader_pairing on TLS status, send required_scope=reader when pairing, and verify access_scope=reader before use.",
     "revocation": "Revocation invalidates the native credential and browser sessions."
   },
-  "x-ori-baseline-schema-sha256": "5a3b4211709456b881584d3795900be94a0ba7f8c11718762ea0156b3367ed10",
+  "x-ori-baseline-schema-sha256": "7bf55a6cb71d1611f5cfa49569eeaf05f35453e08a41342edbaf67b40a134fda",
   "x-ori-contract": "openradioinspector-platform",
   "x-ori-contract-variant": "rust-candidate",
   "x-ori-contract-version": 1,

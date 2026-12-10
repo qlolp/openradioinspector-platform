@@ -37,6 +37,7 @@ ANALYSIS_BUDGETS = (
     ("session-journal", 8_192),
     ("period-conclusion", 8_192),
     ("candidate-dossier", 8_192),
+    ("archive-baseline", 8_192),
     ("candidate-frequency-rounding", 524_288),
     ("frequency-rounding", 524_288),
     ("frequency-counter", 8_192),

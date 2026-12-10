@@ -84,6 +84,7 @@ class SweepContextPanel(ThresholdPanel):
         self.journal_params = None; self.journal_envelope = None
         self.period_params = None; self.period_envelope = None
         self.dossier_params = None; self.dossier_envelope = None
+        self.baseline_params = None; self.baseline_envelope = None
         self.executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='sweep-context')
         self._init_timers(app.root)
         tk, ttk = app.tk, app.ttk
@@ -97,6 +98,9 @@ class SweepContextPanel(ThresholdPanel):
         self.journal_until = tk.StringVar(value='')
         self.journal_gap = tk.StringVar(value='')
         self.dossier_frequency = tk.StringVar(value='')
+        self.baseline_from = tk.StringVar(value='')
+        self.baseline_until = tk.StringVar(value='')
+        self.baseline_increase = tk.StringVar(value='6')
         self.anchors = ttk.Combobox(row, textvariable=self.anchor, state='readonly', width=35); self.anchors.pack(side='left')
         for title, var in (('N1 до (0…16)', self.before), ('N2 после (0…16)', self.after)):
             ttk.Label(row, text=title).pack(side='left'); ttk.Entry(row, textvariable=var, width=5).pack(side='left')
@@ -123,6 +127,14 @@ class SweepContextPanel(ThresholdPanel):
         self.journal_button = ttk.Button(row, text='Журнал сеанса', command=self.analyze_journal); self.journal_button.pack(side='left')
         self.period_button = ttk.Button(row, text='Заключение за период', command=self.analyze_period); self.period_button.pack(side='left')
         self.dossier_button = ttk.Button(row, text='Карточка кандидата', command=self.analyze_dossier); self.dossier_button.pack(side='left')
+        row = ttk.Frame(frame); row.pack(fill='x')
+        ttk.Label(row, text='Эталон с UTC').pack(side='left')
+        ttk.Entry(row, textvariable=self.baseline_from, width=20).pack(side='left')
+        ttk.Label(row, text='Эталон по UTC').pack(side='left')
+        ttk.Entry(row, textvariable=self.baseline_until, width=20).pack(side='left')
+        ttk.Label(row, text='Прирост, dB').pack(side='left')
+        ttk.Entry(row, textvariable=self.baseline_increase, width=7).pack(side='left')
+        self.baseline_button = ttk.Button(row, text='Отличия от эталона', command=self.analyze_baseline); self.baseline_button.pack(side='left')
         self.retained_info = tk.StringVar(); ttk.Label(frame, textvariable=self.retained_info, wraplength=1050).pack(fill='x')
         self.info = tk.StringVar(); ttk.Label(frame, textvariable=self.info, wraplength=1050).pack(fill='x')
         self.selected = tk.StringVar(); self.selection = ttk.Combobox(frame, textvariable=self.selected, state='readonly', width=70); self.selection.pack(fill='x')
@@ -131,7 +143,7 @@ class SweepContextPanel(ThresholdPanel):
         self.details = tk.Text(frame, height=9, state='disabled', wrap='none'); self.details.pack(fill='both', expand=True)
         scroll = ttk.Scrollbar(frame, orient='vertical', command=self.details.yview); scroll.pack(side='right', fill='y'); self.details.configure(yscrollcommand=scroll.set)
         self.anchor.trace_add('write', self.choose_anchor)
-        for var in (self.before, self.after, self.threshold, self.durations, self.journal_from, self.journal_until, self.journal_gap, self.dossier_frequency):
+        for var in (self.before, self.after, self.threshold, self.durations, self.journal_from, self.journal_until, self.journal_gap, self.dossier_frequency, self.baseline_from, self.baseline_until, self.baseline_increase):
             var.trace_add('write', lambda *args: self.clear())
         self.server_trace = app.server_var.trace_add('write', self.disconnect)
         self.clear()
@@ -175,11 +187,14 @@ class SweepContextPanel(ThresholdPanel):
             self.period_button.configure(state=busy)
         if hasattr(self, 'dossier_button'):
             self.dossier_button.configure(state=busy)
+        if hasattr(self, 'baseline_button'):
+            self.baseline_button.configure(state=busy)
         if hasattr(self, 'export_button'):
             exportable = (self.data is not None
                           or getattr(self, 'journal_envelope', None) is not None
                           or getattr(self, 'period_envelope', None) is not None
-                          or getattr(self, 'dossier_envelope', None) is not None)
+                          or getattr(self, 'dossier_envelope', None) is not None
+                          or getattr(self, 'baseline_envelope', None) is not None)
             self.export_button.configure(state='normal' if not self.closed and self.future is None and exportable and getattr(self, 'result_json', None) is not None and not getattr(self, 'exporting', False) else 'disabled')
 
     def choose_anchor(self, *args):
@@ -219,6 +234,7 @@ class SweepContextPanel(ThresholdPanel):
         self.journal_params = None; self.journal_envelope = None
         self.period_params = None; self.period_envelope = None
         self.dossier_params = None; self.dossier_envelope = None
+        self.baseline_params = None; self.baseline_envelope = None
         self.selection.configure(values=[]); self.selected.set('')
         self.info.set('Выберите anchor и загрузите N1/N2 явно. Автоматический захват не реализован.')
         if getattr(self, 'snapshot_unavailable', False):
@@ -241,6 +257,9 @@ class SweepContextPanel(ThresholdPanel):
     def analyze_dossier(self):
         self.analyze('dossier')
 
+    def analyze_baseline(self):
+        self.analyze('baseline')
+
     def analyze(self, with_occupancy=False):
         self.update()
         if self.closed or self.future is not None or getattr(self, 'snapshot_unavailable', False): return
@@ -253,6 +272,41 @@ class SweepContextPanel(ThresholdPanel):
         want_journal = with_occupancy == 'journal'
         want_period = with_occupancy == 'period'
         want_dossier = with_occupancy == 'dossier'
+        want_baseline = with_occupancy == 'baseline'
+        if want_baseline:
+            try:
+                from ..archive_baseline import validate_baseline_request
+                from ..baseline_export import parse_increase
+                stream_id = self.app.selected_stream_id()
+                require(self.app.client is not None and scope_identity(self.app.session_id) and scope_identity(stream_id))
+                raw_inc = self.baseline_increase.get().strip() if hasattr(self, 'baseline_increase') else ''
+                inc_val = parse_increase(raw_inc)
+                raw_b_from = self.baseline_from.get().strip() if hasattr(self, 'baseline_from') else ''
+                raw_b_until = self.baseline_until.get().strip() if hasattr(self, 'baseline_until') else ''
+                raw_from = self.journal_from.get().strip() if hasattr(self, 'journal_from') else ''
+                raw_until = self.journal_until.get().strip() if hasattr(self, 'journal_until') else ''
+                _, norm_b_from, norm_b_until, norm_from, norm_until, norm_inc = validate_baseline_request({
+                    'stream_id': stream_id,
+                    'baseline_from': raw_b_from if raw_b_from != '' else None,
+                    'baseline_until': raw_b_until if raw_b_until != '' else None,
+                    'from': raw_from if raw_from != '' else None,
+                    'until': raw_until if raw_until != '' else None,
+                    'increase_db': inc_val,
+                })
+            except (ValueError, TypeError, KeyError) as exc:
+                self.clear(); self.info.set(str(exc)); return
+            self.clear()
+            self.baseline_params = (norm_inc, norm_b_from, norm_b_until, norm_from, norm_until)
+            self.expected = (self.app.session_id, stream_id)
+            self.info.set('Запрос отличий от эталона по архиву…'); self.button.configure(state='disabled')
+            self.deadline = monotonic()+8; generation = self.generation
+            self.future = self.executor.submit(
+                self.app.client.archive_baseline, self.app.session_id,
+                norm_inc, stream_id, norm_b_from, norm_b_until, norm_from, norm_until,
+            )
+            self.refresh_controls()
+            self._schedule_after(self.app.root, 'analysis', 50, self.finish, generation)
+            return
         if want_dossier:
             try:
                 from ..candidate_dossier import validate_dossier_request
@@ -412,7 +466,19 @@ class SweepContextPanel(ThresholdPanel):
         future, self.future = self.future, None; self.button.configure(state='normal')
         try:
             data = future.result()
-            if getattr(self, 'dossier_params', None) is not None:
+            if getattr(self, 'baseline_params', None) is not None:
+                from .archive_baseline import baseline_text, validate_baseline
+                norm_inc, norm_b_from, norm_b_until, norm_from, norm_until = self.baseline_params
+                validate_baseline(
+                    data, self.expected, increase_db=norm_inc,
+                    baseline_from=norm_b_from, baseline_until=norm_b_until,
+                    start=norm_from, until=norm_until,
+                )
+                self.result_json = getattr(data, 'data_json', None)
+                self.baseline_envelope = deepcopy(dict(data))
+                self.info.set('Отличия от эталона по архиву зафиксированы (только чтение).')
+                self.show_details(baseline_text(self.baseline_envelope))
+            elif getattr(self, 'dossier_params', None) is not None:
                 from .candidate_dossier import dossier_text, validate_dossier
                 norm_freq, norm_thr, norm_from, norm_until, norm_gap = self.dossier_params
                 validate_dossier(
@@ -476,6 +542,7 @@ class SweepContextPanel(ThresholdPanel):
             self.journal_envelope = None; self.journal_params = None
             self.period_envelope = None; self.period_params = None
             self.dossier_envelope = None; self.dossier_params = None
+            self.baseline_envelope = None; self.baseline_params = None
             self.info.set(f'Контекст недоступен: {exc}. Остальные панели доступны.')
         self.refresh_controls()
 
@@ -487,20 +554,24 @@ class SweepContextPanel(ThresholdPanel):
         from .session_journal import save_journal_file
         from .period_conclusion import save_period_file
         from .candidate_dossier import save_dossier_file
+        from .archive_baseline import save_baseline_file
         if self.closed or self.exporting: return
         self.update()
-        is_dossier = getattr(self, 'dossier_envelope', None) is not None
-        is_period = not is_dossier and getattr(self, 'period_envelope', None) is not None
-        is_journal = not is_dossier and not is_period and getattr(self, 'journal_envelope', None) is not None
-        if self.future is not None or (self.data is None and not is_journal and not is_period and not is_dossier) or self.result_json is None: return
-        is_conclusion = not is_dossier and not is_period and not is_journal and getattr(self, 'conclusion_envelope', None) is not None
-        is_intercept = not is_dossier and not is_period and not is_journal and not is_conclusion and getattr(self, 'intercept_durations', None) is not None
-        export_data = (self.dossier_envelope if is_dossier
+        is_baseline = getattr(self, 'baseline_envelope', None) is not None
+        is_dossier = not is_baseline and getattr(self, 'dossier_envelope', None) is not None
+        is_period = not is_baseline and not is_dossier and getattr(self, 'period_envelope', None) is not None
+        is_journal = not is_baseline and not is_dossier and not is_period and getattr(self, 'journal_envelope', None) is not None
+        if self.future is not None or (self.data is None and not is_journal and not is_period and not is_dossier and not is_baseline) or self.result_json is None: return
+        is_conclusion = not is_baseline and not is_dossier and not is_period and not is_journal and getattr(self, 'conclusion_envelope', None) is not None
+        is_intercept = not is_baseline and not is_dossier and not is_period and not is_journal and not is_conclusion and getattr(self, 'intercept_durations', None) is not None
+        export_data = (self.baseline_envelope if is_baseline
+                       else self.dossier_envelope if is_dossier
                        else self.period_envelope if is_period
                        else self.journal_envelope if is_journal
                        else self.conclusion_envelope if is_conclusion
                        else self.data)
-        snapshot_target = (self.dossier_envelope if is_dossier
+        snapshot_target = (self.baseline_envelope if is_baseline
+                           else self.dossier_envelope if is_dossier
                            else self.period_envelope if is_period
                            else self.journal_envelope if is_journal
                            else self.data)
@@ -510,20 +581,23 @@ class SweepContextPanel(ThresholdPanel):
         def current():
             if self.closed: return False
             self.update()
-            active_target = (getattr(self, 'dossier_envelope', None) if is_dossier
+            active_target = (getattr(self, 'baseline_envelope', None) if is_baseline
+                             else getattr(self, 'dossier_envelope', None) if is_dossier
                              else getattr(self, 'period_envelope', None) if is_period
                              else getattr(self, 'journal_envelope', None) if is_journal
                              else self.data)
             return not self.closed and self.generation == generation and self.future is None and active_target is snapshot_target
 
         try:
-            title = ('Экспорт карточки кандидата по архиву' if is_dossier
+            title = ('Экспорт отличий от эталона по архиву' if is_baseline
+                     else 'Экспорт карточки кандидата по архиву' if is_dossier
                      else 'Экспорт заключения за период по архиву' if is_period
                      else 'Экспорт журнала сеанса по архиву' if is_journal
                      else 'Экспорт заключения по окну наблюдения' if is_conclusion
                      else 'Экспорт границ перехвата и исходных свипов' if is_intercept
                      else 'Экспорт занятости и исходных свипов')
-            default_name = ('candidate-dossier.json' if is_dossier
+            default_name = ('archive-baseline.json' if is_baseline
+                            else 'candidate-dossier.json' if is_dossier
                             else 'period-conclusion.json' if is_period
                             else 'session-journal.json' if is_journal
                             else 'observation-conclusion.json' if is_conclusion
@@ -536,7 +610,10 @@ class SweepContextPanel(ThresholdPanel):
             if overwrite:
                 approved = messagebox.askyesno('Заменить файл?', f'Заменить {path}?', parent=self.app.root)
                 if not current() or not approved: return
-            if is_dossier:
+            if is_baseline:
+                save_baseline_file(path, export_data, data_json, overwrite)
+                self.info.set(f'Отличия от эталона по архиву сохранены: {path}')
+            elif is_dossier:
                 save_dossier_file(path, export_data, data_json, overwrite)
                 self.info.set(f'Карточка кандидата по архиву сохранена: {path}')
             elif is_period:

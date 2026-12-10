@@ -2,12 +2,12 @@
   "use strict";
 
   // Read-only archive presentation. Window selection and compatibility belong to the core.
-  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept", "conclusion-run", "conclusion-export", "conclusion", "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal", "period-run", "period-export", "period", "dossier-frequency", "dossier-run", "dossier-export", "dossier"]
+  const dom = Object.fromEntries(["anchor", "before", "after", "run", "clear", "source", "pinned", "status", "summary", "items", "selected", "canvas", "threshold", "occupancy-run", "occupancy", "export", "durations", "intercept-run", "intercept-export", "intercept", "conclusion-run", "conclusion-export", "conclusion", "journal-from", "journal-until", "journal-gap", "journal-run", "journal-export", "journal", "period-run", "period-export", "period", "dossier-frequency", "dossier-run", "dossier-export", "dossier", "baseline-from", "baseline-until", "baseline-increase", "baseline-run", "baseline-export", "baseline"]
     .map(name => [name, document.getElementById(`context-${name}`)]));
   if (!dom.status) return;
   const MAX_RESPONSE_BYTES = 2000000;
   let scope = "", snapshot = {}, sweeps = [], pending = null, generation = 0, pinned = null, result = null, chosen = null;
-  let connected = true, suspended = false, resultJSON = null, interceptJSON = null, conclusionJSON = null, journalJSON = null, periodJSON = null, dossierJSON = null;
+  let connected = true, suspended = false, resultJSON = null, interceptJSON = null, conclusionJSON = null, journalJSON = null, periodJSON = null, dossierJSON = null, baselineJSON = null;
   const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
   const finite = value => typeof value === "number" && Number.isFinite(value);
   const scopeIdentity = value => typeof value === "string" && value.trim().length > 0 &&
@@ -194,7 +194,8 @@
     if (dom.journal) dom.journal.textContent = "";
     if (dom.period) dom.period.textContent = "";
     if (dom.dossier) dom.dossier.textContent = "";
-    result = null; resultJSON = null; interceptJSON = null; conclusionJSON = null; journalJSON = null; periodJSON = null; dossierJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
+    if (dom.baseline) dom.baseline.textContent = "";
+    result = null; resultJSON = null; interceptJSON = null; conclusionJSON = null; journalJSON = null; periodJSON = null; dossierJSON = null; baselineJSON = null; dom.summary.textContent = ""; dom.selected.textContent = ""; dom.items.replaceChildren();
     dom.canvas.hidden = true; dom.canvas.getContext("2d").clearRect(0, 0, dom.canvas.width, dom.canvas.height);
   }
   function candidate() { return chosen?.id === dom.anchor.value ? chosen : sweeps.find(item => item.id === dom.anchor.value); }
@@ -208,12 +209,14 @@
     if (dom["journal-run"]) dom["journal-run"].disabled = !archiveReady;
     if (dom["period-run"]) dom["period-run"].disabled = !archiveReady;
     if (dom["dossier-run"]) dom["dossier-run"].disabled = !archiveReady;
+    if (dom["baseline-run"]) dom["baseline-run"].disabled = !archiveReady;
     if (dom.export) dom.export.disabled = suspended || !connected || Boolean(pending) || !resultJSON;
     if (dom["intercept-export"]) dom["intercept-export"].disabled = suspended || !connected || Boolean(pending) || !interceptJSON;
     if (dom["conclusion-export"]) dom["conclusion-export"].disabled = suspended || !connected || Boolean(pending) || !conclusionJSON;
     if (dom["journal-export"]) dom["journal-export"].disabled = suspended || !connected || Boolean(pending) || !journalJSON;
     if (dom["period-export"]) dom["period-export"].disabled = suspended || !connected || Boolean(pending) || !periodJSON;
     if (dom["dossier-export"]) dom["dossier-export"].disabled = suspended || !connected || Boolean(pending) || !dossierJSON;
+    if (dom["baseline-export"]) dom["baseline-export"].disabled = suspended || !connected || Boolean(pending) || !baselineJSON;
     dom.anchor.disabled = suspended || !connected || (!sweeps.length && !chosen);
     dom.source.textContent = source ? `Для следующей загрузки: ${source.id}. ${chosen ? "Выбор сохранён локально; повторная загрузка проверит текущее окно архива." : "Выберите любой полученный dBm свип этого потока."}` : "Нет полученного архивного dBm свипа выбранного потока.";
     dom.pinned.textContent = pinned ? `Зафиксированный якорь (offset 0): ${pinned.source.id}\nСеанс: ${pinned.sessionId} · поток: ${pinned.streamId}\nUTC: ${interval(pinned.source.interval)}\nЗаписанные настройки: ${JSON.stringify(pinned.source.settings)}` : "Якорь не закреплён.";
@@ -481,6 +484,146 @@
   }
   function exportDossierResult() {
     downloadArtifact("openradioinspector-candidate-dossier", dossierJSON, "candidate-dossier.json");
+  }
+  function exportBaselineResult() {
+    downloadArtifact("openradioinspector-baseline-difference", baselineJSON, "archive-baseline.json");
+  }
+  function validateBaseline(envelope, request) {
+    const hex64 = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
+    if (!object(envelope) || Object.keys(envelope).length !== 3 ||
+        !Object.hasOwn(envelope, "source") || !Object.hasOwn(envelope, "increase_db") ||
+        !Object.hasOwn(envelope, "difference")) {
+      throw new Error("Некорректный конверт отличий от эталона");
+    }
+    if (envelope.increase_db !== request.increaseDb) {
+      throw new Error("Сервер вернул другой прирост отличий от эталона");
+    }
+    const src = envelope.source, diff = envelope.difference;
+    if (!object(src) || src.session_id !== request.sessionId || src.stream_id !== request.streamId ||
+        !Number.isSafeInteger(src.boundary) || src.boundary < 0 ||
+        !Number.isSafeInteger(src.sweeps) || src.sweeps < 1 ||
+        !Number.isSafeInteger(src.baseline_sweeps) || src.baseline_sweeps < 1 ||
+        !hex64(src.record_sha256) || !hex64(src.baseline_sha256) ||
+        typeof src.baseline_until !== "string" || !src.baseline_until ||
+        typeof src.from !== "string" || !src.from ||
+        (request.baselineFrom === null ? src.baseline_from !== null : typeof src.baseline_from !== "string" || !src.baseline_from) ||
+        (request.until === null ? src.until !== null : typeof src.until !== "string" || !src.until)) {
+      throw new Error("Некорректный источник отличий от эталона");
+    }
+    if (!object(diff) || diff.method !== "archive_baseline_difference" || !equal(diff.source, src) ||
+        !object(diff.conditions) || diff.conditions.session_id !== src.session_id || diff.conditions.stream_id !== src.stream_id ||
+        diff.conditions.increase_db !== request.increaseDb || diff.conditions.comparison !== "at_least" ||
+        diff.conditions.sweeps !== src.sweeps || diff.conditions.boundary !== src.boundary ||
+        !finite(diff.conditions.duration_seconds) || diff.conditions.duration_seconds < 0 ||
+        !finite(diff.conditions.between_seconds) ||
+        !object(diff.conditions.baseline) || diff.conditions.baseline.sweeps !== src.baseline_sweeps ||
+        !Array.isArray(diff.runs) || diff.runs.length < 1 ||
+        !diff.runs.every(r => object(r) && typeof r.compared === "boolean" && Number.isSafeInteger(r.sweeps) && r.sweeps >= 1 &&
+          Number.isSafeInteger(r.points) && r.points >= 1 && finite(r.duration_seconds) && r.duration_seconds >= 0) ||
+        diff.runs.reduce((a, r) => a + r.sweeps, 0) !== src.sweeps ||
+        !object(diff.registered) || diff.registered.increase_db !== request.increaseDb || diff.registered.comparison !== "at_least" ||
+        !Number.isSafeInteger(diff.registered.exceeding_samples) || diff.registered.exceeding_samples < 0 ||
+        !Number.isSafeInteger(diff.registered.samples) || diff.registered.samples < 0 ||
+        !Number.isSafeInteger(diff.registered.runs_compared) || !Number.isSafeInteger(diff.registered.runs_without_baseline) ||
+        diff.registered.runs_compared + diff.registered.runs_without_baseline !== diff.runs.length ||
+        (diff.registered.exceeding_samples === 0 ? diff.peak !== null : (!object(diff.peak) || !finite(diff.peak.increase_db))) ||
+        !Array.isArray(diff.not_established) || diff.not_established.length < 6 ||
+        !diff.not_established.every(e => object(e) && typeof e.code === "string" && typeof e.text === "string" && e.text.length > 0) ||
+        !diff.not_established.some(e => e.code === "selection") ||
+        !diff.not_established.some(e => e.code === "absence") ||
+        !diff.not_established.some(e => e.code === "polluted") ||
+        !diff.not_established.some(e => e.code === "stale")) {
+      throw new Error("Некорректный результат отличий от эталона");
+    }
+    return envelope;
+  }
+  function renderBaseline(envelope) {
+    if (!dom.baseline) return;
+    const diff = envelope.difference, cond = diff.conditions, reg = diff.registered, src = envelope.source;
+    const regLine = reg.runs_compared === 0
+      ? "Ни один участок наблюдения не сравнивался с эталоном: их сетки в эталоне нет."
+      : reg.exceeding_samples === 0
+        ? `По приросту >= ${reg.increase_db} dB отличий не зарегистрировано (${reg.samples} отсчётов). Это не означает отсутствия устройств.`
+        : `По приросту >= ${reg.increase_db} dB: отличий ${reg.exceeding_samples} из ${reg.samples} отсчётов (сравнено участков: ${reg.runs_compared}/${diff.runs.length}) · наибольший прирост ${diff.peak.increase_db} dB на ${diff.peak.frequency_hz} Гц (${diff.peak.level_dbm} dBm против эталона ${diff.peak.baseline_dbm} dBm, ${diff.peak.sweep_id}, уч. ${diff.peak.run})`;
+    const runLines = diff.runs.slice(0, 10).map((r, i) =>
+      r.compared
+        ? `Участок ${i + 1}: ${r.started_at} … ${r.ended_at} (${r.duration_seconds} с) · ${r.min_hz}…${r.max_hz} Гц (${r.points} точек, ${r.sweeps} свипов, эталон ${r.baseline_sweeps} свипов) · отличий: ${r.registered.exceeding_samples}/${r.registered.samples}`
+        : `Участок ${i + 1}: ${r.started_at} … ${r.ended_at} (${r.duration_seconds} с) · ${r.min_hz}…${r.max_hz} Гц (${r.points} точек, ${r.sweeps} свипов) · сетки в эталоне нет`
+    ).join("\n");
+    const limits = diff.not_established.map(e => `- ${e.text}`).join("\n");
+    dom.baseline.textContent =
+      `Отличия от эталона по архиву сеанса (не является заключением об отсутствии устройств)\n` +
+      `Сеанс: ${cond.session_id} · поток: ${cond.stream_id} · эталон: ${cond.baseline.started_at} … ${cond.baseline.ended_at} (${cond.baseline.sweeps} свипов) · наблюдение: ${cond.started_at} … ${cond.ended_at} (${cond.sweeps} свипов)\n` +
+      `${regLine}\n${runLines}\n` +
+      `SHA-256 эталона: ${src.baseline_sha256}\nSHA-256 наблюдения: ${src.record_sha256}\nЧто этим не доказано:\n${limits}`;
+  }
+  async function loadBaseline() {
+    if (suspended || !connected || pending || !snapshot.sessionId || !snapshot.streamId) return;
+    cancel(); discard(); pinned = null;
+    let request, body;
+    try {
+      if (!scopeIdentity(snapshot.sessionId) || !scopeIdentity(snapshot.streamId)) {
+        throw new Error("Некорректная область сеанса или потока");
+      }
+      const rawInc = (dom["baseline-increase"]?.value || "").trim();
+      if (!rawInc || !/^[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$/.test(rawInc)) {
+        throw new Error("Введите прирост к эталону от 0 до 120 dB");
+      }
+      const parsedInc = Number(rawInc);
+      if (!finite(parsedInc) || parsedInc < 0 || parsedInc > 120) {
+        throw new Error("Прирост должен быть конечным числом от 0 до 120 dB");
+      }
+      const increaseDb = parsedInc === 0 ? 0 : parsedInc;
+      const rawBaseFrom = (dom["baseline-from"]?.value || "").trim();
+      const rawBaseUntil = (dom["baseline-until"]?.value || "").trim();
+      const rawFrom = (dom["journal-from"]?.value || "").trim();
+      const rawUntil = (dom["journal-until"]?.value || "").trim();
+      if (rawBaseUntil === "" && rawFrom === "") {
+        throw new Error("Задайте конец эталона (Эталон по UTC) или начало наблюдения (Журнал с UTC)");
+      }
+      request = {
+        sessionId: snapshot.sessionId,
+        streamId: snapshot.streamId,
+        baselineFrom: rawBaseFrom === "" ? null : rawBaseFrom,
+        baselineUntil: rawBaseUntil === "" ? null : rawBaseUntil,
+        from: rawFrom === "" ? null : rawFrom,
+        until: rawUntil === "" ? null : rawUntil,
+        increaseDb,
+      };
+      body = JSON.stringify({
+        stream_id: request.streamId,
+        baseline_from: request.baselineFrom,
+        baseline_until: request.baselineUntil,
+        from: request.from,
+        until: request.until,
+        increase_db: request.increaseDb,
+      });
+      if (new TextEncoder().encode(body).length > 8192) throw new Error("Запрос превышает предел 8192 байт UTF-8");
+    } catch (error) { dom.status.textContent = error.message; controls(); return; }
+    const current = generation, controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      if (current !== generation) return;
+      clear(); dom.status.textContent = "Отличия от эталона недоступны: таймаут 8 секунд. Повторите по кнопке.";
+    }, 8000);
+    pending = { controller, timer }; controls(); dom.status.textContent = "Запрос отличий от эталона по архиву…";
+    try {
+      const response = await fetch(`/api/v1/sessions/${encodeURIComponent(request.sessionId)}/archive-baseline`, {
+        method: "POST", headers: { Accept: "application/json", "Content-Type": "application/json" }, cache: "no-store", signal: controller.signal, body,
+      });
+      if (current !== generation) { if (response.body?.cancel) cancelReader(response.body); return; }
+      const received = await readPayload(response, controller, current);
+      const payload = received?.payload;
+      if (current !== generation) return;
+      if (payload?.contract !== "openradioinspector-platform" || payload.contract_version !== 1) throw new Error("Неподдерживаемый контракт API");
+      const validated = validateBaseline(payload.data, request);
+      renderBaseline(validated);
+      baselineJSON = received.dataJSON;
+      dom.status.textContent = "Отличия от эталона зафиксированы как read-only снимок архива. Не является опознанием источника.";
+    } catch (error) {
+      if (current === generation) { discard(); dom.status.textContent = `Отличия от эталона недоступны: ${error.message}. Остальные панели продолжают работать.`; }
+    } finally {
+      window.clearTimeout(timer); if (current === generation) { pending = null; controls(); }
+    }
   }
   function validateDossier(envelope, request) {
     const hex64 = value => typeof value === "string" && /^[0-9a-f]{64}$/.test(value);
@@ -944,6 +1087,7 @@
   dom["journal-export"]?.addEventListener("click", exportJournalResult);
   dom["period-export"]?.addEventListener("click", exportPeriodResult);
   dom["dossier-export"]?.addEventListener("click", exportDossierResult);
+  dom["baseline-export"]?.addEventListener("click", exportBaselineResult);
   dom.run.addEventListener("click", () => load("context")); dom.clear.addEventListener("click", clear);
   dom["occupancy-run"].addEventListener("click", () => load("occupancy"));
   dom["intercept-run"]?.addEventListener("click", () => load("intercept"));
@@ -951,7 +1095,8 @@
   dom["journal-run"]?.addEventListener("click", loadJournal);
   dom["period-run"]?.addEventListener("click", loadPeriod);
   dom["dossier-run"]?.addEventListener("click", loadDossier);
-  for (const name of ["before", "after", "anchor", "threshold", "durations", "journal-from", "journal-until", "journal-gap", "dossier-frequency"]) dom[name]?.addEventListener(name === "anchor" ? "change" : "input", () => {
+  dom["baseline-run"]?.addEventListener("click", loadBaseline);
+  for (const name of ["before", "after", "anchor", "threshold", "durations", "journal-from", "journal-until", "journal-gap", "dossier-frequency", "baseline-from", "baseline-until", "baseline-increase"]) dom[name]?.addEventListener(name === "anchor" ? "change" : "input", () => {
     if (name === "anchor") {
       const source = sweeps.find(item => item.id === dom.anchor.value);
       try { chosen = source ? clone(source) : (chosen?.id === dom.anchor.value ? chosen : null); } catch (_) { chosen = null; }
