@@ -24,9 +24,18 @@
 расчёт называет два ограничения: эталон мог быть записан уже с работающей
 закладкой и мог устареть к моменту наблюдения.
 
-Расчёт делает ядро проекта — общая Python-часть. Выдаёт его команда
-`python -m radioinspector.baseline_export`. Прибор и сервер не нужны, нужен сам
-архив сеансов; архив открывается только для чтения.
+Расчёт делает ядро проекта — общая Python-часть (`radioinspector.archive_baseline`)
+и побитово точный потоковый Rust-порт (`ori_monitoring::archive_baseline` + атомарное
+read-only чтение SQLite на одной границе поступления в `ori-archive` / `ori-core`).
+Доступен он как автономная команда `python -m radioinspector.baseline_export`
+(прибор и сервер не нужны, нужен сам архив сеансов; архив открывается только для
+чтения), а также через read-only маршрут `POST /api/v1/sessions/{id}/archive-baseline`
+(`features.archive_baseline`, тело JSON UTF-8 до 8192 байт
+`{stream_id, baseline_from, baseline_until, from, until, increase_db}`, без
+query-параметров) и выгрузку `openradioinspector-baseline-difference` v1
+(`archive-baseline.json`) без потерь в WebUI, Windows Tk и macOS SwiftUI
+(`SpektrKomandy` / `DvoynoyObzor`). Выгруженный клиентом JSON напрямую принимает
+и сверяет с архивом команда `python -m radioinspector.baseline_export`.
 
 Что расчёт даёт:
 
@@ -467,6 +476,12 @@ Python 3.15.1 — 45 тестов, без ошибок. В тот же день 
 Команда. Файлы совпадают с байтами библиотеки; существующий файл не
 заменяется, после ошибки записи ничего не остаётся.
 
-Непроверенное. Настоящий прибор здесь не участвовал: запись синтетическая.
-Архив настоящей записи команда не читала. Маршрут API, WebUI, нативные клиенты
-и Rust-порт не реализованы.
+Непроверенное (`hardware_tested: false`, проверено на оборудовании: нет).
+Настоящий прибор здесь не участвовал: запись синтетическая. Архив настоящей
+аппаратной записи ни команда, ни HTTP-маршрут не читали. Реализованы и проверены
+на синтетических данных маршрут `POST /api/v1/sessions/{id}/archive-baseline`
+(`features.archive_baseline`), Rust-порт `ori_monitoring::archive_baseline` с
+атомарным чтением двух периодов на одной границе архива в `ori-archive` /
+`ori-core`, генерация контрактов OpenAPI/TypeScript/Swift/Rust и выгрузка
+`openradioinspector-baseline-difference` v1 без потерь в WebUI, Windows Tk и
+macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`).

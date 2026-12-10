@@ -1,6 +1,7 @@
 //! Compatible canonical SQLite archive. All mutations run on one bounded dedicated writer.
 mod actor;
 pub use actor::check_response_size;
+mod archive_baseline;
 mod backup;
 mod bookmarks;
 mod candidate_dossier;

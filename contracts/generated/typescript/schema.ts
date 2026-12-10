@@ -2807,6 +2807,12 @@ export const operations = {
     "path": "/api/v1/sessions",
     "query": []
   },
+  "post_api_v1_sessions_id_archive_baseline": {
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/archive-baseline",
+    "query": []
+  },
   "post_api_v1_sessions_id_audio_segments": {
     "max_request_bytes": 16777216,
     "method": "POST",
@@ -2832,7 +2838,7 @@ export const operations = {
     "query": []
   },
   "post_api_v1_sessions_id_candidate_dossier": {
-    "max_request_bytes": 65536,
+    "max_request_bytes": 8192,
     "method": "POST",
     "path": "/api/v1/sessions/{id}/candidate-dossier",
     "query": []
@@ -2958,7 +2964,7 @@ export const operations = {
     "query": []
   },
   "post_api_v1_sessions_id_period_conclusion": {
-    "max_request_bytes": 65536,
+    "max_request_bytes": 8192,
     "method": "POST",
     "path": "/api/v1/sessions/{id}/period-conclusion",
     "query": []

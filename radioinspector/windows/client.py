@@ -563,6 +563,44 @@ class PlatformClient:
                              expected_statuses=(200,), strict_json=True, timeout=8.0,
                              exact_envelope=True, preserve_data_json=True)
 
+    def archive_baseline(
+        self,
+        session_id: str,
+        increase_db: float,
+        stream_id: str | None = None,
+        baseline_from: str | None = None,
+        baseline_until: str | None = None,
+        start: str | None = None,
+        until: str | None = None,
+    ) -> dict[str, Any]:
+        from ..archive_baseline import validate_baseline_request
+        from .sweep_context import scope_identity
+        if not scope_identity(session_id):
+            raise ValueError('Нужен корректный ID сеанса')
+        if stream_id is not None and not scope_identity(stream_id):
+            raise ValueError('Нужен корректный ID потока')
+        norm_stream, norm_b_from, norm_b_until, norm_from, norm_until, norm_inc = validate_baseline_request({
+            'stream_id': stream_id,
+            'baseline_from': baseline_from,
+            'baseline_until': baseline_until,
+            'from': start,
+            'until': until,
+            'increase_db': increase_db,
+        })
+        payload: dict[str, Any] = {
+            'stream_id': norm_stream,
+            'baseline_from': norm_b_from,
+            'baseline_until': norm_b_until,
+            'from': norm_from,
+            'until': norm_until,
+            'increase_db': norm_inc,
+        }
+        if len(json.dumps(payload, ensure_ascii=False, allow_nan=False).encode('utf-8')) > 8192:
+            raise ValueError('Запрос превышает 8192 байта')
+        return self._request('POST', f"/sessions/{_segment(session_id, 'session_id')}/archive-baseline", payload,
+                             expected_statuses=(200,), strict_json=True, timeout=8.0,
+                             exact_envelope=True, preserve_data_json=True)
+
     def sweep_three_thresholds(self, session_id: str, sweep_id: str, levels_dbm: list[float]) -> dict[str, Any]:
         from .sweep_average import identity
         from .sweep_three_thresholds import validate_levels

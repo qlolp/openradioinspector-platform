@@ -3161,6 +3161,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_archive_baseline",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/archive-baseline",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["archive_baseline"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: Some(8192),
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "get_api_v1_sessions_id_archive_export",
         method: "GET",
         path: "/api/v1/sessions/{id}/archive/export",
@@ -3325,7 +3337,7 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &[],
         path_parameters: &["id"],
-        max_request_bytes: Some(65536),
+        max_request_bytes: Some(8192),
         request_features: &[],
     },
     RuntimeOperation {
@@ -3757,7 +3769,7 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &[],
         path_parameters: &["id"],
-        max_request_bytes: Some(65536),
+        max_request_bytes: Some(8192),
         request_features: &[],
     },
     RuntimeOperation {

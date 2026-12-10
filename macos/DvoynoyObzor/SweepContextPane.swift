@@ -19,12 +19,16 @@ final class SweepContextModel: ObservableObject {
     @Published var journalUntilText = "" { didSet { if journalUntilText != oldValue { clear() } } }
     @Published var journalGapText = "" { didSet { if journalGapText != oldValue { clear() } } }
     @Published var dossierFrequencyText = "" { didSet { if dossierFrequencyText != oldValue { clear() } } }
+    @Published var baselineFromText = "" { didSet { if baselineFromText != oldValue { clear() } } }
+    @Published var baselineUntilText = "" { didSet { if baselineUntilText != oldValue { clear() } } }
+    @Published var baselineIncreaseText = "6" { didSet { if baselineIncreaseText != oldValue { clear() } } }
     @Published private(set) var occupancyResult: PlatformSweepOccupancy?
     @Published private(set) var interceptResult: PlatformSweepIntercept?
     @Published private(set) var conclusionResult: PlatformObservationConclusion?
     @Published private(set) var journalResult: PlatformSessionJournal?
     @Published private(set) var periodResult: PlatformPeriodConclusion?
     @Published private(set) var dossierResult: PlatformCandidateDossier?
+    @Published private(set) var baselineResult: PlatformArchiveBaseline?
     @Published private(set) var exporting = false
     private var exportID: UUID?
     @Published var beforeText = "2" { didSet { if beforeText != oldValue { clear() } } }
@@ -51,6 +55,7 @@ final class SweepContextModel: ObservableObject {
     private let fetchJournal: (PlatformClient, String, String?, String?, String?, Double?) async throws -> PlatformSessionJournal
     private let fetchPeriod: (PlatformClient, String, Double, [Double], String?, String?, String?) async throws -> PlatformPeriodConclusion
     private let fetchDossier: (PlatformClient, String, Int64, Double, String?, String?, String?, Double?) async throws -> PlatformCandidateDossier
+    private let fetchBaseline: (PlatformClient, String, Double, String?, String?, String?, String?, String?) async throws -> PlatformArchiveBaseline
 
     init(timeoutNanoseconds: UInt64 = 6_000_000_000,
          fetch: @escaping (PlatformClient, String, String, Int, Int) async throws -> PlatformSweepContext = {
@@ -73,8 +78,11 @@ final class SweepContextModel: ObservableObject {
          },
          fetchDossier: @escaping (PlatformClient, String, Int64, Double, String?, String?, String?, Double?) async throws -> PlatformCandidateDossier = {
              try await $0.candidateDossier(sessionID: $1, frequencyHz: $2, thresholdDbm: $3, streamID: $4, from: $5, until: $6, maxGapSeconds: $7)
+         },
+         fetchBaseline: @escaping (PlatformClient, String, Double, String?, String?, String?, String?, String?) async throws -> PlatformArchiveBaseline = {
+             try await $0.archiveBaseline(sessionID: $1, increaseDb: $2, streamID: $3, baselineFrom: $4, baselineUntil: $5, from: $6, until: $7)
          }) {
-        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion; self.fetchJournal = fetchJournal; self.fetchPeriod = fetchPeriod; self.fetchDossier = fetchDossier
+        self.timeoutNanoseconds = timeoutNanoseconds; self.fetch = fetch; self.fetchOccupancy = fetchOccupancy; self.fetchIntercept = fetchIntercept; self.fetchConclusion = fetchConclusion; self.fetchJournal = fetchJournal; self.fetchPeriod = fetchPeriod; self.fetchDossier = fetchDossier; self.fetchBaseline = fetchBaseline
     }
 
     private func count(_ text: String) -> Int? {
@@ -117,7 +125,7 @@ final class SweepContextModel: ObservableObject {
     func reset() { configure(client: nil, scope: nil, sweeps: []) }
     func clear() {
         revision += 1; request?.cancel(); timeout?.cancel(); request = nil; timeout = nil
-        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; journalResult = nil; periodResult = nil; dossierResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
+        pending = false; result = nil; occupancyResult = nil; interceptResult = nil; conclusionResult = nil; journalResult = nil; periodResult = nil; dossierResult = nil; baselineResult = nil; frozenAnchor = nil; selectedOffset = 0; errorText = nil
     }
     private func parsedDurations() -> [Double]? {
         let raw = durationsText.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -352,14 +360,70 @@ final class SweepContextModel: ObservableObject {
             self.clear(); self.errorText = "Время ожидания карточки кандидата истекло. Можно повторить запрос."
         }
     }
-    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil || periodResult != nil || dossierResult != nil) && !pending && !exporting }
+    func loadBaseline() {
+        guard !pending, let client, let scope else { return }
+        clear()
+        let rawInc = baselineIncreaseText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawInc.isEmpty,
+              rawInc.range(of: #"^[+-]?[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?$"#, options: .regularExpression) != nil,
+              let parsedInc = Double(rawInc), parsedInc.isFinite, (0.0...120.0).contains(parsedInc) else {
+            errorText = "Введите прирост к эталону от 0 до 120 dB."
+            return
+        }
+        let inc = parsedInc == 0.0 ? 0.0 : parsedInc
+        let rawBaseFrom = baselineFromText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawBaseUntil = baselineUntilText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawFrom = journalFromText.trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawUntil = journalUntilText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rawBaseUntil.isEmpty || !rawFrom.isEmpty else {
+            errorText = "Задайте конец эталона (Эталон по UTC) или начало наблюдения (Журнал с UTC)."
+            return
+        }
+        let bFromArg = rawBaseFrom.isEmpty ? nil : rawBaseFrom
+        let bUntilArg = rawBaseUntil.isEmpty ? nil : rawBaseUntil
+        let fromArg = rawFrom.isEmpty ? nil : rawFrom
+        let untilArg = rawUntil.isEmpty ? nil : rawUntil
+        let token = revision; pending = true
+        request = Task { [weak self, fetchBaseline] in
+            do {
+                let loaded = try await fetchBaseline(client, scope.session, inc, scope.stream, bFromArg, bUntilArg, fromArg, untilArg)
+                guard PlatformSweepContext.sameID(loaded.source.sessionId, scope.session),
+                      PlatformSweepContext.sameID(loaded.source.streamId, scope.stream),
+                      loaded.increaseDb == inc else {
+                    throw PlatformError.invalidResponse("Другие параметры отличий от эталона")
+                }
+                guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
+                self.baselineResult = loaded; self.finish()
+            } catch {
+                guard let self, !Task.isCancelled, self.matches(scope, client, token) else { return }
+                switch error {
+                case PlatformError.http(status: 404, code: _, message: _):
+                    self.errorText = "Сеанс не найден либо сервер не поддерживает отличия от эталона (404)."
+                case PlatformError.http(status: 413, code: _, message: _):
+                    self.errorText = "Запрос превышает предел HTTP-тела сервера (413)."
+                default:
+                    self.errorText = describeSession(error)
+                }
+                self.finish()
+            }
+        }
+        timeout = Task { [weak self, timeoutNanoseconds] in
+            do { try await Task.sleep(nanoseconds: timeoutNanoseconds) } catch { return }
+            guard let self, self.matches(scope, client, token), self.pending else { return }
+            self.clear(); self.errorText = "Время ожидания отличий от эталона истекло. Можно повторить запрос."
+        }
+    }
+    var canExport: Bool { (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil || periodResult != nil || dossierResult != nil || baselineResult != nil) && !pending && !exporting }
     struct ExportTicket { let id: UUID; let revision: Int; let bytes: Data; let filename: String }
     func beginExport() -> ExportTicket? {
         guard !exporting, !pending else { return nil }
         do {
             let bytes: Data
             let filename: String
-            if let dossierResult {
+            if let baselineResult {
+                bytes = try baselineResult.exportData()
+                filename = "archive-baseline.json"
+            } else if let dossierResult {
                 bytes = try dossierResult.exportData()
                 filename = "candidate-dossier.json"
             } else if let periodResult {
@@ -387,7 +451,7 @@ final class SweepContextModel: ObservableObject {
     func finishExport(_ ticket: ExportTicket, to url: URL?) {
         guard exportID == ticket.id else { return }
         defer { exportID = nil; exporting = false }
-        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil || periodResult != nil || dossierResult != nil) else { return }
+        guard let url, url.isFileURL, ticket.revision == revision, !pending, (occupancyResult != nil || interceptResult != nil || conclusionResult != nil || journalResult != nil || periodResult != nil || dossierResult != nil || baselineResult != nil) else { return }
         do { try ticket.bytes.write(to: url, options: .atomic) }
         catch { errorText = describeSession(error) }
     }
@@ -437,6 +501,19 @@ struct RemoteSweepContextPane: View {
                             .textFieldStyle(.roundedBorder).frame(width: 100).accessibilityLabel("Частота кандидата, Гц")
                     }
                 }
+                HStack {
+                    HStack {
+                        Text("Эталон с UTC")
+                        TextField("необяз.", text: $model.baselineFromText)
+                            .textFieldStyle(.roundedBorder).frame(width: 145).accessibilityLabel("Эталон с UTC")
+                    }
+                    HStack {
+                        Text("Эталон по UTC")
+                        TextField("конец эталона", text: $model.baselineUntilText)
+                            .textFieldStyle(.roundedBorder).frame(width: 145).accessibilityLabel("Эталон по UTC")
+                    }
+                    input("Прирост, dB", text: $model.baselineIncreaseText, placeholder: "0…120")
+                }
                 Text("N1 = 2 и N2 = 2 — начальные примеры. Допустимо 0…16 с каждой стороны. Для соседей после опорного выберите более ранний свип.").foregroundStyle(.secondary)
                 HStack {
                     Button("Загрузить окно") { model.load() }.disabled(!model.canLoad || model.pending)
@@ -446,6 +523,7 @@ struct RemoteSweepContextPane: View {
                     Button("Журнал сеанса") { model.loadJournal() }.disabled(!model.canLoadJournal || model.pending)
                     Button("Заключение за период") { model.loadPeriod() }.disabled(!model.canLoadJournal || model.pending)
                     Button("Карточка кандидата") { model.loadDossier() }.disabled(!model.canLoadJournal || model.pending)
+                    Button("Отличия от эталона") { model.loadBaseline() }.disabled(!model.canLoadJournal || model.pending)
                     Button("Экспорт JSON…") { exportFile() }.disabled(!model.canExport)
                     Button(model.pending ? "Отмена и очистка" : "Очистить окно") { model.clear() }
                     if model.pending { ProgressView().controlSize(.small) }
@@ -456,6 +534,7 @@ struct RemoteSweepContextPane: View {
                 if let journal = model.journalResult { journalView(journal) }
                 if let period = model.periodResult { periodView(period) }
                 if let dossier = model.dossierResult { dossierView(dossier) }
+                if let baseline = model.baselineResult { baselineView(baseline) }
                 if let result = model.result { resultView(result) }
                 ErrorLine(text: model.errorText)
                 Text("Только чтение архива по кнопке. Ближайшие свипы того же сеанса и потока упорядочены по UTC начала, затем точному ID. Опрос обновляет только варианты выбора. Выбранный свип и результат не меняются. Это основа N1/N2, не автоматический захват, не настройка ControlTask и не связь с кандидатом.")
@@ -468,6 +547,30 @@ struct RemoteSweepContextPane: View {
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]; panel.nameFieldStringValue = ticket.filename
         panel.begin { response in model.finishExport(ticket, to: response == .OK ? panel.url : nil) }
+    }
+    private func baselineView(_ analysis: PlatformArchiveBaseline) -> some View {
+        let diff = analysis.difference
+        let cond = diff.conditions
+        let reg = diff.registered
+        return VStack(alignment: .leading, spacing: 4) {
+            Text("Отличия от эталона по архиву сеанса (не является заключением об отсутствии устройств)").fontWeight(.semibold)
+            Text("Сеанс: \(cond.sessionId) · поток: \(cond.streamId) · эталон: \(cond.baseline.startedAt) … \(cond.baseline.endedAt) (\(cond.baseline.sweeps) свипов) · наблюдение: \(cond.startedAt) … \(cond.endedAt) (\(cond.sweeps) свипов)")
+            if reg.runsCompared == 0 {
+                Text("Ни один участок наблюдения не сравнивался с эталоном: их сетки в эталоне нет.")
+            } else if reg.exceedingSamples == 0 {
+                Text("По приросту >= \(reg.increaseDb) dB отличий не зарегистрировано (\(reg.samples) отсчётов). Это не означает отсутствия устройств.")
+            } else if let peak = diff.peak {
+                Text("По приросту >= \(reg.increaseDb) dB: отличий \(reg.exceedingSamples) из \(reg.samples) отсчётов (сравнено уч.: \(reg.runsCompared)/\(diff.runs.count)) · пик прироста \(peak.increaseDb) dB на \(peak.frequencyHz) Гц (\(peak.levelDbm) dBm против эталона \(peak.baselineDbm) dBm, \(peak.sweepId), уч. \(peak.run))")
+            }
+            Text("SHA-256 эталона: \(analysis.source.baselineSha256) · SHA-256 наблюдения: \(analysis.source.recordSha256)").monospacedDigit().foregroundStyle(.secondary)
+            DisclosureGroup("Что этим не доказано (\(diff.notEstablished.count))") {
+                VStack(alignment: .leading, spacing: 2) {
+                    ForEach(diff.notEstablished.indices, id: \.self) { index in
+                        Text("• \(diff.notEstablished[index].text)").foregroundStyle(.secondary)
+                    }
+                }
+            }
+        }
     }
     private func dossierView(_ analysis: PlatformCandidateDossier) -> some View {
         let d = analysis.dossier

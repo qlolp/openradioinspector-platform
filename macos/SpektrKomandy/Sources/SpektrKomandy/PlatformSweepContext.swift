@@ -1338,3 +1338,262 @@ extension PlatformClient {
         return result
     }
 }
+
+public struct PlatformBaselineSource: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let baselineFrom: String?
+    public let baselineUntil: String
+    public let boundary: Int
+    public let sweeps: Int
+    public let baselineSweeps: Int
+    public let recordSha256: String
+    public let baselineSha256: String
+}
+
+public struct PlatformBaselinePeriodInfo: Decodable, Equatable, Sendable {
+    public let from: String?
+    public let until: String?
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let beforeSeconds: Double?
+    public let afterSeconds: Double?
+    public let sweeps: Int
+}
+
+public struct PlatformBaselineConditions: Decodable, Equatable, Sendable {
+    public let sessionId: String
+    public let streamId: String
+    public let from: String?
+    public let until: String?
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let beforeSeconds: Double?
+    public let afterSeconds: Double?
+    public let sweeps: Int
+    public let boundary: Int
+    public let increaseDb: Double
+    public let comparison: String
+    public let baseline: PlatformBaselinePeriodInfo
+    public let betweenSeconds: Double
+}
+
+public struct PlatformBaselineRunRegistered: Decodable, Equatable, Sendable {
+    public let increaseDb: Double
+    public let comparison: String
+    public let exceedingSamples: Int
+    public let samples: Int
+    public let binsWithExceedance: Int
+}
+
+public struct PlatformBaselineBinEntry: Decodable, Equatable, Sendable {
+    public let offset: Int
+    public let frequencyHz: Int64
+    public let baselineDbm: Double
+    public let exceeding: Int
+    public let samples: Int
+    public let increaseDb: Double
+    public let levelDbm: Double
+    public let sweepId: String
+    public let firstAt: String
+    public let lastAt: String
+}
+
+public struct PlatformBaselinePeakEntry: Decodable, Equatable, Sendable {
+    public let offset: Int
+    public let frequencyHz: Int64
+    public let baselineDbm: Double
+    public let exceeding: Int
+    public let samples: Int
+    public let increaseDb: Double
+    public let levelDbm: Double
+    public let sweepId: String
+    public let firstAt: String
+    public let lastAt: String
+    public let run: Int
+}
+
+public struct PlatformBaselineRun: Decodable, Equatable, Sendable {
+    public let startedAt: String
+    public let endedAt: String
+    public let durationSeconds: Double
+    public let firstSweepId: String
+    public let lastSweepId: String
+    public let minHz: Int64
+    public let maxHz: Int64
+    public let points: Int
+    public let sweeps: Int
+    public let compared: Bool
+    public let baselineSweeps: Int?
+    public let settingsVariants: Int?
+    public let registered: PlatformBaselineRunRegistered?
+    public let baselineLevels: [Double]?
+    public let bins: [PlatformBaselineBinEntry]?
+}
+
+public struct PlatformBaselineRegisteredTotal: Decodable, Equatable, Sendable {
+    public let increaseDb: Double
+    public let comparison: String
+    public let exceedingSamples: Int
+    public let samples: Int
+    public let runsCompared: Int
+    public let runsWithoutBaseline: Int
+}
+
+public struct PlatformBaselineSummary: Decodable, Equatable, Sendable {
+    public let method: String
+    public let source: PlatformBaselineSource
+    public let conditions: PlatformBaselineConditions
+    public let runs: [PlatformBaselineRun]
+    public let registered: PlatformBaselineRegisteredTotal
+    public let peak: PlatformBaselinePeakEntry?
+    public let notEstablished: [PlatformConclusionDisclaimer]
+}
+
+public struct PlatformArchiveBaseline: Decodable, Equatable, Sendable {
+    public let source: PlatformBaselineSource
+    public let increaseDb: Double
+    public let difference: PlatformBaselineSummary
+    private var exportPayload: Data?
+    private enum CodingKeys: String, CodingKey, Sendable { case source, increaseDb, difference }
+
+    public init(from decoder: Decoder) throws {
+        let v = try decoder.container(keyedBy: CodingKeys.self)
+        source = try v.decode(PlatformBaselineSource.self, forKey: .source)
+        increaseDb = try v.decode(Double.self, forKey: .increaseDb)
+        difference = try v.decode(PlatformBaselineSummary.self, forKey: .difference)
+        let sumSweeps = difference.runs.reduce(0) { $0 + $1.sweeps }
+        guard increaseDb.isFinite, (0.0...120.0).contains(increaseDb),
+              difference.method == "archive_baseline_difference",
+              difference.source == source,
+              contextScopeID(source.sessionId),
+              contextScopeID(source.streamId),
+              !source.baselineUntil.isEmpty,
+              source.from != nil,
+              source.boundary >= 0,
+              source.sweeps >= 1,
+              source.baselineSweeps >= 1,
+              validHex64(source.recordSha256),
+              validHex64(source.baselineSha256),
+              difference.conditions.sessionId == source.sessionId,
+              difference.conditions.streamId == source.streamId,
+              difference.conditions.from == source.from,
+              difference.conditions.until == source.until,
+              difference.conditions.increaseDb == increaseDb,
+              difference.conditions.comparison == "at_least",
+              difference.conditions.sweeps == source.sweeps,
+              difference.conditions.boundary == source.boundary,
+              difference.conditions.durationSeconds.isFinite,
+              difference.conditions.durationSeconds >= 0,
+              difference.conditions.betweenSeconds.isFinite,
+              difference.conditions.baseline.sweeps == source.baselineSweeps,
+              !difference.runs.isEmpty,
+              difference.runs.allSatisfy({ $0.sweeps >= 1 && $0.points >= 1 && $0.durationSeconds.isFinite && $0.durationSeconds >= 0 }),
+              sumSweeps == source.sweeps,
+              difference.registered.increaseDb == increaseDb,
+              difference.registered.comparison == "at_least",
+              difference.registered.exceedingSamples >= 0,
+              difference.registered.samples >= 0,
+              difference.registered.runsCompared + difference.registered.runsWithoutBaseline == difference.runs.count,
+              (difference.registered.exceedingSamples == 0 ? (difference.peak == nil) : (difference.peak.map { $0.increaseDb.isFinite } == true)),
+              difference.notEstablished.count >= 6,
+              difference.notEstablished.allSatisfy({ !$0.code.isEmpty && !$0.text.isEmpty }),
+              difference.notEstablished.contains(where: { $0.code == "selection" }),
+              difference.notEstablished.contains(where: { $0.code == "absence" }),
+              difference.notEstablished.contains(where: { $0.code == "probability" }),
+              difference.notEstablished.contains(where: { $0.code == "polluted" }),
+              difference.notEstablished.contains(where: { $0.code == "stale" }) else {
+            throw PlatformError.invalidResponse("Некорректная или несогласованная сводка отличий от эталона")
+        }
+    }
+
+    public static func == (a: Self, b: Self) -> Bool {
+        a.source == b.source && a.increaseDb == b.increaseDb && a.difference == b.difference
+    }
+
+    public static func validatedResponse(_ bytes: Data) throws -> Self {
+        var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+        struct Response: Decodable, Sendable { let contract: String; let contractVersion: Int; let data: PlatformArchiveBaseline }
+        let decoder = JSONDecoder(); decoder.keyDecodingStrategy = .convertFromSnakeCase
+        let response = try decoder.decode(Response.self, from: bytes)
+        guard response.contract == "openradioinspector-platform", response.contractVersion == 1 else {
+            throw PlatformError.invalidResponse("Неизвестный контракт отличий от эталона")
+        }
+        var result = response.data
+        result.exportPayload = try platformRawPayload(bytes)
+        return result
+    }
+
+    public func exportData() throws -> Data {
+        guard let exportPayload else { throw PlatformError.invalidResponse("Отсутствует исходный ответ сервера для экспорта") }
+        var bytes = Data("{\"format\":\"openradioinspector-baseline-difference\",\"format_version\":1,\"data\":".utf8)
+        bytes.append(exportPayload); bytes.append(contentsOf: "}\n".utf8)
+        return bytes
+    }
+}
+
+extension PlatformClient {
+    public func archiveBaseline(
+        sessionID: String,
+        increaseDb: Double,
+        streamID: String? = nil,
+        baselineFrom: String? = nil,
+        baselineUntil: String? = nil,
+        from: String? = nil,
+        until: String? = nil
+    ) async throws -> PlatformArchiveBaseline {
+        struct Body: Encodable, Sendable {
+            let streamId: String?
+            let baselineFrom: String?
+            let baselineUntil: String?
+            let from: String?
+            let until: String?
+            let increaseDb: Double
+            enum CodingKeys: String, CodingKey { case streamId, baselineFrom, baselineUntil, from, until, increaseDb }
+            func encode(to encoder: Encoder) throws {
+                var c = encoder.container(keyedBy: CodingKeys.self)
+                if let streamId { try c.encode(streamId, forKey: .streamId) } else { try c.encodeNil(forKey: .streamId) }
+                if let baselineFrom { try c.encode(baselineFrom, forKey: .baselineFrom) } else { try c.encodeNil(forKey: .baselineFrom) }
+                if let baselineUntil { try c.encode(baselineUntil, forKey: .baselineUntil) } else { try c.encodeNil(forKey: .baselineUntil) }
+                if let from { try c.encode(from, forKey: .from) } else { try c.encodeNil(forKey: .from) }
+                if let until { try c.encode(until, forKey: .until) } else { try c.encodeNil(forKey: .until) }
+                try c.encode(increaseDb, forKey: .increaseDb)
+            }
+        }
+        guard contextScopeID(sessionID) else {
+            throw PlatformError.invalidCommand("Нужен корректный ID сеанса")
+        }
+        if let streamID, (!contextScopeID(streamID) || streamID.unicodeScalars.count > 128) {
+            throw PlatformError.invalidCommand("stream_id должен быть непустой строкой до 128 символов или nil")
+        }
+        guard increaseDb.isFinite, (0.0...120.0).contains(increaseDb) else {
+            throw PlatformError.invalidCommand("Прирост должен быть конечным числом от 0 до 120 dB")
+        }
+        guard baselineUntil != nil || from != nil else {
+            throw PlatformError.invalidCommand("Задайте конец эталона или начало наблюдения")
+        }
+        let normInc = increaseDb == 0.0 ? 0.0 : increaseDb
+        let body = Body(streamId: streamID, baselineFrom: baselineFrom, baselineUntil: baselineUntil, from: from, until: until, increaseDb: normInc)
+        let encoder = JSONEncoder(); encoder.keyEncodingStrategy = .convertToSnakeCase
+        guard try encoder.encode(body).count <= 8192 else { throw PlatformError.invalidCommand("Запрос превышает 8192 байта") }
+        try Task.checkCancellation()
+        var wireResponse: Data?
+        let _: PlatformArchiveBaseline = try await post("/sessions/\(Self.segment(sessionID))/archive-baseline", body: body, expectedStatuses: [200], validateResponse: { bytes in
+            var scanner = MaskJSONScanner(bytes: Array(bytes)); try scanner.check()
+            wireResponse = bytes
+        })
+        try Task.checkCancellation()
+        guard let wireResponse else { throw PlatformError.invalidResponse("Отсутствует ответ сервера") }
+        let result = try PlatformArchiveBaseline.validatedResponse(wireResponse)
+        guard PlatformSweepContext.sameID(result.source.sessionId, sessionID),
+              streamID == nil || PlatformSweepContext.sameID(result.source.streamId, streamID),
+              result.increaseDb == normInc else {
+            throw PlatformError.invalidResponse("Сервер вернул другой сеанс, поток или прирост отличий от эталона")
+        }
+        return result
+    }
+}

@@ -5,6 +5,7 @@ pub mod admin;
 mod admission;
 pub use acquisition_pressure::AcquisitionPressureOptions;
 mod analysis;
+mod archive_baseline;
 mod assets;
 mod audio;
 mod audio_http;
