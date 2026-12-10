@@ -407,6 +407,7 @@
             <label>Журнал · с UTC (необязательно)<input id="context-journal-from" type="text" placeholder="2026-11-08T12:00:00Z"></label>
             <label>Журнал · по UTC (необязательно)<input id="context-journal-until" type="text" placeholder="2026-11-08T13:00:00Z"></label>
             <label>Порог разрыва · с (пусто = 3 мед. цикла)<input id="context-journal-gap" type="text" placeholder="3"></label>
+            <label>Частота кандидата · Гц (для карточки)<input id="context-dossier-frequency" type="text" placeholder="100000000"></label>
           </div>
           <div class="form-actions">
             <button id="context-run" class="button" type="button" disabled>Закрепить якорь и загрузить контекст</button>
@@ -420,6 +421,8 @@
             <button id="context-journal-export" class="button" type="button" disabled>Экспорт журнала JSON</button>
             <button id="context-period-run" class="button" type="button" disabled>Заключение за период</button>
             <button id="context-period-export" class="button" type="button" disabled>Экспорт периода JSON</button>
+            <button id="context-dossier-run" class="button" type="button" disabled>Карточка кандидата</button>
+            <button id="context-dossier-export" class="button" type="button" disabled>Экспорт карточки JSON</button>
             <button id="context-clear" class="button" type="button">Снять якорь и окно</button>
           </div>
           <p>Начальные N1=2 и N2=2 — примеры. Новые свипы не меняют закреплённый якорь или результат; недостающие стороны показываются явно, без ожидания новых данных. Выбранный исходный свип сохраняется локально после ухода из полученного списка: повторная загрузка по кнопке проверит новое окно архива. Редактирование очищает результат; смена области и потеря соединения также сбрасывают сохранённый выбор. Выберите строку, чтобы увидеть все исходные точки её спектра в dBm на общей сетке частот, без интерполяции.</p>
@@ -436,6 +439,8 @@
           <pre id="context-journal" aria-live="polite"></pre>
           <p>Заключение за период по архиву — участки с постоянной сеткой частот за выбранный период UTC (или весь архив потока), превышения порога dBm, временные границы перехвата внутри каждого участка, промежутки между свипами и перечень того, что данные не доказывают («не обнаружено» не означает «отсутствует»).</p>
           <pre id="context-period" aria-live="polite"></pre>
+          <p>Карточка кандидата по архиву — сколько раз заданный отсчёт сетки (Гц) измерялся за период, в скольких свипах превышал порог dBm, эпизоды подряд (с учётом разрывов записи), ширина и интервалы повторения. Не является опознанием источника.</p>
+          <pre id="context-dossier" aria-live="polite"></pre>
           <ol id="context-items" aria-label="Все свипы контекста с offset, ID, UTC и записанными настройками"></ol>
           <p id="context-selected"></p>
           <canvas id="context-canvas" width="960" height="280" role="img" aria-label="Исходный спектр выбранного свипа контекста, dBm" hidden></canvas>

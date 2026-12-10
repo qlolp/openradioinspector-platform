@@ -438,6 +438,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(65536),
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_candidate_dossier",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/candidate-dossier",
+        query: &[],
+        max_request_bytes: Some(65536),
+    },
+    Operation {
         operation_id: "post_api_v1_sessions_id_candidate_frequency_rounding",
         method: "POST",
         path: "/api/v1/sessions/{id}/candidate-frequency-rounding",

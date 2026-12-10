@@ -2831,6 +2831,12 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/automatic-handoff",
     "query": []
   },
+  "post_api_v1_sessions_id_candidate_dossier": {
+    "max_request_bytes": 65536,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/candidate-dossier",
+    "query": []
+  },
   "post_api_v1_sessions_id_candidate_frequency_rounding": {
     "max_request_bytes": 524288,
     "method": "POST",

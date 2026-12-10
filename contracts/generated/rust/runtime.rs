@@ -3317,6 +3317,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         request_features: &[],
     },
     RuntimeOperation {
+        operation_id: "post_api_v1_sessions_id_candidate_dossier",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/candidate-dossier",
+        backends: &["python-legacy", "rust-candidate"],
+        features: &["candidate_dossier"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: Some(65536),
+        request_features: &[],
+    },
+    RuntimeOperation {
         operation_id: "post_api_v1_sessions_id_candidate_frequency_rounding",
         method: "POST",
         path: "/api/v1/sessions/{id}/candidate-frequency-rounding",

@@ -62,6 +62,7 @@ public let operations: [String: OperationDescriptor] = [
     "post_api_v1_sessions_id_automatic_detection": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/automatic-detection", query: [], maxRequestBytes: 65536),
     "get_api_v1_sessions_id_automatic_handoff": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/automatic-handoff", query: [], maxRequestBytes: nil),
     "post_api_v1_sessions_id_automatic_handoff": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/automatic-handoff", query: [], maxRequestBytes: 65536),
+    "post_api_v1_sessions_id_candidate_dossier": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/candidate-dossier", query: [], maxRequestBytes: 65536),
     "post_api_v1_sessions_id_candidate_frequency_rounding": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/candidate-frequency-rounding", query: [], maxRequestBytes: 524288),
     "get_api_v1_sessions_id_candidates": OperationDescriptor(method: "GET", path: "/api/v1/sessions/{id}/candidates", query: ["state", "limit", "offset"], maxRequestBytes: nil),
     "post_api_v1_sessions_id_candidates": OperationDescriptor(method: "POST", path: "/api/v1/sessions/{id}/candidates", query: [], maxRequestBytes: 65536),

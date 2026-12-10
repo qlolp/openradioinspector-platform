@@ -6125,6 +6125,25 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "candidate_dossier"
+    ],
+    "max_request_bytes": 65536,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_candidate_dossier",
+    "path": "/api/v1/sessions/{id}/candidate-dossier",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "candidate_frequency_rounding"
     ],
     "max_request_bytes": 524288,
