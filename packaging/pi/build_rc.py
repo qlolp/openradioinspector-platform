@@ -100,14 +100,37 @@ def inspect_elf(path, profile=PI):
     # The non-numeric RELR ABI marker was introduced in glibc 2.36.
     versions.extend((2, 36) for symbol in symbols if symbol == 'ABI_DT_RELR')
     allowed = SYSTEM_LIBRARIES | {Path(profile.interpreter).name}
-    if (not re.search(r'Class:\s+ELF64\b', report)
-            or not re.search(r'Machine:[ \t]+' + re.escape(profile.elf_machine) + r'[ \t]*$', report, re.M)
-            or not re.search(r"Data:[ \t]+2's complement, little endian[ \t]*$", report, re.M)
-            or interpreters != [profile.interpreter]
-            or '(RPATH)' in report or '(RUNPATH)' in report or 'libc.so.6' not in libraries
-            or set(libraries) - allowed or len(symbols) != len(versions)
-            or not versions or max(versions) > (2, 36)):
-        raise ValueError(f'{path.name} must target {profile.arch} Debian 12 system libraries and glibc <= 2.36')
+    problems = []
+    if not re.search(r'Class:\s+ELF64\b', report):
+        problems.append('expected ELF64')
+    if not re.search(r'Machine:[ \t]+' + re.escape(profile.elf_machine) + r'[ \t]*$', report, re.M):
+        problems.append(f'expected Machine {profile.elf_machine}')
+    if not re.search(r"Data:[ \t]+2's complement, little endian[ \t]*$", report, re.M):
+        problems.append('expected little endian')
+    if interpreters != [profile.interpreter]:
+        problems.append(f'interpreter {interpreters!r} != {[profile.interpreter]!r}')
+    if '(RPATH)' in report:
+        problems.append('contains RPATH')
+    if '(RUNPATH)' in report:
+        problems.append('contains RUNPATH')
+    if 'libc.so.6' not in libraries:
+        problems.append('missing libc.so.6')
+    unexpected = sorted(set(libraries) - allowed)
+    if unexpected:
+        problems.append(f'unexpected libraries {unexpected}')
+    if len(symbols) != len(versions):
+        unparsed = [symbol for symbol in symbols
+                    if not re.fullmatch(r'\d+(?:\.\d+)+', symbol) and symbol != 'ABI_DT_RELR']
+        problems.append(f'unparsed GLIBC symbols {unparsed}')
+    if not versions:
+        problems.append('no GLIBC version symbols')
+    elif max(versions) > (2, 36):
+        problems.append(
+            f'highest GLIBC symbol {".".join(map(str, max(versions)))} > 2.36')
+    if problems:
+        raise ValueError(
+            f'{path.name} must target {profile.arch} Debian 12 system libraries '
+            f'and glibc <= 2.36 ({"; ".join(problems)})')
     return {'libraries': libraries, 'highest_required_glibc_symbol': '.'.join(map(str, max(versions)))}
 
 
