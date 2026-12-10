@@ -1,0 +1,1773 @@
+{
+  "period_cases": [
+    {
+      "name": "regular_single_run",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-3",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            },
+            "sha256": "a9bbee0db982dab6a74a3d72741f66c2f09725beead131e2418db2e712e8849c"
+          },
+          {
+            "id": "sweep-4",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            },
+            "sha256": "4e63346c38138d94007c4f2ddecf285813834215ed489d110800804f8d9d0823"
+          },
+          {
+            "id": "sweep-5",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:05Z",
+            "ended_at": "2026-11-11T12:00:05.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 5
+            },
+            "sha256": "aa8a0ccc2a8d5be95e893285ab1f8011f94eaa9388e85345c82d2319135dda93"
+          },
+          {
+            "id": "sweep-6",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:06Z",
+            "ended_at": "2026-11-11T12:00:06.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 6
+            },
+            "sha256": "9be18599883fe2e7e222816993a5982a79d041e16b198471f1e8c7eefa2672af"
+          }
+        ],
+        "threshold_dbm": -75.0,
+        "durations_seconds": [1.0, 0.5],
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 7
+      },
+      "expected_conclusion": {
+        "method": "archive_period_observation_conclusion",
+        "source": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "boundary": 7,
+          "sweeps": 7,
+          "record_sha256": "8c9c05f11b7eeee328a62e7c3e5b91db682a58ac65c10702ed692f4cafb25020"
+        },
+        "conditions": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:06.500000Z",
+          "duration_seconds": 6.5,
+          "before_seconds": null,
+          "after_seconds": null,
+          "sweeps": 7,
+          "runs": 1,
+          "boundary": 7
+        },
+        "runs": [
+          {
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:06.500000Z",
+            "duration_seconds": 6.5,
+            "first_sweep_id": "sweep-0",
+            "last_sweep_id": "sweep-6",
+            "min_hz": 100000000,
+            "max_hz": 115000000,
+            "points": 16,
+            "sweeps": 7,
+            "settings_variants": 1,
+            "registered": {
+              "threshold_dbm": -75.0,
+              "comparison": "strictly_greater",
+              "exceeding_samples": 24,
+              "sample_count": 7,
+              "bins_with_exceedance": 16,
+              "bins": 16,
+              "exceedance_counts": [1, 2, 1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 3, 2, 1, 1],
+              "top_bins": [
+                {
+                  "offset": 12,
+                  "frequency_hz": 112000000,
+                  "exceeding": 3,
+                  "samples": 7
+                },
+                {
+                  "offset": 1,
+                  "frequency_hz": 101000000,
+                  "exceeding": 2,
+                  "samples": 7
+                },
+                {
+                  "offset": 6,
+                  "frequency_hz": 106000000,
+                  "exceeding": 2,
+                  "samples": 7
+                },
+                {
+                  "offset": 8,
+                  "frequency_hz": 108000000,
+                  "exceeding": 2,
+                  "samples": 7
+                },
+                {
+                  "offset": 10,
+                  "frequency_hz": 110000000,
+                  "exceeding": 2,
+                  "samples": 7
+                }
+              ]
+            },
+            "peak": {
+              "level": -70.5,
+              "frequency_hz": 113000000,
+              "offset": 13,
+              "sweep_id": "sweep-0"
+            },
+            "timing": {
+              "cycle_count": 6,
+              "bounds": [
+                {
+                  "seconds": 0.5,
+                  "at_least": 0.0,
+                  "sequential": 0.5,
+                  "at_most": 1.0
+                },
+                {
+                  "seconds": 1.0,
+                  "at_least": 0.5,
+                  "sequential": 1.0,
+                  "at_most": 1.0
+                }
+              ],
+              "shortest_covering_seconds": 1.5,
+              "blind_median_seconds": 0.5,
+              "blind_max_seconds": 0.5
+            },
+            "period_share": 1.0
+          }
+        ],
+        "registered": {
+          "threshold_dbm": -75.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 24,
+          "samples": 112,
+          "runs_with_exceedance": 1
+        },
+        "peak": {
+          "level": -70.5,
+          "frequency_hz": 113000000,
+          "offset": 13,
+          "sweep_id": "sweep-0",
+          "run": 1
+        },
+        "between_sweeps": {
+          "count": 6,
+          "total_seconds": 3.0,
+          "largest": [
+            {
+              "after_sweep_id": "sweep-0",
+              "before_sweep_id": "sweep-1",
+              "from": "2026-11-11T12:00:00.500000Z",
+              "until": "2026-11-11T12:00:01Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-1",
+              "before_sweep_id": "sweep-2",
+              "from": "2026-11-11T12:00:01.500000Z",
+              "until": "2026-11-11T12:00:02Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-2",
+              "before_sweep_id": "sweep-3",
+              "from": "2026-11-11T12:00:02.500000Z",
+              "until": "2026-11-11T12:00:03Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-3",
+              "before_sweep_id": "sweep-4",
+              "from": "2026-11-11T12:00:03.500000Z",
+              "until": "2026-11-11T12:00:04Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-4",
+              "before_sweep_id": "sweep-5",
+              "from": "2026-11-11T12:00:04.500000Z",
+              "until": "2026-11-11T12:00:05Z",
+              "seconds": 0.5
+            }
+          ]
+        },
+        "durations_seconds": [0.5, 1.0],
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "selection",
+            "text": "\u0417\u0430\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0441\u0432\u0438\u043f\u0430\u043c, \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u043c \u0432 \u0430\u0440\u0445\u0438\u0432 \u043a \u043c\u043e\u043c\u0435\u043d\u0442\u0443 \u0447\u0442\u0435\u043d\u0438\u044f: \u0441\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430, \u043f\u043e\u0441\u0442\u0443\u043f\u0438\u0432\u0448\u0438\u0435 \u043f\u043e\u0437\u0434\u043d\u0435\u0435, \u0432 \u043d\u0435\u0433\u043e \u043d\u0435 \u0432\u0445\u043e\u0434\u0438\u043b\u0438."
+          },
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u0435 \u0443\u0440\u043e\u0432\u043d\u0438 \u0441 \u043e\u0434\u043d\u0438\u043c \u043f\u043e\u0440\u043e\u0433\u043e\u043c \u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u0443\u0435\u0442 \u043f\u0440\u0438\u0451\u043c\u043d\u0438\u043a, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u0435 \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          },
+          {
+            "code": "identification",
+            "text": "\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u0438\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u2014 \u043d\u0435 \u043e\u043f\u043e\u0437\u043d\u0430\u043d\u0438\u0435 \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430: \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u0441\u0438\u0433\u043d\u0430\u043b \u043c\u043e\u0436\u0435\u0442 \u0431\u044b\u0442\u044c \u0438 \u043b\u0435\u0433\u0430\u043b\u044c\u043d\u044b\u043c, \u0438 \u0441\u0442\u043e\u0440\u043e\u043d\u043d\u0438\u043c; \u043e\u0442\u043e\u0436\u0434\u0435\u0441\u0442\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0434\u0435\u0441\u044c \u043d\u0435 \u0432\u044b\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f."
+          }
+        ]
+      }
+    },
+    {
+      "name": "grid_change_two_runs",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-3",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "frequencies_hz": [200000000, 202000000, 204000000, 206000000, 208000000, 210000000, 212000000, 214000000],
+            "levels": [-79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            },
+            "sha256": "a9bbee0db982dab6a74a3d72741f66c2f09725beead131e2418db2e712e8849c"
+          },
+          {
+            "id": "sweep-4",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "frequencies_hz": [200000000, 202000000, 204000000, 206000000, 208000000, 210000000, 212000000, 214000000],
+            "levels": [-76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            },
+            "sha256": "4e63346c38138d94007c4f2ddecf285813834215ed489d110800804f8d9d0823"
+          },
+          {
+            "id": "sweep-5",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:05Z",
+            "ended_at": "2026-11-11T12:00:05.500000Z",
+            "frequencies_hz": [200000000, 202000000, 204000000, 206000000, 208000000, 210000000, 212000000, 214000000],
+            "levels": [-72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 5
+            },
+            "sha256": "aa8a0ccc2a8d5be95e893285ab1f8011f94eaa9388e85345c82d2319135dda93"
+          },
+          {
+            "id": "sweep-6",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:06Z",
+            "ended_at": "2026-11-11T12:00:06.500000Z",
+            "frequencies_hz": [200000000, 202000000, 204000000, 206000000, 208000000, 210000000, 212000000, 214000000],
+            "levels": [-89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 6
+            },
+            "sha256": "9be18599883fe2e7e222816993a5982a79d041e16b198471f1e8c7eefa2672af"
+          }
+        ],
+        "threshold_dbm": -60.0,
+        "durations_seconds": [1.0],
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 7
+      },
+      "expected_conclusion": {
+        "method": "archive_period_observation_conclusion",
+        "source": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "boundary": 7,
+          "sweeps": 7,
+          "record_sha256": "8c9c05f11b7eeee328a62e7c3e5b91db682a58ac65c10702ed692f4cafb25020"
+        },
+        "conditions": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:06.500000Z",
+          "duration_seconds": 6.5,
+          "before_seconds": null,
+          "after_seconds": null,
+          "sweeps": 7,
+          "runs": 2,
+          "boundary": 7
+        },
+        "runs": [
+          {
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "duration_seconds": 2.5,
+            "first_sweep_id": "sweep-0",
+            "last_sweep_id": "sweep-2",
+            "min_hz": 100000000,
+            "max_hz": 115000000,
+            "points": 16,
+            "sweeps": 3,
+            "settings_variants": 1,
+            "registered": {
+              "threshold_dbm": -60.0,
+              "comparison": "strictly_greater",
+              "exceeding_samples": 0,
+              "sample_count": 3,
+              "bins_with_exceedance": 0,
+              "bins": 16,
+              "exceedance_counts": [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+              "top_bins": []
+            },
+            "peak": {
+              "level": -70.5,
+              "frequency_hz": 113000000,
+              "offset": 13,
+              "sweep_id": "sweep-0"
+            },
+            "timing": {
+              "cycle_count": 2,
+              "bounds": [
+                {
+                  "seconds": 1.0,
+                  "at_least": 0.5,
+                  "sequential": 1.0,
+                  "at_most": 1.0
+                }
+              ],
+              "shortest_covering_seconds": 1.5,
+              "blind_median_seconds": 0.5,
+              "blind_max_seconds": 0.5
+            },
+            "period_share": 0.38461538461538464
+          },
+          {
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:06.500000Z",
+            "duration_seconds": 3.5,
+            "first_sweep_id": "sweep-3",
+            "last_sweep_id": "sweep-6",
+            "min_hz": 200000000,
+            "max_hz": 214000000,
+            "points": 8,
+            "sweeps": 4,
+            "settings_variants": 1,
+            "registered": {
+              "threshold_dbm": -60.0,
+              "comparison": "strictly_greater",
+              "exceeding_samples": 0,
+              "sample_count": 4,
+              "bins_with_exceedance": 0,
+              "bins": 8,
+              "exceedance_counts": [0, 0, 0, 0, 0, 0, 0, 0],
+              "top_bins": []
+            },
+            "peak": {
+              "level": -70.5,
+              "frequency_hz": 212000000,
+              "offset": 6,
+              "sweep_id": "sweep-3"
+            },
+            "timing": {
+              "cycle_count": 3,
+              "bounds": [
+                {
+                  "seconds": 1.0,
+                  "at_least": 0.5,
+                  "sequential": 1.0,
+                  "at_most": 1.0
+                }
+              ],
+              "shortest_covering_seconds": 1.5,
+              "blind_median_seconds": 0.5,
+              "blind_max_seconds": 0.5
+            },
+            "period_share": 0.5384615384615384
+          }
+        ],
+        "registered": {
+          "threshold_dbm": -60.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 0,
+          "samples": 80,
+          "runs_with_exceedance": 0
+        },
+        "peak": {
+          "level": -70.5,
+          "frequency_hz": 113000000,
+          "offset": 13,
+          "sweep_id": "sweep-0",
+          "run": 1
+        },
+        "between_sweeps": {
+          "count": 6,
+          "total_seconds": 3.0,
+          "largest": [
+            {
+              "after_sweep_id": "sweep-0",
+              "before_sweep_id": "sweep-1",
+              "from": "2026-11-11T12:00:00.500000Z",
+              "until": "2026-11-11T12:00:01Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-1",
+              "before_sweep_id": "sweep-2",
+              "from": "2026-11-11T12:00:01.500000Z",
+              "until": "2026-11-11T12:00:02Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-2",
+              "before_sweep_id": "sweep-3",
+              "from": "2026-11-11T12:00:02.500000Z",
+              "until": "2026-11-11T12:00:03Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-3",
+              "before_sweep_id": "sweep-4",
+              "from": "2026-11-11T12:00:03.500000Z",
+              "until": "2026-11-11T12:00:04Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-4",
+              "before_sweep_id": "sweep-5",
+              "from": "2026-11-11T12:00:04.500000Z",
+              "until": "2026-11-11T12:00:05Z",
+              "seconds": 0.5
+            }
+          ]
+        },
+        "durations_seconds": [1.0],
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "selection",
+            "text": "\u0417\u0430\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0441\u0432\u0438\u043f\u0430\u043c, \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u043c \u0432 \u0430\u0440\u0445\u0438\u0432 \u043a \u043c\u043e\u043c\u0435\u043d\u0442\u0443 \u0447\u0442\u0435\u043d\u0438\u044f: \u0441\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430, \u043f\u043e\u0441\u0442\u0443\u043f\u0438\u0432\u0448\u0438\u0435 \u043f\u043e\u0437\u0434\u043d\u0435\u0435, \u0432 \u043d\u0435\u0433\u043e \u043d\u0435 \u0432\u0445\u043e\u0434\u0438\u043b\u0438."
+          },
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u0435 \u0443\u0440\u043e\u0432\u043d\u0438 \u0441 \u043e\u0434\u043d\u0438\u043c \u043f\u043e\u0440\u043e\u0433\u043e\u043c \u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u0443\u0435\u0442 \u043f\u0440\u0438\u0451\u043c\u043d\u0438\u043a, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u0435 \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          },
+          {
+            "code": "several_runs",
+            "text": "\u0413\u0440\u0430\u043d\u0438\u0446\u044b \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043f\u043e\u0441\u0447\u0438\u0442\u0430\u043d\u044b \u043e\u0442\u0434\u0435\u043b\u044c\u043d\u043e \u0434\u043b\u044f \u043a\u0430\u0436\u0434\u043e\u0433\u043e \u0443\u0447\u0430\u0441\u0442\u043a\u0430 \u0438 \u0442\u043e\u043b\u044c\u043a\u043e \u043f\u043e \u0435\u0433\u043e \u0441\u0432\u0438\u043f\u0430\u043c: \u0432 \u043e\u0441\u0442\u0430\u043b\u044c\u043d\u043e\u0435 \u0432\u0440\u0435\u043c\u044f \u043f\u0435\u0440\u0438\u043e\u0434\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0430 \u0443\u0447\u0430\u0441\u0442\u043a\u0430 \u043c\u043e\u0433\u043b\u0430 \u043d\u0430\u0431\u043b\u044e\u0434\u0430\u0442\u044c\u0441\u044f \u043b\u0438\u0448\u044c \u0434\u0440\u0443\u0433\u0438\u043c\u0438 \u0443\u0447\u0430\u0441\u0442\u043a\u0430\u043c\u0438, \u0435\u0441\u043b\u0438 \u0438\u0445 \u0441\u0435\u0442\u043a\u0430 \u0435\u0451 \u043f\u043e\u043a\u0440\u044b\u0432\u0430\u0435\u0442, \u0438 \u044d\u0442\u043e \u0432 \u0440\u0430\u0441\u0447\u0451\u0442 \u043d\u0435 \u0432\u0445\u043e\u0434\u0438\u0442."
+          }
+        ]
+      }
+    },
+    {
+      "name": "period_open_edges",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-3",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            },
+            "sha256": "a9bbee0db982dab6a74a3d72741f66c2f09725beead131e2418db2e712e8849c"
+          },
+          {
+            "id": "sweep-4",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            },
+            "sha256": "4e63346c38138d94007c4f2ddecf285813834215ed489d110800804f8d9d0823"
+          },
+          {
+            "id": "sweep-5",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:05Z",
+            "ended_at": "2026-11-11T12:00:05.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 5
+            },
+            "sha256": "aa8a0ccc2a8d5be95e893285ab1f8011f94eaa9388e85345c82d2319135dda93"
+          },
+          {
+            "id": "sweep-6",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:06Z",
+            "ended_at": "2026-11-11T12:00:06.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 6
+            },
+            "sha256": "9be18599883fe2e7e222816993a5982a79d041e16b198471f1e8c7eefa2672af"
+          }
+        ],
+        "threshold_dbm": -75.0,
+        "durations_seconds": [1.0, 0.5],
+        "from": "2026-11-11T11:59:00Z",
+        "until": "2026-11-11T13:00:00Z",
+        "from_us": 1794398340000000,
+        "until_us": 1794402000000000,
+        "boundary": 7
+      },
+      "expected_conclusion": {
+        "method": "archive_period_observation_conclusion",
+        "source": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": "2026-11-11T11:59:00Z",
+          "until": "2026-11-11T13:00:00Z",
+          "boundary": 7,
+          "sweeps": 7,
+          "record_sha256": "8c9c05f11b7eeee328a62e7c3e5b91db682a58ac65c10702ed692f4cafb25020"
+        },
+        "conditions": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": "2026-11-11T11:59:00Z",
+          "until": "2026-11-11T13:00:00Z",
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:06.500000Z",
+          "duration_seconds": 6.5,
+          "before_seconds": 60.0,
+          "after_seconds": 3593.5,
+          "sweeps": 7,
+          "runs": 1,
+          "boundary": 7
+        },
+        "runs": [
+          {
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:06.500000Z",
+            "duration_seconds": 6.5,
+            "first_sweep_id": "sweep-0",
+            "last_sweep_id": "sweep-6",
+            "min_hz": 100000000,
+            "max_hz": 115000000,
+            "points": 16,
+            "sweeps": 7,
+            "settings_variants": 1,
+            "registered": {
+              "threshold_dbm": -75.0,
+              "comparison": "strictly_greater",
+              "exceeding_samples": 24,
+              "sample_count": 7,
+              "bins_with_exceedance": 16,
+              "bins": 16,
+              "exceedance_counts": [1, 2, 1, 1, 1, 1, 2, 1, 2, 1, 2, 2, 3, 2, 1, 1],
+              "top_bins": [
+                {
+                  "offset": 12,
+                  "frequency_hz": 112000000,
+                  "exceeding": 3,
+                  "samples": 7
+                },
+                {
+                  "offset": 1,
+                  "frequency_hz": 101000000,
+                  "exceeding": 2,
+                  "samples": 7
+                },
+                {
+                  "offset": 6,
+                  "frequency_hz": 106000000,
+                  "exceeding": 2,
+                  "samples": 7
+                },
+                {
+                  "offset": 8,
+                  "frequency_hz": 108000000,
+                  "exceeding": 2,
+                  "samples": 7
+                },
+                {
+                  "offset": 10,
+                  "frequency_hz": 110000000,
+                  "exceeding": 2,
+                  "samples": 7
+                }
+              ]
+            },
+            "peak": {
+              "level": -70.5,
+              "frequency_hz": 113000000,
+              "offset": 13,
+              "sweep_id": "sweep-0"
+            },
+            "timing": {
+              "cycle_count": 6,
+              "bounds": [
+                {
+                  "seconds": 0.5,
+                  "at_least": 0.0,
+                  "sequential": 0.5,
+                  "at_most": 1.0
+                },
+                {
+                  "seconds": 1.0,
+                  "at_least": 0.5,
+                  "sequential": 1.0,
+                  "at_most": 1.0
+                }
+              ],
+              "shortest_covering_seconds": 1.5,
+              "blind_median_seconds": 0.5,
+              "blind_max_seconds": 0.5
+            },
+            "period_share": 1.0
+          }
+        ],
+        "registered": {
+          "threshold_dbm": -75.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 24,
+          "samples": 112,
+          "runs_with_exceedance": 1
+        },
+        "peak": {
+          "level": -70.5,
+          "frequency_hz": 113000000,
+          "offset": 13,
+          "sweep_id": "sweep-0",
+          "run": 1
+        },
+        "between_sweeps": {
+          "count": 6,
+          "total_seconds": 3.0,
+          "largest": [
+            {
+              "after_sweep_id": "sweep-0",
+              "before_sweep_id": "sweep-1",
+              "from": "2026-11-11T12:00:00.500000Z",
+              "until": "2026-11-11T12:00:01Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-1",
+              "before_sweep_id": "sweep-2",
+              "from": "2026-11-11T12:00:01.500000Z",
+              "until": "2026-11-11T12:00:02Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-2",
+              "before_sweep_id": "sweep-3",
+              "from": "2026-11-11T12:00:02.500000Z",
+              "until": "2026-11-11T12:00:03Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-3",
+              "before_sweep_id": "sweep-4",
+              "from": "2026-11-11T12:00:03.500000Z",
+              "until": "2026-11-11T12:00:04Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-4",
+              "before_sweep_id": "sweep-5",
+              "from": "2026-11-11T12:00:04.500000Z",
+              "until": "2026-11-11T12:00:05Z",
+              "seconds": 0.5
+            }
+          ]
+        },
+        "durations_seconds": [0.5, 1.0],
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "selection",
+            "text": "\u0417\u0430\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0441\u0432\u0438\u043f\u0430\u043c, \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u043c \u0432 \u0430\u0440\u0445\u0438\u0432 \u043a \u043c\u043e\u043c\u0435\u043d\u0442\u0443 \u0447\u0442\u0435\u043d\u0438\u044f: \u0441\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430, \u043f\u043e\u0441\u0442\u0443\u043f\u0438\u0432\u0448\u0438\u0435 \u043f\u043e\u0437\u0434\u043d\u0435\u0435, \u0432 \u043d\u0435\u0433\u043e \u043d\u0435 \u0432\u0445\u043e\u0434\u0438\u043b\u0438."
+          },
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u0435 \u0443\u0440\u043e\u0432\u043d\u0438 \u0441 \u043e\u0434\u043d\u0438\u043c \u043f\u043e\u0440\u043e\u0433\u043e\u043c \u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u0443\u0435\u0442 \u043f\u0440\u0438\u0451\u043c\u043d\u0438\u043a, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u0435 \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          },
+          {
+            "code": "identification",
+            "text": "\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u0438\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u2014 \u043d\u0435 \u043e\u043f\u043e\u0437\u043d\u0430\u043d\u0438\u0435 \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430: \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u0441\u0438\u0433\u043d\u0430\u043b \u043c\u043e\u0436\u0435\u0442 \u0431\u044b\u0442\u044c \u0438 \u043b\u0435\u0433\u0430\u043b\u044c\u043d\u044b\u043c, \u0438 \u0441\u0442\u043e\u0440\u043e\u043d\u043d\u0438\u043c; \u043e\u0442\u043e\u0436\u0434\u0435\u0441\u0442\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0434\u0435\u0441\u044c \u043d\u0435 \u0432\u044b\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f."
+          },
+          {
+            "code": "period_edges",
+            "text": "\u041f\u0435\u0440\u0438\u043e\u0434 \u0437\u0430\u0434\u0430\u043d \u0448\u0438\u0440\u0435 \u0437\u0430\u043f\u0438\u0441\u0438: \u0434\u043e \u043f\u0435\u0440\u0432\u043e\u0433\u043e \u0441\u0432\u0438\u043f\u0430 60 \u0441 \u0438 \u043f\u043e\u0441\u043b\u0435 \u043f\u043e\u0441\u043b\u0435\u0434\u043d\u0435\u0433\u043e 3593.5 \u0441 \u0441\u0432\u0438\u043f\u043e\u0432 \u043f\u043e\u0442\u043e\u043a\u0430 \u0432 \u0430\u0440\u0445\u0438\u0432\u0435 \u043d\u0435\u0442, \u043d\u0430\u0431\u043b\u044e\u0434\u0435\u043d\u0438\u0435 \u0432 \u044d\u0442\u043e \u0432\u0440\u0435\u043c\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u043e\u0441\u044c."
+          }
+        ]
+      }
+    },
+    {
+      "name": "varied_settings_same_grid",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 20000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-3",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 20000,
+              "sequence": 3
+            },
+            "sha256": "a9bbee0db982dab6a74a3d72741f66c2f09725beead131e2418db2e712e8849c"
+          }
+        ],
+        "threshold_dbm": -75.0,
+        "durations_seconds": [1.0],
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 4
+      },
+      "expected_conclusion": {
+        "method": "archive_period_observation_conclusion",
+        "source": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "boundary": 4,
+          "sweeps": 4,
+          "record_sha256": "1de41415fa2c18e611d8ceddf80c4d331bff8ee36282500e0ad8d6c7ed4e6c8d"
+        },
+        "conditions": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:03.500000Z",
+          "duration_seconds": 3.5,
+          "before_seconds": null,
+          "after_seconds": null,
+          "sweeps": 4,
+          "runs": 1,
+          "boundary": 4
+        },
+        "runs": [
+          {
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "duration_seconds": 3.5,
+            "first_sweep_id": "sweep-0",
+            "last_sweep_id": "sweep-3",
+            "min_hz": 100000000,
+            "max_hz": 115000000,
+            "points": 16,
+            "sweeps": 4,
+            "settings_variants": 2,
+            "registered": {
+              "threshold_dbm": -75.0,
+              "comparison": "strictly_greater",
+              "exceeding_samples": 12,
+              "sample_count": 4,
+              "bins_with_exceedance": 10,
+              "bins": 16,
+              "exceedance_counts": [0, 0, 0, 0, 1, 1, 2, 1, 2, 1, 1, 1, 1, 1, 0, 0],
+              "top_bins": [
+                {
+                  "offset": 6,
+                  "frequency_hz": 106000000,
+                  "exceeding": 2,
+                  "samples": 4
+                },
+                {
+                  "offset": 8,
+                  "frequency_hz": 108000000,
+                  "exceeding": 2,
+                  "samples": 4
+                },
+                {
+                  "offset": 4,
+                  "frequency_hz": 104000000,
+                  "exceeding": 1,
+                  "samples": 4
+                },
+                {
+                  "offset": 5,
+                  "frequency_hz": 105000000,
+                  "exceeding": 1,
+                  "samples": 4
+                },
+                {
+                  "offset": 7,
+                  "frequency_hz": 107000000,
+                  "exceeding": 1,
+                  "samples": 4
+                }
+              ]
+            },
+            "peak": {
+              "level": -70.5,
+              "frequency_hz": 113000000,
+              "offset": 13,
+              "sweep_id": "sweep-0"
+            },
+            "timing": {
+              "cycle_count": 3,
+              "bounds": [
+                {
+                  "seconds": 1.0,
+                  "at_least": 0.5,
+                  "sequential": 1.0,
+                  "at_most": 1.0
+                }
+              ],
+              "shortest_covering_seconds": 1.5,
+              "blind_median_seconds": 0.5,
+              "blind_max_seconds": 0.5
+            },
+            "period_share": 1.0
+          }
+        ],
+        "registered": {
+          "threshold_dbm": -75.0,
+          "comparison": "strictly_greater",
+          "exceeding_samples": 12,
+          "samples": 64,
+          "runs_with_exceedance": 1
+        },
+        "peak": {
+          "level": -70.5,
+          "frequency_hz": 113000000,
+          "offset": 13,
+          "sweep_id": "sweep-0",
+          "run": 1
+        },
+        "between_sweeps": {
+          "count": 3,
+          "total_seconds": 1.5,
+          "largest": [
+            {
+              "after_sweep_id": "sweep-0",
+              "before_sweep_id": "sweep-1",
+              "from": "2026-11-11T12:00:00.500000Z",
+              "until": "2026-11-11T12:00:01Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-1",
+              "before_sweep_id": "sweep-2",
+              "from": "2026-11-11T12:00:01.500000Z",
+              "until": "2026-11-11T12:00:02Z",
+              "seconds": 0.5
+            },
+            {
+              "after_sweep_id": "sweep-2",
+              "before_sweep_id": "sweep-3",
+              "from": "2026-11-11T12:00:02.500000Z",
+              "until": "2026-11-11T12:00:03Z",
+              "seconds": 0.5
+            }
+          ]
+        },
+        "durations_seconds": [1.0],
+        "detection_probability": null,
+        "not_established": [
+          {
+            "code": "selection",
+            "text": "\u0417\u0430\u043a\u043b\u044e\u0447\u0435\u043d\u0438\u0435 \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0441\u0432\u0438\u043f\u0430\u043c, \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u043c \u0432 \u0430\u0440\u0445\u0438\u0432 \u043a \u043c\u043e\u043c\u0435\u043d\u0442\u0443 \u0447\u0442\u0435\u043d\u0438\u044f: \u0441\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430, \u043f\u043e\u0441\u0442\u0443\u043f\u0438\u0432\u0448\u0438\u0435 \u043f\u043e\u0437\u0434\u043d\u0435\u0435, \u0432 \u043d\u0435\u0433\u043e \u043d\u0435 \u0432\u0445\u043e\u0434\u0438\u043b\u0438."
+          },
+          {
+            "code": "absence",
+            "text": "\u00ab\u041d\u0435 \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u043e\u00bb \u043d\u0435 \u043e\u0437\u043d\u0430\u0447\u0430\u0435\u0442 \u00ab\u043e\u0442\u0441\u0443\u0442\u0441\u0442\u0432\u0443\u0435\u0442\u00bb: \u043c\u043e\u043b\u0447\u0430\u0449\u0438\u0439 \u0438\u043b\u0438 \u0440\u0435\u0434\u043a\u043e \u043f\u0435\u0440\u0435\u0434\u0430\u044e\u0449\u0438\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a, \u043f\u0440\u043e\u0432\u043e\u0434\u043d\u043e\u0439, \u043e\u043f\u0442\u0438\u0447\u0435\u0441\u043a\u0438\u0439 \u0438\u043b\u0438 \u0438\u043d\u0444\u0440\u0430\u043a\u0440\u0430\u0441\u043d\u044b\u0439 \u043a\u0430\u043d\u0430\u043b \u0438 \u044d\u043a\u0440\u0430\u043d\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u0430\u044f \u0442\u0435\u0445\u043d\u0438\u043a\u0430 \u043c\u043e\u0433\u043b\u0438 \u043d\u0435 \u0434\u0430\u0442\u044c \u0438\u0437\u043c\u0435\u0440\u0438\u043c\u043e\u0433\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u044f."
+          },
+          {
+            "code": "probability",
+            "text": "\u0412\u0435\u0440\u043e\u044f\u0442\u043d\u043e\u0441\u0442\u044c \u043e\u0431\u043d\u0430\u0440\u0443\u0436\u0435\u043d\u0438\u044f \u043d\u0435 \u043e\u0446\u0435\u043d\u0438\u0432\u0430\u043b\u0430\u0441\u044c: \u0440\u0430\u0441\u0447\u0451\u0442 \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u0435 \u0443\u0440\u043e\u0432\u043d\u0438 \u0441 \u043e\u0434\u043d\u0438\u043c \u043f\u043e\u0440\u043e\u0433\u043e\u043c \u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u0443\u0435\u0442 \u043f\u0440\u0438\u0451\u043c\u043d\u0438\u043a, \u043e\u0442\u043d\u043e\u0448\u0435\u043d\u0438\u0435 \u0441\u0438\u0433\u043d\u0430\u043b/\u0448\u0443\u043c \u0438 \u0434\u0435\u0442\u0435\u043a\u0442\u043e\u0440."
+          },
+          {
+            "code": "missed_transmitter",
+            "text": "\u0410\u043a\u0442\u0438\u0432\u043d\u044b\u0439 \u043f\u0435\u0440\u0435\u0434\u0430\u0442\u0447\u0438\u043a \u043c\u043e\u0433 \u043e\u0441\u0442\u0430\u0442\u044c\u0441\u044f \u043d\u0435\u0437\u0430\u043c\u0435\u0447\u0435\u043d\u043d\u044b\u043c \u0438\u0437-\u0437\u0430 \u0430\u043d\u0442\u0435\u043d\u043d\u044b, \u043f\u043e\u043b\u044f\u0440\u0438\u0437\u0430\u0446\u0438\u0438, \u0443\u0434\u0430\u043b\u0451\u043d\u043d\u043e\u0441\u0442\u0438, \u043d\u0435\u0434\u043e\u0441\u0442\u0430\u0442\u043e\u0447\u043d\u043e\u0433\u043e \u0434\u0438\u043d\u0430\u043c\u0438\u0447\u0435\u0441\u043a\u043e\u0433\u043e \u0434\u0438\u0430\u043f\u0430\u0437\u043e\u043d\u0430 \u0438\u043b\u0438 \u0441\u0438\u043b\u044c\u043d\u043e\u0433\u043e \u0441\u043e\u0441\u0435\u0434\u043d\u0435\u0433\u043e \u0441\u0438\u0433\u043d\u0430\u043b\u0430."
+          },
+          {
+            "code": "one_frequency",
+            "text": "\u041e\u0446\u0435\u043d\u043a\u0438 \u0434\u0430\u043d\u044b \u0434\u043b\u044f \u043e\u0434\u043d\u043e\u0439 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0441\u0435\u0442\u043a\u0438: \u0432\u0440\u0435\u043c\u044f \u043d\u0430 \u0447\u0430\u0441\u0442\u043e\u0442\u0435, \u0441\u043a\u0430\u0447\u043a\u0438 \u0447\u0430\u0441\u0442\u043e\u0442\u044b \u0438 \u0441\u0438\u0433\u043d\u0430\u043b\u044b \u0448\u0438\u0440\u0435 \u0448\u0430\u0433\u0430 \u0441\u0435\u0442\u043a\u0438 \u043d\u0435 \u043c\u043e\u0434\u0435\u043b\u0438\u0440\u043e\u0432\u0430\u043b\u0438\u0441\u044c."
+          },
+          {
+            "code": "identification",
+            "text": "\u041f\u0440\u0435\u0432\u044b\u0448\u0435\u043d\u0438\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u2014 \u043d\u0435 \u043e\u043f\u043e\u0437\u043d\u0430\u043d\u0438\u0435 \u0438\u0441\u0442\u043e\u0447\u043d\u0438\u043a\u0430: \u0437\u0430\u0440\u0435\u0433\u0438\u0441\u0442\u0440\u0438\u0440\u043e\u0432\u0430\u043d\u043d\u044b\u0439 \u0441\u0438\u0433\u043d\u0430\u043b \u043c\u043e\u0436\u0435\u0442 \u0431\u044b\u0442\u044c \u0438 \u043b\u0435\u0433\u0430\u043b\u044c\u043d\u044b\u043c, \u0438 \u0441\u0442\u043e\u0440\u043e\u043d\u043d\u0438\u043c; \u043e\u0442\u043e\u0436\u0434\u0435\u0441\u0442\u0432\u043b\u0435\u043d\u0438\u0435 \u0437\u0434\u0435\u0441\u044c \u043d\u0435 \u0432\u044b\u043f\u043e\u043b\u043d\u044f\u0435\u0442\u0441\u044f."
+          },
+          {
+            "code": "different_settings",
+            "text": "\u041d\u0430\u0441\u0442\u0440\u043e\u0439\u043a\u0438 \u0441\u0432\u0438\u043f\u0430 \u0440\u0430\u0437\u043b\u0438\u0447\u0430\u044e\u0442\u0441\u044f \u0432\u043d\u0443\u0442\u0440\u0438 \u0443\u0447\u0430\u0441\u0442\u043a\u0430 1 (2 \u0440\u0430\u0437\u043b\u0438\u0447\u043d\u044b\u0445 \u043d\u0430\u0431\u043e\u0440\u0430): \u0443\u0440\u043e\u0432\u043d\u0438 \u0441\u0440\u0430\u0432\u043d\u0438\u0432\u0430\u043b\u0438\u0441\u044c \u0441 \u043e\u0434\u043d\u0438\u043c \u043f\u043e\u0440\u043e\u0433\u043e\u043c \u043f\u0440\u0438 \u0440\u0430\u0437\u043d\u044b\u0445 \u0443\u0441\u043b\u043e\u0432\u0438\u044f\u0445 \u0438\u0437\u043c\u0435\u0440\u0435\u043d\u0438\u044f."
+          }
+        ]
+      }
+    },
+    {
+      "name": "out_of_order_is_refused",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          }
+        ],
+        "threshold_dbm": -75.0,
+        "durations_seconds": [1.0],
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 2
+      },
+      "expected_error": "\u0421\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430 \u0434\u043e\u043b\u0436\u043d\u044b \u0438\u0434\u0442\u0438 \u0432 \u043f\u043e\u0440\u044f\u0434\u043a\u0435 \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043d\u0430\u0447\u0430\u043b\u0430"
+    },
+    {
+      "name": "mixed_sessions_are_refused",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "other-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          }
+        ],
+        "threshold_dbm": -75.0,
+        "durations_seconds": [1.0],
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 2
+      },
+      "expected_error": "\u0421\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430 \u043f\u0440\u0438\u043d\u0430\u0434\u043b\u0435\u0436\u0430\u0442 \u0440\u0430\u0437\u043d\u044b\u043c \u0441\u0435\u0430\u043d\u0441\u0430\u043c \u0438\u043b\u0438 \u043f\u043e\u0442\u043e\u043a\u0430\u043c"
+    }
+  ],
+  "journal_cases": [
+    {
+      "name": "regular_cycles_with_events",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-3",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            },
+            "sha256": "a9bbee0db982dab6a74a3d72741f66c2f09725beead131e2418db2e712e8849c"
+          },
+          {
+            "id": "sweep-4",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            },
+            "sha256": "4e63346c38138d94007c4f2ddecf285813834215ed489d110800804f8d9d0823"
+          },
+          {
+            "id": "sweep-5",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:05Z",
+            "ended_at": "2026-11-11T12:00:05.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 5
+            },
+            "sha256": "aa8a0ccc2a8d5be95e893285ab1f8011f94eaa9388e85345c82d2319135dda93"
+          }
+        ],
+        "events": [
+          {
+            "sequence": 1,
+            "event_type": "session.start",
+            "occurred_at": "2026-11-11T11:59:55Z"
+          },
+          {
+            "sequence": 3,
+            "event_type": "device.state",
+            "occurred_at": "2026-11-11T12:00:02Z",
+            "stream_id": "analyzer/alpha",
+            "state": "online"
+          },
+          {
+            "sequence": 7,
+            "event_type": "session.stop",
+            "occurred_at": "2026-11-11T12:00:08Z"
+          }
+        ],
+        "counts": {
+          "device.state": 1,
+          "session.start": 1,
+          "session.stop": 1
+        },
+        "total": 3,
+        "journal_sha256": "synthetic-journal-sha256-1",
+        "max_gap_seconds": null,
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 7,
+        "sweeps_boundary": 6
+      },
+      "expected_journal": {
+        "method": "archive_session_journal",
+        "source": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "boundary": 7,
+          "sweeps_boundary": 6,
+          "sweeps": 6,
+          "events": 3,
+          "record_sha256": "8069f3d504e044f890b0075d3a133bc98aa0a57122de5a5435b30f0001df37e6",
+          "journal_sha256": "synthetic-journal-sha256-1"
+        },
+        "conditions": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:00:05.500000Z",
+          "duration_seconds": 5.5,
+          "before_seconds": null,
+          "after_seconds": null,
+          "sweeps": 6,
+          "boundary": 7,
+          "sweeps_boundary": 6,
+          "median_cycle_seconds": 1.0,
+          "break_threshold_seconds": 3.0,
+          "threshold_from": "median_cycle",
+          "events": 3,
+          "listed_events": 3
+        },
+        "events": [
+          {
+            "sequence": 1,
+            "event_type": "session.start",
+            "occurred_at": "2026-11-11T11:59:55Z"
+          },
+          {
+            "sequence": 3,
+            "event_type": "device.state",
+            "occurred_at": "2026-11-11T12:00:02Z",
+            "stream_id": "analyzer/alpha",
+            "state": "online"
+          },
+          {
+            "sequence": 7,
+            "event_type": "session.stop",
+            "occurred_at": "2026-11-11T12:00:08Z"
+          }
+        ],
+        "counts": {
+          "device.state": 1,
+          "session.start": 1,
+          "session.stop": 1
+        },
+        "breaks": {
+          "count": 0,
+          "total_seconds": 0.0,
+          "largest": [],
+          "share": 0.0
+        },
+        "not_established": [
+          {
+            "code": "selection",
+            "text": "\u0416\u0443\u0440\u043d\u0430\u043b \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0441\u043e\u0431\u044b\u0442\u0438\u044f\u043c \u0438 \u0441\u0432\u0438\u043f\u0430\u043c, \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u043c \u0432 \u0430\u0440\u0445\u0438\u0432 \u043a \u043c\u043e\u043c\u0435\u043d\u0442\u0443 \u0447\u0442\u0435\u043d\u0438\u044f."
+          },
+          {
+            "code": "ether",
+            "text": "\u0416\u0443\u0440\u043d\u0430\u043b \u043e\u043f\u0438\u0441\u044b\u0432\u0430\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u044c, \u0430 \u043d\u0435 \u044d\u0444\u0438\u0440: \u0447\u0442\u043e \u043f\u0440\u043e\u0438\u0441\u0445\u043e\u0434\u0438\u043b\u043e \u0432 \u044d\u0444\u0438\u0440\u0435 \u0432\u043e \u0432\u0440\u0435\u043c\u044f \u0440\u0430\u0437\u0440\u044b\u0432\u0430, \u043f\u043e \u043d\u0435\u043c\u0443 \u043d\u0435 \u043e\u043f\u0440\u0435\u0434\u0435\u043b\u044f\u0435\u0442\u0441\u044f."
+          },
+          {
+            "code": "rule",
+            "text": "\u041f\u043e\u0440\u043e\u0433 \u0440\u0430\u0437\u0440\u044b\u0432\u0430 \u043f\u043e\u0441\u0447\u0438\u0442\u0430\u043d \u043f\u043e \u043c\u0435\u0434\u0438\u0430\u043d\u043d\u043e\u043c\u0443 \u0446\u0438\u043a\u043b\u0443 \u0437\u0430\u043f\u0438\u0441\u0438, \u0430 \u043d\u0435 \u043f\u043e \u043c\u043e\u0434\u0435\u043b\u0438 \u043f\u0440\u0438\u0431\u043e\u0440\u0430: \u043f\u0440\u043e\u043f\u0443\u0441\u043a\u0438 \u043d\u0435 \u0434\u043b\u0438\u043d\u043d\u0435\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u0440\u0430\u0437\u0440\u044b\u0432\u043e\u043c \u043d\u0435 \u0441\u0447\u0438\u0442\u0430\u044e\u0442\u0441\u044f."
+          },
+          {
+            "code": "counts",
+            "text": "\u0421\u043e\u0431\u044b\u0442\u0438\u044f \u043e\u0442\u043e\u0431\u0440\u0430\u043d\u044b \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u0441\u043e\u0431\u044b\u0442\u0438\u044f, \u0441\u0432\u0438\u043f\u044b \u2014 \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043d\u0430\u0447\u0430\u043b\u0430, \u043f\u043e\u044d\u0442\u043e\u043c\u0443 \u0447\u0438\u0441\u043b\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u0439 sweep.received \u0441 \u0447\u0438\u0441\u043b\u043e\u043c \u0441\u0432\u0438\u043f\u043e\u0432 \u043f\u0435\u0440\u0438\u043e\u0434\u0430 \u043c\u043e\u0436\u0435\u0442 \u043d\u0435 \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u0442\u044c."
+          }
+        ]
+      }
+    },
+    {
+      "name": "break_detected_with_max_gap",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          },
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-2",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:02Z",
+            "ended_at": "2026-11-11T12:00:02.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-83.0, -81.5, -80.0, -78.5, -77.0, -75.5, -74.0, -72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 2
+            },
+            "sha256": "545216fa0d8119b4517a4d9fec64914d0f19975e1c09065b30415e7ea47dc94c"
+          },
+          {
+            "id": "sweep-3",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:03Z",
+            "ended_at": "2026-11-11T12:00:03.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5, -86.0, -84.5, -83.0, -81.5, -80.0, -78.5, -77.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 3
+            },
+            "sha256": "a9bbee0db982dab6a74a3d72741f66c2f09725beead131e2418db2e712e8849c"
+          },
+          {
+            "id": "sweep-4",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:04Z",
+            "ended_at": "2026-11-11T12:00:04.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 4
+            },
+            "sha256": "4e63346c38138d94007c4f2ddecf285813834215ed489d110800804f8d9d0823"
+          },
+          {
+            "id": "sweep-5",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:02:04Z",
+            "ended_at": "2026-11-11T12:02:04.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-72.5, -71.0, -89.5, -88.0, -86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 5
+            },
+            "sha256": "aa8a0ccc2a8d5be95e893285ab1f8011f94eaa9388e85345c82d2319135dda93"
+          }
+        ],
+        "events": [
+          {
+            "sequence": 3,
+            "event_type": "device.state",
+            "occurred_at": "2026-11-11T12:01:00Z",
+            "stream_id": "analyzer/alpha",
+            "state": "paused"
+          }
+        ],
+        "counts": {
+          "device.state": 1
+        },
+        "total": 1,
+        "journal_sha256": "synthetic-journal-sha256-2",
+        "max_gap_seconds": 30.0,
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 3,
+        "sweeps_boundary": 6
+      },
+      "expected_journal": {
+        "method": "archive_session_journal",
+        "source": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "boundary": 3,
+          "sweeps_boundary": 6,
+          "sweeps": 6,
+          "events": 1,
+          "record_sha256": "8069f3d504e044f890b0075d3a133bc98aa0a57122de5a5435b30f0001df37e6",
+          "journal_sha256": "synthetic-journal-sha256-2"
+        },
+        "conditions": {
+          "session_id": "synthetic-session",
+          "stream_id": "analyzer/alpha",
+          "from": null,
+          "until": null,
+          "started_at": "2026-11-11T12:00:00Z",
+          "ended_at": "2026-11-11T12:02:04.500000Z",
+          "duration_seconds": 124.5,
+          "before_seconds": null,
+          "after_seconds": null,
+          "sweeps": 6,
+          "boundary": 3,
+          "sweeps_boundary": 6,
+          "median_cycle_seconds": 1.0,
+          "break_threshold_seconds": 30.0,
+          "threshold_from": "option",
+          "events": 1,
+          "listed_events": 1
+        },
+        "events": [
+          {
+            "sequence": 3,
+            "event_type": "device.state",
+            "occurred_at": "2026-11-11T12:01:00Z",
+            "stream_id": "analyzer/alpha",
+            "state": "paused"
+          }
+        ],
+        "counts": {
+          "device.state": 1
+        },
+        "breaks": {
+          "count": 1,
+          "total_seconds": 119.5,
+          "largest": [
+            {
+              "after_sweep_id": "sweep-4",
+              "before_sweep_id": "sweep-5",
+              "from": "2026-11-11T12:00:04.500000Z",
+              "until": "2026-11-11T12:02:04Z",
+              "seconds": 119.5,
+              "events": [
+                {
+                  "sequence": 3,
+                  "event_type": "device.state",
+                  "occurred_at": "2026-11-11T12:01:00Z",
+                  "stream_id": "analyzer/alpha",
+                  "state": "paused"
+                }
+              ]
+            }
+          ],
+          "share": 0.9598393574297188
+        },
+        "not_established": [
+          {
+            "code": "selection",
+            "text": "\u0416\u0443\u0440\u043d\u0430\u043b \u043e\u0442\u043d\u043e\u0441\u0438\u0442\u0441\u044f \u043a \u0441\u043e\u0431\u044b\u0442\u0438\u044f\u043c \u0438 \u0441\u0432\u0438\u043f\u0430\u043c, \u0437\u0430\u043f\u0438\u0441\u0430\u043d\u043d\u044b\u043c \u0432 \u0430\u0440\u0445\u0438\u0432 \u043a \u043c\u043e\u043c\u0435\u043d\u0442\u0443 \u0447\u0442\u0435\u043d\u0438\u044f."
+          },
+          {
+            "code": "ether",
+            "text": "\u0416\u0443\u0440\u043d\u0430\u043b \u043e\u043f\u0438\u0441\u044b\u0432\u0430\u0435\u0442 \u0437\u0430\u043f\u0438\u0441\u044c, \u0430 \u043d\u0435 \u044d\u0444\u0438\u0440: \u0447\u0442\u043e \u043f\u0440\u043e\u0438\u0441\u0445\u043e\u0434\u0438\u043b\u043e \u0432 \u044d\u0444\u0438\u0440\u0435 \u0432\u043e \u0432\u0440\u0435\u043c\u044f \u0440\u0430\u0437\u0440\u044b\u0432\u0430, \u043f\u043e \u043d\u0435\u043c\u0443 \u043d\u0435 \u043e\u043f\u0440\u0435\u0434\u0435\u043b\u044f\u0435\u0442\u0441\u044f."
+          },
+          {
+            "code": "cause",
+            "text": "\u0420\u0430\u0437\u0440\u044b\u0432 \u2014 \u043d\u0435 \u043e\u0431\u044f\u0437\u0430\u0442\u0435\u043b\u044c\u043d\u043e \u043f\u043e\u0442\u0435\u0440\u044f \u0434\u0430\u043d\u043d\u044b\u0445: \u043f\u043e\u0442\u043e\u043a \u043c\u043e\u0433\u043b\u0438 \u043e\u0441\u0442\u0430\u043d\u043e\u0432\u0438\u0442\u044c \u0438\u043b\u0438 \u043f\u0435\u0440\u0435\u0441\u0442\u0440\u043e\u0438\u0442\u044c; \u0436\u0443\u0440\u043d\u0430\u043b \u043f\u043e\u043a\u0430\u0437\u044b\u0432\u0430\u0435\u0442 \u0442\u043e\u043b\u044c\u043a\u043e \u0442\u043e, \u0447\u0442\u043e \u0441\u043b\u0443\u0436\u0431\u0430 \u0441\u0435\u0430\u043d\u0441\u0430 \u0437\u0430\u043f\u0438\u0441\u0430\u043b\u0430 \u0432 \u0430\u0440\u0445\u0438\u0432."
+          },
+          {
+            "code": "rule",
+            "text": "\u041f\u043e\u0440\u043e\u0433 \u0440\u0430\u0437\u0440\u044b\u0432\u0430 \u0437\u0430\u0434\u0430\u043d \u043a\u043b\u044e\u0447\u043e\u043c --max-gap: \u043f\u0440\u043e\u043f\u0443\u0441\u043a\u0438 \u043d\u0435 \u0434\u043b\u0438\u043d\u043d\u0435\u0435 \u043f\u043e\u0440\u043e\u0433\u0430 \u0440\u0430\u0437\u0440\u044b\u0432\u043e\u043c \u043d\u0435 \u0441\u0447\u0438\u0442\u0430\u044e\u0442\u0441\u044f."
+          },
+          {
+            "code": "counts",
+            "text": "\u0421\u043e\u0431\u044b\u0442\u0438\u044f \u043e\u0442\u043e\u0431\u0440\u0430\u043d\u044b \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u0441\u043e\u0431\u044b\u0442\u0438\u044f, \u0441\u0432\u0438\u043f\u044b \u2014 \u043f\u043e \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043d\u0430\u0447\u0430\u043b\u0430, \u043f\u043e\u044d\u0442\u043e\u043c\u0443 \u0447\u0438\u0441\u043b\u043e \u0441\u043e\u0431\u044b\u0442\u0438\u0439 sweep.received \u0441 \u0447\u0438\u0441\u043b\u043e\u043c \u0441\u0432\u0438\u043f\u043e\u0432 \u043f\u0435\u0440\u0438\u043e\u0434\u0430 \u043c\u043e\u0436\u0435\u0442 \u043d\u0435 \u0441\u043e\u0432\u043f\u0430\u0434\u0430\u0442\u044c."
+          }
+        ]
+      }
+    },
+    {
+      "name": "out_of_order_is_refused",
+      "input": {
+        "items": [
+          {
+            "id": "sweep-1",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:01Z",
+            "ended_at": "2026-11-11T12:00:01.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-86.5, -85.0, -83.5, -82.0, -80.5, -79.0, -77.5, -76.0, -74.5, -73.0, -71.5, -90.0, -88.5, -87.0, -85.5, -84.0],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 1
+            },
+            "sha256": "68ff859a23c28fd7c8b8029ea3dad217f5dcc0ea405e2e8c41caff95c2023e3a"
+          },
+          {
+            "id": "sweep-0",
+            "session_id": "synthetic-session",
+            "stream_id": "analyzer/alpha",
+            "started_at": "2026-11-11T12:00:00Z",
+            "ended_at": "2026-11-11T12:00:00.500000Z",
+            "frequencies_hz": [100000000, 101000000, 102000000, 103000000, 104000000, 105000000, 106000000, 107000000, 108000000, 109000000, 110000000, 111000000, 112000000, 113000000, 114000000, 115000000],
+            "levels": [-90.0, -88.5, -87.0, -85.5, -84.0, -82.5, -81.0, -79.5, -78.0, -76.5, -75.0, -73.5, -72.0, -70.5, -89.0, -87.5],
+            "settings": {
+              "adapter": "synthetic",
+              "rbw_hz": 10000,
+              "sequence": 0
+            },
+            "sha256": "42f3f096efd3a06ecafe0b28e01bea5ff19eb538aa74873dc9600b87ed776a65"
+          }
+        ],
+        "events": [],
+        "counts": {},
+        "total": 0,
+        "journal_sha256": "synthetic-journal-sha256-3",
+        "max_gap_seconds": null,
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 0,
+        "sweeps_boundary": 2
+      },
+      "expected_error": "\u0421\u0432\u0438\u043f\u044b \u043f\u0435\u0440\u0438\u043e\u0434\u0430 \u0434\u043e\u043b\u0436\u043d\u044b \u0438\u0434\u0442\u0438 \u0432 \u043f\u043e\u0440\u044f\u0434\u043a\u0435 \u0432\u0440\u0435\u043c\u0435\u043d\u0438 \u043d\u0430\u0447\u0430\u043b\u0430"
+    },
+    {
+      "name": "empty_period_is_refused",
+      "input": {
+        "items": [],
+        "events": [],
+        "counts": {},
+        "total": 0,
+        "journal_sha256": "synthetic-journal-sha256-4",
+        "max_gap_seconds": null,
+        "from": null,
+        "until": null,
+        "from_us": null,
+        "until_us": null,
+        "boundary": 0,
+        "sweeps_boundary": 0
+      },
+      "expected_error": "\u0417\u0430 \u043f\u0435\u0440\u0438\u043e\u0434 \u043d\u0435\u0442 \u0441\u0432\u0438\u043f\u043e\u0432: \u0436\u0443\u0440\u043d\u0430\u043b \u043d\u0435 \u0441\u0442\u0440\u043e\u0438\u0442\u0441\u044f"
+    }
+  ]
+}
