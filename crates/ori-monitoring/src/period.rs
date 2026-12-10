@@ -61,11 +61,13 @@ fn validate_durations(value: &Value) -> Result<Vec<f64>, String> {
         if !v.is_finite() || v <= 0.0 || v > 86_400.0 {
             return Err(DURATIONS_TEXT.to_owned());
         }
-        let norm = if v == 0.0 { 0.0 } else { v };
-        if out.contains(&norm) {
+        // Every duration has already been validated as finite and strictly
+        // positive, so the supplied bits are the final bits; a normalization
+        // here could never change them.
+        if out.contains(&v) {
             return Err(DURATIONS_TEXT.to_owned());
         }
-        out.push(norm);
+        out.push(v);
     }
     out.sort_by(|a, b| a.total_cmp(b));
     Ok(out)
