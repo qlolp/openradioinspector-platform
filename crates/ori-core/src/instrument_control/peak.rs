@@ -146,7 +146,7 @@ fn issue(job: &mut Value, role: &str, err: ApiError) {
     job["errors"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"role":role,"message":err.message}));
+        .push(json!({"role":role,"code":err.code,"message":err.message}));
 }
 
 struct Stream<'a> {
@@ -262,6 +262,39 @@ impl<'a> Stream<'a> {
         }
         http::connect(self.core, &self.target, op, self.auth.clone(), args).await?;
         Ok(())
+    }
+    /// Live borrowed tinySA keeps monitoring after the narrow scanraw, but those
+    /// sweeps carry the control profile, so `original` never qualifies them.
+    /// Accept a fresh monitoring sweep only when its full frequency array equals
+    /// the grid recorded before the check.
+    async fn monitoring_on_grid(&self, after: &str, grid: &Value) -> ApiResult<Value> {
+        let until = Instant::now() + Duration::from_secs(16);
+        let archive = self.core.archive()?;
+        loop {
+            if let Some(owner) = &self.borrowed {
+                owner.check()?;
+            }
+            let rows = archive
+                .list_sweeps(&self.target.session_id, Some(&self.target.stream_id), 4)
+                .await?;
+            for row in rows.iter().rev() {
+                if row["interval"]["started_at"]
+                    .as_str()
+                    .is_none_or(|t| t < after)
+                {
+                    continue;
+                }
+                if row["levels"].as_array().is_some_and(|l| !l.is_empty())
+                    && &row["frequencies_hz"] == grid
+                {
+                    return Ok(row.clone());
+                }
+            }
+            if Instant::now() >= until {
+                return Err(ApiError::unavailable("fresh_monitoring_grid_missing"));
+            }
+            sleep(Duration::from_millis(180)).await;
+        }
     }
     async fn close(&self) -> ApiResult<()> {
         if self.borrowed.is_none() {
@@ -412,7 +445,11 @@ async fn narrow(stream: &Stream<'_>, hz: u64, job: &Value) -> ApiResult<Value> {
     } else {
         json!({"operation":"acquire.raw","parameters":{"start_hz":lo,"stop_hz":lo+100_000,"points":100}})
     };
-    let artifact = operation(stream, params, Some(job)).await?;
+    let result = operation(stream, params, Some(job), &crate::new_id()).await?;
+    let artifact = result
+        .get("artifact")
+        .cloned()
+        .ok_or_else(|| ApiError::unavailable("missing_detail_artifact"))?;
     let id = artifact["id"]
         .as_str()
         .ok_or_else(|| ApiError::unavailable("missing_detail_artifact"))?;
@@ -461,18 +498,18 @@ async fn operation(
     stream: &Stream<'_>,
     params: Value,
     cancel_if: Option<&Value>,
+    client: &str,
 ) -> ApiResult<Value> {
     let service = stream
         .core
         .instrument_control
         .get()
         .ok_or_else(|| ApiError::unavailable("instrument_unavailable"))?;
-    let client = crate::new_id();
     let initial = service
         .submit_owned(
             &stream.target,
             &serde_json::to_vec(&params).expect("fixed raw parameters"),
-            Some(&client),
+            Some(client),
             stream.auth.clone(),
             None,
             stream
@@ -489,10 +526,10 @@ async fn operation(
     loop {
         let value = service
             .coordinator
-            .get(&stream.target, id, Some(&client))
+            .get(&stream.target, id, Some(client))
             .map_err(http::api)?;
         match value["state"].as_str() {
-            Some("succeeded") => return Ok(value["result"]["artifact"].clone()),
+            Some("succeeded") => return Ok(value["result"].clone()),
             Some("queued" | "running") => {}
             _ => return Err(ApiError::invalid(format!("tinySA: {}", value["error"]))),
         }
@@ -721,13 +758,31 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
+                // Live owner keeps monitoring the session window. Prove the
+                // return with a fresh monitoring sweep on the exact grid
+                // recorded before the check; a scanraw axis is not that grid.
+                let s = &t.definition["settings"];
+                let client = crate::new_id();
                 operation(
                     &t,
-                    json!({"operation":"monitor.resume","parameters":{}}),
+                    json!({
+                        "operation":"receive.configure",
+                        "parameters":{
+                            "start_hz":s["start_hz"],
+                            "stop_hz":s["stop_hz"],
+                            "points":s["points"],
+                            "rbw_hz":s["rbw_hz"]
+                        }
+                    }),
                     None,
+                    &client,
                 )
                 .await?;
-                t.original(&crate::utc_now(), None).await
+                let after = crate::utc_now();
+                let grid = grid_before
+                    .as_ref()
+                    .ok_or_else(|| ApiError::unavailable("peak_grid_before_missing"))?;
+                t.monitoring_on_grid(&after, grid).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
                 start_and_read(&t, None).await
@@ -735,11 +790,13 @@ async fn perform(
         }
         .await;
         match result {
-            Ok(row) if grid_before.as_ref() != Some(&row["frequencies_hz"]) => issue(
-                job,
-                "tiny",
-                ApiError::invalid("После возврата изменилась сетка tinySA"),
-            ),
+            Ok(row) if grid_before.as_ref() != Some(&row["frequencies_hz"]) => {
+                issue(
+                    job,
+                    "tiny",
+                    ApiError::invalid("После возврата изменилась сетка tinySA"),
+                )
+            }
             Ok(row) => {
                 source(job, "tiny", "returned", &row);
                 job["wide_restored"] = json!(true)
