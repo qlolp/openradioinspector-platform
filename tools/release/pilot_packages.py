@@ -184,7 +184,7 @@ def verify(directory, revision, target, *, signing="engineering"):
         raise ValueError("unexpected pilot inventory")
     for entry, suffix in zip(entries, expected):
         name = entry["name"]
-        if (not re.fullmatch(r"[A-Za-z0-9_.+ -]+", name) or not name.endswith(suffix)):
+        if (not re.fullmatch(r"[A-Za-z0-9_.+~ -]+", name) or not name.endswith(suffix)):
             raise ValueError("unexpected pilot filename")
         if signing == "developer-id" and name.endswith("-adhoc.dmg"):
             raise ValueError("ad-hoc DMG cannot pass developer-id verification")
