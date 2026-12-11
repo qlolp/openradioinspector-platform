@@ -45,13 +45,29 @@ jobs:
           git -C "$work/repository" checkout --quiet --detach "$SOURCE"
           test "$(git -C "$work/repository" rev-parse HEAD)" = "$SOURCE"
           cd "$work/repository"
+          cache="${HOME}/.cache/ori-modern-rust"
+          mkdir -m 700 -p "$cache"
+          test "$(stat -c %u "$cache")" = "$(id -u)"
+          if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists alsa; then
+            # Use the extracted libasound2-dev SDK from the runner user's cache (docs/rust-audio.md)
+            # instead of installing system packages; the runtime libasound.so.2 is already installed.
+            alsa_sdk="$cache/alsa-sdk"
+            if ! PKG_CONFIG_PATH="$alsa_sdk/usr/lib/x86_64-linux-gnu/pkgconfig" pkg-config --exists alsa 2>/dev/null; then
+              mkdir -m 700 -p "$alsa_sdk"
+              curl -fsSL --retry 3 -o "$alsa_sdk/libasound2-dev.deb" \
+                http://archive.ubuntu.com/ubuntu/pool/main/a/alsa-lib/libasound2-dev_1.2.15.3-1ubuntu1_amd64.deb
+              echo 'd4b3bc772346644a80fbdc57b4a1045e391f7fad3129c7100052058ba4e96133  '"$alsa_sdk/libasound2-dev.deb" | sha256sum -c -
+              dpkg-deb -x "$alsa_sdk/libasound2-dev.deb" "$alsa_sdk"
+            fi
+            test -e /usr/lib/x86_64-linux-gnu/libasound.so.2
+            ln -sfn /usr/lib/x86_64-linux-gnu/libasound.so.2 "$alsa_sdk/usr/lib/x86_64-linux-gnu/libasound.so.2.0.0"
+            export PKG_CONFIG_PATH="$alsa_sdk/usr/lib/x86_64-linux-gnu/pkgconfig"
+            export PKG_CONFIG_SYSROOT_DIR="$alsa_sdk"
+          fi
           if ! command -v pkg-config >/dev/null 2>&1 || ! pkg-config --exists alsa; then
             echo "modern-rust: this runner needs pkg-config and libasound2-dev (alsa.pc) for alsa-sys; see docs/rust-audio.md" >&2
             exit 1
           fi
-          cache="${HOME}/.cache/ori-modern-rust"
-          mkdir -m 700 -p "$cache"
-          test "$(stat -c %u "$cache")" = "$(id -u)"
           python3 -B - "$cache" <<'PY'
           import os, shutil, subprocess, sys
           from pathlib import Path
@@ -79,6 +95,32 @@ jobs:
           py="$(command -v python3)"
           export CARGO_TARGET_DIR="$cache/target" CARGO_INCREMENTAL=0
           export ORI_TEST_PYTHON="${ORI_TEST_PYTHON:-$py}" ORI_TASKS_TEST_PYTHON="${ORI_TASKS_TEST_PYTHON:-$py}"
+          # Rust tests spawn the isolated scientific workers with `-I -m radioinspector.research_rpc`
+          # and `-m ori_research`, which need the root library and ori-research installed in the
+          # interpreter (docs/research-rpc.md, docs/research-worker.md). Provision that Python 3.15
+          # environment privately in the runner cache instead of installing system packages.
+          if [ -z "${ORI_RESEARCH_PYTHON:-}" ]; then
+            uv_bin="$(command -v uv || true)"
+            if [ -z "$uv_bin" ] && [ -x "$HOME/.local/bin/uv" ]; then uv_bin="$HOME/.local/bin/uv"; fi
+            if [ -z "$uv_bin" ]; then
+              echo "modern-rust: this runner needs uv to provision the Python 3.15 research interpreter" >&2
+              exit 1
+            fi
+            # The runner's uv only knows the Python 3.15.0 download; ori-research accepts 3.15.*.
+            research_version=3.15
+            research_venv="$cache/research-venv"
+            export UV_PYTHON_INSTALL_DIR="$cache/python" UV_CACHE_DIR="$cache/uv" UV_NO_PROGRESS=1
+            if [ ! -x "$research_venv/bin/python" ]; then
+              "$uv_bin" python install "$research_version"
+              "$uv_bin" venv --quiet --python "$research_version" "$research_venv"
+            fi
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --require-hashes --only-binary :all: -r research/requirements.lock
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --require-hashes -r research/build-requirements.lock
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --no-deps --no-build-isolation --reinstall ./research
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --no-index --no-deps --no-build-isolation --reinstall .
+            "$research_venv/bin/python" -I -B -c 'import ori_research, radioinspector.research_rpc, radioinspector.worker_io'
+            export ORI_RESEARCH_PYTHON="$research_venv/bin/python"
+          fi
           jobs="$(nproc)"
           if (( jobs > 8 )); then jobs=8; fi
           cargo fetch --locked

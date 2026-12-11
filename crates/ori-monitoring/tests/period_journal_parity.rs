@@ -9,9 +9,10 @@
 
 use std::collections::BTreeMap;
 
-use ori_contracts::parse_json_value;
+use ori_contracts::{UtcTimestamp, parse_json_value};
 use ori_monitoring::journal::{
-    build_journal_envelope, JournalEventEntry, JournalEventsInput, JournalRequest, JournalSweepInput,
+    JournalEventEntry, JournalEventsInput, JournalRequest, JournalSweepInput,
+    build_journal_envelope, gap_microseconds,
 };
 use ori_monitoring::period::{PeriodBuilder, PeriodRequest, PeriodSweepInput};
 use ori_monitoring::python_canonical_json;
@@ -45,8 +46,18 @@ fn numbers(value: &Value, key: &str, name: &str) -> Vec<f64> {
         .as_array()
         .unwrap_or_else(|| panic!("{name}: {key} missing"))
         .iter()
-        .map(|value| value.as_f64().unwrap_or_else(|| panic!("{name}: non-numeric {key}")))
+        .map(|value| {
+            value
+                .as_f64()
+                .unwrap_or_else(|| panic!("{name}: non-numeric {key}"))
+        })
         .collect()
+}
+
+fn micros(text: &str, name: &str) -> i64 {
+    text.parse::<UtcTimestamp>()
+        .unwrap_or_else(|error| panic!("{name}: bad timestamp {text}: {error}"))
+        .unix_micros()
 }
 
 fn sha32(hex: &str, name: &str) -> [u8; 32] {
@@ -66,8 +77,7 @@ fn sha32(hex: &str, name: &str) -> [u8; 32] {
 }
 
 fn assert_refusal(expected: Option<&str>, message: &str, name: &str) {
-    let expected = expected
-        .unwrap_or_else(|| panic!("{name}: unexpected refusal: {message}"));
+    let expected = expected.unwrap_or_else(|| panic!("{name}: unexpected refusal: {message}"));
     assert_eq!(message, expected, "{name}");
 }
 
@@ -77,44 +87,45 @@ fn period_conclusion_matches_python_replays_and_fail_closed_errors() {
         let name = case["name"].as_str().unwrap().to_owned();
         let input = &case["input"];
         let items_json = input["items"].as_array().unwrap();
-        let mut owned_freqs: Vec<Vec<i64>> = Vec::new();
-        let mut owned_levels: Vec<Vec<f64>> = Vec::new();
-        let sweeps: Vec<PeriodSweepInput> = items_json
+        let owned: Vec<(Vec<i64>, Vec<f64>)> = items_json
             .iter()
             .map(|item| {
-                owned_freqs.push(
-                    item["frequencies_hz"]
-                        .as_array()
-                        .unwrap_or_else(|| panic!("{name}: frequencies_hz missing"))
-                        .iter()
-                        .map(|value| value.as_i64().unwrap())
-                        .collect(),
-                );
-                owned_levels.push(
-                    item["levels"]
-                        .as_array()
-                        .unwrap_or_else(|| panic!("{name}: levels missing"))
-                        .iter()
-                        .map(|value| value.as_f64().unwrap())
-                        .collect(),
-                );
-                PeriodSweepInput {
-                    id: item["id"].as_str().unwrap(),
-                    session_id: item["session_id"].as_str().unwrap(),
-                    stream_id: item["stream_id"].as_str().unwrap(),
-                    started_us: item["started_us"].as_i64().unwrap(),
-                    started_at: item["started_at"].as_str().unwrap(),
-                    ended_us: item["ended_us"].as_i64().unwrap(),
-                    ended_at: item["ended_at"].as_str().unwrap(),
-                    frequencies_hz: owned_freqs.last().unwrap().as_slice(),
-                    levels: owned_levels.last().unwrap().as_slice(),
-                    settings: &item["settings"],
-                    sha256: sha32(item["sha256"].as_str().unwrap(), &name),
-                }
+                let freqs = item["frequencies_hz"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{name}: frequencies_hz missing"))
+                    .iter()
+                    .map(|value| value.as_i64().unwrap())
+                    .collect();
+                let levels = item["levels"]
+                    .as_array()
+                    .unwrap_or_else(|| panic!("{name}: levels missing"))
+                    .iter()
+                    .map(|value| value.as_f64().unwrap())
+                    .collect();
+                (freqs, levels)
+            })
+            .collect();
+        let sweeps: Vec<PeriodSweepInput> = items_json
+            .iter()
+            .zip(&owned)
+            .map(|(item, (freqs, levels))| PeriodSweepInput {
+                id: item["id"].as_str().unwrap(),
+                session_id: item["session_id"].as_str().unwrap(),
+                stream_id: item["stream_id"].as_str().unwrap(),
+                started_us: micros(item["started_at"].as_str().unwrap(), &name),
+                started_at: item["started_at"].as_str().unwrap(),
+                ended_us: micros(item["ended_at"].as_str().unwrap(), &name),
+                ended_at: item["ended_at"].as_str().unwrap(),
+                frequencies_hz: freqs.as_slice(),
+                levels: levels.as_slice(),
+                settings: &item["settings"],
+                sha256: sha32(item["sha256"].as_str().unwrap(), &name),
             })
             .collect();
         let threshold = input["threshold_dbm"].as_f64().unwrap();
-        let durations = numbers(input, "durations_seconds", &name);
+        let mut durations = numbers(input, "durations_seconds", &name);
+        // validate_period_request sorts durations before the builder sees them.
+        durations.sort_by(|a, b| a.total_cmp(b));
         let request = PeriodRequest {
             stream_id: None,
             from: opt_str(input, "from"),
@@ -178,9 +189,9 @@ fn session_journal_matches_python_replays_and_fail_closed_errors() {
                 id: item["id"].as_str().unwrap().to_owned(),
                 session_id: item["session_id"].as_str().unwrap().to_owned(),
                 stream_id: item["stream_id"].as_str().unwrap().to_owned(),
-                started_us: item["started_us"].as_i64().unwrap(),
+                started_us: micros(item["started_at"].as_str().unwrap(), &name),
                 started_at: item["started_at"].as_str().unwrap().to_owned(),
-                ended_us: item["ended_us"].as_i64().unwrap(),
+                ended_us: micros(item["ended_at"].as_str().unwrap(), &name),
                 ended_at: item["ended_at"].as_str().unwrap().to_owned(),
                 sha256: sha32(item["sha256"].as_str().unwrap(), &name),
             })
@@ -197,8 +208,14 @@ fn session_journal_matches_python_replays_and_fail_closed_errors() {
                 sequence: event["sequence"].as_u64().unwrap(),
                 event_type: event["event_type"].as_str().unwrap().to_owned(),
                 occurred_at: event["occurred_at"].as_str().unwrap().to_owned(),
-                stream_id: event.get("stream_id").and_then(Value::as_str).map(str::to_owned),
-                state: event.get("state").and_then(Value::as_str).map(str::to_owned),
+                stream_id: event
+                    .get("stream_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                state: event
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
             })
             .collect();
         let journal_input = JournalEventsInput {
@@ -214,7 +231,9 @@ fn session_journal_matches_python_replays_and_fail_closed_errors() {
             until: opt_str(input, "until"),
             until_us: opt_i64(input, "until_us"),
             max_gap_seconds: opt_f64(input, "max_gap_seconds"),
-            max_gap_us: opt_i64(input, "max_gap_us"),
+            // validate_journal_request derives max_gap_us from max_gap_seconds.
+            max_gap_us: opt_f64(input, "max_gap_seconds")
+                .map(|seconds| gap_microseconds(seconds).unwrap()),
         };
         let boundary = input["boundary"].as_u64().unwrap();
         let sweeps_boundary = input["sweeps_boundary"].as_u64().unwrap();

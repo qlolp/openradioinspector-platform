@@ -31,13 +31,46 @@ pub struct InterceptEstimate {
     pub upper: Option<f64>,
 }
 
+/// Python reports the integer `0` when no revisit cycle exists and a float
+/// otherwise, so the JSON spelling is kept apart from the numeric value.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(untagged)]
+pub enum ZeroOrSeconds {
+    Zero(u8),
+    Seconds(f64),
+}
+
+impl ZeroOrSeconds {
+    fn seconds(value: f64) -> Self {
+        Self::Seconds(value)
+    }
+}
+
+impl PartialEq<f64> for ZeroOrSeconds {
+    fn eq(&self, other: &f64) -> bool {
+        match self {
+            Self::Zero(value) => f64::from(*value) == *other,
+            Self::Seconds(value) => value == other,
+        }
+    }
+}
+
+impl Serialize for ZeroOrSeconds {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Zero(value) => serializer.serialize_u8(*value),
+            Self::Seconds(value) => serializer.serialize_f64(*value),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct InterceptBoundsSummary {
     pub method: &'static str,
     pub durations_seconds: Vec<f64>,
     pub cycle_count: usize,
-    pub cycle_time_seconds: f64,
-    pub covered_time_seconds: f64,
+    pub cycle_time_seconds: ZeroOrSeconds,
+    pub covered_time_seconds: ZeroOrSeconds,
     pub covered_fraction: Option<f64>,
     pub revisit_seconds: SpreadSeconds,
     pub covered_cycle_seconds: SpreadSeconds,
@@ -713,14 +746,14 @@ pub fn summarize_intercept_micros(
         durations_seconds: sorted_durations,
         cycle_count: revisits.len(),
         cycle_time_seconds: if revisits.is_empty() {
-            0.0
+            ZeroOrSeconds::Zero(0)
         } else {
-            (cycle_time as f64) / 1_000_000.0
+            ZeroOrSeconds::seconds((cycle_time as f64) / 1_000_000.0)
         },
         covered_time_seconds: if revisits.is_empty() {
-            0.0
+            ZeroOrSeconds::Zero(0)
         } else {
-            (heard_sum as f64) / 1_000_000.0
+            ZeroOrSeconds::seconds((heard_sum as f64) / 1_000_000.0)
         },
         covered_fraction: if resolved {
             Some(exact_u128_ratio_to_f64(
