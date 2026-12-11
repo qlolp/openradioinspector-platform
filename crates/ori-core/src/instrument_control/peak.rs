@@ -412,7 +412,7 @@ async fn narrow(stream: &Stream<'_>, hz: u64, job: &Value) -> ApiResult<Value> {
     } else {
         json!({"operation":"acquire.raw","parameters":{"start_hz":lo,"stop_hz":lo+100_000,"points":100}})
     };
-    let artifact = operation(stream, params, Some(job)).await?;
+    let artifact = operation(stream, params, Some(job), &crate::new_id()).await?;
     let id = artifact["id"]
         .as_str()
         .ok_or_else(|| ApiError::unavailable("missing_detail_artifact"))?;
@@ -461,18 +461,18 @@ async fn operation(
     stream: &Stream<'_>,
     params: Value,
     cancel_if: Option<&Value>,
+    client: &str,
 ) -> ApiResult<Value> {
     let service = stream
         .core
         .instrument_control
         .get()
         .ok_or_else(|| ApiError::unavailable("instrument_unavailable"))?;
-    let client = crate::new_id();
     let initial = service
         .submit_owned(
             &stream.target,
             &serde_json::to_vec(&params).expect("fixed raw parameters"),
-            Some(&client),
+            Some(client),
             stream.auth.clone(),
             None,
             stream
@@ -489,7 +489,7 @@ async fn operation(
     loop {
         let value = service
             .coordinator
-            .get(&stream.target, id, Some(&client))
+            .get(&stream.target, id, Some(client))
             .map_err(http::api)?;
         match value["state"].as_str() {
             Some("succeeded") => return Ok(value["result"]["artifact"].clone()),
@@ -721,25 +721,30 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // acquire.raw pauses live monitoring ownership. Exit via an
-                // explicit lab lease so monitor.resume is authorized, then
-                // release before reading the restored wide sweep.
+                // acquire.raw pauses live monitoring ownership. One instrument
+                // client must own lease.acquire → monitor.resume → lease.release;
+                // a fresh client each call cannot see the lease and fails with
+                // LabLeaseRequired.
+                let client = crate::new_id();
                 operation(
                     &t,
                     json!({"operation":"lease.acquire","parameters":{"acknowledge_rf":true}}),
                     None,
+                    &client,
                 )
                 .await?;
                 let resumed = operation(
                     &t,
                     json!({"operation":"monitor.resume","parameters":{}}),
                     None,
+                    &client,
                 )
                 .await;
                 let _ = operation(
                     &t,
                     json!({"operation":"lease.release","parameters":{}}),
                     None,
+                    &client,
                 )
                 .await;
                 resumed?;
