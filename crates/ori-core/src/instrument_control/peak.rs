@@ -146,7 +146,7 @@ fn issue(job: &mut Value, role: &str, err: ApiError) {
     job["errors"]
         .as_array_mut()
         .unwrap()
-        .push(json!({"role":role,"message":err.message}));
+        .push(json!({"role":role,"code":err.code,"message":err.message}));
 }
 
 struct Stream<'a> {
@@ -696,11 +696,7 @@ async fn perform(
             Ok(row) => {
                 source(job, "rf", "during", &row);
                 if r.borrowed.is_some() {
-                    // Live owner retained: profile was never retuned. Expose
-                    // rf_restored so stand/trial gates that require the flag
-                    // accept the continued survey as verified return.
                     job["rf_continued"] = json!(true);
-                    job["rf_restored"] = json!(true);
                 }
             }
             Err(e) => issue(job, "rf", e),
@@ -729,27 +725,52 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // acquire.raw is one-shot scanraw (no lab). It can still leave
-                // the live poll without a fresh qualifying wide sweep; re-assert
-                // the session receive window in monitoring (no lab lease).
+                // Live monitoring often yields no fresh prepared sweep after
+                // instrument acquire.raw. Prove the wide grid with another
+                // one-shot scanraw of the session window (no lab lease).
                 let s = &t.definition["settings"];
                 let client = crate::new_id();
-                operation(
+                let restored = operation(
                     &t,
                     json!({
-                        "operation":"receive.configure",
+                        "operation":"acquire.raw",
                         "parameters":{
                             "start_hz":s["start_hz"],
                             "stop_hz":s["stop_hz"],
-                            "points":s["points"],
-                            "rbw_hz":s["rbw_hz"]
+                            "points":s["points"]
                         }
                     }),
                     None,
                     &client,
                 )
                 .await?;
-                t.original(&crate::utc_now(), None).await
+                let artifact = restored
+                    .get("artifact")
+                    .cloned()
+                    .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
+                let id = artifact["id"]
+                    .as_str()
+                    .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
+                let item = t
+                    .core
+                    .archive()?
+                    .get_artifact(&t.target.session_id, &t.target.stream_id, id)
+                    .await?
+                    .ok_or_else(|| ApiError::missing("peak_restore_not_found"))?;
+                let raw = crate::http::instrument_artifact_json(&item)?;
+                Ok(json!({
+                    "session_id": t.target.session_id,
+                    "stream_id": t.target.stream_id,
+                    "id": id,
+                    "frequencies_hz": raw["frequencies_hz"],
+                    "levels": raw["levels"],
+                    "level_unit": raw["level_unit"],
+                    "interval": {
+                        "started_at": raw["started_at"],
+                        "ended_at": raw["ended_at"]
+                    },
+                    "settings": raw.get("settings").cloned().unwrap_or(Value::Null)
+                }))
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
                 start_and_read(&t, None).await
