@@ -149,24 +149,6 @@ fn issue(job: &mut Value, role: &str, err: ApiError) {
         .push(json!({"role":role,"code":err.code,"message":err.message}));
 }
 
-/// Monitoring uses an inclusive 10 kHz raster; scanraw uses (stop-start)/points.
-/// Live restore may prove the session window with scanraw — accept same start and count.
-fn wide_grid_restored(before: Option<&Value>, row: &Value, definition: &Value) -> bool {
-    let Some(after) = row.get("frequencies_hz") else {
-        return false;
-    };
-    if before == Some(after) {
-        return true;
-    }
-    let start = definition["start_hz"].as_u64();
-    let points = definition["points"].as_u64();
-    let Some(freqs) = after.as_array() else {
-        return false;
-    };
-    start == freqs.first().and_then(Value::as_u64)
-        && points == Some(freqs.len() as u64)
-}
-
 struct Stream<'a> {
     core: &'a Arc<Core>,
     auth: &'a AuthReceipt,
@@ -280,6 +262,39 @@ impl<'a> Stream<'a> {
         }
         http::connect(self.core, &self.target, op, self.auth.clone(), args).await?;
         Ok(())
+    }
+    /// Live borrowed tinySA keeps monitoring after the narrow scanraw, but those
+    /// sweeps carry the control profile, so `original` never qualifies them.
+    /// Accept a fresh monitoring sweep only when its full frequency array equals
+    /// the grid recorded before the check.
+    async fn monitoring_on_grid(&self, after: &str, grid: &Value) -> ApiResult<Value> {
+        let until = Instant::now() + Duration::from_secs(16);
+        let archive = self.core.archive()?;
+        loop {
+            if let Some(owner) = &self.borrowed {
+                owner.check()?;
+            }
+            let rows = archive
+                .list_sweeps(&self.target.session_id, Some(&self.target.stream_id), 4)
+                .await?;
+            for row in rows.iter().rev() {
+                if row["interval"]["started_at"]
+                    .as_str()
+                    .is_none_or(|t| t < after)
+                {
+                    continue;
+                }
+                if row["levels"].as_array().is_some_and(|l| !l.is_empty())
+                    && &row["frequencies_hz"] == grid
+                {
+                    return Ok(row.clone());
+                }
+            }
+            if Instant::now() >= until {
+                return Err(ApiError::unavailable("fresh_monitoring_grid_missing"));
+            }
+            sleep(Duration::from_millis(180)).await;
+        }
     }
     async fn close(&self) -> ApiResult<()> {
         if self.borrowed.is_none() {
@@ -743,10 +758,9 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // Re-assert the monitoring window, then prefer a fresh prepared
-                // sweep. If the live poll is still recovering from narrow
-                // scanraw, prove the session window with another scanraw
-                // (axis differs from the 10 kHz monitoring raster).
+                // Live owner keeps monitoring the session window. Prove the
+                // return with a fresh monitoring sweep on the exact grid
+                // recorded before the check; a scanraw axis is not that grid.
                 let s = &t.definition["settings"];
                 let client = crate::new_id();
                 operation(
@@ -765,53 +779,10 @@ async fn perform(
                 )
                 .await?;
                 let after = crate::utc_now();
-                match t.original(&after, None).await {
-                    Ok(row) => Ok(row),
-                    Err(_) => {
-                        let restored = operation(
-                            &t,
-                            json!({
-                                "operation":"acquire.raw",
-                                "parameters":{
-                                    "start_hz":s["start_hz"],
-                                    "stop_hz":s["stop_hz"],
-                                    "points":s["points"]
-                                }
-                            }),
-                            None,
-                            &client,
-                        )
-                        .await?;
-                        let artifact = restored
-                            .get("artifact")
-                            .cloned()
-                            .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
-                        let id = artifact["id"]
-                            .as_str()
-                            .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
-                        let item = t
-                            .core
-                            .archive()?
-                            .get_artifact(&t.target.session_id, &t.target.stream_id, id)
-                            .await?
-                            .ok_or_else(|| ApiError::missing("peak_restore_not_found"))?;
-                        let raw = crate::http::instrument_artifact_json(&item)?;
-                        Ok(json!({
-                            "session_id": t.target.session_id,
-                            "stream_id": t.target.stream_id,
-                            "id": id,
-                            "frequencies_hz": raw["frequencies_hz"],
-                            "levels": raw["levels"],
-                            "level_unit": raw["level_unit"],
-                            "interval": {
-                                "started_at": raw["started_at"],
-                                "ended_at": raw["ended_at"]
-                            },
-                            "settings": raw.get("settings").cloned().unwrap_or(Value::Null),
-                            "peak_restore": "scanraw_window"
-                        }))
-                    }
-                }
+                let grid = grid_before
+                    .as_ref()
+                    .ok_or_else(|| ApiError::unavailable("peak_grid_before_missing"))?;
+                t.monitoring_on_grid(&after, grid).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
                 start_and_read(&t, None).await
@@ -819,9 +790,7 @@ async fn perform(
         }
         .await;
         match result {
-            Ok(row)
-                if !wide_grid_restored(grid_before.as_ref(), &row, &t.definition["settings"]) =>
-            {
+            Ok(row) if grid_before.as_ref() != Some(&row["frequencies_hz"]) => {
                 issue(
                     job,
                     "tiny",
