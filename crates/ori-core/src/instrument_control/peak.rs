@@ -721,9 +721,28 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // acquire.raw keeps monitoring mode. monitor.resume requires an
-                // active lab lease and lab mode; calling it here fails the live
-                // three-receiver peak path with LabLeaseRequired.
+                // acquire.raw pauses live monitoring ownership. Exit via an
+                // explicit lab lease so monitor.resume is authorized, then
+                // release before reading the restored wide sweep.
+                operation(
+                    &t,
+                    json!({"operation":"lease.acquire","parameters":{"acknowledge_rf":true}}),
+                    None,
+                )
+                .await?;
+                let resumed = operation(
+                    &t,
+                    json!({"operation":"monitor.resume","parameters":{}}),
+                    None,
+                )
+                .await;
+                let _ = operation(
+                    &t,
+                    json!({"operation":"lease.release","parameters":{}}),
+                    None,
+                )
+                .await;
+                resumed?;
                 t.original(&crate::utc_now(), None).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
