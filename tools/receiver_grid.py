@@ -87,7 +87,27 @@ class Node:
         counts = {'sweep': 0, 'observation': 0}
         seen = {sid + '-' + k: set() for k in ('tiny', 'rf', 'ar')}
         partial = dest.with_name(dest.name + '.' + uuid4().hex + '.partial')
-        with self.open(self.base + path + '/archive/export.ndjson', timeout=90) as response, partial.open('xb') as out:
+        url = self.base + path + '/archive/export.ndjson'
+        response = None
+        last_error = None
+        for attempt in range(5):
+            try:
+                response = self.open(url, timeout=90)
+                break
+            except HTTPError as exc:
+                body = exc.read(2048).decode(errors='replace')
+                last_error = RuntimeError(f'{path}/archive/export.ndjson returned {exc.code}: {body}')
+                if exc.code not in (503, 429) or attempt == 4:
+                    raise last_error from exc
+                time.sleep(1.5 * (attempt + 1))
+            except TimeoutError as exc:
+                last_error = TimeoutError(f'Core request timed out at {path}/archive/export.ndjson')
+                if attempt == 4:
+                    raise last_error from exc
+                time.sleep(1.5 * (attempt + 1))
+        if response is None:
+            raise last_error or RuntimeError(f'{path}/archive/export.ndjson failed')
+        with response, partial.open('xb') as out:
             header = response.readline()
             meta = json.loads(header)
             if (meta.get('session_id'), meta.get('format'), meta.get('format_version')) != (
@@ -166,6 +186,8 @@ def capture(node, folder, draft, timeout):
             node.request(path + '/stop', {})
             if any(r['alive'] for r in node.request(path + '/workers')):
                 raise RuntimeError('Session stop left an active receiver')
+            # Let archive checkpoint / QoS release before opening a live export cursor.
+            time.sleep(1.5)
             settings = draft['streams'][0]['settings']
             grid = list(range(settings['start_hz'], settings['stop_hz'] + 1, STEP))
             seen = node.export(path, sid, folder / 'originals.ndjson', grid)
@@ -259,7 +281,9 @@ def acquire(args, node, plan, ports):
             except (TimeoutError, RuntimeError) as exc:
                 save(folder / 'failure.json', {'error': str(exc)})
                 transient = ('unread bytes before command', 'Window timed out', 'Core request timed out',
-                             'instrument I/O deadline exceeded', 'После запроса конфигурации C0')
+                             'instrument I/O deadline exceeded', 'После запроса конфигурации C0',
+                             'returned 503', 'archive_export_busy', 'acquisition_pressure',
+                             'archive_queue_full')
                 if attempt == 2 or not any(msg in str(exc) for msg in transient):
                     raise
                 time.sleep(2)
