@@ -297,12 +297,7 @@ pub fn build_conclusion(
                 }
             }
         }
-        registered_summary(
-            thr,
-            counts,
-            &window.frequencies_hz,
-            window.items.len(),
-        )
+        registered_summary(thr, counts, &window.frequencies_hz, window.items.len())
     });
 
     let mut limits: Vec<DisclaimerEntry> = LIMITS

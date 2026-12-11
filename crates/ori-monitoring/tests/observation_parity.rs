@@ -7,7 +7,7 @@
 //! Python canonical float spelling, so `-0.0` and exponent thresholds stay exact.
 
 use ori_contracts::parse_json_value;
-use ori_monitoring::conclusion::{build_conclusion, WindowObservationInput};
+use ori_monitoring::conclusion::{WindowObservationInput, build_conclusion};
 use ori_monitoring::intercept::summarize_intercept_micros;
 use ori_monitoring::python_canonical_json;
 use serde_json::Value;
@@ -28,7 +28,11 @@ fn numbers(case: &Value, key: &str, name: &str) -> Vec<f64> {
         .as_array()
         .unwrap_or_else(|| panic!("{name}: {key} missing"))
         .iter()
-        .map(|value| value.as_f64().unwrap_or_else(|| panic!("{name}: non-numeric {key}")))
+        .map(|value| {
+            value
+                .as_f64()
+                .unwrap_or_else(|| panic!("{name}: non-numeric {key}"))
+        })
         .collect()
 }
 
@@ -61,11 +65,7 @@ fn intercept_oracle_matches_python_replays_and_fail_closed_errors() {
                 );
             }
             Err(message) => {
-                assert_eq!(
-                    message,
-                    case["expected_error"].as_str().unwrap(),
-                    "{name}"
-                );
+                assert_eq!(message, case["expected_error"].as_str().unwrap(), "{name}");
             }
         }
     }
@@ -102,11 +102,7 @@ fn observation_conclusion_matches_python_replays_and_fail_closed_errors() {
                 }
             }
             Err(message) => {
-                assert_eq!(
-                    message,
-                    case["expected_error"].as_str().unwrap(),
-                    "{name}"
-                );
+                assert_eq!(message, case["expected_error"].as_str().unwrap(), "{name}");
             }
         }
     }
