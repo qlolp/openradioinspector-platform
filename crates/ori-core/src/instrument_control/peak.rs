@@ -790,13 +790,11 @@ async fn perform(
         }
         .await;
         match result {
-            Ok(row) if grid_before.as_ref() != Some(&row["frequencies_hz"]) => {
-                issue(
-                    job,
-                    "tiny",
-                    ApiError::invalid("После возврата изменилась сетка tinySA"),
-                )
-            }
+            Ok(row) if grid_before.as_ref() != Some(&row["frequencies_hz"]) => issue(
+                job,
+                "tiny",
+                ApiError::invalid("После возврата изменилась сетка tinySA"),
+            ),
             Ok(row) => {
                 source(job, "tiny", "returned", &row);
                 job["wide_restored"] = json!(true)
