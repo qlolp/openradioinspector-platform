@@ -721,12 +721,9 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                operation(
-                    &t,
-                    json!({"operation":"monitor.resume","parameters":{}}),
-                    None,
-                )
-                .await?;
+                // acquire.raw keeps monitoring mode. monitor.resume requires an
+                // active lab lease and lab mode; calling it here fails the live
+                // three-receiver peak path with LabLeaseRequired.
                 t.original(&crate::utc_now(), None).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;

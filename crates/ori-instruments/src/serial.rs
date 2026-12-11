@@ -99,7 +99,15 @@ pub fn open(options: &SerialOptions) -> Result<SerialStream> {
         .write_data_terminal_ready(false)
         .map_err(serial_error)?;
     stream.write_request_to_send(false).map_err(serial_error)?;
+    // Windows CP210x/STM CDC: ClearBuffer::All after async open cancels overlapped
+    // I/O and makes the next read return os error 995. Sync serialport is fine;
+    // skip purge here so receive setup can talk to the instrument.
+    #[cfg(unix)]
     stream.clear(ClearBuffer::All).map_err(serial_error)?;
+    #[cfg(windows)]
+    {
+        let _ = ClearBuffer::All;
+    }
     Ok(stream)
 }
 fn serial_error(error: tokio_serial::Error) -> InstrumentError {
