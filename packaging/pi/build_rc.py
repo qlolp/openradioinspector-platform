@@ -11,6 +11,7 @@ import re
 import shlex
 import shutil
 import sqlite3
+import tarfile
 import subprocess
 import sys
 import tempfile
@@ -68,6 +69,43 @@ AMD64 = DebianPlatform(
     'openradioinspector-linux', 'ori-linux', 'OpenRadioInspector Linux', 'linux-serial',
     'Debian 12 and 13 (amd64)', 'docs/debian-amd64.md')
 PLATFORMS = {'pi-arm64': PI, 'linux-amd64': AMD64}
+
+
+DEBIAN12_GLIBC = (2, 36)
+# Private linux-amd64 runners may use a newer glibc than Debian 12. Such hosts link
+# GLIBC_2.38/2.39 symbols, so build against the glibc 2.36 ABI with pinned tools.
+GLIBC_BASELINE_TOOLS = (
+    ('https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz',
+     '3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a', 'zig-x86_64-linux-0.17.1/zig'),
+    ('https://github.com/rust-cross/cargo-zigbuild/releases/download/v0.24.1/'
+     'cargo-zigbuild-x86_64-unknown-linux-musl.tar.xz',
+     'f09b180a517af0e4dd4bffc921bb88e5ab705452a9dd948c61e489b3020c68c2',
+     'cargo-zigbuild-x86_64-unknown-linux-musl/cargo-zigbuild'),
+)
+
+
+def host_glibc():
+    match = re.fullmatch(r'glibc (\d+)\.(\d+)', os.confstr('CS_GNU_LIBC_VERSION') or '')
+    if not match:
+        raise ValueError('Cannot determine the build host glibc version')
+    return tuple(map(int, match.groups()))
+
+
+def glibc_baseline_cargo(env):
+    """Return the cargo arguments that target glibc 2.36 on a newer amd64 host."""
+    if host_glibc() <= DEBIAN12_GLIBC:
+        return ['cargo', 'build', '--target', AMD64.target]
+    from tools.release.pilot_toolchain import fetch_verified
+    cache = Path(env.get('ORI_GLIBC_BASELINE_TOOLS') or Path.home() / '.cache' / 'ori-glibc-baseline')
+    cache.mkdir(mode=0o700, parents=True, exist_ok=True)
+    for url, checksum, binary in GLIBC_BASELINE_TOOLS:
+        archive = cache / url.rsplit('/', 1)[1]
+        fetch_verified(url, archive, checksum)
+        if not (cache / binary).is_file():
+            with tarfile.open(archive) as bundle:
+                bundle.extractall(cache, filter='data')
+        env['PATH'] = os.pathsep.join((str((cache / binary).parent), env.get('PATH', '')))
+    return ['cargo', 'zigbuild', '--target', AMD64.target + '.2.36']
 
 
 def capture(*args, env=None):
@@ -257,7 +295,8 @@ def build_rc(output, rehearsal=None, *, distribution=False, profile=PI):
     if not any(name.endswith('.js') for name in ui) or not any(name.endswith('.css') for name in ui):
         raise ValueError('Expected the production Vite application and styles')
     metadata = native_notices.cargo_metadata(ROOT / 'Cargo.toml', profile.target, ['--no-default-features', '--features', 'ori-core/serial'])
-    subprocess.run(['cargo', 'build', '--locked', '--release', '--target', profile.target, '-p', 'ori-core', '-p', 'ori-runtime',
+    cargo = glibc_baseline_cargo(env) if profile == AMD64 else ['cargo', 'build', '--target', profile.target]
+    subprocess.run([*cargo, '--locked', '--release', '-p', 'ori-core', '-p', 'ori-runtime',
                     '--bins', '--no-default-features', '--features', 'ori-core/serial'], cwd=ROOT, env=env, check=True)
     binaries = Path(metadata['target_directory']) / profile.target / 'release'
     components = inventory_components(binaries, source, profile)
