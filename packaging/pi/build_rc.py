@@ -116,6 +116,15 @@ def glibc_baseline_cargo(env, profile):
             with tarfile.open(archive) as bundle:
                 bundle.extractall(cache, filter='data')
         env['PATH'] = os.pathsep.join((str((cache / binary).parent), env.get('PATH', '')))
+    if not shutil.which('cc', path=env['PATH']):
+        # cargo-zigbuild only replaces the linker for the target; host build scripts
+        # (proc-macro2, quote, libc) still invoke `cc`, which the arm64 runner lacks.
+        wrapper_dir = cache / 'host-cc'
+        wrapper_dir.mkdir(exist_ok=True)
+        wrapper = wrapper_dir / 'cc'
+        wrapper.write_text('#!/bin/sh\nexec zig cc "$@"\n', encoding='ascii')
+        wrapper.chmod(0o755)
+        env['PATH'] = os.pathsep.join((str(wrapper_dir), env['PATH']))
     return ['cargo', 'zigbuild', '--target', profile.target + '.2.36']
 
 
