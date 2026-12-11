@@ -95,6 +95,31 @@ jobs:
           py="$(command -v python3)"
           export CARGO_TARGET_DIR="$cache/target" CARGO_INCREMENTAL=0
           export ORI_TEST_PYTHON="${ORI_TEST_PYTHON:-$py}" ORI_TASKS_TEST_PYTHON="${ORI_TASKS_TEST_PYTHON:-$py}"
+          # Rust tests spawn the isolated scientific workers with `-I -m radioinspector.research_rpc`
+          # and `-m ori_research`, which need the root library and ori-research installed in the
+          # interpreter (docs/research-rpc.md, docs/research-worker.md). Provision that Python 3.15
+          # environment privately in the runner cache instead of installing system packages.
+          if [ -z "${ORI_RESEARCH_PYTHON:-}" ]; then
+            uv_bin="$(command -v uv || true)"
+            if [ -z "$uv_bin" ] && [ -x "$HOME/.local/bin/uv" ]; then uv_bin="$HOME/.local/bin/uv"; fi
+            if [ -z "$uv_bin" ]; then
+              echo "modern-rust: this runner needs uv to provision the Python 3.15 research interpreter" >&2
+              exit 1
+            fi
+            research_version="$(tr -d '[:space:]' < research/.python-version)"
+            research_venv="$cache/research-venv"
+            export UV_PYTHON_INSTALL_DIR="$cache/python" UV_CACHE_DIR="$cache/uv" UV_NO_PROGRESS=1
+            if [ ! -x "$research_venv/bin/python" ]; then
+              "$uv_bin" python install "$research_version"
+              "$uv_bin" venv --quiet --python "$research_version" "$research_venv"
+            fi
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --require-hashes --only-binary :all: -r research/requirements.lock
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --require-hashes -r research/build-requirements.lock
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --no-deps --no-build-isolation --reinstall ./research
+            "$uv_bin" pip install --quiet --python "$research_venv/bin/python" --no-index --no-deps --no-build-isolation --reinstall .
+            "$research_venv/bin/python" -I -B -c 'import ori_research, radioinspector.research_rpc, radioinspector.worker_io'
+            export ORI_RESEARCH_PYTHON="$research_venv/bin/python"
+          fi
           jobs="$(nproc)"
           if (( jobs > 8 )); then jobs=8; fi
           cargo fetch --locked
