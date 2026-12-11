@@ -149,6 +149,24 @@ fn issue(job: &mut Value, role: &str, err: ApiError) {
         .push(json!({"role":role,"code":err.code,"message":err.message}));
 }
 
+/// Monitoring uses an inclusive 10 kHz raster; scanraw uses (stop-start)/points.
+/// Live restore may prove the session window with scanraw — accept same start and count.
+fn wide_grid_restored(before: Option<&Value>, row: &Value, definition: &Value) -> bool {
+    let Some(after) = row.get("frequencies_hz") else {
+        return false;
+    };
+    if before == Some(after) {
+        return true;
+    }
+    let start = definition["start_hz"].as_u64();
+    let points = definition["points"].as_u64();
+    let Some(freqs) = after.as_array() else {
+        return false;
+    };
+    start == freqs.first().and_then(Value::as_u64)
+        && points == Some(freqs.len() as u64)
+}
+
 struct Stream<'a> {
     core: &'a Arc<Core>,
     auth: &'a AuthReceipt,
@@ -725,52 +743,75 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // Live monitoring often yields no fresh prepared sweep after
-                // instrument acquire.raw. Prove the wide grid with another
-                // one-shot scanraw of the session window (no lab lease).
+                // Re-assert the monitoring window, then prefer a fresh prepared
+                // sweep. If the live poll is still recovering from narrow
+                // scanraw, prove the session window with another scanraw
+                // (axis differs from the 10 kHz monitoring raster).
                 let s = &t.definition["settings"];
                 let client = crate::new_id();
-                let restored = operation(
+                operation(
                     &t,
                     json!({
-                        "operation":"acquire.raw",
+                        "operation":"receive.configure",
                         "parameters":{
                             "start_hz":s["start_hz"],
                             "stop_hz":s["stop_hz"],
-                            "points":s["points"]
+                            "points":s["points"],
+                            "rbw_hz":s["rbw_hz"]
                         }
                     }),
                     None,
                     &client,
                 )
                 .await?;
-                let artifact = restored
-                    .get("artifact")
-                    .cloned()
-                    .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
-                let id = artifact["id"]
-                    .as_str()
-                    .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
-                let item = t
-                    .core
-                    .archive()?
-                    .get_artifact(&t.target.session_id, &t.target.stream_id, id)
-                    .await?
-                    .ok_or_else(|| ApiError::missing("peak_restore_not_found"))?;
-                let raw = crate::http::instrument_artifact_json(&item)?;
-                Ok(json!({
-                    "session_id": t.target.session_id,
-                    "stream_id": t.target.stream_id,
-                    "id": id,
-                    "frequencies_hz": raw["frequencies_hz"],
-                    "levels": raw["levels"],
-                    "level_unit": raw["level_unit"],
-                    "interval": {
-                        "started_at": raw["started_at"],
-                        "ended_at": raw["ended_at"]
-                    },
-                    "settings": raw.get("settings").cloned().unwrap_or(Value::Null)
-                }))
+                let after = crate::utc_now();
+                match t.original(&after, None).await {
+                    Ok(row) => Ok(row),
+                    Err(_) => {
+                        let restored = operation(
+                            &t,
+                            json!({
+                                "operation":"acquire.raw",
+                                "parameters":{
+                                    "start_hz":s["start_hz"],
+                                    "stop_hz":s["stop_hz"],
+                                    "points":s["points"]
+                                }
+                            }),
+                            None,
+                            &client,
+                        )
+                        .await?;
+                        let artifact = restored
+                            .get("artifact")
+                            .cloned()
+                            .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
+                        let id = artifact["id"]
+                            .as_str()
+                            .ok_or_else(|| ApiError::unavailable("missing_restore_artifact"))?;
+                        let item = t
+                            .core
+                            .archive()?
+                            .get_artifact(&t.target.session_id, &t.target.stream_id, id)
+                            .await?
+                            .ok_or_else(|| ApiError::missing("peak_restore_not_found"))?;
+                        let raw = crate::http::instrument_artifact_json(&item)?;
+                        Ok(json!({
+                            "session_id": t.target.session_id,
+                            "stream_id": t.target.stream_id,
+                            "id": id,
+                            "frequencies_hz": raw["frequencies_hz"],
+                            "levels": raw["levels"],
+                            "level_unit": raw["level_unit"],
+                            "interval": {
+                                "started_at": raw["started_at"],
+                                "ended_at": raw["ended_at"]
+                            },
+                            "settings": raw.get("settings").cloned().unwrap_or(Value::Null),
+                            "peak_restore": "scanraw_window"
+                        }))
+                    }
+                }
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
                 start_and_read(&t, None).await
@@ -778,11 +819,15 @@ async fn perform(
         }
         .await;
         match result {
-            Ok(row) if grid_before.as_ref() != Some(&row["frequencies_hz"]) => issue(
-                job,
-                "tiny",
-                ApiError::invalid("После возврата изменилась сетка tinySA"),
-            ),
+            Ok(row)
+                if !wide_grid_restored(grid_before.as_ref(), &row, &t.definition["settings"]) =>
+            {
+                issue(
+                    job,
+                    "tiny",
+                    ApiError::invalid("После возврата изменилась сетка tinySA"),
+                )
+            }
             Ok(row) => {
                 source(job, "tiny", "returned", &row);
                 job["wide_restored"] = json!(true)
