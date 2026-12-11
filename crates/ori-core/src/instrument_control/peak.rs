@@ -412,7 +412,11 @@ async fn narrow(stream: &Stream<'_>, hz: u64, job: &Value) -> ApiResult<Value> {
     } else {
         json!({"operation":"acquire.raw","parameters":{"start_hz":lo,"stop_hz":lo+100_000,"points":100}})
     };
-    let artifact = operation(stream, params, Some(job), &crate::new_id()).await?;
+    let result = operation(stream, params, Some(job), &crate::new_id()).await?;
+    let artifact = result
+        .get("artifact")
+        .cloned()
+        .ok_or_else(|| ApiError::unavailable("missing_detail_artifact"))?;
     let id = artifact["id"]
         .as_str()
         .ok_or_else(|| ApiError::unavailable("missing_detail_artifact"))?;
@@ -492,7 +496,7 @@ async fn operation(
             .get(&stream.target, id, Some(client))
             .map_err(http::api)?;
         match value["state"].as_str() {
-            Some("succeeded") => return Ok(value["result"]["artifact"].clone()),
+            Some("succeeded") => return Ok(value["result"].clone()),
             Some("queued" | "running") => {}
             _ => return Err(ApiError::invalid(format!("tinySA: {}", value["error"]))),
         }
@@ -721,33 +725,27 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // acquire.raw pauses live monitoring ownership. One instrument
-                // client must own lease.acquire → monitor.resume → lease.release;
-                // a fresh client each call cannot see the lease and fails with
-                // LabLeaseRequired.
+                // acquire.raw pauses live monitoring. lease.acquire returns a
+                // lease_id that monitor.resume must present; resume clears the
+                // lease as it leaves lab mode.
                 let client = crate::new_id();
-                operation(
+                let acquired = operation(
                     &t,
                     json!({"operation":"lease.acquire","parameters":{"acknowledge_rf":true}}),
                     None,
                     &client,
                 )
                 .await?;
-                let resumed = operation(
+                let lease_id = acquired["lease_id"].as_str().ok_or_else(|| {
+                    ApiError::unavailable("missing_lab_lease_id")
+                })?;
+                operation(
                     &t,
-                    json!({"operation":"monitor.resume","parameters":{}}),
+                    json!({"operation":"monitor.resume","parameters":{},"lease_id":lease_id}),
                     None,
                     &client,
                 )
-                .await;
-                let _ = operation(
-                    &t,
-                    json!({"operation":"lease.release","parameters":{}}),
-                    None,
-                    &client,
-                )
-                .await;
-                resumed?;
+                .await?;
                 t.original(&crate::utc_now(), None).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
