@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 import tomllib
 import urllib.request
 import zipfile
@@ -122,3 +123,88 @@ if __name__ == "__main__":
     parser.add_argument("scratch", type=Path)
     args = parser.parse_args()
     print(private_windows_node(args.scratch.resolve()))
+
+
+# Android Field pins from clients/android/app/build.gradle.kts and docs/field/distribution.md.
+# SHA-256 values were computed from the archives downloaded from dl.google.com/android/repository.
+ANDROID_SDK_PACKAGES = (
+    ("platforms/android-36/android.jar", "platform-36_r02.zip",
+     "37607369a28c5b640b3a7998868d45898ebcb777565a0e85f9acf36f29631d2e", "android-36"),
+    ("build-tools/36.0.0/aapt2", "build-tools_r36_linux.zip",
+     "5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b", "36.0.0"),
+    ("platform-tools/adb", "platform-tools_r37.0.4-linux.zip",
+     "dc3b78d8707b2163a510bc6a4715315e7735df71282d5112544fceeb96ad9ec8", "platform-tools"),
+    ("ndk/28.2.13676358/source.properties", "android-ndk-r28c-linux.zip",
+     "dfb20d396df28ca02a8c708314b814a4d961dc9074f9a161932746f815aa552f", "28.2.13676358"),
+)
+ANDROID_SDK_REPOSITORY = "https://dl.google.com/android/repository/"
+
+
+def _extract_sdk_zip(archive, destination):
+    """Extract an SDK archive, keeping Unix modes and symlinks (zipfile drops both)."""
+    with zipfile.ZipFile(archive) as bundle:
+        for info in bundle.infolist():
+            target = destination / info.filename
+            if not target.resolve().is_relative_to(destination.resolve()):
+                raise ValueError(f"unsafe path in {archive.name}: {info.filename}")
+            mode = info.external_attr >> 16
+            if mode & 0o170000 == 0o120000:
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.symlink_to(bundle.read(info).decode())
+                continue
+            bundle.extract(info, destination)
+            if mode & 0o111 and target.is_file():
+                target.chmod(target.stat().st_mode | 0o111)
+
+
+def _java_home(env):
+    configured = env.get("JAVA_HOME")
+    if configured and (Path(configured) / "bin" / "java").is_file():
+        return Path(configured)
+    java = shutil.which("java", path=env.get("PATH", ""))
+    if java:
+        return Path(java).resolve().parent.parent
+    candidates = [Path.home() / "jdk17", *sorted((Path.home() / ".gradle" / "jdks").glob("*")),
+                  Path("/usr/lib/jvm/java-17-openjdk-amd64"), Path.home() / "jdk21"]
+    return next((path for path in candidates if (path / "bin" / "java").is_file()), None)
+
+
+def _sdk_complete(sdk):
+    return sdk is not None and all((Path(sdk) / marker).is_file() for marker, *_ in ANDROID_SDK_PACKAGES)
+
+
+def prepare_android(scratch, env):
+    """Point the Android build at a JDK and SDK, provisioning pinned SDK packages privately if needed."""
+    java_home = _java_home(env)
+    if java_home is None:
+        raise ValueError("Android build needs a JDK (JDK 17 or newer); set JAVA_HOME")
+    env["JAVA_HOME"] = str(java_home)
+    env["PATH"] = os.pathsep.join((str(java_home / "bin"), env.get("PATH", "")))
+
+    configured = env.get("ANDROID_HOME") or env.get("ANDROID_SDK_ROOT")
+    sdk = Path(configured) if configured else Path.home() / "android-sdk"
+    if not _sdk_complete(sdk):
+        private = Path(env.get("ORI_ANDROID_SDK_CACHE") or Path.home() / ".cache" / "ori-pilot-android-sdk")
+        if not _sdk_complete(private):
+            downloads = scratch / "android-sdk-downloads"
+            downloads.mkdir(exist_ok=True)
+            private.mkdir(mode=0o700, parents=True, exist_ok=True)
+            for marker, archive, checksum, destination in ANDROID_SDK_PACKAGES:
+                if (private / marker).is_file():
+                    continue
+                fetch_verified(ANDROID_SDK_REPOSITORY + archive, downloads / archive, checksum)
+                parent = (private / marker).parent.parent
+                parent.mkdir(parents=True, exist_ok=True)
+                with tempfile.TemporaryDirectory(dir=parent) as staging:
+                    _extract_sdk_zip(downloads / archive, Path(staging))
+                    roots = list(Path(staging).iterdir())
+                    if len(roots) != 1 or not roots[0].is_dir():
+                        raise ValueError(f"unexpected layout in {archive}")
+                    target = parent / destination
+                    if target.exists():
+                        shutil.rmtree(target)
+                    roots[0].rename(target)
+        if not _sdk_complete(private):
+            raise ValueError(f"Android SDK at {private} lacks API 36, Build Tools 36.0.0 or NDK 28.2.13676358")
+        sdk = private
+    env["ANDROID_HOME"] = env["ANDROID_SDK_ROOT"] = str(sdk)
