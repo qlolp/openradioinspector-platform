@@ -729,10 +729,26 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // acquire.raw is a one-shot scanraw: it does not enter lab mode
-                // and does not rewrite the monitoring receive grid. Calling
-                // lease.acquire/monitor.resume here forces an unnecessary lab
-                // pause and fails the live three-receiver path with unavailable.
+                // acquire.raw is one-shot scanraw (no lab). It can still leave
+                // the live poll without a fresh qualifying wide sweep; re-assert
+                // the session receive window in monitoring (no lab lease).
+                let s = &t.definition["settings"];
+                let client = crate::new_id();
+                operation(
+                    &t,
+                    json!({
+                        "operation":"receive.configure",
+                        "parameters":{
+                            "start_hz":s["start_hz"],
+                            "stop_hz":s["stop_hz"],
+                            "points":s["points"],
+                            "rbw_hz":s["rbw_hz"]
+                        }
+                    }),
+                    None,
+                    &client,
+                )
+                .await?;
                 t.original(&crate::utc_now(), None).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
