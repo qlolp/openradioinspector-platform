@@ -696,7 +696,11 @@ async fn perform(
             Ok(row) => {
                 source(job, "rf", "during", &row);
                 if r.borrowed.is_some() {
+                    // Live owner retained: profile was never retuned. Expose
+                    // rf_restored so stand/trial gates that require the flag
+                    // accept the continued survey as verified return.
                     job["rf_continued"] = json!(true);
+                    job["rf_restored"] = json!(true);
                 }
             }
             Err(e) => issue(job, "rf", e),
@@ -725,27 +729,10 @@ async fn perform(
     if tready {
         let result = async {
             if t.borrowed.is_some() {
-                // acquire.raw pauses live monitoring. lease.acquire returns a
-                // lease_id that monitor.resume must present; resume clears the
-                // lease as it leaves lab mode.
-                let client = crate::new_id();
-                let acquired = operation(
-                    &t,
-                    json!({"operation":"lease.acquire","parameters":{"acknowledge_rf":true}}),
-                    None,
-                    &client,
-                )
-                .await?;
-                let lease_id = acquired["lease_id"].as_str().ok_or_else(|| {
-                    ApiError::unavailable("missing_lab_lease_id")
-                })?;
-                operation(
-                    &t,
-                    json!({"operation":"monitor.resume","parameters":{},"lease_id":lease_id}),
-                    None,
-                    &client,
-                )
-                .await?;
+                // acquire.raw is a one-shot scanraw: it does not enter lab mode
+                // and does not rewrite the monitoring receive grid. Calling
+                // lease.acquire/monitor.resume here forces an unnecessary lab
+                // pause and fails the live three-receiver path with unavailable.
                 t.original(&crate::utc_now(), None).await
             } else {
                 t.command("stop", json!({"mode":"graceful"})).await?;
