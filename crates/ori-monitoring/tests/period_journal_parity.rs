@@ -11,7 +11,8 @@ use std::collections::BTreeMap;
 
 use ori_contracts::parse_json_value;
 use ori_monitoring::journal::{
-    build_journal_envelope, JournalEventEntry, JournalEventsInput, JournalRequest, JournalSweepInput,
+    JournalEventEntry, JournalEventsInput, JournalRequest, JournalSweepInput,
+    build_journal_envelope,
 };
 use ori_monitoring::period::{PeriodBuilder, PeriodRequest, PeriodSweepInput};
 use ori_monitoring::python_canonical_json;
@@ -45,7 +46,11 @@ fn numbers(value: &Value, key: &str, name: &str) -> Vec<f64> {
         .as_array()
         .unwrap_or_else(|| panic!("{name}: {key} missing"))
         .iter()
-        .map(|value| value.as_f64().unwrap_or_else(|| panic!("{name}: non-numeric {key}")))
+        .map(|value| {
+            value
+                .as_f64()
+                .unwrap_or_else(|| panic!("{name}: non-numeric {key}"))
+        })
         .collect()
 }
 
@@ -66,8 +71,7 @@ fn sha32(hex: &str, name: &str) -> [u8; 32] {
 }
 
 fn assert_refusal(expected: Option<&str>, message: &str, name: &str) {
-    let expected = expected
-        .unwrap_or_else(|| panic!("{name}: unexpected refusal: {message}"));
+    let expected = expected.unwrap_or_else(|| panic!("{name}: unexpected refusal: {message}"));
     assert_eq!(message, expected, "{name}");
 }
 
@@ -197,8 +201,14 @@ fn session_journal_matches_python_replays_and_fail_closed_errors() {
                 sequence: event["sequence"].as_u64().unwrap(),
                 event_type: event["event_type"].as_str().unwrap().to_owned(),
                 occurred_at: event["occurred_at"].as_str().unwrap().to_owned(),
-                stream_id: event.get("stream_id").and_then(Value::as_str).map(str::to_owned),
-                state: event.get("state").and_then(Value::as_str).map(str::to_owned),
+                stream_id: event
+                    .get("stream_id")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
+                state: event
+                    .get("state")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned),
             })
             .collect();
         let journal_input = JournalEventsInput {
