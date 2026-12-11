@@ -375,6 +375,8 @@ def build(target, revision, destination, *, signing="engineering"):
                 run(npm, "run", "build", "--", "--ci", "--", "--locked", cwd=ROOT / "clients/windows")
                 files = [one(ROOT / "clients/windows/target/release/bundle/nsis", "*.exe")]
         elif target == "android":
+            from tools.release import pilot_toolchain
+            pilot_toolchain.prepare_android(out, env)
             android = ROOT / "clients/android"
             run("cargo", "test", "--locked", "-p", "ori-android-field")
             run("bash", "gradlew", "--no-daemon", ":app:testDebugUnitTest",
