@@ -122,7 +122,14 @@ def glibc_baseline_cargo(env, profile):
         wrapper_dir = cache / 'host-cc'
         wrapper_dir.mkdir(exist_ok=True)
         wrapper = wrapper_dir / 'cc'
-        wrapper.write_text('#!/bin/sh\nexec zig cc "$@"\n', encoding='ascii')
+        # rustc links aarch64 host build scripts with GNU ld's -Wl,--fix-cortex-a53-843419,
+        # which zig cc rejects; drop only that flag.
+        wrapper.write_text('#!/bin/sh\n'
+                           'for arg do\n'
+                           '  shift\n'
+                           '  case $arg in -Wl,--fix-cortex-a53-843419) ;; *) set -- "$@" "$arg" ;; esac\n'
+                           'done\n'
+                           'exec zig cc "$@"\n', encoding='ascii')
         wrapper.chmod(0o755)
         env['PATH'] = os.pathsep.join((str(wrapper_dir), env['PATH']))
     return ['cargo', 'zigbuild', '--target', profile.target + '.2.36']
