@@ -222,6 +222,29 @@ class PilotPackageTests(unittest.TestCase):
                 actions = [c[0][2] for c in calls if "signing_keychain.py" in c[0][1]]
                 self.assertEqual(actions, ["prepare", "cleanup"])
 
+    def test_engineering_debian_rc_names_with_tilde_are_staged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sha = "2" * 40
+            for target, name in (
+                ("pi", "openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb"),
+                ("linux-amd64", "openradioinspector-linux_0.4.0~rc.1-1_amd64.deb"),
+            ):
+                deb = root / name
+                deb.write_bytes(b"engineering-deb-" + target.encode())
+                dest = root / f"engineering-{target}"
+                manifest = pilot.stage([deb], dest, sha, target)
+                self.assertEqual(manifest["files"][0]["name"], name)
+                self.assertEqual(pilot.verify(dest, sha, target), manifest)
+            traversal = root / "escape"
+            traversal.mkdir()
+            (traversal / "pilot.json").write_text(json.dumps({
+                "channel": "engineering-pilot", "platform": "linux-amd64", "source_sha": sha,
+                "files": [{"name": "../x~y.deb", "bytes": 1, "sha256": "0" * 64}],
+            }), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "unexpected pilot (inventory|filename)"):
+                pilot.verify(traversal, sha, "linux-amd64")
+
     def test_authenticode_and_distribution_signing_modes_and_fail_closed_checks(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
