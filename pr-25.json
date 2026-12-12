@@ -1,0 +1,27 @@
+{
+  "number": 25,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить fail-closed публикацию и проверку закрытых пилотов в Gitea Releases",
+  "body": "Добавляет автономную утилиту `tools/release/gitea_pilot_release.py` (`plan`, `publish`, `verify-remote`) для безопасной публикации проверенных каталогов `pilot-packages/<SHA>/<цель>` в приватный релиз Gitea (без обращения к GitHub).\n\n### Ключевые гарантии (fail-closed)\n- Только `https://` сервер Gitea; адреса `github.com`, `http://`, встроенные учётные данные в URL и HTTP-редиректы отклоняются.\n- Токен читается только из `ORI_GITEA_TOKEN` или `--token-file` (на POSIX строго `0600`).\n- Проверяет `private=true` у целевого репозитория, наличие коммита `<SHA>` и отсутствие существующего тега.\n- Перепроверяет локальный пакет через `pilot_packages.verify`, поддерживает `--require-signing developer-id` (отклоняя `*-adhoc.dmg` и отсутствие `signing: \"developer-id\"` в `pilot.json`) и опциональный `--acceptance-receipt`.\n- Создаёт релиз сначала как `draft=true`, загружает файлы, `pilot.json` и `SHA256SUMS`, скачивает каждый файл обратно с того же origin для сверки размера и SHA-256 и переводит релиз из `draft` только при 100% совпадении.\n\n### Проверка\n- Локально (macOS arm64, Python 3.12): `23/23` тестов (`test_gitea_pilot_release`, `test_private_pilot_packages`, `test_gitea_native`) и `18/18` (`test_signed_release`, `test_gitea_pilot_release`), плюс `check_public_tree` — OK.\n- Синтетическая проверка на эфемерном локальном HTTP-сервере Gitea API; боевая публикация подписанного `Developer ID` DMG и аппаратная приёмка выполняются отдельно.",
+  "created_at": "2026-12-07T16:51:59+03:00",
+  "updated_at": "2026-12-07T22:16:09+03:00",
+  "merged_at": "2026-12-07T22:16:09+03:00",
+  "closed_at": "2026-12-07T22:16:09+03:00",
+  "merged": true,
+  "merge_commit_sha": "85c849339119860959485701b86d6809e24a9269",
+  "merge_base": "e03584f637afca32bb93e3aa53d2de0942d5adb2",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/25",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/25/head",
+    "sha": "cb2d189d044dd028f2f1b59ee92150b1ecb37893"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

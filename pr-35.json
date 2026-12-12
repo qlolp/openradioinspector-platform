@@ -1,0 +1,27 @@
+{
+  "number": 35,
+  "state": "closed",
+  "draft": false,
+  "title": "perf(rust): ускорение горячих путей ori-monitoring, ori-contracts, ori-archive и ori-core",
+  "body": "## Сводка\nСерия неконфликтующих оптимизаций горячих путей Rust-ядра с полным сохранением побитового паритета с Python (`arbitrary_precision`, `float_roundtrip`, `-0.0` vs `+0.0`, `$serde_json::private::Number`, `PRAGMA synchronous = FULL`, `lto = \"thin\"`). Не затрагивает файлы открытых PR `#17`–`#18` и `#31`–`#34`.\n\n### Ключевые оптимизации\n- **`ori-monitoring` (`detector.rs`, `canonical.rs`, `rfe.rs`):**\n  - Предвычисление `thresholds_db`, байтов отпечатка `baseline`, префикса сетки частот и размера фиксированных полей состояния в `Detector::new`.\n  - Потоковое SHA-256 хеширование канонического JSON без промежуточной ~50–400 КБ аллокации строки (`Sha256Sink`) и проверка бюджета канонического JSON без аллокации (`CountSink`), стековое форматирование `u64`/`i64` и блочное экранирование строк.\n  - Обновление `DetectorState` in-place с переиспользованием строк `window` без клонирования 65 тыс. элементов и без сериализации чернового чекпоинта на каждом свипе.\n  - Слияние интервалов `allowed` и двухкурсорный проход $O(A \\log A + N)$ вместо $O(A \\times N)$ линейного поиска на каждом бине.\n  - `build_baseline`: единый переиспользуемый буфер колонки и $O(M)$ `select_nth_unstable_by` (с точным fallback на стабильную сортировку при смешанных `-0.0`/`+0.0` для побитового сохранения знака нуля).\n  - `rfe.rs`: чтение `&JSONObject` напрямую без `json!(settings)` deep-clone на каждом свипе.\n- **`ori-contracts` (`codec.rs`) и `ori-archive` (`json.rs`, `schema.rs`, `validate.rs`, `queries.rs`, `writer.rs`, `rows.rs`, `sweep_summaries.rs`, `domains.rs`, `session_queries.rs`, `outbox.rs`):**\n  - Быстрый срез unescaped UTF-8 строк в `JsonSyntax::string`.\n  - Перевод `ori_archive::json::parse_json_value` на однопроходный парсер `ori_contracts::parse_json_value` с сохранением сортировки ключей `Value::Object` и точного маппинга вариантов `ArchiveError` (вместо трёхпроходной перетокенизации через `RawValue`).\n  - Zero-copy `ctx.get_raw(0).as_str()` в SQLite UDF `context_utc` / `context_utf8`, быстрый 27-байтовый валидатор канонического `YYYY-MM-DDTHH:MM:SS.ffffffZ` в `validate::utc` (с проверкой високосных лет и fallback на `chrono`), `prepare_cached` (кеш на 128 выражений + явная фича `rusqlite/cache` в `ori-archive/Cargo.toml`) и безбуферный `actor::check_response_size` вместо `serde_json::to_vec(...)?.len()` (плюс устранение двойного списания бюджета в `queries::room_visits`).\n- **`ori-guard` (`history.rs`) и `ori-core` (`room_visits.rs`, `history.rs`):**\n  - Удаление лишнего 4096-узлового `BTreeMap<u64, usize>` на каждом свипе в `ori_guard::history`.\n  - Битовая маска источников вместо аллокации `BTreeSet<&'static str>` на каждом бине (`4.1M` итераций), вынос `standard` и проверки `GAP_US` из внутреннего цикла в `ori_core::room_visits`.\n  - $O(\\log N)$ `partition_point` по монотонной сетке `grid_hz` (с сохранением tie-break по минимальному индексу и fallback для несортированных входов) и потоковый `ShaWriter` без 4096 `String`-аллокаций на свип в `ori_core::history`.\n\n### Микробенчмарки (`cargo test --release`, Apple M1, свипы по 4096 бинов)\n| Операция | До (`main` @ `8eb8f5d`) | После | Ускорение |\n|---|---:|---:|---:|\n| `build_baseline` (`128 × 4096` свипов) | `58.33 ms` | `12.27 ms` | **4.75×** |\n| `Detector::step` (`1000 × 4096`, `allowed = []`) | `1604.12 ms` | `64.57 ms` | **24.8×** |\n| `Detector::step` (`1000 × 4096`, `allowed = 64` правила) | `2076.77 ms` | `63.27 ms` | **32.8×** |\n| `ori_contracts::parse_json_value` (`500 × 4096` свипов) | `397.50 ms` | `312.61 ms` | **1.27×** |\n\n### Проверки\n- `cargo fmt --all -- --check`\n- `cargo clippy --workspace --all-features --all-targets --locked --offline -- -D warnings`\n- `cargo test --locked --offline` (`ori-contracts`, `ori-monitoring` + новые регрессионные тесты на `-0.0`/`+0.0` и перекрывающиеся `allowed`-правила, `ori-archive`, `ori-guard`, `ori-core` unit + TLS/CLI/WebSocket/control/automation интеграционные пакеты)\n- Аппаратная приёмка на физических приборах в рамках этой облачной/синтетической проверки не запускалась (`hardware_tested: false`).",
+  "created_at": "2026-12-08T10:30:28+03:00",
+  "updated_at": "2026-12-08T15:28:05+03:00",
+  "merged_at": "2026-12-08T15:28:05+03:00",
+  "closed_at": "2026-12-08T15:28:05+03:00",
+  "merged": true,
+  "merge_commit_sha": "cc6eda5fa7e0617807c84f19f3c2ea72d8b52d39",
+  "merge_base": "8eb8f5dcedd715c47afdf5756306f40577d4441a",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/35",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/35/head",
+    "sha": "8ad5bfc1ffa4d4434f9a1733a67101289bc2301b"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

@@ -1,0 +1,27 @@
+{
+  "number": 76,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(packaging): find a JDK and provision the pinned Android SDK privately for the Android pilot package",
+  "body": "Android-пакеты падали на `ori-linux-x64` (684, 571): `JAVA_HOME is not set and no 'java' command could be found in your PATH`. На раннере JDK есть, но лежит вне PATH: `~/jdk21` (Temurin 21.0.11), а в `~/android-env.sh` задан `ANDROID_HOME=~/android-sdk`. В этом SDK только API 34 и Build Tools 34, NDK нет, а проект требует API 36, Build Tools 36.0.0 и NDK 28.2.13676358.\n\nЧто меняется (`tools/release/pilot_toolchain.py`, вызов из `pilot_packages.py` только для android):\n- JDK: берётся `JAVA_HOME`, иначе `java` из PATH, иначе `~/jdk17`, `~/.gradle/jdks/*`, системный JDK 17, затем `~/jdk21`.\n- SDK: берётся `ANDROID_HOME`/`ANDROID_SDK_ROOT`, иначе `~/android-sdk`, если там есть все нужные пакеты. Иначе недостающие пакеты скачиваются с dl.google.com в `~/.cache/ori-pilot-android-sdk` с проверкой SHA-256: platform-36_r02, build-tools_r36, platform-tools r37.0.4, NDK r28c. При распаковке сохраняются права на исполнение и симлинки. SDK пользователя не меняется, системные пакеты не ставятся.\n\nПроверка на box (Linux x86_64, без `java` в PATH, без Android SDK), JDK 17.0.21 и чистое окружение: SDK скачался и распаковался, `cargo test -p ori-android-field` 8 passed, Gradle BUILD SUCCESSFUL. Результат `pilot.json` для `7a3df9a6`:\n- `app-debug.apk`, 26243062 байт, sha256 `6d2bce1b0b2b0f15978dc28d053b4d3496b827da780956ef689cb5d297f66b61`\n- `app-release.aab`, 8108171 байт, sha256 `d0b58c60b94e32e9202e8451ff6411852db7fdba6a15f3bcb7b04897d2a6b27c`\n\n`clients/android/ci/verify-packages.py`: все 4 нативные библиотеки AArch64, PT_LOAD 16 KiB. `tests.test_private_pilot_packages` проходит.\n\nНа runner пакет ещё не собран. Workflow пакетов запускается только на `main`, а 730 на `ed0fe158` упал раньше, на `git fetch` (HTTP/2 INTERNAL_ERROR).\n\nНе мержить без ок Евгения.",
+  "created_at": "2026-12-11T19:04:16+03:00",
+  "updated_at": "2026-12-11T20:22:24+03:00",
+  "merged_at": "2026-12-11T20:22:24+03:00",
+  "closed_at": "2026-12-11T20:22:24+03:00",
+  "merged": true,
+  "merge_commit_sha": "1cac6b9a1d8e2f09c34a1d7eb1d00b914395b9db",
+  "merge_base": "ed0fe1587b2cdbdd40f647e04b8f21d8334d7343",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/76",
+  "github_number": null,
+  "head": {
+    "ref": "fix/android-pilot-jdk-sdk",
+    "sha": "7a3df9a631a09a650d2136cc8d415b3b6bf98927"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

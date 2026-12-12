@@ -1,0 +1,27 @@
+{
+  "number": 54,
+  "state": "closed",
+  "draft": false,
+  "title": "Полностековый срез POST /api/v1/sessions/{id}/sweep-intercept, Rust-порт ori_monitoring::intercept и экспорт в WebUI/Windows/macOS",
+  "body": "## Сводка среза дорожной карты границ наблюдения (`docs/observation-roadmap.md` / `docs/roadmap.md`)\n\n1. **Контракты, OpenAPI и `/api/v1` (Python + Rust `ori-core`):**\n   - Добавлен read-only маршрут `POST /api/v1/sessions/{id}/sweep-intercept` (бюджет запроса `8192` байта, запрет query-параметров, `features.sweep_intercept = true` в `/api/v1/capabilities`).\n   - Добавлен метод `sweep_intercept` в `SessionService`, `research_rpc`, `ori-core` (`http.rs`, `analysis.rs`), `contracts/runtime-extension-v1.json`, `contracts/fixtures/api-parity-inventory-v1.json` и перегенерированы все 20 контрактных артефактов (OpenAPI, Rust, Swift `ORIContracts`, TypeScript).\n2. **Побитово совместимый порт на Rust (`crates/ori-monitoring/src/intercept.rs`):**\n   - Реализован `ori_monitoring::intercept` (`periodic_scan_bounds`, оценки `lower` / `sequential` / `upper`, слепое время и гарантированные длительности) на точной двоично-рациональной микросекундной арифметике произвольной точности без ложных обещаний вероятности обнаружения (`detection_probability: None`).\n3. **Все три клиента (WebUI, Windows Tk, macOS SwiftUI `SpektrKomandy` + `DvoynoyObzor`):**\n   - В панели контекста `N1/N2` добавлен ввод `1…16` различных длительностей `(0, 86400]` с, строгая fail-closed валидация ответа, отображение сводки и выгрузка без потерь (`openradioinspector-sweep-intercept` v1 с сохранением исходного wire JSON `data`, круговоротно совместимая с `intercept_export` и `conclusion_export`).\n4. **Проверки и честные границы:**\n   - Добавлены и обновлены тесты в Python (`test_sweep_intercept_api.py`, `test_openapi_contract.py`, `test_research_rpc.py`, `test_http_rejected_analysis.py`, `test_api_parity.py`, `test_windows_sweep_occupancy.py`), Rust (`ori-monitoring`, `ori-contracts`, `test_scientific_http.py`), WebUI (`webui_sweep_context.cjs`) и Swift (`RuntimeContractTests`, `SweepOccupancyTests`, `SweepOccupancyModelTests`).\n   - Проверка синтетическая (`hardware_tested: false`, `проверено на оборудовании: нет`).",
+  "created_at": "2026-12-09T11:52:39+03:00",
+  "updated_at": "2026-12-09T12:15:14+03:00",
+  "merged_at": "2026-12-09T12:15:14+03:00",
+  "closed_at": "2026-12-09T12:15:14+03:00",
+  "merged": true,
+  "merge_commit_sha": "b3257be0ade70688c89887d33a7686aa916e3cf7",
+  "merge_base": "08898045a7c22beb0f00be3be705c0930de1d628",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/54",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/54/head",
+    "sha": "52944ac518fd198b8ef6888e91ae2cb622c83254"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

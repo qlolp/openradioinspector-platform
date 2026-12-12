@@ -1,0 +1,27 @@
+{
+  "number": 19,
+  "state": "closed",
+  "draft": false,
+  "title": "Исправить параметр запроса GET /api/v1/sessions/{id}/sweep-references в OpenAPI и контрактах",
+  "body": "Закрывает пункт 1 из очереди изменений `docs/platform-architecture.md`.\n\n### Что сделано\n- В `radioinspector/web/openapi.py` для `GET /api/v1/sessions/{id}/sweep-references` вместо недействующих `limit`/`offset` объявлен фактический необязательный фильтр `stream_id`.\n- Перегенерированы все 20 контрактных артефактов (`tools/contracts/generate.py --check` проходит).\n- Добавлены проверки реальных запросов и паритета Python/Rust (`tests/test_openapi_contract.py`, `tools/modernization/api_parity.py`, `crates/ori-core/tests/domain_candidate.rs`): запрос без фильтра, один `stream_id`, отказ 400 `invalid_request` на неизвестный, пустой или повторный параметр.\n\n### Проверено локально (синтетические данные, без оборудования)\n- `tools/contracts/generate.py --check`\n- `tests.test_openapi_contract` + `tests.test_sweep_references` (50/50)\n- `contracts/tests` (27/27), `contracts/tests/typescript.test.ts` (19/19), `swift-goldens` (21/21), `cargo test -p ori-contracts` (24/24)\n- `cargo test -p ori-core --test domain_candidate` (12/12)\n- `tools.modernization.api_parity --profile sources` (Python vs Rust `ori-core`: `pass`)",
+  "created_at": "2026-12-07T12:02:43+03:00",
+  "updated_at": "2026-12-07T22:16:05+03:00",
+  "merged_at": "2026-12-07T22:16:05+03:00",
+  "closed_at": "2026-12-07T22:16:05+03:00",
+  "merged": true,
+  "merge_commit_sha": "97b46eb4bd7a7badb8bab7f3a4cdf23fb27dfbd4",
+  "merge_base": "e03584f637afca32bb93e3aa53d2de0942d5adb2",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/19",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/19/head",
+    "sha": "dc2b9269bdcce994dc99c0860b341ca6e3fd2ee4"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

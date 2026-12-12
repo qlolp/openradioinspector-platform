@@ -1,0 +1,35 @@
+{
+  "number": 10,
+  "state": "closed",
+  "draft": true,
+  "title": "WIP: docs/operator-guide-inventory",
+  "body": "TV-11 import of docs/operator-guide-inventory (tip 61fbd23d105dd444ae930e58965e6185fc36e390). Draft only; do not merge automatically.",
+  "created_at": "2026-11-28T16:39:23+03:00",
+  "updated_at": "2026-12-09T15:39:19+03:00",
+  "merged_at": null,
+  "closed_at": "2026-12-09T15:39:19+03:00",
+  "merged": false,
+  "merge_commit_sha": null,
+  "merge_base": "0ca3048cb04af9a23471d095dba6b75655b53a26",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/10",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/10/head",
+    "sha": "61fbd23d105dd444ae930e58965e6185fc36e390"
+  },
+  "base": {
+    "ref": "release/binary-storefront",
+    "sha": ""
+  },
+  "comments": [
+    {
+      "id": 291,
+      "body": "Закрыто при наведении порядка в репозитории: коммит этой черновой ветки (`61fbd23d10`) уже полностью входит в историю `main` (`git merge-base --is-ancestor 61fbd23d10 main` — `0` коммитов поверх `main`, влито в составе интеграционного PR #11).",
+      "created_at": "2026-12-09T15:39:19+03:00",
+      "updated_at": "2026-12-09T15:39:19+03:00",
+      "author": "evgeny"
+    }
+  ]
+}

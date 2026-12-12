@@ -1,0 +1,27 @@
+{
+  "number": 42,
+  "state": "closed",
+  "draft": false,
+  "title": "feat(web): add Phase 4 AF fragment preview, capability-gated decode status, and isolated 2.4/5 GHz Wi-Fi inventory",
+  "body": "## Summary\nImplements the remaining Phase 4 (`0.7, capability-gated`) operator workflows from `docs/product-spectrum-guard-roadmap.md` and `docs/signal-decode-capabilities.md`:\n\n1. **Quick AF fragment preview & window presets (`AudioEvidence.tsx`):**\n   - Adds inline `Play fragment` preview playback (`[data-play-fragment]`) over `/api/v1/monitoring-projects/{id}/events/{eventId}/audio/clip` with deterministic blob URL revocation on replacement and unmount.\n   - Adds one-click sample-window presets (`Full recording`, `First 5 s`, `Last 5 s`).\n2. **Fail-closed `/capabilities` decode readiness (`decode-capabilities.ts`, `DecodeCapabilitiesCard`):**\n   - Reads `audio_evidence_export`, `ardv1_rx_readback`, and explicit `digital_decoder_<standard> === true` capability flags from `/api/v1/capabilities` without ever claiming cryptographic traffic decryption.\n3. **Separate optional 2.4 / 5 GHz Wi-Fi inventory helper (`wifi-inventory.ts`, `WifiInventoryHelper.tsx`, `SignalIdWorkbench.tsx`):**\n   - Matches `radioinspector/wifi.py` 2.4 / 5 GHz channel-to-Hz mapping (`1..14`, `32..177`), supports site AP entry plus JSON import/export (`ori.wifi-inventory.v1` and `WifiNetwork.as_dict()` snapshots), and tags adapter RSSI as `calibration: \"uncalibrated_adapter_rssi\"`, `guard_dbm_mixed: false` so it is never mixed with Guard spectrum analyzer dBm baselines or thresholds.\n   - Shows advisory overlapping 2.4 / 5 GHz Wi-Fi channels in `SignalIdWorkbench` when an event falls within Wi-Fi spectrum.\n\n## Verification (`hardware_tested: false`)\n- `npm --prefix clients/web run format:check`\n- `vitest` (`tests/audio-evidence.test.tsx`, `tests/phase4-decode-wifi.test.tsx`, `tests/i18n.test.ts` — 10/10 passing)\n- `npm --prefix clients/web run build` & `tools/build_modern_web.py --check`\n- `git merge-tree --write-tree` verified conflict-free against PR #40 and PR #41",
+  "created_at": "2026-12-08T16:35:15+03:00",
+  "updated_at": "2026-12-08T17:14:05+03:00",
+  "merged_at": "2026-12-08T17:14:05+03:00",
+  "closed_at": "2026-12-08T17:14:05+03:00",
+  "merged": true,
+  "merge_commit_sha": "48c52e93a257038f4e1033b204b2a359689fe23e",
+  "merge_base": "e1342b2df7d999609f2372473d524f15b768faba",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/42",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/42/head",
+    "sha": "a3c0b9384e53bd33d89f060291602ff8b2e518b5"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

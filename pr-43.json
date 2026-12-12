@@ -1,0 +1,27 @@
+{
+  "number": 43,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(tests,docs): stabilize Aqua Tk viewport scrollregion check and update Phase 4 / CI docs",
+  "body": "## Summary\n1. **Aqua Tk `scrollregion` race fix (`tests/test_windows_monitoring.py`):**\n   - Ensures `visible_layout()` in `MonitoringTkTests._check_small_viewport` waits until `scroll_canvas['scrollregion']` has configured a bottom coordinate exceeding `scroll_canvas.winfo_height()` and `content.winfo_height() > 1` before calling `yview_moveto(1)`, re-applies `yview_moveto(1)` in the bounded `_run_tk_until` poll if `scrollregion` settled between ticks, and raises the default `_run_tk_until` deadline from `2s` to `5s` (keeping negative-timeout tests at `0.03s`).\n2. **Roadmap & CI documentation updates (`docs/product-spectrum-guard-roadmap.md`, `docs/ci-speedup-plans.md`):**\n   - Updates Phase 4 synthetic implementation status (`hardware_tested: false`).\n   - Documents the `pkg-config` + `libasound2-dev` (`alsa.pc`) host requirement on `ori-linux-x64` for `modern-rust.yaml` (`--all-features`, `ori-audio/native`).\n\n## Verification (`hardware_tested: false`)\n- `python -m unittest tests.test_windows_monitoring` (52/52 passing on macOS Aqua Tk)",
+  "created_at": "2026-12-08T17:41:18+03:00",
+  "updated_at": "2026-12-08T18:04:18+03:00",
+  "merged_at": "2026-12-08T18:04:18+03:00",
+  "closed_at": "2026-12-08T18:04:18+03:00",
+  "merged": true,
+  "merge_commit_sha": "328e65aa2eded7df56672c666909a85dee44ab9b",
+  "merge_base": "985c9dac69734aa87e6bbf320d8d096a505a5fae",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/43",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/43/head",
+    "sha": "de6e75cd559d2b3b68e8ea06e6c1b587af930c08"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

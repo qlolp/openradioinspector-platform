@@ -1,0 +1,27 @@
+{
+  "number": 53,
+  "state": "closed",
+  "draft": false,
+  "title": "Укрепление fail-closed инвариантов и побитово идентичное ускорение (1.5x–5.4x) архивных отчётов границ наблюдения",
+  "body": "## Сводка ревизии и оптимизации (`PRs #46`–`#52`)\n\n### Устранённые дефекты и fail-closed границы\n1. **Последовательный обход пересекающих `--until` свипов и перекрытий в потоке (`archive_reader.py`, `period_conclusion.py`, `session_journal.py`):** исключён пропуск более поздних свипов с `ended_at <= until` после длинного свипа с `ended_at > until`, а также занижение покрытия при вложенных интервалах (`running_max_end`).\n2. **Защита от переполнения `float64` и артефакта `-0.0` на экстремальных конечных уровнях `±1e308` (`archive_baseline.py`, `relative_period.py`, `mask_period.py`, `exceedance_period.py`, `candidate_dossier.py`, `report_text.py`):** безопасная медиана `(low * 0.5) + (high * 0.5)` при противоположных знаках, fail-closed отклонение бесконечных разностей под `np.errstate(over=\"ignore\", invalid=\"ignore\")` и нормализация `-0.0 -> 0.0`.\n3. **Защита от повреждённого SQLite-архива, ловушек `bool`/`int` и переполнения `float` (`archive_reader.py`, `session_journal.py`, `sweep_intercept.py`, `sweep_settings.py`):** строгие проверки `type(x) in (int, float)`, защита `float(value)` от `OverflowError` (`10**400`), проверка одиночных UTF-16 суррогатов, `NULL` в `payload_json`, кросс-потокового рассогласования `sweep_ingestion.stream_id`, экранирование управляющих символов/переводов строк в `event_type` и чтение файла маски с жёсткой границей `MAX_MASK_BYTES + 1` (`65537` байт).\n4. **Унификация ошибки перезаписи файла (`occupancy_export.py`):** человекочитаемый `ValueError` при `FileExistsError` по аналогии с остальными модулями экспорта.\n\n### Побитово идентичные оптимизации (проверено SHA-256 на архиве 20 000 свипов × 101 точка)\n- Векторизованы `relative_period` (**3.81×**), `mask_period` (**5.43×**), `candidate_dossier` (**2.27×**), `period_conclusion` (**2.00×**), `archive_baseline` (**1.59×**) и `session_journal` (**1.49×**) при 100% побайтовом совпадении всех JSON и текстовых отчётов.\n- Добавлен регрессионный набор `tests/test_archive_observation_hardening.py` (463 теста границ наблюдения под `python -W error` пройдены без предупреждений).",
+  "created_at": "2026-12-09T11:16:46+03:00",
+  "updated_at": "2026-12-09T11:52:08+03:00",
+  "merged_at": "2026-12-09T11:52:08+03:00",
+  "closed_at": "2026-12-09T11:52:08+03:00",
+  "merged": true,
+  "merge_commit_sha": "08898045a7c22beb0f00be3be705c0930de1d628",
+  "merge_base": "af092a85da1ef5dfbf771032dc70884103d76044",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/53",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/53/head",
+    "sha": "29c252c9fbb5100b2552fa3cc803a252fbafbdf8"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

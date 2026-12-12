@@ -1,0 +1,27 @@
+{
+  "number": 23,
+  "state": "closed",
+  "draft": false,
+  "title": "Исправить сброс состояния PeakCheck при смене сеанса и публикацию original при admit",
+  "body": "Исправления по итогам ревью PR #18 (`feature/verify-receiver-peak`).\n\n### Что исправлено\n1. **`crates/ori-core/src/instrument_control/peak.rs`**: `Checks::admit` теперь атомарно сохраняет поле `original` при постановке задачи в очередь, поэтому `GET /api/v1/sessions/{id}/peak-checks/{job}` сразу возвращает тот же `original`, что и `202 Accepted` (без окна гонки до середины `perform()`). Расширен модульный тест `checks_are_bounded_and_bound_to_the_original_session`.\n2. **`clients/web/src/PeakCheck.tsx`**: при смене `session`/`api` сбрасываются `check`, `pending`, `error` и `original`, а асинхронные ответы `start`, `poll` и `cancel` защищены счётчиком поколения `scopeGen`, чтобы запоздавший ответ прежнего сеанса не мог перезаписать состояние нового.\n3. **`clients/web/src/PeakCheck.tsx` и `macos/DvoynoyObzor/NativeDutyEvidencePane.swift`**: в итоговой строке возврата при `rf_continued == true` показывается статус продолжения обзора вместо вводящего в заблуждение `—`.\n\n### Проверено локально (синтетические данные, без оборудования)\n- `cargo fmt --all -- --check`\n- `cargo test --locked --offline -p ori-core --lib instrument_control::peak::tests`\n- `cargo clippy --locked --offline -p ori-core --lib -- -D warnings`",
+  "created_at": "2026-12-07T12:08:50+03:00",
+  "updated_at": "2026-12-09T16:06:50+03:00",
+  "merged_at": "2026-12-09T15:39:13+03:00",
+  "closed_at": "2026-12-09T15:39:13+03:00",
+  "merged": true,
+  "merge_commit_sha": "ee51426397909a7eac7a9ddf5397b0c2e2c35e2d",
+  "merge_base": "e6ecfa90518436336893683803d902358f694baa",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/23",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/23/head",
+    "sha": "58a336507e765559ef4436e32a8f116dcce17049"
+  },
+  "base": {
+    "ref": "feature/verify-receiver-peak",
+    "sha": ""
+  },
+  "comments": []
+}

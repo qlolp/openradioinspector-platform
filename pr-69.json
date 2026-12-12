@@ -1,0 +1,27 @@
+{
+  "number": 69,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(windows-stand): ClearBuffer, peak restore, export 503 retry",
+  "body": "## Summary\n- Skip `ClearBuffer::All` after async serial open on Windows (CP210x/STM CDC os error 995).\n- Live three-receiver peak-check: borrowed tinySA restore no longer calls `monitor.resume` (needs lab lease); re-read original sweep after `acquire.raw` which stays in monitoring.\n- `tools.receiver_grid` export retries HTTP 503/429 and waits briefly after stop so archive QoS can release.\n\n## Test plan\n- [ ] Rebuild `ori-core` with `serial` on DESKTOP-T4RRTC7\n- [ ] Full three-device functional harness: tinySA, AR-DV1, RF baseline→arm, receiver_grid 250–252.23, peak-check, analytics, cold reopen\n\nMerge only after Evgeny ok.",
+  "created_at": "2026-12-11T05:44:56+03:00",
+  "updated_at": "2026-12-11T11:37:21+03:00",
+  "merged_at": "2026-12-11T11:37:21+03:00",
+  "closed_at": "2026-12-11T11:37:21+03:00",
+  "merged": true,
+  "merge_commit_sha": "f68ad1983c06b0ea33d642dc55fb10851b9c24bb",
+  "merge_base": "f7661586925af0bbc8c2a6cca7785a4e113ee405",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/69",
+  "github_number": null,
+  "head": {
+    "ref": "fix/windows-stand-peak-export-serial",
+    "sha": "3e2c9da33eeed211f0203552d2380d5069652968"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

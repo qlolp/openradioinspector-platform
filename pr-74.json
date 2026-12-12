@@ -1,0 +1,27 @@
+{
+  "number": 74,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(packaging): drop the Cortex-A53 erratum linker flag that zig cc rejects in the host cc wrapper",
+  "body": "CI-прогон 725 (pi engineering на `main` a5d11e32) упал в `packaging/pi/build_rc.py`: host-обёртка `cc` из PR #73 вызывает `zig cc`, а rustc при линковке aarch64 host build-скриптов передаёт GNU ld-флаг `-Wl,--fix-cortex-a53-843419`, который `zig cc` не принимает (`unsupported linker arg: --fix-cortex-a53-843419`).\n\nИсправление: `packaging/pi/build_rc.py` — обёртка `cc` пропускает через себя все аргументы без изменений и убирает только точный аргумент `-Wl,--fix-cortex-a53-843419`; остальные флаги линковщика сохраняются. Diff — один файл, +8/−1.\n\nПроверка: обёртка прогнана с подставным `zig` — аргументы с пробелами, `*`, пустые строки и похожие флаги (`-Wl,--fix-cortex-a53-843419=x`, другие `-Wl,...`) сохраняются, снимается только точное совпадение. Эмулированная aarch64-сборка (qemu) прошла этап host build-скриптов, на котором падал CI.\n",
+  "created_at": "2026-12-11T13:35:45+03:00",
+  "updated_at": "2026-12-11T13:49:38+03:00",
+  "merged_at": "2026-12-11T13:49:38+03:00",
+  "closed_at": "2026-12-11T13:49:38+03:00",
+  "merged": true,
+  "merge_commit_sha": "ed0fe1587b2cdbdd40f647e04b8f21d8334d7343",
+  "merge_base": "a5d11e32c7537f8584c48204478c4553dc127334",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/74",
+  "github_number": null,
+  "head": {
+    "ref": "fix/pi-host-cc-cortex-a53-flag",
+    "sha": "16903ff03220d23ad5cdc9d671bfa27ea33bfc0f"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

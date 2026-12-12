@@ -1,0 +1,27 @@
+{
+  "number": 30,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить dispatch Rust-проверки workspace и планы ускорения CI",
+  "body": "Порядок слияния: 1) ci/native-pilot-speed-observability, 2) ci/build-parallelism-caches, 3) feat/workers-summary-counts, 4) ci/modern-rust-and-plans. Ветки стопкой; после слияния предыдущего PR diff следующего сужается автоматически.\n\n## Что и зачем\n\n- **`Modern Rust checks`** (`.gitea/workflows/modern-rust.yaml`): dispatch-only workflow на `ori-linux-x64` — `cargo fmt --check`, `cargo clippy --workspace --all-features --all-targets --locked -D warnings`, `cargo test --workspace --all-features --locked`. Закрывает дыру покрытия: Rust workspace (~193 тыс. строк) активно меняется, но native-pilot выполняет только legacy Python-профиль. Не входит в обязательные PR-контексты. Тулчейн 1.99.1 провижинится штатным `tools/release/pilot_toolchain.py` (проверенные SHA-256) в приватный кэш `~/.cache/ori-modern-rust` с проверкой владельца; `CARGO_TARGET_DIR`/`CARGO_HOME` постоянны — повторные прогоны собирают только изменённое. Checkout повторяет инварианты пилота: точный репозиторий, 40-hex SHA, depth=1, токен только в extraHeader и удаляется из окружения.\n- **`docs/ci-speedup-plans.md`**: статус наследия GitHub/Azure (неактивно, удаление требует подтверждения владельца), провижининг wheel-кэша pi5 (требует доступа к раннеру; контейнерная изоляция не менялась), планы измерений serde_json/SQLite/Tk-изоляции, дизайн шардинга Python-набора, оставшиеся modern-наборы (web/contracts/research) и интеграция WebUI с `/workers/counts`.\n- Тесты инвариантов workflow: `tests/test_gitea_modern_rust.py`.\n\n**Зависит от PR ветки `feat/workers-summary-counts`; порядок слияния: сначала предыдущие PR.**\n\n## Проверки\n\n- `tests.test_gitea_modern_rust`: 3/3 OK; `bash -n` распарсенного скрипта; YAML-валидация.\n- Локально на macOS-тулчейне той же версии: `cargo fmt --check`, `cargo test -p ori-contracts`, `cargo test -p ori-core --test device_candidate` 18/18.\n- Аудит ссылок документации: новые ссылки чистые.\n- **На раннере workflow ещё не выполнялся** — первый dispatch проверит провижининг и бюджет (timeout 90 мин, первый прогон — полная сборка).\n\n## Риски\n\nDispatch-only: не влияет на PR-гейты и обязательные контексты. Кэш принадлежит пользователю раннера и проверяется в шаге.\n",
+  "created_at": "2026-12-08T06:41:03+03:00",
+  "updated_at": "2026-12-08T07:52:55+03:00",
+  "merged_at": "2026-12-08T07:52:55+03:00",
+  "closed_at": "2026-12-08T07:52:55+03:00",
+  "merged": true,
+  "merge_commit_sha": "8eb8f5dcedd715c47afdf5756306f40577d4441a",
+  "merge_base": "89d16b5e75cc3df46636888e3677e53ab5f199af",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/30",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/30/head",
+    "sha": "136ae6749e926fced45fb615f00036f5b378805a"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

@@ -1,0 +1,27 @@
+{
+  "number": 18,
+  "state": "closed",
+  "draft": false,
+  "title": "Проверка пика тремя приёмниками и возврат аппаратного профиля RF Explorer",
+  "body": "Добавляет проверку измеренной частоты с исходниками tinySA Ultra, RF Explorer 3G Combo и AR-DV1. Изменения основаны на ветке PR #17.\n\nКнопка доступна в WebUI, Windows и нативном SwiftUI. Ядро использует операторские права, сохраняет уровни в исходных единицах и показывает частичные результаты. Контроллер сохраняет исходный профиль RF Explorer до перестройки и проверяет возврат новым C0 и измерением. Добавлены режимы Normal и Max Hold, подтверждённые протоколом производителя.\n\nПолная аппаратная квалификация этой ревизии на MacBook Air продолжается. Три антенны установлены раздельно. Шаг измерительной сетки составляет 10 кГц.",
+  "created_at": "2026-12-05T08:55:00+03:00",
+  "updated_at": "2026-12-09T16:06:50+03:00",
+  "merged_at": "2026-12-09T16:06:50+03:00",
+  "closed_at": "2026-12-09T16:06:50+03:00",
+  "merged": true,
+  "merge_commit_sha": "549cd3c9eb95e8e7af1b50a025eb86021ba021e0",
+  "merge_base": "b3257be0ade70688c89887d33a7686aa916e3cf7",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/18",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/18/head",
+    "sha": "5946d47113d921c9c4d14078e0baa8fc5bd36be0"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

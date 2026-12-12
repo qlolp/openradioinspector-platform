@@ -1,0 +1,27 @@
+{
+  "number": 57,
+  "state": "closed",
+  "draft": false,
+  "title": "Ревизия intercept: чистка no-op в валидации длительностей и инвариант slack",
+  "body": "По итогам аудита кода (09.12):\n\n- В `validate_durations_seconds` удалён бессмысленный условный push (`value` уже гарантированно > 0 после проверки выше).\n- В dyadic-ветке нижней границы добавлен комментарий-инвариант: slack неотрицателен по инварианту окна, поэтому clamp до вычитания согласован с Python-эталоном, который клампит после вычитания.\n\nБез изменения поведения; Rust-тесты без изменений.",
+  "created_at": "2026-12-09T20:31:31+03:00",
+  "updated_at": "2026-12-09T20:41:42+03:00",
+  "merged_at": "2026-12-09T20:41:42+03:00",
+  "closed_at": "2026-12-09T20:41:42+03:00",
+  "merged": true,
+  "merge_commit_sha": "a76a88ce61bcb05d0d0ae8e0185f83901decb9b3",
+  "merge_base": "b07f974750338d9d7a80a4a1061d59b86da89a1b",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/57",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/57/head",
+    "sha": "fb3da276a1bcd17c4f09a83fd74253f5c930d039"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

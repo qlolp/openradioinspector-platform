@@ -1,0 +1,27 @@
+{
+  "number": 78,
+  "state": "open",
+  "draft": false,
+  "title": "План испытаний после Pilot 2 и выпуска 0.4.0 и Field 0.1.0",
+  "body": "[Рабочий план](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/src/commit/674d4bd5c0ab64e19e3b21ad8689b0fdb9e266b1/docs/release/pilot-2-plan.md) связан с дорожной картой и статусом выпуска.\n\n- Сводка трёх коротких прогонов Windows с отдельным учётом неподтверждённой схемы первого прогона.\n- Следующие шаги по порядку — повторное чтение двух архивов, проверка пиков, полный обзор и работа оператора. Для каждого указан проверяемый результат.\n- Условия приёмки шести платформ и параллельные работы по автоматизации стенда и аналитике.\n\nСверены ведомость пакетов, агрегаты локального отчёта и расчёт окон. Проверены 230 страниц, 1 055 ссылок и 98 якорей, ошибок нет. `git diff --cached --check` пройден. Синтетическую проверку архива выполняют задания Gitea. В локальном Python отсутствует NumPy.\n\nИзменена только документация. Новых аппаратных прогонов в этом PR нет. Частные архивы и журналы остались вне репозитория.",
+  "created_at": "2026-12-12T14:36:00+03:00",
+  "updated_at": "2026-12-12T15:44:18+03:00",
+  "merged_at": null,
+  "closed_at": null,
+  "merged": false,
+  "merge_commit_sha": null,
+  "merge_base": "c81d65b50e25defec35470be19948690a87041e3",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/78",
+  "github_number": 1,
+  "head": {
+    "ref": "docs/pilot-2-acceptance-plan",
+    "sha": "674d4bd5c0ab64e19e3b21ad8689b0fdb9e266b1"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

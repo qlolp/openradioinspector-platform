@@ -1,0 +1,27 @@
+{
+  "number": 20,
+  "state": "closed",
+  "draft": false,
+  "title": "Сделать отказ общей сводки GET /api/v1/workers при >1000 сеансов отличимым от перегрузки очереди",
+  "body": "Закрывает пункт 2 из очереди изменений `docs/platform-architecture.md`.\n\n### Что сделано\n- В `crates/ori-core/src/devices/mod.rs` введены `WORKER_SUMMARY_SESSION_LIMIT = 1000` и отдельный вариант `DeviceError::SummaryLimitExceeded { limit }` вместо `DeviceError::QueueFull`.\n- В `crates/ori-core/src/error.rs` превышение границы страницы отображается в HTTP `413` `worker_summary_limit_exceeded` с подсказкой использовать `/api/v1/sessions/{id}/workers`.\n- Сохранены форма успешного ответа `200` до 1000 сеансов и `503 device_queue_full` для реальной перегрузки исполнителей.\n- Обновлена документация в `docs/api-v1.md` и добавлен интеграционный тест в `crates/ori-core/tests/device_candidate.rs` на границе 1000/1001 сеансов, адресном доступе к 1001-му сеансу и отличии от `503 device_queue_full`.\n\n### Проверено локально (синтетические данные, без оборудования)\n- `cargo test --locked --offline -p ori-core --test device_candidate` (18/18)\n- `cargo clippy --locked --offline -p ori-core --test device_candidate -- -D warnings`\n- `cargo fmt --all -- --check`",
+  "created_at": "2026-12-07T12:02:43+03:00",
+  "updated_at": "2026-12-08T06:41:03+03:00",
+  "merged_at": "2026-12-07T23:24:42+03:00",
+  "closed_at": "2026-12-07T23:24:42+03:00",
+  "merged": true,
+  "merge_commit_sha": "17d92033f375575c8fa4e0cc230e2c03cef30b19",
+  "merge_base": "ebf109fc422fea85271b7ebfc24d217396a3dc6f",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/20",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/20/head",
+    "sha": "2ceea7a3ee65b44a1ce52c34aae03d0680915517"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

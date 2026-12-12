@@ -1,0 +1,27 @@
+{
+  "number": 38,
+  "state": "closed",
+  "draft": false,
+  "title": "perf(macos): eliminate native spectrum cancellation snowball and 10 Hz / 60 Hz hot-path stalls",
+  "body": "## Summary\nFixes the root causes of the macOS native SwiftUI console (`DvoynoyObzor`) 30-minute load bottlenecks documented in `docs/release/status.md` and `docs/operator-duty-study.ru.md` (`422/18,000` presented sweeps on `binary-v1`, `48/18,000` on `sse`, `0.0 FPS` during 60 Hz pan/zoom windows, and `interaction evidence buffer full`):\n\n1. **Eliminate `.task(id: request)` cancellation snowball & 60 Hz pan raster thrashing (`NativeSpectrumPlot`, `NativeSpectrumRenderCache`):**\n   - Replaces self-cancelling `.task(id: request)` with `@MainActor @Observable NativeSpectrumPlotCoordinator` that finishes the active off-main preparation, publishes `(prepared, preparedRequest)`, and coalesces queued 10 Hz sweeps / 60 Hz pan updates against the newly padded `NativeSpectrumRasterWindow` (`±100%` visible span).\n   - Adds thread-safe bounded `NativeSpectrumRowStore` (keyed by `(bounds, viewport, requestedRasterWidth)` + exact UTF-8 `PlatformExactID` + CoW array buffers) so completed `CGImage` rows are retained immediately.\n   - Replaces `O(N)` `prepared.rows.first(where:)` Canvas waterfall lookups with `O(1)` `prepared.rowByID[rowID]` and zero-allocation UTF-8 hashing in `PlatformExactID`.\n   - Speeds up `NativeSpectrumRenderCache.raster` via cached `sRGB` `CGColorSpace`, direct `Data` pixel buffer writes, and adjacent equal-level RGBA pixel run reuse.\n2. **Eliminate per-sweep `Dictionary` / sort / regex / `flatMap` churn (`NativeSpectrumFrame`, `WaterfallHistory`, `ExceedanceList`, `PlatformSpectrumPresentation`, `PlatformEventParser`):**\n   - Flat-array uniform-grid fast path in `NativeSpectrumFrame.init` + zero-allocation sorted `ExceedanceList.update(existing:frequenciesHz:levels:threshold:)` + CoW-preserving `WaterfallHistory.absorb(frequencies:levels:)` (with full fallback for mixed/duplicate grids).\n   - Replaces `80` `NSRegularExpression` compilations/matches per sweep in `PlatformSpectrumPresentation.validInterval` with `PlatformUTCInstant.microseconds`, skips redundant 4,096-bin re-validation on CoW-identical retained window sweeps, and adds zero-allocation `PlatformSpectrumScale.fit(sweeps:)`.\n   - Replaces byte-by-byte loop in `PlatformEventParser.append` with `firstIndex(of: 10)` slice scanning while enforcing exact byte-level `maximumEventBytes`.\n3. **Eliminate `@MainActor` 60 Hz pan & 10 Hz sweep redundant scans (`NativeSpectrumTimeCache`, `NativeSpectrumRangeHeader`, `SweepContextModel`, `SweepQualityModel`):**\n   - CoW-buffer-aware `NativeSpectrumTimeCache.sameSweep` (0 `Data` allocations during 60 Hz pan/zoom), `Equatable` sweep metadata footer in `NativeSpectrumRangeHeader`, and retained-choice validity reuse in `SweepContextModel` / `SweepQualityModel`.\n\n## Verification\n- `hardware_tested: false` — verified on synthetic unit & integration test suites (`123` targeted `DvoynoyObzorSessionTests` + `SpektrKomandyTests` passed locally, including new `NativeSpectrumRenderCacheTests` covering `NativeSpectrumRowStore` NFC/NFD & mutated-levels safety, `NativeSpectrumFrame` fast-path parity, and `NativeSpectrumPlotCoordinator` 60 Hz pan + 10 Hz sweep burst convergence).\n- Full 30-minute display-probe load acceptance (`benchmarks/ori_bench/mac_acceptance`) remains to be re-measured on an installed macOS RC bundle.",
+  "created_at": "2026-12-08T11:53:28+03:00",
+  "updated_at": "2026-12-08T15:28:08+03:00",
+  "merged_at": "2026-12-08T15:28:08+03:00",
+  "closed_at": "2026-12-08T15:28:08+03:00",
+  "merged": true,
+  "merge_commit_sha": "ef606bdda4b594e57ed001ff2233319e3041fbe2",
+  "merge_base": "8eb8f5dcedd715c47afdf5756306f40577d4441a",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/38",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/38/head",
+    "sha": "9a7d27b168b46ebb0b7d725fe20e2775a46d3d3e"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

@@ -1,0 +1,28 @@
+{
+  "tag_name": "v0.4.0-pilot.2-pi",
+  "name": "OpenRadioInspector v0.4.0-pilot.2-pi (pi)",
+  "body": "## OpenRadioInspector private pilot (pi)\n\n- **Platform:** `pi`\n- **Source revision:** `bc2b244993a5cff87d16fc0d0e3a711c36f0828a`\n- **Signing:** `unspecified`\n- **Note:** Инженерный DEB для Raspberry Pi 5 arm64. Обновлена сборка для glibc 2.36. Сборка [#752](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/752). Аппаратная приёмка этого пакета не завершена.\n\n### SHA256SUMS\n```text\n3acb9c8123c9a08a4d7619372522d3b5657aefb2a9bb8bafac7a0df3b447d0f2  openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb\n126a4d3a98645b2b7c012538b7804a46fec94464c746da9374512ed93e678ec2  pilot.json\n```\n",
+  "target_commitish": "bc2b244993a5cff87d16fc0d0e3a711c36f0828a",
+  "draft": false,
+  "prerelease": true,
+  "created_at": "2026-12-11T23:04:41+03:00",
+  "published_at": "2026-12-12T10:25:49+03:00",
+  "author": "evgeny",
+  "assets": [
+    {
+      "name": "SHA256SUMS",
+      "size": 191,
+      "sha256": "906a56365d115761592e3ae615605edaf885d597660d1955d5afd3f715733129"
+    },
+    {
+      "name": "openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb",
+      "size": 11304460,
+      "sha256": "3acb9c8123c9a08a4d7619372522d3b5657aefb2a9bb8bafac7a0df3b447d0f2"
+    },
+    {
+      "name": "pilot.json",
+      "size": 320,
+      "sha256": "126a4d3a98645b2b7c012538b7804a46fec94464c746da9374512ed93e678ec2"
+    }
+  ]
+}

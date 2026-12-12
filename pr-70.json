@@ -1,0 +1,27 @@
+{
+  "number": 70,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(packaging): build linux-amd64 against the Debian 12 glibc baseline on newer hosts",
+  "body": "Private pilot packages, linux-amd64: run 696 on `main` `f2c62b6c` failed in `inspect_elf` with `ori-core must target amd64 Debian 12 system libraries and glibc <= 2.36 (highest GLIBC symbol 2.39 > 2.36)`. Run 682 on `afa84df2` failed the same check earlier.\n\nCause: `build_rc.py` runs a plain `cargo build --target x86_64-unknown-linux-gnu` on the `ori-linux-x64` host. On a host with glibc newer than 2.36 the binaries pick up `pidfd_spawnp@GLIBC_2.39`, `pidfd_getpid@GLIBC_2.39` (from libstd) and `__isoc23_sscanf@GLIBC_2.38`, `__isoc23_strtol@GLIBC_2.38` (from aws-lc-sys built with the host C library headers). The public `linux-amd64.yml` avoids this by building inside `rust:1.99.1-bookworm`.\n\nChange: for `--platform linux-amd64` only, if the build host glibc is newer than 2.36, `build_rc.py` builds with pinned zig 0.17.1 and cargo-zigbuild 0.24.1 (SHA-256 checked downloads, cached under `~/.cache/ori-glibc-baseline`) targeting `x86_64-unknown-linux-gnu.2.36`. On Debian 12 hosts and for the Pi profile the command is unchanged. `inspect_elf` is unchanged.\n\nVerified on the box (Debian 13, glibc 2.41), not on the `ori-linux-x64` runner:\n- `main` built natively on the box fails with the same message as run 696 (highest GLIBC symbol 2.39).\n- This branch built natively on the box produces `openradioinspector-linux_0.4.0-1_amd64.deb`; ori-core and ori-supervisor both have highest GLIBC symbol 2.34, NEEDED only libm, libc, ld-linux. Both run `--build-info` and the archive-init/materialize commands in Debian 12 (glibc 2.36) and Debian 13 (glibc 2.41) containers.\n- This branch built inside `rust:1.99.1-bookworm` still uses the native path (libgcc_s linked, no tool cache created), highest GLIBC symbol 2.34.\n- `tests.test_pi_rc_package` and `tests.test_private_pilot_packages`: 24 OK on the box.\n\nNot verified: the private-pilot-packages workflow itself. It only runs on `refs/heads/main` with the current main SHA, so it can be dispatched for linux-amd64 only after merge. The installed-package lifecycle test on Debian 12/13 was not run.",
+  "created_at": "2026-12-11T09:30:37+03:00",
+  "updated_at": "2026-12-11T09:41:52+03:00",
+  "merged_at": "2026-12-11T09:41:52+03:00",
+  "closed_at": "2026-12-11T09:41:52+03:00",
+  "merged": true,
+  "merge_commit_sha": "e4b04d8d6cb5afa7eccfff0145461b581b5fba92",
+  "merge_base": "f2c62b6cbeb2bb2974e01940f1de0f3b3c1b5159",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/70",
+  "github_number": null,
+  "head": {
+    "ref": "fix/linux-amd64-glibc-baseline",
+    "sha": "28d56e9baa0133b212b159e39d288d9c0e5d7a44"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

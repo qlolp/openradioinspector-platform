@@ -1,0 +1,27 @@
+{
+  "number": 77,
+  "state": "closed",
+  "draft": false,
+  "title": "Private Pilot 2: проверка сохранённых пакетов и выгрузка в черновики Gitea",
+  "body": "Для сборок #751–755 и #757 файлы остались на исполнителях. Ручное задание из защищённой main сверяет их с ведомостью, создаёт закрытый черновик и проверяет файлы обратным скачиванием. Ревизия исходников фиксирована независимо от ревизии workflow. Исправлена проверка ~ в именах инженерных DEB.\n\nПроверено на Mac: 49 тестов, включая шесть синтетических черновиков, подмену байтов и конфликт тега. Аппаратная приёмка остаётся открытой.",
+  "created_at": "2026-12-12T10:06:27+03:00",
+  "updated_at": "2026-12-12T10:22:00+03:00",
+  "merged_at": "2026-12-12T10:22:00+03:00",
+  "closed_at": "2026-12-12T10:22:00+03:00",
+  "merged": true,
+  "merge_commit_sha": "c81d65b50e25defec35470be19948690a87041e3",
+  "merge_base": "bc2b244993a5cff87d16fc0d0e3a711c36f0828a",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/77",
+  "github_number": null,
+  "head": {
+    "ref": "release/pilot-2-drafts",
+    "sha": "3634522f824f733638a826e2187105fbb2a7090f"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

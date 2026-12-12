@@ -1,0 +1,35 @@
+{
+  "number": 8,
+  "state": "closed",
+  "draft": true,
+  "title": "WIP: Синтетическая проверка архива на Pi 5",
+  "body": "Ручное задание для частной Gitea запускает существующие тесты импорта, резервного копирования и восстановления архива и сверяет 128 синтетических панорам по 290 точек. Входной параметр задаёт полный SHA источника. Первый контроль использует 1acc0d1b5249c5ece7ed27a1b566d66f6d820951.\n\nПеред получением исходников задание проверяет окружение Linux ARM64 и назначение исполнителя pi5-ai-runner. Python 3.12 и Git поставляются в контейнере с закреплённым digest. У задания права чтения, лимит одного CPU, 768 МиБ памяти и 15 минут. Протокол связывает результат с SHA источника и числами предложенных, сохранённых и прочитанных панорам.\n\nПроверены синтаксис команд и конфигурация ручного запуска. Состояние реального прогона видно в Actions.\n\n### Проверка на Pi\n\nВладелец подтвердил размещение `pi5-ai-runner` (ID 1) на `closed-gitea-host`. Gitea назначила задания этому исполнителю. В [первом запуске](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/240) проверка обнаружила подключённый Docker-сокет. В последующих запусках проверены Linux ARM64, UID 10001, отсутствие capabilities и недоступность сокета для процесса задания.\n\n[Запуск 242](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/242) подтвердил отказ соединения с HTTPS-портом Gitea по проверенному адресу в tailnet. С Mac анонимный запрос версии по этому же HTTPS-адресу вернул 200. В [запуске 244, задание 374](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/244) из контейнера также проверен объявленный Gitea внутренний адрес `http://gitea:3000`. Имя `gitea` не разрешилось при анонимном запросе версии. Задание завершилось до checkout, шаг с тестами пропущен. В журнале подтверждено удаление контейнера.\n\nДля проверки исходников нужен доступный из сети задания адрес частной Gitea. После исправления повтор относится к контрольному SHA `1acc0d1b5249c5ece7ed27a1b566d66f6d820951`.",
+  "created_at": "2026-11-28T12:07:55+03:00",
+  "updated_at": "2026-12-09T15:39:18+03:00",
+  "merged_at": null,
+  "closed_at": "2026-12-09T15:39:18+03:00",
+  "merged": false,
+  "merge_commit_sha": null,
+  "merge_base": "11ee4d3118ed34aa7a93ca5dbb44554fa9911fde",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/8",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/8/head",
+    "sha": "11ee4d3118ed34aa7a93ca5dbb44554fa9911fde"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": [
+    {
+      "id": 285,
+      "body": "Закрыто при наведении порядка в репозитории: коммит этой черновой ветки (`11ee4d3118`) уже полностью входит в историю `main` (`git merge-base --is-ancestor 11ee4d3118 main` — `0` коммитов поверх `main`, влито в составе интеграционного PR #11).",
+      "created_at": "2026-12-09T15:39:18+03:00",
+      "updated_at": "2026-12-09T15:39:18+03:00",
+      "author": "evgeny"
+    }
+  ]
+}

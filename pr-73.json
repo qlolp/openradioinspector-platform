@@ -1,0 +1,27 @@
+{
+  "number": 73,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(packaging): provide a zig cc for host build scripts on the arm64 runner",
+  "body": "private-pilot-packages run 722 (main `c1e1ba33`, pi, engineering) took the #72 path, `cargo zigbuild --target aarch64-unknown-linux-gnu.2.36`, and still failed with `error: linker `cc` not found` in the build scripts of `proc-macro2` and `quote`. cargo-zigbuild replaces the linker for the target, but build scripts and proc-macros are compiled for the host and still call `cc`, which the `ori-linux-arm64` container does not have.\n\nChange: when the glibc-baseline path is used and `cc` is still not on PATH, write `~/.cache/ori-glibc-baseline/host-cc/cc` containing `#!/bin/sh` + `exec zig cc \"$@\"` and prepend that directory to PATH. Hosts that have `cc` are unchanged. `inspect_elf` is unchanged.\n\nVerified on the x86-64 box with a PATH that has no `cc`/`gcc` and no `/usr/bin`:\n- `main`: `cargo zigbuild --target aarch64-unknown-linux-gnu.2.36` fails with `linker `cc` not found` for `proc-macro2`, `quote` and `libc`.\n- This branch: `glibc_baseline_cargo` creates the wrapper, the same build finishes, ori-core and ori-supervisor are AArch64 with highest GLIBC symbol 2.34. Both run `--build-info` and the archive init/materialize commands inside the live `gitea-runner-ori-linux-arm64` container.\n- `tests.test_pi_rc_package` and `tests.test_private_pilot_packages` pass.\n\nNot verified: the full Pi package build on the runner, which private-pilot-packages runs only from main.",
+  "created_at": "2026-12-11T12:09:42+03:00",
+  "updated_at": "2026-12-11T13:35:45+03:00",
+  "merged_at": "2026-12-11T12:41:09+03:00",
+  "closed_at": "2026-12-11T12:41:09+03:00",
+  "merged": true,
+  "merge_commit_sha": "a5d11e32c7537f8584c48204478c4553dc127334",
+  "merge_base": "c1e1ba33deb5ddd3f505b49bad5985583c771ef2",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/73",
+  "github_number": null,
+  "head": {
+    "ref": "fix/pi-host-cc-zig-wrapper",
+    "sha": "ac18fcbf0b83d5c0234630afe17f7ac484fec8f3"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

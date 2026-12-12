@@ -1,0 +1,27 @@
+{
+  "number": 24,
+  "state": "closed",
+  "draft": false,
+  "title": "Отделить стартовые и reap-бюджеты Windows от коротких проверок тайм-аутов",
+  "body": "Продолжение #16 (`6fe7e19`, `8ae651d`): на нагруженном раннере `ori-windows-x64` запуск цепочек дочерних интерпретаторов Python (адаптер/супервизор + целевой процесс + потомок) и закрытие Windows Job после принудительной остановки периодически укладывались дольше 5–10 с (а `Fixture.close(0.15)` передавал те же `0.15` с в `_stop_command`), что вызывало ложные падения в `native-windows-x64` без ослабления реальных проверок очистки.\n\n### Что изменено\n- `tools/modernization/api_parity.py`: дефолтный `timeout` в `probe_cli` (`30s` на `win32`, `5s` на POSIX), cleanup-бюджет `finish`/`stop` (`10s` на `win32`, `2s` на POSIX), единый `30s` `probe_timeout` для всех трёх команд `OwnedNode.readonly_cli` (включая `readiness` и `kind=\"core\"`), а также `45s`/`30s` для готовности и штатного закрытия `OwnedNode` на `win32`.\n- `tests/run_release_checks.py`: опциональный `stop_timeout` в `Fixture.close(timeout, *, stop_timeout=None)` (по умолчанию равен `timeout`, сохраняя прежний контракт), чтобы короткий graceful-тайм-аут `0.15s` не обрезал время kernel reap Windows Job внутри `_stop_command`.\n- `tests/test_release_checks.py`, `tests/test_api_process_ownership.py`, `tests/test_modernization_checks.py`, `tests/test_api_parity.py`, `tests/test_api_ready_publication.py`: отделены стартовые/reap-бюджеты Windows от коротких проверок тайм-аутов (`0.05–1.0s`), в `test_timeout_uses_owned_cleanup_and_preserves_partial_modern_output` короткий тайм-аут запускается только после готовности дочернего процесса, добавлены unit-тесты на разделение `stop_timeout` и платформенных бюджетов `probe_cli`/`OwnedNode.readonly_cli`.\n\n### Проверка\n- Локально (macOS arm64, Python 3.12): `169/169` тестов (`test_release_checks`, `test_api_process_ownership`, `test_modernization_checks`, `test_api_parity`, `test_api_ready_publication`, `test_owned_fixture_io`, `test_owned_output_prefix`) — OK.\n- Синтетическая проверка, не аппаратная приёмка; полная проверка `native-windows-x64` ожидается в CI этого PR.",
+  "created_at": "2026-12-07T15:51:58+03:00",
+  "updated_at": "2026-12-07T16:25:32+03:00",
+  "merged_at": "2026-12-07T16:25:32+03:00",
+  "closed_at": "2026-12-07T16:25:32+03:00",
+  "merged": true,
+  "merge_commit_sha": "e03584f637afca32bb93e3aa53d2de0942d5adb2",
+  "merge_base": "64c711ace3dd61127a255f57c0d42cf40d40879c",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/24",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/24/head",
+    "sha": "351942b4de437198c33f7b653ad12531d8b2dd01"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

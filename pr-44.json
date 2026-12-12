@@ -1,0 +1,27 @@
+{
+  "number": 44,
+  "state": "closed",
+  "draft": false,
+  "title": "feat(macos): complete Phase 4 AF clip playback, /capabilities decode readiness, and isolated 2.4/5 GHz Wi-Fi inventory",
+  "body": "## Summary\nCompletes macOS `DvoynoyObzor` parity for Phase 4 (`0.7, capability-gated`) of `docs/product-spectrum-guard-roadmap.md` and `docs/signal-decode-capabilities.md`:\n\n1. **Inline AF clip playback & sample-window presets (`MonitoringWorkspaceModel.swift`, `MonitoringWorkspacePane.swift`):**\n   - Adds `playAudioClip(_:)` over `client.monitoringEventAudioClip(...)` with full context/cancellation validation and `AVAudioPlayer` playback, plus one-click `Вся запись`, `Первые 5 с`, and `Последние 5 с` presets.\n2. **Capability-gated decode status (`NativeDecodeCapabilities`, `NativeConsoleEventCard.swift`, `MonitoringWorkspacePane.swift`):**\n   - Fail-closed `/api/v1/capabilities` summary (`audio_evidence_export`, `ardv1_rx_readback`, `digital_decoder_<standard> == true`, never claiming cryptographic decryption) and explicit `confirmed_receiver_mode` readout in `NativeConsoleEventCard`.\n3. **Separate optional 2.4 / 5 GHz Wi-Fi inventory helper (`NativeWifiInventory`, `MonitoringWorkspacePane.swift`, `NativeConsoleEventCard.swift`):**\n   - Exact 2.4 / 5 GHz channel-to-Hz mapping (`1..14`, `32..177`) aligned with `radioinspector/wifi.py` and WebUI `wifi-inventory.ts`, overlapping Wi-Fi channel hints in `NativeConsoleEventCard`, and `ori.wifi-inventory.v1` JSON import/export (`calibration: \"uncalibrated_adapter_rssi\"`, `guard_dbm_mixed: false`).\n\n## Verification (`hardware_tested: false`)\n- `swift test --package-path macos --filter \"NativeSiteSecurityTests|NativeGuardSignalTests\"` (22/22 passing)",
+  "created_at": "2026-12-08T17:41:18+03:00",
+  "updated_at": "2026-12-08T18:04:19+03:00",
+  "merged_at": "2026-12-08T18:04:19+03:00",
+  "closed_at": "2026-12-08T18:04:19+03:00",
+  "merged": true,
+  "merge_commit_sha": "d86a6caa0a90f8259394914a88b9c3497468aad5",
+  "merge_base": "985c9dac69734aa87e6bbf320d8d096a505a5fae",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/44",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/44/head",
+    "sha": "839f31d42727bb9f76c3bf0d2cdf5258e1341d11"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

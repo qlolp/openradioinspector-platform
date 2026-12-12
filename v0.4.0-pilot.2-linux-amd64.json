@@ -1,0 +1,28 @@
+{
+  "tag_name": "v0.4.0-pilot.2-linux-amd64",
+  "name": "OpenRadioInspector v0.4.0-pilot.2-linux-amd64 (linux-amd64)",
+  "body": "## OpenRadioInspector private pilot (linux-amd64)\n\n- **Platform:** `linux-amd64`\n- **Source revision:** `bc2b244993a5cff87d16fc0d0e3a711c36f0828a`\n- **Signing:** `unspecified`\n- **Note:** Инженерный DEB для Debian 12/13 x86-64. Обновлена сборка для glibc 2.36. Сборка [#757](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/757). Аппаратная приёмка этого пакета не завершена.\n\n### SHA256SUMS\n```text\nde80f7df95cc50294709b0fb9fec703fa56ca5b97f7d115dc7b080552a5d311d  openradioinspector-linux_0.4.0~rc.1-1_amd64.deb\nf7937b0de54537e8c1e85bbb1d0f9d427da7b90b6c1f2c169c11a59ed8bfc484  pilot.json\n```\n",
+  "target_commitish": "bc2b244993a5cff87d16fc0d0e3a711c36f0828a",
+  "draft": false,
+  "prerelease": true,
+  "created_at": "2026-12-11T23:04:41+03:00",
+  "published_at": "2026-12-12T10:35:42+03:00",
+  "author": "evgeny",
+  "assets": [
+    {
+      "name": "SHA256SUMS",
+      "size": 191,
+      "sha256": "21b0fcccabe7e72f73540307afc2d21fb0dd94e6de212592aaed1c7cdda3fd32"
+    },
+    {
+      "name": "openradioinspector-linux_0.4.0~rc.1-1_amd64.deb",
+      "size": 12657980,
+      "sha256": "de80f7df95cc50294709b0fb9fec703fa56ca5b97f7d115dc7b080552a5d311d"
+    },
+    {
+      "name": "pilot.json",
+      "size": 329,
+      "sha256": "f7937b0de54537e8c1e85bbb1d0f9d427da7b90b6c1f2c169c11a59ed8bfc484"
+    }
+  ]
+}

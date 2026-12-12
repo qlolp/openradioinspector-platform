@@ -1,0 +1,27 @@
+{
+  "number": 28,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить lane-зависимый параллелизм и постоянные кэши сборки пилота",
+  "body": "Порядок слияния: 1) ci/native-pilot-speed-observability, 2) ci/build-parallelism-caches, 3) feat/workers-summary-counts, 4) ci/modern-rust-and-plans. Ветки стопкой; после слияния предыдущего PR diff следующего сужается автоматически.\n\n## Что и зачем\n\nПараллелизм и постоянные кэши сборки нативного пилота. **Зависит от PR ветки `ci/native-pilot-speed-observability`; порядок слияния: сначала он.**\n\n- **`ORI_CI_JOBS`** (целое 1–64, default 2): драйвер назначает lane-зависимое значение — `linux-arm64` остаётся 2 (Pi-класс), остальные lane получают `min(cpu_count, 8)`; явная переменная раннера имеет приоритет. Значение управляет `-j` clippy/cargo test/Swift, `--maxWorkers` vitest, `CARGO_BUILD_JOBS`, `RUST_TEST_THREADS`, `UV_THREADPOOL_SIZE`. `GOMAXPROCS`/`RAYON_NUM_THREADS`/потоки BLAS фиксированы — сравнимость нагрузочных измерений не зависит от числа ядер. Receipt фиксирует `jobs`.\n- **`ORI_PILOT_CACHE_ROOT`** — постоянный кэш сборки на раннере: `CARGO_TARGET_DIR` modern-профиля, `--scratch-path` обоих Swift-пакетов (modern и legacy), `-derivedDataPath` Xcode. Драйвер добавляет подкаталог lane. Проверки fail-closed: абсолютный путь, не symlink, владелец — пользователь раннера, вне checkout, режим 700 на POSIX. Без переменной — прежнее герметичное поведение (всё во временном каталоге прогона). Кэш содержит только артефакты сборки; фикстуры/HOME/отчёты по-прежнему эфемерны.\n\n## Проверки\n\n- `tests.test_modernization_checks` (включая новые ParallelismAndCacheTests), `tests.test_release_checks` (74/74), `tests.test_gitea_native`, `tests.test_windows_llvm_build`, `tests.test_portable_ci`, `tests.test_pr_required_checks`: 127+74 OK.\n- Локальный release gate с `ORI_PILOT_CACHE_ROOT` вне checkout: кэш-каталоги создаются и используются; невалидный кэш внутри checkout отвергается fail-closed (проверено на практике).\n- Документация: раздел «Параллелизм и кэши сборки» в `docs/ci-gitea-native.md`.\n\n## Риски\n\nБез новых переменных поведение побитово прежнее. Постоянный кэш требует провижининга на раннере (описан в doc); до провижининга работает герметичный режим.\n",
+  "created_at": "2026-12-08T06:41:02+03:00",
+  "updated_at": "2026-12-08T07:32:45+03:00",
+  "merged_at": "2026-12-08T07:32:45+03:00",
+  "closed_at": "2026-12-08T07:32:45+03:00",
+  "merged": true,
+  "merge_commit_sha": "31505ef2aef3653f6185f409c0ebbb5a05c518f0",
+  "merge_base": "85a089d986022751e7de5f97bb647a413f3cacfc",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/28",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/28/head",
+    "sha": "26c0b95936c8f3e5db27d1badd31a9134395a0c8"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

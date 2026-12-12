@@ -1,0 +1,27 @@
+{
+  "number": 37,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(shift,pilot): очистка метаданных свипа в shift_conclusion, fail-closed --threshold и ускорение pilot_metrics/shift_conclusion",
+  "body": "## Сводка\nДополнительный PR поверх стека `#31`–`#34` (`feature/observation-limits-4-shift`) по итогам ревизии кода (сами PR `#31`–`#34` не изменялись).\n\n### Исправленные ошибки и оптимизации\n1. **Ложное расхождение настроек на реальных/симулированных записях (`shift_conclusion.py`):**\n   - `build_shift()` ранее сериализовал сырой `item['settings']` без очистки `SWEEP_METADATA_KEYS` (`\"sequence\"`, `\"measurement_qualification\"`), из-за чего любая многосвиповая запись с растущим `\"sequence\"` ошибочно получала `settings_variants = N` и ограничение `different_settings`. Переведено на `acquisition_settings(item['settings'])` из `sweep_settings.py`.\n   - Исправлено русское склонение числа вариантов настроек через `plural(variants, 'различный набор', 'различных набора', 'различных наборов')` (ранее выводилось `«2 различных наборов»` и `«5 различных набора»`).\n2. **Fail-closed проверка конфликтующего `--threshold` для `CONCLUSION_FORMAT` (`shift_export.py`):**\n   - При передаче артефакта заключения окна с уже записанным порогом и конфликтующего флага `--threshold` теперь выбрасывается явный отказ `«Порог артефакта заключения отличается от заданного ключом --threshold»` (симметрично `OCCUPANCY_FORMAT`), при этом совпадающий `--threshold` в смешанных списках окон и подача `--threshold` для беспорогового заключения окна продолжают работать.\n3. **Ускорение `build_shift` и `pilot_metrics` (`shift_conclusion.py`, `pilot_metrics.py`):**\n   - Однократный разбор интервалов `parse_time(...)` и агрегация `exceedance_counts` по окнам в `build_shift` без повторного полного прохода `summarize_occupancy(merged)` по объединённой матрице уровней.\n   - Бинарный поиск пересекающихся по времени свипов `bisect_left(prefix_max_ends, start)` / `bisect_right(starts, end)` ($O(T \\log S + \\text{overlaps})$ вместо $O(T \\times S)$) в `_detect` и `list_events` + пакетный вызов `summarize_intercept` пачками по 16 уникальных длительностей в `score_pilot`.\n   - Время полного прогона 7 модулей `observation-limits` (238 тестов) сократилось с `26.31 с` до `17.82 с` (**1.48×**).\n\n### Проверки\n- `unittest` по всем 7 модулям стека (`test_sweep_intercept`, `test_observation_conclusion`, `test_pilot_metrics`, `test_pilot_rehearsal`, `test_pilot_comparison`, `test_event_export`, `test_shift_conclusion` — `238` тестов) — `OK`.",
+  "created_at": "2026-12-08T10:39:34+03:00",
+  "updated_at": "2026-12-08T22:06:14+03:00",
+  "merged_at": "2026-12-08T21:28:45+03:00",
+  "closed_at": "2026-12-08T21:28:45+03:00",
+  "merged": true,
+  "merge_commit_sha": "ee9f5f58af43419e3d95902baaf67cc2dc861cc5",
+  "merge_base": "db7d31575d5942a99dbcc1f02f9080237045cf43",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/37",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/37/head",
+    "sha": "77b0b7c1b5fdf64cc7db93083d6d4ec8607a3861"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

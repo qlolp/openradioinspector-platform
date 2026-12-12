@@ -1,0 +1,27 @@
+{
+  "number": 16,
+  "state": "closed",
+  "draft": false,
+  "title": "Дать эталонному Windows Python время запустить --help и --version",
+  "body": "В Windows-запуске №551 команда --help у первого эталонного процесса превысила тайм-аут 5 секунд. В №575 это произошло с --version у второго процесса. Все 186 и 24 сравнения протокола соответственно прошли. Причины сверены с исходными отчётами на DESKTOP-T4RRTC7 в диагностическом запуске №581.\n\nДля этих двух команд эталонного Python на Windows установлен лимит 30 секунд. Проверка готовности и сравнение ответов сохраняют исходные условия. На MacBook Air прошли 42 теста.",
+  "created_at": "2026-12-04T20:19:04+03:00",
+  "updated_at": "2026-12-07T15:51:58+03:00",
+  "merged_at": "2026-12-04T20:49:09+03:00",
+  "closed_at": "2026-12-04T20:49:09+03:00",
+  "merged": true,
+  "merge_commit_sha": "64c711ace3dd61127a255f57c0d42cf40d40879c",
+  "merge_base": "65e398f96a42dfa4b804ee1da430ed40d032c89a",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/16",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/16/head",
+    "sha": "6fe7e19ea76b23139c0026405751b1544ecd3d9d"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

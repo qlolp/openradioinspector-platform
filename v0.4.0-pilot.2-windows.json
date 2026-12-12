@@ -1,0 +1,28 @@
+{
+  "tag_name": "v0.4.0-pilot.2-windows",
+  "name": "OpenRadioInspector v0.4.0-pilot.2-windows (windows)",
+  "body": "## OpenRadioInspector private pilot (windows)\n\n- **Platform:** `windows`\n- **Source revision:** `bc2b244993a5cff87d16fc0d0e3a711c36f0828a`\n- **Signing:** `unspecified`\n- **Note:** Установщик x64 без Authenticode. Исправлены возврат к обзору и повтор экспорта при HTTP 503. Сборка [#754](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/754). Аппаратная приёмка этого пакета не завершена.\n\n### SHA256SUMS\n```text\n16f0cd6c3a9ff960604470e42452961ca393014bd589ab211881d070e84835bf  OpenRadioInspector RC_0.4.0-rc.1_x64-setup.exe\nb894d62924f6e3464e5d3b12b7d4ff1419e2a522c76ca5860cc3e7e3bfba869e  pilot.json\n```\n",
+  "target_commitish": "bc2b244993a5cff87d16fc0d0e3a711c36f0828a",
+  "draft": false,
+  "prerelease": true,
+  "created_at": "2026-12-11T23:04:41+03:00",
+  "published_at": "2026-12-12T10:27:22+03:00",
+  "author": "evgeny",
+  "assets": [
+    {
+      "name": "OpenRadioInspector RC_0.4.0-rc.1_x64-setup.exe",
+      "size": 315140083,
+      "sha256": "16f0cd6c3a9ff960604470e42452961ca393014bd589ab211881d070e84835bf"
+    },
+    {
+      "name": "SHA256SUMS",
+      "size": 190,
+      "sha256": "6095693f78bdb8449f631a84419b2631e1df0a535673f8d8b30be13c2ec83191"
+    },
+    {
+      "name": "pilot.json",
+      "size": 337,
+      "sha256": "b894d62924f6e3464e5d3b12b7d4ff1419e2a522c76ca5860cc3e7e3bfba869e"
+    }
+  ]
+}

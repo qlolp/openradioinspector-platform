@@ -1,0 +1,27 @@
+{
+  "number": 55,
+  "state": "closed",
+  "draft": false,
+  "title": "Обновление документации, дорожных карт и устранение битых внутренних ссылок (229 страниц, 0 broken)",
+  "body": "## Сводка обновления документации и дорожной карты\n\n1. **Дорожные карты (`docs/roadmap.md`, `docs/product-spectrum-guard-roadmap.md`, `docs/observation-roadmap.md`):**\n   - Зафиксирован актуальный статус всех влитых срезов: трёхприборный приём 15–800 МГц на сетке 10 кГц (`duty-evidence`), независимая проверка пика тремя приёмниками с возвратом профиля RF Explorer (`peak-checks`), все фазы `0.5`–`0.7` пульта охраны спектра в `ori-guard`, WebUI/Windows и нативном macOS `DvoynoyObzor` (`SpektrKomandy`), а также полностековый срез `POST /api/v1/sessions/{id}/sweep-intercept` и архивные отчёты границ наблюдения (все программные срезы явно помечены `hardware_tested: false`).\n2. **Справочники и состояние выпуска (`README.md`, `docs/README.md`, `docs/api-v1.md`, `docs/release/status.md`, `CHANGELOG.md`):**\n   - В сводную таблицу `/api/v1` добавлены `sweep-occupancy`, `sweep-intercept`, `duty-evidence`, `room-comparison` и `peak-checks`.\n   - Обновлены оглавление `docs/README.md`, `README.md`, `CHANGELOG.md` и сводка состояния выпуска на 9 декабря 2026 года.\n3. **Целостность локальных ссылок (`python -m tools.audit.doc_links`):**\n   - Исправлены 5 устаревших ссылок и якорей (`docs/ardv1/README.md`, `docs/native-monitoring-usability.md`, `docs/platform-architecture.md`, `docs/release/public-distribution.md`): **`229 pages, 1019 local links, 95 document anchors, 0 broken`**.",
+  "created_at": "2026-12-09T16:51:23+03:00",
+  "updated_at": "2026-12-09T16:53:40+03:00",
+  "merged_at": "2026-12-09T16:53:40+03:00",
+  "closed_at": "2026-12-09T16:53:40+03:00",
+  "merged": true,
+  "merge_commit_sha": "989d6fe03865b76b63773cae914cc6dcba4e9567",
+  "merge_base": "549cd3c9eb95e8e7af1b50a025eb86021ba021e0",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/55",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/55/head",
+    "sha": "4a5fffd674d1daaa510142afe4aeff07346c6555"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

@@ -1,0 +1,27 @@
+{
+  "number": 26,
+  "state": "closed",
+  "draft": false,
+  "title": "Согласовать режимы подписи пилотных пакетов между сборкой и публикацией",
+  "body": "Локальная проверка издателя вызывала pilot_packages.verify в режиме engineering и отклоняла staged-пакеты с developer-id в manifest (конфликт с макос-режимом Developer ID), а удалённая проверка требовала канал engineering-pilot даже для подписанных Developer ID релизов.\n\n- издатель определяет режим по manifest и вызывает verify в нём;\n- исторические ad-hoc macOS manifest читаются как engineering-пакеты, политика require-signing остаётся fail-closed;\n- ожидаемый канал удалённой проверки выводится из заявленной подписи;\n- синтетический хелпер тестов издателя создаёт developer-id пакеты через stage, а не ручной правкой manifest.\n\nЛокально: tests/test_gitea_pilot_release.py — 7 passed, tests/test_private_pilot_packages.py — 10 passed. Полный набор — в CI.",
+  "created_at": "2026-12-07T22:30:05+03:00",
+  "updated_at": "2026-12-07T23:01:23+03:00",
+  "merged_at": "2026-12-07T23:01:23+03:00",
+  "closed_at": "2026-12-07T23:01:23+03:00",
+  "merged": true,
+  "merge_commit_sha": "ebf109fc422fea85271b7ebfc24d217396a3dc6f",
+  "merge_base": "85c849339119860959485701b86d6809e24a9269",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/26",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/26/head",
+    "sha": "44e3258f75116541adf0fbc8d95b39fd98186f81"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

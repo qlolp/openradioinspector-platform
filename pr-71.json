@@ -1,0 +1,27 @@
+{
+  "number": 71,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(release): accept the Debian ~rc.1 version in engineering pilot package names",
+  "body": "private-pilot-packages run 710 (main `e4b04d8d`, linux-amd64, signing engineering) built `openradioinspector-linux_0.4.0~rc.1-1_amd64.deb`, then failed in `stage` -> `verify` with `ValueError: unexpected pilot filename`. The filename check `re.fullmatch(r\"[A-Za-z0-9_.+ -]+\", name)` does not allow `~`, which Debian uses in the RC version (`0.4.0-rc.1` becomes `0.4.0~rc.1`).\n\nChange: allow `~` in that character class. Path separators and other characters are still rejected. Distribution names (`OpenRadioInspector-0.4.0-linux-amd64.deb`) are unaffected.\n\nVerified locally: on `main`, staging `openradioinspector-linux_0.4.0~rc.1-1_amd64.deb` and `openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb` raises `unexpected pilot filename`; with this change both stage and verify. Names containing `\\`, `$`, `;` or `../` are still rejected. New regression test `test_engineering_debian_rc_names_with_tilde_are_staged` errors on `main` and passes here; `tests.test_private_pilot_packages` and `tests.test_pi_rc_package` pass.\n\nThe engineering pi package has the same `~rc.1` name, so it would fail the same way.",
+  "created_at": "2026-12-11T10:34:43+03:00",
+  "updated_at": "2026-12-11T11:37:19+03:00",
+  "merged_at": "2026-12-11T11:37:19+03:00",
+  "closed_at": "2026-12-11T11:37:19+03:00",
+  "merged": true,
+  "merge_commit_sha": "b427d8c804f47ce3234320528c44b47cea5ce7d2",
+  "merge_base": "f2c62b6cbeb2bb2974e01940f1de0f3b3c1b5159",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/71",
+  "github_number": null,
+  "head": {
+    "ref": "fix/pilot-engineering-deb-tilde",
+    "sha": "a1badef4f5919067ae8392737531e71d0ff2457a"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

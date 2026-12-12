@@ -1,0 +1,27 @@
+{
+  "number": 75,
+  "state": "closed",
+  "draft": false,
+  "title": "ci(modern-rust): use an extracted libasound2-dev SDK when alsa.pc is missing",
+  "body": "Modern Rust 675 (9 декабря) и повторный запуск на `ed0fe158` падают на preflight: на `ori-linux-x64` нет `alsa.pc` (пакет `libasound2-dev` не установлен, runtime `libasound.so.2` есть).\n\nЧто меняется: если системного `alsa.pc` нет, шаг распаковывает закреплённый по SHA-256 `libasound2-dev_1.2.15.3-1ubuntu1_amd64.deb` в `~/.cache/ori-modern-rust/alsa-sdk` пользователя раннера, делает ссылку на установленный `libasound.so.2` и выставляет `PKG_CONFIG_PATH` и `PKG_CONFIG_SYSROOT_DIR`. Так советует `docs/rust-audio.md` для извлечённого SDK. Системные пакеты не ставятся. Если SDK получить не удалось, остаётся прежний fail-fast с той же подсказкой.\n\nПроверка: блок preflight прогнан на самом `ori-linux-x64` во временном каталоге с PATH раннера: sha256 OK, `pkg-config --exists alsa` проходит и отдаёт `-I`/`-L` внутрь SDK. `tests.test_gitea_modern_rust` проходит. Полный прогон workflow — dispatch этой ветки.\n\nНе мержить без ок Евгения.",
+  "created_at": "2026-12-11T18:54:08+03:00",
+  "updated_at": "2026-12-11T23:04:42+03:00",
+  "merged_at": "2026-12-11T23:04:42+03:00",
+  "closed_at": "2026-12-11T23:04:42+03:00",
+  "merged": true,
+  "merge_commit_sha": "bc2b244993a5cff87d16fc0d0e3a711c36f0828a",
+  "merge_base": "ed0fe1587b2cdbdd40f647e04b8f21d8334d7343",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/75",
+  "github_number": null,
+  "head": {
+    "ref": "fix/modern-rust-extracted-alsa-sdk",
+    "sha": "9bc1dc2a1cc7a100af56bf33d84abb7656bfdfd3"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

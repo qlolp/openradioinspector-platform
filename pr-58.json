@@ -1,0 +1,27 @@
+{
+  "number": 58,
+  "state": "closed",
+  "draft": false,
+  "title": "Журнал сеанса по архиву: маршрут POST /api/v1/sessions/{id}/session-journal, Rust-порт и выгрузка без потерь в трёх клиентах",
+  "body": "## Сводка вертикального среза\n\nВыполнен очередной программный шаг дорожной карты границ наблюдения (`docs/roadmap.md`, `docs/observation-roadmap.md`): вынос журнала сеанса и оценки непрерывности записи по архиву в общий read-only маршрут `/api/v1`, нативное исполнение в Rust-ядре и выгрузка без потерь во всех трёх клиентах.\n\n### Что реализовано\n- **Общий контракт и OpenAPI v1 (`150` опубликованных операций)**:\n  - Добавлен read-only маршрут `POST /api/v1/sessions/{id}/session-journal` (`features.session_journal`, лимит тела `8192` байт UTF-8 JSON `{stream_id, from, until, max_gap_seconds}`, запрет query-параметров).\n  - Перегенерированы 20 артефактов контрактов (`tools/contracts/generate.py`) для OpenAPI v1, Runtime OpenAPI, Rust, TypeScript и Swift (`ORIContracts`).\n- **Ядро Python (`radioinspector`)**:\n  - Добавлена валидация запроса `validate_journal_request` (`radioinspector/session_journal.py`), поддержка заимствования соединения `:memory:` в `ArchiveReader` (`radioinspector/archive_reader.py`), метод `SessionService.session_journal` для SQLite WAL, `:memory:` и in-memory режима (`radioinspector/session_service.py`), а также обработчик в `radioinspector/web/server.py` и схема в `radioinspector/web/openapi.py`.\n- **Ядро Rust (`ori-monitoring`, `ori-archive`, `ori-core`)**:\n  - Реализован побитово точный порт `ori_monitoring::journal` (`crates/ori-monitoring/src/journal.rs`), включая расчёт SHA-256 записи и журнала, полумикросекундную чётную медиану циклов, банковское округление долей и посимвольный русский рендер (`render_journal`).\n  - Реализовано атомарное read-only чтение SQLite `Archive::session_journal` (`crates/ori-archive/src/session_journal.rs`) и нативный HTTP-обработчик в `ori-core` (`crates/ori-core/src/session_journal.rs`, `crates/ori-core/src/http.rs`).\n- **Три клиента с выгрузкой `openradioinspector-session-journal` v1 (`session-journal.json`) без потерь**:\n  - **Platform WebUI**: поля `from` / `until` / `max_gap_seconds`, fail-closed проверка ответа и SHA-256 дайджестов, рендер и побайтовая выгрузка `session-journal.json` без потери точности (`radioinspector/web/static/platform.html`, `radioinspector/web/static/sweep-context.js`).\n  - **Windows Tk GUI**: `PlatformClient.session_journal`, модуль валидации/рендера/атомарного сохранения `radioinspector/windows/session_journal.py` и интеграция в `SweepContextPanel` (`radioinspector/windows/sweep_context.py`).\n  - **macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`)**: `PlatformSessionJournal` с сохранением сырого JSON `data` для lossless-экспорта, `PlatformClient.sessionJournal` и секция журнала в `SweepContextModel` / `RemoteSweepContextPane`.\n  - Выгруженный любым клиентом `session-journal.json` напрямую проходит офлайн-сверку с архивом через `python -m radioinspector.journal_export <archive.sqlite> session-journal.json`.\n- **Матрица паритета и документация**:\n  - Обновлены `tools/modernization/api_parity.py` и `contracts/fixtures/api-parity-inventory-v1.json`.\n  - Обновлены `CHANGELOG.md`, `docs/api-v1.md`, `docs/session-journal.md`, `docs/observation-roadmap.md` и `docs/roadmap.md`.\n\n### Статус проверки\n- **Реализовано**: Python-ядро, Rust-ядро (`ori-monitoring`, `ori-archive`, `ori-core`), контракты v1, WebUI, Windows Tk, macOS SwiftUI.\n- **Проверено на синтетических данных**:\n  - Python + WebUI (`run_tests.sh`, `test_session_journal`, `test_session_journal_api`, `test_openapi_contract`, `test_http_rejected_analysis`, `test_windows_sweep_occupancy`, `test_webui_sweep_context`, `test_api_parity`, `test_documents`, `test_pr_required_checks`);\n  - Node / TypeScript (`contracts/tests/typescript.test.ts`, `tests/webui_sweep_context.cjs` включая live HTTP smoke);\n  - Swift (`contracts/tests/swift-goldens`, `macos/SpektrKomandy` включая `RealCommittedEventTests`, `macos`);\n  - Rust (`cargo fmt --all -- --check`, `cargo clippy --workspace --all-features --all-targets --locked -- -D warnings`, `ori-contracts`, `ori-monitoring`, `ori-archive`, `ori-core` и живой HTTP-паритет `api_parity.py --candidate`).\n- **Проверено на оборудовании**: нет (`hardware_tested: false`). Журнал описывает запись в архиве, а не радиоэфир.",
+  "created_at": "2026-12-09T21:34:09+03:00",
+  "updated_at": "2026-12-10T05:16:51+03:00",
+  "merged_at": "2026-12-10T05:16:51+03:00",
+  "closed_at": "2026-12-10T05:16:51+03:00",
+  "merged": true,
+  "merge_commit_sha": "593058bb50db4628fb19f5608eb9ff4fd78ea808",
+  "merge_base": "b07f974750338d9d7a80a4a1061d59b86da89a1b",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/58",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/58/head",
+    "sha": "be5b8822db34c2d0e492eb9b54e26eb5d39dbfb7"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

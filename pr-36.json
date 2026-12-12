@@ -1,0 +1,27 @@
+{
+  "number": 36,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(python,ci): O(1) worker_counts, оптимизация SQLite-запросов и исправление modern-rust / pilot_release / gitea_native",
+  "body": "## Сводка\nВторая серия результатов ревизии кода на `main` (без пересечения с файлами открытых PR `#17`–`#18` и `#31`–`#34`, а также с сохранением frozen SHA-256 оракула `radioinspector/automatic_detection.py`):\n\n### Исправления и оптимизации\n1. **`O(1)` `GET /api/v1/workers/counts` (`device_workers.py`, `session_service.py`, `session_store.py`):**\n   - `worker_counts()` переведён с `len(self.sessions.list_sessions())` (`1 + N` SQLite-запросов + `copy.deepcopy` всех сеансов архива) и `worker.status()` (`adapter.details()`) на `count_sessions()` (`SELECT COUNT(*) FROM sessions`) и `DeviceWorker.summary_state()`.\n2. **Батчинг потоков и top-N сортировка свипов в SQLite (`session_store.py`):**\n   - `load_sessions()` читает все потоки одним запросом `SELECT * FROM streams ORDER BY rowid` вместо `1 + N`.\n   - `list_sweeps()` и `get_sweep_context()` сортируют и ограничивают `LIMIT` только по компактным ключам `(id, timestamp)` во вложенном подзапросе с последующим `JOIN sweeps ON sweeps.id = selected.id` (70 КБ JSON-колонки не копируются в temp B-tree sorter); устранён двойной `json.loads(levels_json)` в `get_sweep_context()`.\n3. **CI и выпуск приватного пилота (`modern-rust.yaml`, `pilot_toolchain.py`, `gitea_pilot_release.py`, `gitea_native.py`):**\n   - `modern-rust.yaml` + `pilot_toolchain.py`: предзаполнение `RUSTUP_HOME`/`CARGO_HOME`, доустановка компонентов `rustfmt` и `clippy` поверх `--profile minimal` (устраняет `error: no such command: fmt`), экспорт `ORI_TEST_PYTHON`/`ORI_TASKS_TEST_PYTHON`, идемпотентная SHA-256 проверка уже скачанного `rustup` в `fetch_verified` (устраняет `FileExistsError`) и `concurrency.group` по `inputs.source_sha || github.ref`.\n   - `gitea_pilot_release.py`: согласована политика подписи с реальными инженерными macOS-сборками `pilot_packages.stage(..., \"macos\")` (`channel: \"engineering-pilot\"`, `*-adhoc.dmg`).\n   - `gitea_native.py`: страницы `docs/field/*.md` (ресурсы iOS-приложения `Field`) исключены из быстрого профиля `docs-only`.",
+  "created_at": "2026-12-08T10:35:19+03:00",
+  "updated_at": "2026-12-08T15:28:02+03:00",
+  "merged_at": "2026-12-08T15:28:02+03:00",
+  "closed_at": "2026-12-08T15:28:02+03:00",
+  "merged": true,
+  "merge_commit_sha": "ccf5a3c578191a001b9e44ece6da921812e4fe06",
+  "merge_base": "8eb8f5dcedd715c47afdf5756306f40577d4441a",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/36",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/36/head",
+    "sha": "edce7140dd88db2afd22bba12710528b995e8a67"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

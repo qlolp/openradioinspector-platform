@@ -1,0 +1,27 @@
+{
+  "number": 7,
+  "state": "closed",
+  "draft": false,
+  "title": "Проверка обязательного статуса Gitea",
+  "body": "Служебная проверка на отдельных временных ветках. Один и тот же SHA проверяется с отсутствующим, неуспешным и успешным контрольным статусом. Протокол относится к защите веток. Нативная приёмка приложения ведётся отдельно.",
+  "created_at": "2026-11-24T23:53:41+03:00",
+  "updated_at": "2026-11-24T23:53:47+03:00",
+  "merged_at": "2026-11-24T23:53:47+03:00",
+  "closed_at": "2026-11-24T23:53:47+03:00",
+  "merged": true,
+  "merge_commit_sha": "68c4c31ba16534045008d92eaf4f344e5c3b2259",
+  "merge_base": "3033c8bd0a67d420db2544dbc1db81d3719cc9c6",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/7",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/7/head",
+    "sha": "0dacc133dd81a9c0582f863b39e66b0667c2dffa"
+  },
+  "base": {
+    "ref": "migration-proof/required-status",
+    "sha": ""
+  },
+  "comments": []
+}

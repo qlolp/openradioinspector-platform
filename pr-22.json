@@ -1,0 +1,27 @@
+{
+  "number": 22,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить режим подписи и нотарификации Developer ID для macOS в private pilot packages",
+  "body": "Добавляет fail-closed поддержку подписанной и нотарифицированной сборки macOS DMG в закрытом пилотном пайплайне Gitea.\n\n### Что сделано\n- В `tools/release/pilot_packages.py` добавлен параметр `--signing {engineering,developer-id}` (по умолчанию `engineering` — полная обратная совместимость).\n- Для `--signing developer-id` (только `macos`): проверка обязательных переменных/секретов до запуска сборки, временная keychain через `packaging/macos/signing_keychain.py` с гарантированной очисткой в `finally`, сборка `build_personal_rc.py --profile rc1 --developer-id`, проверка `frozen/macos-manifest.json` (`stapled: true`) и запрет публикации `-adhoc.dmg` под каналом `developer-id-pilot`.\n- В `.gitea/workflows/private-pilot-packages.yaml` добавлен вход `signing` с сохранением в отдельный каталог `macos-developer-id` и пробросом секретов Apple только в режиме `developer-id`.\n- Обновлены `docs/release/first-private-pilot.md`, `docs/platform-architecture.md` (актуализирован состав workspace: 16 крейтов включая `ori-android-field`) и добавлены модульные тесты в `tests/test_private_pilot_packages.py`.\n\n### Проверено локально (синтетические данные; живая подпись Developer ID требует сертификата Apple)\n- `tests.test_private_pilot_packages` + `tests.test_macos_rc_package` (21/21)",
+  "created_at": "2026-12-07T12:02:44+03:00",
+  "updated_at": "2026-12-07T22:16:08+03:00",
+  "merged_at": "2026-12-07T22:16:08+03:00",
+  "closed_at": "2026-12-07T22:16:08+03:00",
+  "merged": true,
+  "merge_commit_sha": "1289c6a9839c033d27b26b6957558b98fd35a7c9",
+  "merge_base": "e03584f637afca32bb93e3aa53d2de0942d5adb2",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/22",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/22/head",
+    "sha": "312a3f553a93550f552d592c34b59533703ef00f"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

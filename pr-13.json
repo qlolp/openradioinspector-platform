@@ -1,0 +1,27 @@
+{
+  "number": 13,
+  "state": "closed",
+  "draft": false,
+  "title": "Сборка и проверка первого закрытого пилота на шести платформах",
+  "body": "Ручная сборка из защищённой Gitea main, с привязкой к полному SHA. macOS, Windows, Pi, Debian, Android и iPhone используют нативную упаковку. Артефакты остаются в частном каталоге исполнителя. Повтор проверяет состав и SHA-256. Добавлены тесты повторной поставки, конфликта и повреждения. Отдельная приёмка оборудования и подпись требуются для внешней поставки. Ветка основана на исправлении очереди из PR №12.",
+  "created_at": "2026-12-04T15:28:17+03:00",
+  "updated_at": "2026-12-04T17:43:14+03:00",
+  "merged_at": "2026-12-04T17:43:14+03:00",
+  "closed_at": "2026-12-04T17:43:14+03:00",
+  "merged": true,
+  "merge_commit_sha": "b3e57cff445780b9f1566eecbdf229a0a5afab3f",
+  "merge_base": "cf2fb4ed9eaed15361d1f2e56778f43274ff61bb",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/13",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/13/head",
+    "sha": "8e25067cbd0741223ce629d9e07aad147dcb2dc1"
+  },
+  "base": {
+    "ref": "feature/room-visit-comparison",
+    "sha": ""
+  },
+  "comments": []
+}

@@ -1,0 +1,27 @@
+{
+  "number": 72,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(packaging): build the Pi package with the glibc 2.36 baseline on the arm64 runner",
+  "body": "private-pilot-packages run 714 (main `e4b04d8d`, pi, engineering) failed with `error: linker `cc` not found` while compiling build scripts of `proc-macro2` and `quote`. The `ori-linux-arm64` runner on closed-gitea-host is the container `local/ori-linux-arm64-runner:0.2.11` (Ubuntu 24.04.5, glibc 2.39, label `ori-linux-arm64:host`). It has binutils (`ld`) but no `cc`, `gcc` or `clang`, and no `/usr/include/stdio.h` or `crt1.o`. The native-pilot linux-arm64 lane passes there because it runs Python synthetic checks and does not compile Rust.\n\nEven with gcc installed, Ubuntu 24.04 would link against glibc 2.39, above the Debian 12 ceiling of 2.36 that `inspect_elf` enforces.\n\nChange: `glibc_baseline_cargo` now also covers the Pi profile. For Pi it uses pinned zig 0.17.1 and cargo-zigbuild 0.24.1 for aarch64 (SHA-256 checked) targeting `aarch64-unknown-linux-gnu.2.36` when the host glibc is newer than 2.36 or `cc` is missing. Otherwise, and for linux-amd64, the previous choice is kept. `inspect_elf` is unchanged.\n\nVerified:\n- Cross-built on the x86-64 box with the same zig/cargo-zigbuild and target: ori-core and ori-supervisor are aarch64, highest GLIBC symbol 2.34, NEEDED libm, libc (and ld-linux for ori-core). Copied into the live `gitea-runner-ori-linux-arm64` container, both run `--build-info`, and `archive-init-compact`/`archive-materialize` succeed.\n- `tests.test_pi_rc_package` and `tests.test_private_pilot_packages` pass on the box.\n\nNot verified: a full `build_rc.py --platform pi-arm64` package build on the runner. private-pilot-packages only builds the current main SHA, so the Pi package can be checked on the runner only after merge.",
+  "created_at": "2026-12-11T11:32:38+03:00",
+  "updated_at": "2026-12-11T12:09:42+03:00",
+  "merged_at": "2026-12-11T11:51:59+03:00",
+  "closed_at": "2026-12-11T11:51:59+03:00",
+  "merged": true,
+  "merge_commit_sha": "c1e1ba33deb5ddd3f505b49bad5985583c771ef2",
+  "merge_base": "e4b04d8d6cb5afa7eccfff0145461b581b5fba92",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/72",
+  "github_number": null,
+  "head": {
+    "ref": "fix/pi-package-glibc-baseline-no-cc",
+    "sha": "5306b7d9ea4542f3de591cbb16ea2bad58cf2edd"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

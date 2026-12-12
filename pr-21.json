@@ -1,0 +1,27 @@
+{
+  "number": 21,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить межклиентский сценарий смены контекста и проверки курсора в client_interop",
+  "body": "Закрывает пункт 3 из очереди изменений `docs/platform-architecture.md`.\n\n### Что сделано\n- В `tools/modernization/client_interop.py`, `tools/modernization/client_interop_web.mjs` и `tools/modernization/swift-client/Sources/ORIClientInterop/main.swift` добавлен общий сценарий смены контекста между двумя сеансами (активный `running` и архивный).\n- Во время смены контекста на синтетический узел поступают два разных исходника (с NFC/NFD-идентификаторами, разными частотами и уровнями).\n- Оба клиента подтверждают применённые курсоры (`sequence`), выбирают точный исходник целевого потока без смешивания сеансов и проверяют, что выбор архивной записи оставляет работающий сеанс в состоянии `running`.\n- Расширены `verify_context_switch_proof`, `verify_summary` и регрессионные тесты в `tests/test_modern_client_gate.py`.\n\n### Проверено локально (синтетические данные, без оборудования)\n- `tests.test_modern_client_gate` (13/13)\n- `node --check tools/modernization/client_interop_web.mjs`\n- Сборка `ORIClientInterop` (Swift) и живой прогон `--context-switch` против собранного `ori-core` (binary v1, точные UTF-8 ID, активный сеанс `running`).",
+  "created_at": "2026-12-07T12:02:43+03:00",
+  "updated_at": "2026-12-07T22:16:06+03:00",
+  "merged_at": "2026-12-07T22:16:06+03:00",
+  "closed_at": "2026-12-07T22:16:06+03:00",
+  "merged": true,
+  "merge_commit_sha": "fa75deaa48d14e2fad396ffcff959f5fcfe7039d",
+  "merge_base": "e03584f637afca32bb93e3aa53d2de0942d5adb2",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/21",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/21/head",
+    "sha": "34163b70ea627a291b78343bdb10b9ab061e8179"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

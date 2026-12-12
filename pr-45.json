@@ -1,0 +1,27 @@
+{
+  "number": 45,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить fail-fast ALSA preflight в Modern Rust checks",
+  "body": "## Что и зачем\n\nПервый dispatch `Modern Rust checks` (run 650) упал на сборке `alsa-sys`: на `ori-linux-x64` нет `alsa.pc`. Требование уже описано в `docs/rust-audio.md` (`pkg-config libasound2-dev`), но workflow начинал дорогую сборку до проверки.\n\n- Fail-fast preflight `pkg-config --exists alsa` до провижининга тулчейна; при отсутствии — понятное сообщение с пакетом и ссылкой на doc. Job не устанавливает системные пакеты сам (философия нативного пилота).\n- Тест-пин инварианта и порядка (preflight раньше провижининга).\n- Документ: системные зависимости раннера и статус первого dispatch.\n\n## Проверки\n\n- `tests.test_gitea_modern_rust`: 4/4 OK; `bash -n` распарсенного скрипта; YAML-валидация; аудит ссылок doc.\n\n## Действие владельца раннера\n\nУстановить на `ori-linux-x64`: `apt-get install -y pkg-config libasound2-dev`, затем повторить dispatch `Modern Rust checks` на актуальном SHA main.",
+  "created_at": "2026-12-08T21:06:41+03:00",
+  "updated_at": "2026-12-08T21:28:39+03:00",
+  "merged_at": "2026-12-08T21:28:39+03:00",
+  "closed_at": "2026-12-08T21:28:39+03:00",
+  "merged": true,
+  "merge_commit_sha": "0b91c2ce42037b2d68395ba7fb0540adc03a6a7d",
+  "merge_base": "d86a6caa0a90f8259394914a88b9c3497468aad5",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/45",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/45/head",
+    "sha": "0c0d5a14ed5cbbc62ed1392683ac7bd5db1125bd"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

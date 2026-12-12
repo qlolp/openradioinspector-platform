@@ -1,0 +1,28 @@
+{
+  "tag_name": "v0.4.0-pilot.1-macos",
+  "name": "OpenRadioInspector v0.4.0-pilot.1-macos (macos)",
+  "body": "## OpenRadioInspector private pilot (macos)\n\n- **Platform:** `macos`\n- **Source revision:** `afa84df2a59f18ace6c4e19150bc090fb1d2dab8`\n- **Signing:** `unspecified`\n- **Note:** Short 3-instrument physical qualification verified on MacBook Air (tinySA Ultra ZS405, RF Explorer 3G Combo 01.34 Baseline->Guard reopen, AOR AR-DV1 2504A, 224-bin 3-source grid, peak-check restore, session-journal & period-conclusion parity, online backup/restore). Full 5x8h shifts pending.\n\n### SHA256SUMS\n```text\n21086af3ad303ab970159a939c2ea3427abff990a7a2ce06bea7e0a4c1427fae  OpenRadioInspector-0.4.0-macos.rc.1-macos-arm64-adhoc.dmg\n79c933612119cbc4fd65d8b44c08b7dadb6ff6674a9ce9ecfa7c9640c2eac0e3  pilot.json\n```\n",
+  "target_commitish": "afa84df2a59f18ace6c4e19150bc090fb1d2dab8",
+  "draft": false,
+  "prerelease": true,
+  "created_at": "2026-12-10T06:31:24+03:00",
+  "published_at": "2026-12-10T08:11:49+03:00",
+  "author": "evgeny",
+  "assets": [
+    {
+      "name": "OpenRadioInspector-0.4.0-macos.rc.1-macos-arm64-adhoc.dmg",
+      "size": 29900372,
+      "sha256": "21086af3ad303ab970159a939c2ea3427abff990a7a2ce06bea7e0a4c1427fae"
+    },
+    {
+      "name": "SHA256SUMS",
+      "size": 201,
+      "sha256": "03533afc82f9ba105e0d6ef5e9e757b408f7ad16e93271351f9d3cd0dbfa71d8"
+    },
+    {
+      "name": "pilot.json",
+      "size": 333,
+      "sha256": "79c933612119cbc4fd65d8b44c08b7dadb6ff6674a9ce9ecfa7c9640c2eac0e3"
+    }
+  ]
+}

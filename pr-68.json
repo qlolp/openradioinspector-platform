@@ -1,0 +1,27 @@
+{
+  "number": 68,
+  "state": "closed",
+  "draft": false,
+  "title": "fix(packaging): report which ELF ABI check failed",
+  "body": "## Что\n\n`inspect_elf` в `packaging/pi/build_rc.py` при отказе теперь перечисляет конкретные причины (класс ELF, Machine, endian, interpreter, RPATH/RUNPATH, unexpected libraries, unparsed/highest GLIBC), а не только общую фразу про Debian 12 / glibc ≤ 2.36.\n\n## Зачем\n\nПрогон private-pilot-packages [682](https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/actions/runs/682) (`linux-amd64`, `ori-linux-x64`, SHA `afa84df2`) собрал release, затем упал на:\n\n`ValueError: ori-core must target amd64 Debian 12 system libraries and glibc <= 2.36`\n\nЛог не говорит, какое из условий не прошло. Без этой детали рано решать, нужен ли `cargo-zigbuild` с суффиксом glibc.\n\n## Проверка\n\nЛокально на box:\n\n```text\npython3 -m unittest tests.test_pi_rc_package -v\n# 12 tests OK\n```\n\nНе мержить без ок владельца. После merge имеет смысл заново dispatch `private-pilot-packages` для `linux-amd64` на текущий `main`, чтобы увидеть конкретную причину в логе.\n",
+  "created_at": "2026-12-10T18:19:48+03:00",
+  "updated_at": "2026-12-10T18:30:34+03:00",
+  "merged_at": "2026-12-10T18:30:34+03:00",
+  "closed_at": "2026-12-10T18:30:34+03:00",
+  "merged": true,
+  "merge_commit_sha": "f2c62b6cbeb2bb2974e01940f1de0f3b3c1b5159",
+  "merge_base": "f7661586925af0bbc8c2a6cca7785a4e113ee405",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/68",
+  "github_number": null,
+  "head": {
+    "ref": "fix/inspect-elf-failure-detail",
+    "sha": "f843dc9502213a9e4e523c2a0691a0c3b4b81e2f"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

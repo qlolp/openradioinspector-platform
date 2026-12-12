@@ -1,0 +1,27 @@
+{
+  "number": 27,
+  "state": "closed",
+  "draft": false,
+  "title": "Ускорить нативный пилот: docs-only путь, отмена устаревших прогонов, ночной прогон и тайминги шагов",
+  "body": "Порядок слияния: 1) ci/native-pilot-speed-observability, 2) ci/build-parallelism-caches, 3) feat/workers-summary-counts, 4) ci/modern-rust-and-plans. Ветки стопкой; после слияния предыдущего PR diff следующего сужается автоматически.\n\n## Что и зачем\n\nУскорение и наблюдаемость нативного пилота Gitea без изменения обязательных контекстов.\n\n- **Docs-only путь (fail-closed).** PR, меняющий только `*.md` вне `docs/operator-guide/`, выполняет в тех же обязательных job сокращённый набор — baseline 128 синтетических свипов с проверкой сохранности исходников. Список путей строится в checkout-шаге: база PR дополнительно fetchится, `git diff --name-only -z BASE HEAD` передаётся драйверу через `--changed-files`. Отсутствующий/нечитаемый/пустой список, смешанные изменения, изменения руководства оператора, dispatch и schedule всегда выполняют полный набор. Имена job и обязательные контексты `Native synthetic pilot / native-* (pull_request)` не меняются — lane никогда не пропускаются.\n- **Concurrency** с `cancel-in-progress: true` по номеру PR/ref — устаревшие прогоны отменяются.\n- **Schedule** `0 3 * * *` (UTC) — ежедневный полный набор на актуальном `main`; SOURCE получил fallback `github.sha`.\n- **Receipt**: новые поля `profile` (`full`/`docs-only`) и `step_timings` (длительность каждого шага, включая упавший) — видно, куда уходит бюджет lane.\n\n## Проверки\n\n- `tests.test_gitea_native`: 14/14 OK (новые тесты выбора docs-only, fail-closed чтения списка, сокращённого прогона с таймингами, инвариантов workflow).\n- `bash -n` встроенного скрипта workflow, YAML-валидация.\n- Аудит ссылок документации: новые ссылки чистые.\n- Документация: `docs/ci-gitea-native.md` (+ ссылка из `docs/README.md`).\n\n## Риски\n\nПоведение полного набора не changed; docs-only выбор консервативен и fail-closed. Отмена устаревших прогонов не создаёт зелёных результатов — обязательный контекст публикует только завершившийся актуальный job.\n",
+  "created_at": "2026-12-08T06:41:02+03:00",
+  "updated_at": "2026-12-08T07:24:25+03:00",
+  "merged_at": "2026-12-08T07:24:25+03:00",
+  "closed_at": "2026-12-08T07:24:25+03:00",
+  "merged": true,
+  "merge_commit_sha": "725fd8bbea86dec2d81c840506b1b45db04361c2",
+  "merge_base": "17d92033f375575c8fa4e0cc230e2c03cef30b19",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/27",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/27/head",
+    "sha": "85a089d986022751e7de5f97bb647a413f3cacfc"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

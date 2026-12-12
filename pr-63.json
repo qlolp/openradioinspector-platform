@@ -1,0 +1,27 @@
+{
+  "number": 63,
+  "state": "closed",
+  "draft": false,
+  "title": "test(monitoring): observation-limits parity fixture, keep threshold -0.0 bits exactly",
+  "body": "Vertical-slice parity hardening, synthetic only.\n\n- Golden oracle fixture monitoring-observation-v1.json generated from the actual Python kernel (sweep_intercept + observation_conclusion): 8 intercept cases (paused cycles, overlapping sweeps, single/zero cycle, long-cycle exact big-integer ratio, sub-microsecond durations, fail-closed unordered and negative-length) and 5 window conclusion cases (threshold, none, incomplete, disagreement refusal, negative-zero threshold).\n- observation_parity.rs compares the Rust ports with the oracle through python_canonical_json including fail-closed error texts.\n- Real fix found while generating the oracle: registered.threshold_dbm kept -0.0 in Python but was normalized to 0.0 in Rust; the port now preserves the supplied bits (IEEE comparisons are value-equal either way).\n- period.rs: remove the unreachable 0.0 normalization of already-validated durations.\n- docs/rust-monitoring.md: fixture workflow and the no-normalization rule.\n\nTests: python -m pytest tests/test_observation_conclusion.py tests/test_sweep_intercept.py (98 passed locally); cargo test -p ori-monitoring in CI; no hardware, no captured data.",
+  "created_at": "2026-12-10T14:42:48+03:00",
+  "updated_at": "2026-12-10T15:30:02+03:00",
+  "merged_at": "2026-12-10T14:54:29+03:00",
+  "closed_at": "2026-12-10T14:54:29+03:00",
+  "merged": true,
+  "merge_commit_sha": "d8b53f786cea5466846d7711e27f91060261dbab",
+  "merge_base": "65d7ba812c8359763ac7125edd9628b30806a1fc",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/63",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/63/head",
+    "sha": "5f0a02a3b2345379c172147765fd378b8b8b2a5b"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

@@ -1,0 +1,27 @@
+{
+  "number": 15,
+  "state": "closed",
+  "draft": false,
+  "title": "Исправить подготовку Node для Debian и тайм-аут проверки кода возврата Windows",
+  "body": "В закрытых сборках Raspberry Pi и Debian amd64 используется Node 26.13.0 из официального архива для архитектуры с проверкой SHA-256. Установка ограничена каталогом сборки. Журналы Gitea №569 и №570 остановились на проверке закреплённой версии.\n\nПо traceback №554 Windows получает до 30 секунд для проверки реального кода возврата дочернего Python. Отдельная проверка принудительного тайм-аута по-прежнему использует 150 мс. Локально прошли семь тестов.",
+  "created_at": "2026-12-04T19:16:03+03:00",
+  "updated_at": "2026-12-04T19:56:54+03:00",
+  "merged_at": "2026-12-04T19:56:54+03:00",
+  "closed_at": "2026-12-04T19:56:54+03:00",
+  "merged": true,
+  "merge_commit_sha": "65e398f96a42dfa4b804ee1da430ed40d032c89a",
+  "merge_base": "74d5cf8b19ab88d3634b600fe5793024037afac0",
+  "author": "ori-work-20261124",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/15",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/15/head",
+    "sha": "6260250fb86465bed66260ee65bd90bef960ebd2"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

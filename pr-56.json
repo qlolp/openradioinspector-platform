@@ -1,0 +1,27 @@
+{
+  "number": 56,
+  "state": "closed",
+  "draft": false,
+  "title": "Заключение по окну наблюдения: POST /api/v1/sessions/{id}/observation-conclusion, Rust-порт и выгрузка в 3 клиентах",
+  "body": "### Что реализовано\n- **Python API v1, RPC и контракты (`149` опубликованных операций `v1`):**\n  - Добавлен read-only маршрут `POST /api/v1/sessions/{id}/observation-conclusion` (`features.observation_conclusion = true`, лимит тела `8192` байта, необязательный конечный порог `threshold_dbm`), возвращающий `{\"window\": ..., \"threshold_dbm\": ..., \"conclusion\": ...}` без модификации архива.\n  - Добавлен метод `observation_conclusion` в `radioinspector.research_rpc`, OpenAPI `v1`, `contracts/runtime-extension-v1.json`, `contracts/fixtures/api-parity-inventory-v1.json` и все 20 сгенерированных артефактов контрактов (Rust, Swift, TypeScript).\n- **Rust Core и побитово точный порт `ori_monitoring::conclusion`:**\n  - В `ori-core` (`http.rs`, `analysis.rs`) включена маршрутизация `observation-conclusion` (`8192` байта) и capability `observation_conclusion`.\n  - В `crates/ori-monitoring/src/conclusion.rs` реализован чистый Rust-порт `build_conclusion` поверх `ori_monitoring::intercept` с побитовым совпадением с Python-эталоном.\n- **Три клиента с выгрузкой без потерь (`openradioinspector-observation-conclusion` v1):**\n  - WebUI (`platform.html`, `sweep-context.js`), Windows Tk (`client.py`, `observation_conclusion.py`, `sweep_context.py`) и macOS SwiftUI (`SpektrKomandy` / `DvoynoyObzor`) поддерживают запуск заключения с порогом или без него и сохраняют переносимый артефакт `observation-conclusion.json` без потери 64-битных целых и точных JSON-токенов, напрямую совместимый с `python -m radioinspector.conclusion_export` и `python -m radioinspector.shift_export`.\n- **Preflight зависимостей релиза:**\n  - В `tests/run_release_checks.py` добавлена ранняя проверка наличия `jsonschema` и `zstandard`/`compression.zstd` до запуска Tk и тестовых наборов (`RequiredDependencyPreflightTests`).\n\n### Честные границы верификации\n- `detection_probability: null`, обязательные ограничения `not_established` (`«не обнаружено» ≠ «отсутствует»`).\n- Проверено на синтетических данных, межъязыковых контрактах и клиентских тестах (`hardware_tested: false`, проверено на оборудовании: нет).\n",
+  "created_at": "2026-12-09T17:19:28+03:00",
+  "updated_at": "2026-12-09T17:33:13+03:00",
+  "merged_at": "2026-12-09T17:33:13+03:00",
+  "closed_at": "2026-12-09T17:33:13+03:00",
+  "merged": true,
+  "merge_commit_sha": "b07f974750338d9d7a80a4a1061d59b86da89a1b",
+  "merge_base": "989d6fe03865b76b63773cae914cc6dcba4e9567",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/56",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/56/head",
+    "sha": "6dea8eed17494f443dd7fd4a051d9a337828f8a8"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

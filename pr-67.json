@@ -1,0 +1,42 @@
+{
+  "number": 67,
+  "state": "closed",
+  "draft": false,
+  "title": "docs(observation): исправить устаревший статус карточки кандидата и уточнить границы относительно обзора TSCM",
+  "body": "Сверка документации с «Обзором ПО радиомониторинга и TSCM» и с кодом.\n\n- `observation-roadmap.md` «Что не делалось»: карточка кандидата уже в `/api/v1`, Rust и трёх клиентах (#62) — убрана из списка «только CLI».\n- Статус: все 449 тестов раздела «Как повторить» проходят на Linux x86_64 / Python 3.12 (`d8b53f7`).\n- Протокольная аналитика: уточнено, что Wi‑Fi-инвентарь 0.7 (`ori.wifi-inventory.v1`) — только точки доступа с некалиброванным RSSI; клиентов/BLE/трекеров нет (по `radioinspector/wifi.py`).\n- «Внутри/снаружи»: отмечено, что одновременный приём трёх приборов (`duty-evidence`) есть, а дифференциального отчёта нет.\n- Отказы питания/диска и нагрузка: вместо «не входили» — ссылки на существующие документы ёмкости, восстановления, резервного копирования и нагрузки.\n- `roadmap.md`: абзац ~400 слов «Границы наблюдения» заменён таблицей без изменения содержания.\n\nПроверки: `test_documents`, `test_task_client_docs`, `test_docx_report`, `test_gitea_native` — OK; относительные `.md`-ссылки в обоих файлах существуют. Только документация, код не менялся. Проверено на оборудовании: не применимо.",
+  "created_at": "2026-12-10T15:47:43+03:00",
+  "updated_at": "2026-12-10T16:04:30+03:00",
+  "merged_at": "2026-12-10T16:04:30+03:00",
+  "closed_at": "2026-12-10T16:04:30+03:00",
+  "merged": true,
+  "merge_commit_sha": "f7661586925af0bbc8c2a6cca7785a4e113ee405",
+  "merge_base": "6d4ea3d0e3c67a01efcb74dce0badfbd9492299b",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/67",
+  "github_number": null,
+  "head": {
+    "ref": "docs/observation-roadmap-consistency",
+    "sha": "85f2b82339c8db213e638f0534a77e96a21a2d6f"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": [
+    {
+      "id": 337,
+      "body": "Пересекается с открытым #65 (archive-baseline в API v1): оба меняют `docs/roadmap.md` и `docs/observation-roadmap.md`, git сообщает конфликт. Предлагаемый порядок: сначала слить #65, затем я перебазирую эту ветку и перенесу `archive-baseline` в таблице `roadmap.md` в строку API v1.",
+      "created_at": "2026-12-10T15:48:08+03:00",
+      "updated_at": "2026-12-10T15:48:08+03:00",
+      "author": "evgeny"
+    },
+    {
+      "id": 345,
+      "body": "Перебазировано на main после #65: `archive-baseline` перенесён в строку API v1 в обоих документах, следующие шаги — `relative-period`, `mask-period`. 449/449 тестов «Как повторить» и test_documents — OK.",
+      "created_at": "2026-12-10T16:00:38+03:00",
+      "updated_at": "2026-12-10T16:00:38+03:00",
+      "author": "evgeny"
+    }
+  ]
+}

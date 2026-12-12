@@ -1,0 +1,35 @@
+{
+  "number": 9,
+  "state": "closed",
+  "draft": true,
+  "title": "WIP: release/binary-storefront",
+  "body": "TV-11 import of release/binary-storefront (tip 0ca3048cb04af9a23471d095dba6b75655b53a26). Draft only; do not merge automatically.",
+  "created_at": "2026-11-28T16:39:22+03:00",
+  "updated_at": "2026-12-09T15:39:19+03:00",
+  "merged_at": null,
+  "closed_at": "2026-12-09T15:39:19+03:00",
+  "merged": false,
+  "merge_commit_sha": null,
+  "merge_base": "8f8705bfdd8dbc2a7b82afa14dba732fa63e3171",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/9",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/9/head",
+    "sha": "0ca3048cb04af9a23471d095dba6b75655b53a26"
+  },
+  "base": {
+    "ref": "migration/gitea-pilot",
+    "sha": ""
+  },
+  "comments": [
+    {
+      "id": 288,
+      "body": "Закрыто при наведении порядка в репозитории: коммит этой черновой ветки (`0ca3048cb0`) уже полностью входит в историю `main` (`git merge-base --is-ancestor 0ca3048cb0 main` — `0` коммитов поверх `main`, влито в составе интеграционного PR #11).",
+      "created_at": "2026-12-09T15:39:19+03:00",
+      "updated_at": "2026-12-09T15:39:19+03:00",
+      "author": "evgeny"
+    }
+  ]
+}

@@ -1,0 +1,27 @@
+{
+  "number": 59,
+  "state": "closed",
+  "draft": false,
+  "title": "feat: add period-conclusion API v1, Rust core, 3-client export, and doc sync",
+  "body": "## Сводка\n\nРеализует следующий вертикальный срез из `docs/roadmap.md` и `docs/observation-roadmap.md` — **заключение за период по архиву сеанса** (`POST /api/v1/sessions/{id}/period-conclusion`, `features.period_conclusion`, `151` опубликованная операция `/api/v1`) во всех слоях общего ядра и трёх клиентах, а также синхронизирует документацию под актуальное состояние репозитория.\n\n### Что реализовано\n- **Контракты и OpenAPI (`151` операция `/api/v1`)**: `POST /api/v1/sessions/{id}/period-conclusion` (лимит тела UTF-8 JSON `8192` байта, запрет query-параметров), `features.period_conclusion` и регенерация всех 20 артефактов (`OpenAPI`, `TypeScript`, `Swift`, `Rust`) + инвентаря паритета `contracts/fixtures/api-parity-inventory-v1.json`.\n- **Python-ядро**: `validate_period_request` в `radioinspector/period_conclusion.py`, `SessionService.period_conclusion` (атомарное read-only чтение SQLite/WAL, `:memory:` и in-memory режим) и HTTP-маршрут в `radioinspector/web/server.py`.\n- **Побитово точный Rust-порт**: потоковый расчёт `ori_monitoring::period` (`PeriodBuilder`, `acquisition_settings_key` без повременных ключей, `render_period`, `export_period_text`), атомарное read-only чтение SQLite `Archive::period_conclusion` в `ori-archive` и HTTP-обработчик в `ori-core`.\n- **Три клиента с выгрузкой `openradioinspector-period-conclusion` v1 (`period-conclusion.json`) без потерь** (напрямую сверяемой с архивом через `python -m radioinspector.period_export <archive.sqlite> period-conclusion.json`):\n  - **WebUI** (`platform.html`, `sweep-context.js`)\n  - **Windows Tk** (`radioinspector/windows/period_conclusion.py`, `client.py`, `sweep_context.py`)\n  - **macOS SwiftUI** (`SpektrKomandy/PlatformSweepContext.swift`, `DvoynoyObzor/SweepContextPane.swift`)\n- **Документация**: актуализированы `CHANGELOG.md`, `docs/api-v1.md`, `docs/period-conclusion.md`, `docs/observation-roadmap.md`, `docs/roadmap.md` и `docs/release/status.md`.\n\n### Статус проверки\n- **Реализовано и проверено на синтетических данных**: модульные и интеграционные тесты Python, TypeScript SDK (`19/19`), Swift (`ORIContracts` `21/21`, `SpektrKomandy` вкл. `RealCommittedEventTests`, `DvoynoyObzor` `77/77`), Rust (`cargo fmt --check`, `cargo clippy -- -D warnings`, `ori-contracts`, `ori-monitoring`, `ori-archive`, `ori-core`) и живой HTTP-паритет `api_parity.py` между Python и `ori-core` (`151` операция `/api/v1`).\n- **Проверено на оборудовании**: нет (`hardware_tested: false`). Заключение явно сохраняет `detection_probability: null` и ограничения («не обнаружено» ≠ «отсутствует»).",
+  "created_at": "2026-12-10T05:50:54+03:00",
+  "updated_at": "2026-12-10T06:01:37+03:00",
+  "merged_at": "2026-12-10T06:01:37+03:00",
+  "closed_at": "2026-12-10T06:01:37+03:00",
+  "merged": true,
+  "merge_commit_sha": "b11517650245d71aa9f20209dbafcc12b552fd8e",
+  "merge_base": "593058bb50db4628fb19f5608eb9ff4fd78ea808",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/59",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/59/head",
+    "sha": "a50bcb3ec6d996b40e6833bd74babd1b7994b62a"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

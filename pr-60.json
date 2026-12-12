@@ -1,0 +1,27 @@
+{
+  "number": 60,
+  "state": "closed",
+  "draft": false,
+  "title": "feat(release): add Gitea -> GitHub Storefront bridge, Authenticode/distribution freeze, and storefront setup CLI",
+  "body": "## Сводка\n\nРеализует **Этап 1** плана выпуска первых публичных релизов из приватного Gitea (`evgeny/openradioinspector-migration-pilot`) в публичную витрину `https://github.com/qlolp/openradioinspector-releases`.\n\n### Что сделано\n1. **Мост продвижения `Gitea -> GitHub Storefront` (`tools/release/gitea_storefront.py`)**:\n   - Проверяет приватность исходного Gitea-репозитория, защищённость ветки `main`, совпадение `source_revision` и контрольной суммы `SHA256SUMS`, обязательный дистрибутивный режим подписи (`developer-id` для `macos`, `authenticode` для `windows`, `debian-sha256` / `distribution-pilot` для `pi` и `linux-amd64`), опциональную криптографическую подпись свидетеля стенда (`ssh-keygen -Y verify` Ed25519) и отсутствие запрещённых объектов (`check_public_tree`).\n   - Атомарно формирует публичный каталог ровно из `{<установщики>, release.json, SHA256SUMS}` (без `pilot.json` и закрытых протоколов), поддерживает одноплатформенные RC, общий стабильный `v0.4.0`, `linux-amd64-v0.4.0` и `android-field-v0.1.0`.\n   - При выкладке (`publish`) проверяет независимость публичной истории (`public_revision != source_revision`), защиту витрины, порядок предшествующих неизменяемых RC (`require_prior`), неизменяемость релиза и анонимное скачивание всех активов по HTTPS.\n2. **Поддержка `authenticode` (Windows) и `distribution` (Pi / Debian amd64) в сборочном конвейере Gitea**:\n   - Расширены `tools/release/pilot_packages.py`, `tools/release/gitea_pilot_release.py` и `.gitea/workflows/private-pilot-packages.yaml` режимами `--signing authenticode` (с проверкой `windows-manifest.json` и `RFC3161-SHA256` на всех 4 бинарных компонентах) и `--signing distribution` (канонические пакеты `0.4.0`).\n3. **Инициализация и аудит `qlolp/openradioinspector-releases` (`tools/release/repository_settings.py`)**:\n   - Добавлены `storefront_branch_ruleset()`, `configure_storefront()` и поддержка CLI `--repo qlolp/openradioinspector-releases [--apply]` для включения защиты `main`, правила тегов `OpenRadioInspector distribution tags` и `immutable-releases`.\n4. **Документация и тесты**:\n   - Добавлен сквозной тестовый набор `tests/test_gitea_storefront.py` (локальный HTTP-сервер Gitea, Ed25519 подпись свидетеля, проекция RC/stable/Android, сканирование запрещённых объектов) и расширены `tests/test_private_pilot_packages.py`, `tests/test_release_repository_settings.py`.\n   - Обновлены `docs/release/public-distribution.md`, `docs/release/first-private-pilot.md` и `docs/release/gitea-pilot-release.md`.\n\n### Статус проверки\n- **Реализовано и проверено на синтетических тестах**: `309/309` тестов релизного конвейера, полевых клиентов и документации, а также `check_public_tree` (`0` совпадений).\n- **Не выполнялось в этой сессии**: боевая настройка `qlolp/openradioinspector-releases` (требуется токен администратора GitHub), подписание боевыми ключами `Developer ID` / `Authenticode` и аппаратные смены (`hardware_tested: false`).",
+  "created_at": "2026-12-10T06:18:44+03:00",
+  "updated_at": "2026-12-10T06:31:24+03:00",
+  "merged_at": "2026-12-10T06:31:24+03:00",
+  "closed_at": "2026-12-10T06:31:24+03:00",
+  "merged": true,
+  "merge_commit_sha": "afa84df2a59f18ace6c4e19150bc090fb1d2dab8",
+  "merge_base": "b11517650245d71aa9f20209dbafcc12b552fd8e",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/60",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/60/head",
+    "sha": "53cd335b91dccd2229dc37ca563fdaff608e4ed8"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

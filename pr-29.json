@@ -1,0 +1,27 @@
+{
+  "number": 29,
+  "state": "closed",
+  "draft": false,
+  "title": "Добавить ограниченный агрегат GET /api/v1/workers/counts за пределами 413",
+  "body": "Порядок слияния: 1) ci/native-pilot-speed-observability, 2) ci/build-parallelism-caches, 3) feat/workers-summary-counts, 4) ci/modern-rust-and-plans. Ветки стопкой; после слияния предыдущего PR diff следующего сужается автоматически.\n\n## Что и зачем\n\nОбщая сводка `GET /api/v1/workers` остаётся fail-closed при >1000 сеансов (HTTP 413 `worker_summary_limit_exceeded`, PR #20). Новый аддитивный endpoint **`GET /api/v1/workers/counts`** возвращает ограниченный агрегат без перечисления сеансов и потоков, поэтому доступен и за пределами лимита:\n\n- `sessions` — всего сеансов в архиве (COUNT через `registry_counts`, без загрузки строк);\n- `workers` / `alive` — записи живого реестра исполнителей и число живых;\n- `states` — гистограмма состояний (детерминированный порядок).\n\nПараметры запроса не принимаются (400 `invalid_request`). Прежнее поведение `/api/v1/workers` и `/api/v1/sessions/{id}/workers` не changed. Интеграция WebUI (показ агрегата при 413) — следующий срез в среде с pinned Node 26 (зафиксировано в `docs/ci-speedup-plans.md`).\n\n**Зависит от PR ветки `ci/build-parallelism-caches`; порядок слияния: сначала предыдущие PR.**\n\n## Состав\n\n- Python: `device_workers.worker_counts()`, маршрут в `web/server.py`, схема в `web/openapi.py`.\n- Rust: `DeviceManager::summary_counts()`, маршрут в `http.rs`.\n- Контракты: операция `get_api_v1_workers_counts` (оба backend, feature `independent_worker_commands`), генерация `tools/contracts/generate.py` (20 выходов, `--check` идемпотентен), `runtime-extension-v1.json`.\n- Тесты: `tests/test_openapi_contract.py` (live-запросы + отказ параметров), `crates/ori-core/tests/device_candidate.rs` (агрегат на 1000/1001 сеансах, 400 на параметры, живой исполнитель), parity-кейсы `workers-counts*`.\n- Инвентарь: 147 операций, 30 parity-кейсов, ревьюированный снимок исходников (отдельный коммит по шаблону dc2b926).\n- Документация: строка в `docs/api-v1.md`.\n\n## Проверки\n\n- `cargo test -p ori-contracts`: OK (включая пин 147).\n- `cargo test -p ori-core --test device_candidate`: 18/18 OK (macOS arm64, Rust 1.99.1, физический TMPDIR, проектный Python 3.12).\n- `cargo fmt --all -- --check`: OK.\n- `tests.test_openapi_contract`: 9/9 OK; `tests.test_api_parity`: 42/42 OK.\n- Полный release gate (legacy-профиль): см. финальный отчёт в сессии.\n\n## Риски\n\nАддитивное изменение; ломающих изменений `/api/*` нет. Агрегат читает только счётчики и живой реестр — нагрузка не зависит от числа сеансов.\n",
+  "created_at": "2026-12-08T06:41:03+03:00",
+  "updated_at": "2026-12-08T07:52:53+03:00",
+  "merged_at": "2026-12-08T07:52:53+03:00",
+  "closed_at": "2026-12-08T07:52:53+03:00",
+  "merged": true,
+  "merge_commit_sha": "33993898722a62b7f947659ed9b582706c2b4bc9",
+  "merge_base": "26c0b95936c8f3e5db27d1badd31a9134395a0c8",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/29",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/29/head",
+    "sha": "89d16b5e75cc3df46636888e3677e53ab5f199af"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}

@@ -1,0 +1,27 @@
+{
+  "number": 39,
+  "state": "closed",
+  "draft": false,
+  "title": "feat(web): integrate /api/v1/workers/counts fallback on HTTP 413 summary overflow",
+  "body": "## Summary\nImplements the `clients/web` `/api/v1/workers/counts` integration slice from `docs/ci-speedup-plans.md`:\n\n1. **Strict wire validation & fail-closed fallback (`clients/web/src/{types,wire,api}.ts`):**\n   - Adds `WorkerCounts` / `NodeWorkerSummary` types and strict `decodeWorkerCounts` envelope validation for `/api/v1/workers/counts` (exact 4-key object, non-negative safe integers, `alive <= workers`, and `sum(states) === workers`).\n   - Adds `readNodeWorkers(api, signal?)`: reads `GET /api/v1/workers` and falls back to `GET /api/v1/workers/counts` (without query parameters) **only** on `ApiError` with `code === 'worker_summary_limit_exceeded'` (HTTP 413 beyond 1000 archived sessions), remaining fail-closed on `device_queue_full` (503) and all other errors.\n2. **On-demand UI section (`clients/web/src/{NodeWorkerStatus,StationPanels}.tsx`, `locales/{en,ru}.json`):**\n   - Adds collapsible `NodeWorkerStatus` inside `StationStatus` (`Node & evidence`), reading worker summary on demand with zero POST commands and rendering either the direct worker summary or the bounded `>1000` archived-session aggregate (`alive / workers`, archived session total, and state breakdown) in `ru` and `en`.\n3. **Documentation (`docs/ci-speedup-plans.md`):**\n   - Records the completed `clients/web` integration and synthetic verification status (`hardware_tested: false`).\n\n## Verification\n- `prettier --check`, `vitest run` (`32/32` files, `228/228` tests passed on Node 26), `npm run build` (`tsc --noEmit && vite build`), and `python tools/build_modern_web.py --check`.\n- `hardware_tested: false` (synthetic verification).",
+  "created_at": "2026-12-08T12:03:31+03:00",
+  "updated_at": "2026-12-08T15:28:10+03:00",
+  "merged_at": "2026-12-08T15:28:10+03:00",
+  "closed_at": "2026-12-08T15:28:10+03:00",
+  "merged": true,
+  "merge_commit_sha": "e1342b2df7d999609f2372473d524f15b768faba",
+  "merge_base": "8eb8f5dcedd715c47afdf5756306f40577d4441a",
+  "author": "evgeny",
+  "merged_by": null,
+  "original_url": "https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot/pulls/39",
+  "github_number": null,
+  "head": {
+    "ref": "refs/pull/39/head",
+    "sha": "c612ee48a01b1b1a6fdcebe7e534bc9f935d4518"
+  },
+  "base": {
+    "ref": "main",
+    "sha": "c81d65b50e25defec35470be19948690a87041e3"
+  },
+  "comments": []
+}
