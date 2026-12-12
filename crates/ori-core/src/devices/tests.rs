@@ -117,6 +117,7 @@ impl TransportFactory for Factory {
             let started = self.poll_started.clone();
             let release = self.poll_release.clone();
             let analyzer = stream.role == DeviceRole::SpectrumAnalyzer;
+            let zs407 = stream.port.as_deref() == Some("fixture-zs407");
             let wrong_rx_at = self.wrong_rx_at.load(Ordering::Acquire);
             let receiver_id = self.receiver_id.lock().unwrap().clone();
             let reject_firmware =
@@ -150,6 +151,11 @@ impl TransportFactory for Factory {
                     }
                     let reply = if analyzer {
                         let body = match command.as_str() {
+                            "info" if zs407 => "tinySA ULTRA+ ZS407\r\n".to_owned(),
+                            "version" if zs407 => {
+                                "tinySA4_v1.4-217-gc5dd31f\r\nHW Version:V0.5.4 max2871\r\n"
+                                    .to_owned()
+                            }
                             "info" => "tinySA Ultra ZS405\r\n".to_owned(),
                             "version" => format!("{}\r\n", ori_instruments::FIRMWARE),
                             "deviceid" => "SYNTHETIC-ONLY\r\n".into(),
@@ -1347,3 +1353,70 @@ async fn cyclic_scan_plan_commits_each_band_with_immutable_context_and_keeps_rec
 
 #[path = "three_source_tests.rs"]
 mod three_source;
+
+#[tokio::test]
+async fn zs407_monitor_does_not_advertise_or_authorize_zs405_control() {
+    let directory = tempfile::tempdir().unwrap();
+    let factory = Factory::new(false);
+    let core = core(directory.path(), factory.clone()).await;
+    let mut fixture = session("devices");
+    let stream = &mut fixture["streams"][1];
+    stream["port"] = json!("fixture-zs407");
+    stream["settings"] = json!({"adapter":"tinysa-serial","receive_profile":ori_instruments::ZS407_RECEIVE_PROFILE,
+        "start_hz":100000,"stop_hz":100020,"points":3,"rbw_hz":10000,"period_s":0.1});
+    assert!(validate_duty_profile(stream).is_err());
+    for key in ["monitoring_instrument_context", "scan_plan"] {
+        let mut invalid = stream.clone();
+        invalid["settings"][key] = json!("inspect");
+        assert!(Profile::read(&serde_json::from_value(invalid).unwrap()).is_err());
+    }
+    core.archive()
+        .unwrap()
+        .save_session(fixture, None)
+        .await
+        .unwrap();
+    let manager = core.devices.as_ref().unwrap();
+    let target = Target::new("devices", "a");
+    assert!(
+        manager
+            .start_instrument(&target, manager.public_gate(target.clone()), true, None)
+            .await
+            .is_err()
+    );
+    assert_eq!(factory.opens.load(Ordering::Acquire), 0);
+    let (prepared, retained) = manager
+        .start_instrument(&target, manager.public_gate(target.clone()), false, None)
+        .await
+        .unwrap();
+    assert!(retained.receive_only_analyzer());
+    assert_eq!(
+        prepared.current["command_preparation"]["profile"],
+        ori_instruments::ZS407_RECEIVE_PROFILE
+    );
+    assert_eq!(
+        prepared.current["instrument"]["profile"],
+        ori_instruments::ZS407_RECEIVE_PROFILE
+    );
+    assert!(
+        manager
+            .capture_instrument(&target, manager.public_gate(target.clone()))
+            .is_err()
+    );
+    let snapshot = manager
+        .instrument_snapshot(
+            &ori_control::Target {
+                session_id: "devices".into(),
+                stream_id: "a".into(),
+            },
+            None,
+            false,
+            false,
+        )
+        .unwrap();
+    assert!(snapshot.supported_operations.is_empty());
+    assert_eq!(
+        snapshot.status["profile"],
+        ori_instruments::ZS407_RECEIVE_PROFILE
+    );
+    core.close().await.unwrap();
+}

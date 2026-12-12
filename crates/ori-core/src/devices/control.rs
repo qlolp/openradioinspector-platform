@@ -17,6 +17,7 @@ const FINISHED: u8 = 3;
 const MAX_RECEIPTS: usize = 192;
 
 pub(super) struct State {
+    receive_only: bool,
     connection: String,
     cache: Mutex<Cache>,
     executing: AtomicBool,
@@ -30,9 +31,20 @@ struct Cache {
     published_state: Option<TinySaState>,
     pending: BTreeMap<String, Option<(TinySaState, u64)>>,
 }
+impl RetainedWorkerHandle {
+    pub(crate) fn receive_only_analyzer(&self) -> bool {
+        self.original_worker().control.receive_only
+    }
+}
 impl State {
-    pub(super) fn new(connection: String, native: Option<&Native>, paused: bool) -> Self {
+    pub(super) fn new(
+        connection: String,
+        native: Option<&Native>,
+        paused: bool,
+        receive_only: bool,
+    ) -> Self {
         Self {
+            receive_only,
             connection,
             cache: Mutex::new(Cache {
                 revision: 0,
@@ -124,6 +136,10 @@ impl State {
                 ori_control::status_from_tinysa(state, &self.connection, cache.published_revision)
             })
             .unwrap_or_else(disconnected_status);
+        if self.receive_only {
+            status["profile"] = json!(ori_instruments::ZS407_RECEIVE_PROFILE);
+            status["control_available"] = json!(false);
+        }
         status["acquisition_paused"] = json!(self.paused());
         status["acquisition_pause_reason"] = json!(
             *self
@@ -334,7 +350,7 @@ impl DeviceManager {
         {
             return Err(ControlError::Denied);
         }
-        if !matches!(worker.native, Some(Native::Analyzer(_))) {
+        if worker.control.receive_only || !matches!(worker.native, Some(Native::Analyzer(_))) {
             return Err(ControlError::Unavailable(
                 "verified_tinysa_connection_required",
             ));
@@ -392,16 +408,20 @@ impl DeviceManager {
             control_revision: status["revision"].as_u64().unwrap_or(0),
             status,
             owner,
-            supported_operations: OperationKind::ALL
-                .iter()
-                .copied()
-                .filter(|kind| {
-                    *kind != OperationKind::ReceiveConfigure
-                        || worker
-                            .as_ref()
-                            .is_none_or(|worker| worker.scan_plan.is_none())
-                })
-                .collect(),
+            supported_operations: if worker.as_ref().is_some_and(|w| w.control.receive_only) {
+                Default::default()
+            } else {
+                OperationKind::ALL
+                    .iter()
+                    .copied()
+                    .filter(|kind| {
+                        *kind != OperationKind::ReceiveConfigure
+                            || worker
+                                .as_ref()
+                                .is_none_or(|worker| worker.scan_plan.is_none())
+                    })
+                    .collect()
+            },
             guard_claimed: false,
             coverage_bridge_available: false,
             science_available: science,
@@ -521,7 +541,13 @@ impl DeviceManager {
         paused: bool,
         recovery_ticket: Option<super::Ticket>,
     ) -> DeviceResult<(WorkerStatus, super::RetainedWorkerHandle)> {
-        Self::stream(&self.session(&target.session_id).await?, &target.stream_id)?;
+        let requested_session = self.session(&target.session_id).await?;
+        let requested = Self::stream(&requested_session, &target.stream_id)?;
+        if paused && zs407_rx(requested) {
+            return Err(DeviceError::Unsupported(
+                "ZS407 supports receive-only streams".into(),
+            ));
+        }
         gate.check(None)?;
         let ticket = match recovery_ticket {
             Some(ticket) => ticket,
