@@ -1,4 +1,8 @@
 {
+  "Broad coverage interrupted": "Broad coverage interrupted",
+  "partial": "partial",
+  "last sweep": "last sweep",
+  "Check USB and the serial port. Restart the affected stream after the connection is restored.": "Check USB and the serial port. Restart the affected stream after the connection is restored.",
   "Cancel check": "Cancel check",
   "Check cancelled": "Check cancelled",
   "RF survey continued": "RF survey continued",

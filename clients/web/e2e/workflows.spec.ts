@@ -537,3 +537,59 @@ test('changing project during gap cursor recovery keeps the global subscription 
   });
   await expect(page.getByTestId('live-state')).toContainText('Live');
 });
+
+test('an interrupted analyzer cannot show a live sweep while the receiver keeps running', async ({
+  page,
+}) => {
+  await openDesk(page);
+  await page.getByLabel('Project', { exact: true }).selectOption({ label: 'North laboratory' });
+  await expect(page.getByText('Quiet reference ready')).toBeVisible();
+  await page.getByRole('button', { name: 'Arm guard', exact: true }).click();
+  await expect(page.getByTestId('guard-state')).toHaveText('Armed');
+  const indicators = page.locator('.station-indicators');
+  await expect(indicators).toContainText('Display: live');
+  await expect(page.locator('canvas.spectrum').first()).toHaveAttribute('data-sweep-id', /.+/);
+  let interrupted = true;
+  await page.route('**/monitoring-projects/*/status', async (route) => {
+    const response = await route.fetch();
+    const json = await response.json();
+    if (interrupted && json.data.active) {
+      const guard = json.data;
+      const primary = guard.workers.find(
+        (w: { stream_id: string }) => w.stream_id === guard.project.analyzer_stream_id,
+      );
+      Object.assign(primary, {
+        alive: false,
+        state: 'error',
+        adapter: 'tinysa-serial',
+        last_error: 'instrument I/O deadline exceeded',
+        current: { restart_required: true },
+      });
+      guard.workers.unshift({
+        ...primary,
+        session_id: 'previous-session',
+        alive: true,
+        state: 'connected',
+        last_error: null,
+        current: {},
+      });
+    }
+    await route.fulfill({ response, json });
+  });
+  await expect(page.locator('.coverage')).toContainText('Broad coverage interrupted');
+  await expect(indicators.locator('.warn')).toContainText([
+    'Receive: partial',
+    'Display: last sweep',
+  ]);
+  await expect(page.locator('.recovery-strip')).toContainText('instrument I/O deadline exceeded');
+  await expect(page.locator('.recovery-strip')).toContainText('Restart the affected stream');
+  await expect(page.locator('canvas.spectrum').first()).toHaveAttribute('data-sweep-id', /.+/);
+  await page.getByRole('button', { name: 'Pause display', exact: true }).click();
+  await expect(indicators).toContainText('Display: paused');
+  interrupted = false;
+  await expect(page.locator('.coverage')).toContainText('Broad coverage active');
+  await expect(indicators).toContainText('Receive: active');
+  await page.getByRole('button', { name: 'Resume display', exact: true }).click();
+  await expect(indicators).toContainText('Display: live');
+  await page.getByRole('button', { name: 'Disarm guard', exact: true }).click();
+});
