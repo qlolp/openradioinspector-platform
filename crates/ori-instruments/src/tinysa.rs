@@ -1221,9 +1221,13 @@ pub(crate) fn matches_profile(profile: &str, info: &str, firmware: &str) -> bool
                 .filter(|line| line.to_ascii_uppercase().contains("ZS"));
             models.next() == Some("tinySA ULTRA+ ZS407")
                 && models.next().is_none()
-                && firmware
-                    .lines()
-                    .eq(["tinySA4_v1.4-217-gc5dd31f", "HW Version:V0.5.4 max2871"])
+                && matches!(
+                    firmware.lines().collect::<Vec<_>>().as_slice(),
+                    [
+                        "tinySA4_v1.4-217-gc5dd31f" | "tinySA4_v1.4-347-gb87432b",
+                        "HW Version:V0.5.4 max2871"
+                    ]
+                )
         }
         RECEIVE_PROFILE | CONTROL_PROFILE => matches_identity(info, firmware),
         _ => false,
