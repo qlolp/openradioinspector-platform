@@ -1,0 +1,76 @@
+{
+  "source_sha": "bc2b244993a5cff87d16fc0d0e3a711c36f0828a",
+  "targets": {
+    "android": {
+      "run": 751,
+      "tag": "v0.1.0-pilot.2-android",
+      "files": [
+        {
+          "name": "app-debug.apk",
+          "bytes": 26245366,
+          "sha256": "e4beff27b684e0ec73f18a2920129e0363a4b7d70b83d29d3c937c238a12a440"
+        },
+        {
+          "name": "app-release.aab",
+          "bytes": 8108267,
+          "sha256": "ae2311f866b8d1aaa78e5280c23741fac4d0223cc8b78585ca787468333d0d63"
+        }
+      ]
+    },
+    "pi": {
+      "run": 752,
+      "tag": "v0.4.0-pilot.2-pi",
+      "files": [
+        {
+          "name": "openradioinspector-pi-rc_0.4.0~rc.1-1_arm64.deb",
+          "bytes": 11304460,
+          "sha256": "3acb9c8123c9a08a4d7619372522d3b5657aefb2a9bb8bafac7a0df3b447d0f2"
+        }
+      ]
+    },
+    "macos": {
+      "run": 753,
+      "tag": "v0.4.0-pilot.2-macos",
+      "files": [
+        {
+          "name": "OpenRadioInspector-0.4.0-macos.rc.1-macos-arm64-adhoc.dmg",
+          "bytes": 31054918,
+          "sha256": "1c8355ac01aa82760e2ab5298cd2d17ea72ca7b9dc2bb8b104eb7ade50a8ce14"
+        }
+      ]
+    },
+    "windows": {
+      "run": 754,
+      "tag": "v0.4.0-pilot.2-windows",
+      "files": [
+        {
+          "name": "OpenRadioInspector RC_0.4.0-rc.1_x64-setup.exe",
+          "bytes": 315140083,
+          "sha256": "16f0cd6c3a9ff960604470e42452961ca393014bd589ab211881d070e84835bf"
+        }
+      ]
+    },
+    "ios": {
+      "run": 755,
+      "tag": "v0.1.0-pilot.2-ios",
+      "files": [
+        {
+          "name": "Field.xcarchive.zip",
+          "bytes": 7522811,
+          "sha256": "e4e3a2883ef8b7b18ce58a3721d98f67b1f8b71c67f95a2539f7fa27b1b0d9d0"
+        }
+      ]
+    },
+    "linux-amd64": {
+      "run": 757,
+      "tag": "v0.4.0-pilot.2-linux-amd64",
+      "files": [
+        {
+          "name": "openradioinspector-linux_0.4.0~rc.1-1_amd64.deb",
+          "bytes": 12657980,
+          "sha256": "de80f7df95cc50294709b0fb9fec703fa56ca5b97f7d115dc7b080552a5d311d"
+        }
+      ]
+    }
+  }
+}
