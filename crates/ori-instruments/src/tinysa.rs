@@ -5,6 +5,8 @@ use std::collections::HashSet;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub const RECEIVE_PROFILE: &str = "tinysa-ultra-zs405-receive-v1";
+/// Explicit single-window RX only. Never used as a fallback for another device.
+pub const ZS407_RECEIVE_PROFILE: &str = "tinysa-ultra-plus-zs407-receive-v1";
 pub const CONTROL_PROFILE: &str = "tinysa-ultra-zs405-control-v1";
 pub const FIRMWARE: &str = "tinySA4_v1.4-235-gea71dfd";
 /// One independently owned serial connection. A failed or dropped exchange
@@ -12,6 +14,7 @@ pub const FIRMWARE: &str = "tinySA4_v1.4-235-gea71dfd";
 pub struct TinySa<T> {
     connection: Connection<T>,
     receive: ReceiveConfig,
+    receive_profile: &'static str,
     // Only a validated logical grid may request the RX extension.
     grid_mode: bool,
     needs_wide_identity: bool,
@@ -31,6 +34,24 @@ pub struct TinySa<T> {
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
     pub fn new(transport: T, receive: ReceiveConfig, limits: IoLimits) -> Result<Self> {
         Self::with_grid(transport, receive, limits, false, false)
+    }
+
+    pub fn new_zs407_receive(
+        transport: T,
+        receive: ReceiveConfig,
+        limits: IoLimits,
+    ) -> Result<Self> {
+        let mut adapter = Self::new(transport, receive, limits)?;
+        adapter.receive_profile = ZS407_RECEIVE_PROFILE;
+        Ok(adapter)
+    }
+    fn require_standard_profile(&self) -> Result<()> {
+        if self.receive_profile != RECEIVE_PROFILE {
+            return Err(InstrumentError::UnsupportedProfile(
+                self.receive_profile.into(),
+            ));
+        }
+        Ok(())
     }
 
     pub fn new_for_grid(
@@ -53,6 +74,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Ok(Self {
             connection: Connection::new(transport, limits)?,
             receive,
+            receive_profile: RECEIVE_PROFILE,
             grid_mode,
             needs_wide_identity: wide,
             ready: false,
@@ -137,7 +159,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             return Ok(());
         }
         let result = async {
-            self.verify_identity(RECEIVE_PROFILE).await?;
+            self.verify_identity(self.receive_profile).await?;
             for command in [
                 "output off".to_owned(),
                 "mode input".to_owned(),
@@ -171,7 +193,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         let firmware = self.connection.text("version", timeout, false).await?;
         let deviceid = self.connection.text("deviceid", timeout, false).await?;
         self.identity = json!({"info":info,"firmware":firmware,"deviceid":deviceid});
-        if !matches_identity(&info, &firmware)
+        if !matches_profile(profile, &info, &firmware)
             || (self.needs_wide_identity && !exact_grid_revision(&firmware))
             || deviceid.trim().is_empty()
         {
@@ -183,6 +205,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
     /// Query-only inspection. Unlike Python's cold controller initialization,
     /// this never prepares the receive path or establishes hardware input mode.
     pub async fn inspect(&mut self) -> Result<TinySaInspection> {
+        self.require_standard_profile()?;
         self.connection.ensure()?;
         if self.commands.is_none() {
             let result = async {
@@ -213,6 +236,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         })
     }
     async fn capabilities(&mut self) -> Result<()> {
+        self.require_standard_profile()?;
         self.prepare().await?;
         if self.commands.is_none() {
             self.inspect().await?;
@@ -249,7 +273,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Ok(())
     }
     fn provenance(&self) -> Value {
-        json!({"adapter":"tinysa-serial","receive_profile":if self.commands.is_some(){CONTROL_PROFILE}else{RECEIVE_PROFILE},"device_identity":self.identity,
+        json!({"adapter":"tinysa-serial","receive_profile":if self.commands.is_some(){CONTROL_PROFILE}else{self.receive_profile},"device_identity":self.identity,
             "rbw_hz":self.settings["rbw_hz"],"rbw_requested_hz":self.settings["rbw_hz"],"rbw_applied_state":"unknown",
             "settings_source":self.source,"settings_readback":false,"sequence":self.sequence,"simulated":false,
             "generator_output":"unknown","generator_output_source":"command_acknowledged_no_physical_readback",
@@ -259,6 +283,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
     /// Switch only verified receive settings on the existing owned connection.
     /// Unknown/output/lab state is rejected before any reconfiguration I/O.
     pub async fn poll_band(&mut self, config: ReceiveConfig) -> Result<SpectrumSample> {
+        self.require_standard_profile()?;
         validate_receive(config, 800_000_000)?;
         self.poll_window(config, false).await
     }
@@ -1187,6 +1212,23 @@ pub fn acknowledged_tinysa_receive(settings: &Value, frequencies_hz: &[u64]) -> 
         })
 }
 
+pub(crate) fn matches_profile(profile: &str, info: &str, firmware: &str) -> bool {
+    match profile {
+        ZS407_RECEIVE_PROFILE => {
+            let mut models = info
+                .lines()
+                .map(str::trim)
+                .filter(|line| line.to_ascii_uppercase().contains("ZS"));
+            models.next() == Some("tinySA ULTRA+ ZS407")
+                && models.next().is_none()
+                && firmware
+                    .lines()
+                    .eq(["tinySA4_v1.4-217-gc5dd31f", "HW Version:V0.5.4 max2871"])
+        }
+        RECEIVE_PROFILE | CONTROL_PROFILE => matches_identity(info, firmware),
+        _ => false,
+    }
+}
 pub(crate) fn matches_identity(info: &str, firmware: &str) -> bool {
     let versions: Vec<&str> = firmware.trim().lines().collect();
     info.lines()

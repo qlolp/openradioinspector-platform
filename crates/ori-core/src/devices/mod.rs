@@ -888,7 +888,13 @@ impl DeviceManager {
                     )?))
                 }
                 Profile::Analyzer(config) => Native::Analyzer(TinySaActor::spawn(
-                    if let Some(plan) = scan_plan.as_ref().filter(|p| p.uses_grid()) {
+                    if zs407_rx(&stream) {
+                        TinySa::new_zs407_receive(
+                            transport,
+                            config,
+                            self.options.io_limits.clone(),
+                        )?
+                    } else if let Some(plan) = scan_plan.as_ref().filter(|p| p.uses_grid()) {
                         TinySa::new_for_grid(
                             transport,
                             config,
@@ -942,7 +948,8 @@ impl DeviceManager {
         let (sender, receiver) = mpsc::channel(self.options.queue_capacity);
         let (priority, priority_receiver) = mpsc::channel(1);
         let instance = ticket.pending.identity.clone();
-        let control = control::State::new(instance.clone(), native.as_ref(), paused);
+        let control =
+            control::State::new(instance.clone(), native.as_ref(), paused, zs407_rx(&stream));
         let worker = Arc::new(Worker {
             manager: Arc::downgrade(self),
             archive: self.archive.clone(),
@@ -1283,6 +1290,19 @@ impl Drop for SessionStop {
     }
 }
 
+fn zs407_rx(stream: &DeviceStream) -> bool {
+    stream
+        .settings
+        .as_ref()
+        .is_some_and(|s| s.get("adapter").and_then(Value::as_str) == Some("tinysa-serial"))
+        && stream
+            .settings
+            .as_ref()
+            .and_then(|s| s.get("receive_profile"))
+            .and_then(Value::as_str)
+            == Some(ori_instruments::ZS407_RECEIVE_PROFILE)
+}
+
 enum Profile {
     Analyzer(ReceiveConfig),
     Receiver(ReceiverConfig, Option<Scope>, bool),
@@ -1311,6 +1331,11 @@ pub(crate) fn validate_duty_profile(raw: &Value) -> DeviceResult<()> {
     let stream: DeviceStream = serde_json::from_value(raw.clone())
         .map_err(|_| DeviceError::Invalid("Invalid duty stream".into()))?;
     let settings = stream.settings.clone().unwrap_or_default();
+    if zs407_rx(&stream) {
+        return Err(DeviceError::Invalid(
+            "ZS407 is limited to single-window monitoring".into(),
+        ));
+    }
     Profile::read(&stream)?;
     transport::baud(&settings)?;
     simulator::period(&settings)?;
@@ -1326,7 +1351,15 @@ impl Profile {
                 Ok(Self::RfExplorer(rf_explorer::receive_plan(stream, &s)?))
             }
             Some("tinysa-serial") => {
-                if s.get("receive_profile").is_some_and(|profile| {
+                if zs407_rx(stream) {
+                    if s.contains_key("scan_plan")
+                        || s.contains_key("monitoring_instrument_context")
+                    {
+                        return Err(DeviceError::Invalid(
+                            "ZS407 is limited to single-window monitoring".into(),
+                        ));
+                    }
+                } else if s.get("receive_profile").is_some_and(|profile| {
                     profile.as_str() != Some(ori_instruments::RECEIVE_PROFILE)
                 }) {
                     return Err(DeviceError::Invalid(
@@ -1798,7 +1831,12 @@ impl Worker {
                     ));
                 }
                 *self.preparation.lock().map_err(|_| DeviceError::Closed)? = Some(PrepareReport {
-                    profile: ori_instruments::RECEIVE_PROFILE.into(),
+                    profile: if zs407_rx(&self.stream) {
+                        ori_instruments::ZS407_RECEIVE_PROFILE
+                    } else {
+                        ori_instruments::RECEIVE_PROFILE
+                    }
+                    .into(),
                     acknowledged_at: crate::utc_now(),
                     input_mode_acknowledged: true,
                     generator_off_acknowledged: true,

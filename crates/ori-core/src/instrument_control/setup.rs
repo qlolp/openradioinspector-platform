@@ -116,7 +116,9 @@ pub(super) async fn start(
             if service.closed.load(Ordering::Acquire) {
                 return Err(ApiError::unavailable("instrument_closed"));
             }
-            if status.adapter.as_deref() == Some("tinysa-serial") {
+            if status.adapter.as_deref() == Some("tinysa-serial")
+                && !retained.receive_only_analyzer()
+            {
                 let device = manager
                     .capture_instrument(&device_target, retained.execution_gate())
                     .map_err(super::http::api)?;

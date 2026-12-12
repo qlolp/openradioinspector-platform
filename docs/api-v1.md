@@ -807,6 +807,13 @@ The complete contract, limits, errors and client semantics are in
 старых архивов описаны в [tinySA receive profile](tinysa-receive-profile.md).
 Запрошенный `rbw_hz` не является readback фактически применённого фильтра.
 
+Для одного окна в нативном ядре Rust доступен отдельный явный профиль
+`tinysa-ultra-plus-zs407-receive-v1`. Он требует точного совпадения
+модели, прошивки и платы. Действующий поток отдаёт
+`current.instrument.control_available=false` и профиль приёма ZS407.
+План сканирования, ручное управление и дежурство недоступны.
+[Пример запроса и результаты проверки](tinysa-receive-profile.md).
+
 ## Ограничения тела HTTP-запросов
 
 Все POST проверяют framing и размер до чтения: один Content-Length, без
