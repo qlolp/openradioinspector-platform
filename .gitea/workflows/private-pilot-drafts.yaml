@@ -1,0 +1,52 @@
+name: Private pilot drafts
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: macos, windows, pi, linux-amd64, android or ios
+        required: true
+      source_sha:
+        description: Package revision from the reviewed pilot inventory
+        required: true
+permissions:
+  contents: write
+jobs:
+  draft:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ${{ fromJSON('{"macos":"ori-macos-arm64","windows":"ori-windows-x64","pi":"ori-linux-arm64","linux-amd64":"ori-linux-x64","android":"ori-linux-x64","ios":"ori-macos-arm64"}')[github.event.inputs.platform] }}
+    timeout-minutes: 20
+    steps:
+      - name: Verify retained bytes and upload a draft from protected main
+        shell: python
+        env:
+          SERVER: ${{ github.server_url }}
+          REPO: ${{ github.repository }}
+          CONTROL_SHA: ${{ github.sha }}
+          SOURCE_SHA: ${{ github.event.inputs.source_sha }}
+          TARGET: ${{ github.event.inputs.platform }}
+          CHECKOUT_TOKEN: ${{ github.token }}
+          ORI_GITEA_TOKEN: ${{ secrets.ORI_PILOT_RELEASE_TOKEN || github.token }}
+        run: |
+          import base64, os, subprocess, sys, tempfile
+          from pathlib import Path
+          server = "https://gitea.example.invalid/git"
+          repo = "evgeny/openradioinspector-migration-pilot"
+          if os.environ["SERVER"].rstrip("/") != server or os.environ["REPO"] != repo:
+              raise SystemExit("Unexpected source repository")
+          url = f"{server}/{repo}.git"
+          token = os.environ.pop("CHECKOUT_TOKEN")
+          publish = os.environ.pop("ORI_GITEA_TOKEN")
+          auth = base64.b64encode(("x-access-token:" + token).encode()).decode()
+          with tempfile.TemporaryDirectory() as scratch:
+              checkout = Path(scratch) / "source"
+              env = dict(os.environ, GIT_TERMINAL_PROMPT="0", GIT_CONFIG_COUNT="2",
+                         GIT_CONFIG_KEY_0="http." + url + ".extraHeader",
+                         GIT_CONFIG_VALUE_0="Authorization: Basic " + auth,
+                         GIT_CONFIG_KEY_1="http.followRedirects", GIT_CONFIG_VALUE_1="false")
+              subprocess.run(["git", "clone", "--quiet", "--depth=1", "--no-tags", "--branch=main",
+                              url, str(checkout)], env=env, check=True)
+              actual = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=checkout, text=True).strip()
+              if actual != os.environ["CONTROL_SHA"]:
+                  raise SystemExit("main advanced; dispatch again")
+              subprocess.run([sys.executable, "-B", "-m", "tools.release.pilot_draft"],
+                             cwd=checkout, env=dict(os.environ, ORI_GITEA_TOKEN=publish), check=True)

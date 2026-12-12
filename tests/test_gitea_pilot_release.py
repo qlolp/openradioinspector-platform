@@ -10,7 +10,7 @@ import socketserver
 import tempfile
 import threading
 import unittest
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from tools.release import gitea_pilot_release as publisher, pilot_packages
 
@@ -95,7 +95,7 @@ def _start_fake_gitea(state: _FakeGiteaState):
                 return self._send_json(404, {"message": "not found"})
             if parsed.path.startswith("/git/downloads/"):
                 parts = parsed.path.removeprefix("/git/downloads/").split("/", 1)
-                key = (int(parts[0]), parts[1])
+                key = (int(parts[0]), unquote(parts[1]))
                 if key not in state.assets:
                     return self._send_json(404, {"message": "missing asset"})
                 data = state.assets[key]
@@ -148,7 +148,7 @@ def _start_fake_gitea(state: _FakeGiteaState):
                     "id": len(state.releases[rid]["assets"]) + 1,
                     "name": name,
                     "size": len(data),
-                    "browser_download_url": f"http://127.0.0.1:{self.server.server_port}/git/downloads/{rid}/{name}",
+                    "browser_download_url": f"http://127.0.0.1:{self.server.server_port}/git/downloads/{rid}/{quote(name)}",
                 }
                 state.releases[rid]["assets"].append(asset)
                 return self._send_json(201, asset)
