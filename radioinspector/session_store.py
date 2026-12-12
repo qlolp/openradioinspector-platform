@@ -39,9 +39,16 @@ from .three_source_duty import DETECTION_WINDOW, MAX_INPUT_BYTES, WINDOW_LIMIT, 
 
 SCHEMA_VERSION = 6
 ARCHIVE_WARNING_THRESHOLD = 0.9
-_DUTY_ORDER = "ORDER BY julianday(ended_at) DESC, context_utc(ended_at) DESC, id DESC LIMIT ?"
-_DUTY_SCOPE = """
-    WHERE session_id=? AND stream_id=? AND julianday(ended_at)<=julianday(?)
+# Older SQLite can round .999850 up to the next second, newer versions
+# clamp it. Index only whole milliseconds and preserve any legacy UTC offset.
+# Keep in sync with ori-archive/query_indexes.rs. Cutoffs are canonical UTC.
+_DUTY_MS = """julianday(CASE
+    WHEN substr(ended_at,20,4) GLOB '.[0-9][0-9][0-9]'
+    THEN substr(ended_at,1,23)||ltrim(substr(ended_at,24),'0123456789')
+    ELSE ended_at END)"""
+_DUTY_ORDER = f"ORDER BY {_DUTY_MS} DESC, context_utc(ended_at) DESC, id DESC LIMIT ?"
+_DUTY_SCOPE = f"""
+    WHERE session_id=? AND stream_id=? AND {_DUTY_MS}<=julianday(substr(?,1,23)||'Z')
     AND context_utc(ended_at)<=?
 """
 _DUTY_SWEEP_SIZE = """
@@ -351,9 +358,10 @@ class SQLiteSessionStore:
             if statement.strip():
                 self._connection.execute(statement)
         for kind in ("sweep", "observation"):
+            self._connection.execute(f"DROP INDEX IF EXISTS ori_duty_{kind}_time_v1")
             self._connection.execute(f"""
-                CREATE INDEX IF NOT EXISTS ori_duty_{kind}_time_v1
-                ON {kind}s(session_id, stream_id, julianday(ended_at) DESC)
+                CREATE INDEX IF NOT EXISTS ori_duty_{kind}_time_v2
+                ON {kind}s(session_id, stream_id, {_DUTY_MS} DESC)
             """)
         columns = {row[1] for row in self._connection.execute("PRAGMA table_info(investigations)")}
         if "listening_started_at" not in columns:
