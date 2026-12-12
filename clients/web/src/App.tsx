@@ -7,7 +7,7 @@ import { Modal, Panel, hz, titleCase, utc } from './components';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { Prepare } from './Prepare';
 import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
-import { eventGapText, preparationReady } from './station';
+import { eventGapText, preparationReady, stationReception } from './station';
 import { BaselineCounts, sourceNames } from './DutySetup';
 import {
   EventReceiverPanorama,
@@ -421,10 +421,8 @@ export function App({
   const p = desk.project;
   const receiverOnly = p?.primary_source_kind === 'ardv1',
     rfPrimary = p?.primary_source_kind === 'rf_explorer';
-  const analyzerWorker = desk.guard?.workers.find(
-    (worker) =>
-      worker.stream_id === p?.analyzer_stream_id &&
-      (!worker.session_id || worker.session_id === p?.active_session_id),
+  const { analyzerWorker, receiverWorker, primaryInterrupted, receiveState } = stationReception(
+    desk.guard,
   );
   const rfSavedRows = useMemo(
     () =>
@@ -491,9 +489,13 @@ export function App({
   const unavailable = desk.live.unsupported,
     latest = unavailable ? undefined : displayRows.at(-1),
     receiver = desk.live.observation;
-  const receiverWorker = desk.guard?.workers.find(
-    (worker) => worker.stream_id === p?.receiver_stream_id,
-  );
+  const displayState = displayPaused
+    ? 'paused'
+    : !latest
+      ? 'waiting'
+      : primaryInterrupted
+        ? 'last sweep'
+        : 'live';
   const receiverSettings = receiverWorker?.current;
   const actualFrequency = receiverSettings?.observed_frequency_hz;
   const requestedFrequency = receiverSettings?.requested_frequency_hz;
@@ -1103,13 +1105,8 @@ export function App({
           <span className={'indicator ' + (desk.health ? 'ok' : 'warn')}>
             {t('Core')}: {desk.health ? t('online') : t('connecting')}
           </span>
-          <span
-            className={
-              'indicator ' + (analyzerWorker?.alive || receiverWorker?.alive ? 'ok' : 'warn')
-            }
-          >
-            {t('Receive')}:{' '}
-            {analyzerWorker?.alive || receiverWorker?.alive ? t('active') : t('idle')}
+          <span className={'indicator ' + (receiveState === 'active' ? 'ok' : 'warn')}>
+            {t('Receive')}: {t(receiveState)}
           </span>
           <span className={'indicator ' + (desk.storage ? 'ok' : 'warn')}>
             {t('Archive')}: {desk.storage ? t('ready') : t('unknown')}
@@ -1117,8 +1114,8 @@ export function App({
           <span className={'indicator ' + (desk.guard?.active ? 'ok' : 'warn')}>
             {t('Guard')}: {desk.guard?.active ? t('armed') : t('stopped')}
           </span>
-          <span className={'indicator ' + (displayPaused ? 'warn' : latest ? 'ok' : 'warn')}>
-            {t('Display')}: {displayPaused ? t('paused') : latest ? t('live') : t('waiting')}
+          <span className={'indicator ' + (displayState === 'live' ? 'ok' : 'warn')}>
+            {t('Display')}: {t(displayState)}
           </span>
         </div>
         <AlertBanner
@@ -1152,7 +1149,9 @@ export function App({
           <div className="coverage">
             <strong>
               {coverage === 'wide'
-                ? t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
+                ? primaryInterrupted
+                  ? t('Broad coverage interrupted')
+                  : t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
                 : coverage === 'narrow'
                   ? t('Narrow search · broad coverage paused')
                   : t('Coverage: {state}', { state: titleCase(coverage) })}

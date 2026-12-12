@@ -1,4 +1,8 @@
 {
+  "Broad coverage interrupted": "Обзор прерван",
+  "partial": "частичный",
+  "last sweep": "последняя панорама",
+  "Check USB and the serial port. Restart the affected stream after the connection is restored.": "Проверьте USB и последовательный порт. После восстановления связи перезапустите остановленный поток.",
   "Cancel check": "Отменить проверку",
   "Check cancelled": "Проверка отменена",
   "RF survey continued": "Обзор RF Explorer продолжался",

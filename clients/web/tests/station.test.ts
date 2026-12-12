@@ -4,6 +4,7 @@ import {
   formatBytes,
   measuredRate,
   recoveryNotices,
+  stationReception,
 } from '../src/station';
 import { gridPointCount } from '../src/scan-plan';
 import { waterfallPixels } from '../src/spectrum-view';
@@ -160,4 +161,86 @@ it('estimates remaining receiver or single-band baseline work from measured visi
   };
   expect(estimatedBaselineSeconds({ ...progress, bands: [band] }, 4, 2)).toBe(20);
   expect(estimatedBaselineSeconds({ ...progress, bands: [band, band] }, 8, 2)).toBeUndefined();
+});
+
+it('binds interruptions to the active session and the primary role', () => {
+  const primary = {
+    session_id: 'live',
+    stream_id: 'a',
+    adapter: 'tinysa-serial',
+    state: 'error',
+    alive: false,
+    current: { restart_required: true },
+    last_error: 'deadline exceeded',
+  };
+  const secondary = {
+    ...primary,
+    stream_id: 'r',
+    adapter: 'ardv1-serial',
+    alive: true,
+    state: 'connected',
+    last_error: undefined,
+    current: {},
+  };
+  const guard = {
+    active: true,
+    manual: [],
+    project: {
+      active_session_id: 'live',
+      coverage: 'wide',
+      analyzer_stream_id: 'a',
+      receiver_stream_id: 'r',
+    },
+    workers: [
+      { ...primary, session_id: 'old', alive: true, state: 'connected' },
+      { ...primary, session_id: undefined, alive: true, state: 'connected' },
+      primary,
+      { ...secondary, session_id: 'old', alive: false, state: 'error' },
+      secondary,
+    ],
+  } as unknown as GuardStatus;
+  expect(stationReception(guard)).toMatchObject({
+    receiveState: 'partial',
+    primaryInterrupted: true,
+    analyzerWorker: primary,
+    receiverWorker: secondary,
+  });
+  expect(recoveryNotices(guard).map((notice) => notice.kind)).toEqual(['analyzer']);
+  expect(recoveryNotices(guard)[0].detail).toContain('Restart the affected stream');
+  const only = { ...guard, workers: [{ ...guard.workers[2], session_id: undefined }] };
+  expect(stationReception(only).receiveState).toBe('interrupted');
+  expect(
+    stationReception({ ...guard, workers: [guard.workers[0], guard.workers[3]] }).receiveState,
+  ).toBe('idle');
+  expect(recoveryNotices({ ...guard, workers: [guard.workers[0], guard.workers[3]] })).toEqual([]);
+  const held = {
+    ...guard,
+    manual: [{ role: 'analyzer', expired: false, returning: false, expires_seconds: 2 }],
+  };
+  expect(stationReception(held).primaryInterrupted).toBe(false);
+  expect(recoveryNotices(held).map((notice) => notice.kind)).toEqual(['pause']);
+  const secondaryFails = {
+    ...guard,
+    workers: [
+      { ...guard.workers[4], stream_id: 'a' },
+      { ...guard.workers[2], stream_id: 'r' },
+    ],
+  };
+  expect(stationReception(secondaryFails)).toMatchObject({
+    receiveState: 'partial',
+    primaryInterrupted: false,
+  });
+  expect(
+    stationReception({
+      ...secondaryFails,
+      project: { ...guard.project, primary_source_kind: 'ardv1' },
+    }).primaryInterrupted,
+  ).toBe(true);
+  const stopped = {
+    ...guard,
+    active: false,
+    workers: [{ ...guard.workers[2], state: 'disconnected', last_error: undefined }],
+  };
+  expect(stationReception(stopped).receiveState).toBe('idle');
+  expect(recoveryNotices(stopped)).toEqual([]);
 });
