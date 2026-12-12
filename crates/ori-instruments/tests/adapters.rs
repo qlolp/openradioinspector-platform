@@ -2660,13 +2660,31 @@ fn zs407_steps() -> Vec<Step> {
 
 #[tokio::test]
 async fn zs407_requires_opt_in_and_exact_hardware_before_setup() {
-    for (i, mut steps) in (0..6).map(|i| (i, zs407_steps())) {
+    for (i, mut steps) in (0..9).map(|i| (i, zs407_steps())) {
         match i {
             0 => (),
             1 => steps[0] = setup()[0].clone(),
             2 => steps[1] = setup()[1].clone(),
             3 => steps[1] = Step::text("version", "tinySA4_v1.4-217-gc5dd31f\r\n"),
             4 => steps[0] = Step::text("info", "tinySA ULTRA+ ZS407\r\ntinySA Ultra ZS405\r\n"),
+            5 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.4.5.1\r\n",
+                )
+            }
+            6 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.4-347-gb87432c\r\nHW Version:V0.5.4 max2871\r\n",
+                )
+            }
+            7 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nextra\r\n",
+                )
+            }
             _ => steps[2] = Step::text("deviceid", "\r\n"),
         }
         steps.truncate(3);
@@ -2689,7 +2707,17 @@ async fn zs407_requires_opt_in_and_exact_hardware_before_setup() {
 
 #[tokio::test]
 async fn zs407_only_archives_its_own_receive_profile_and_denies_control() {
+    for build in ["tinySA4_v1.4-217-gc5dd31f", "tinySA4_v1.4-347-gb87432b"] {
+        check_zs407_receive(build).await;
+    }
+}
+
+async fn check_zs407_receive(build: &str) {
     let mut steps = zs407_steps();
+    steps[1] = Step::text(
+        "version",
+        &format!("{build}\r\nHW Version:V0.5.4 max2871\r\n"),
+    );
     steps.push(Step::text(
         "scan 100M 101M 3 3",
         "100000000 -90 0\r\n100500000 -42 0\r\n101000000 -80 0\r\n",
@@ -2703,6 +2731,10 @@ async fn zs407_only_archives_its_own_receive_profile_and_denies_control() {
     assert_eq!(sample.settings["receive_profile"], ZS407_RECEIVE_PROFILE);
     let settings = legacy_monitoring_settings(&sample, &adapter.state(), None).unwrap();
     assert_eq!(settings["receive_profile"], ZS407_RECEIVE_PROFILE);
+    assert_eq!(
+        settings["device_identity"]["firmware"],
+        format!("{build}\nHW Version:V0.5.4 max2871")
+    );
     assert!(settings["device_identity"].get("deviceid").is_none());
     assert!(!acknowledged_tinysa_receive(
         &settings,
