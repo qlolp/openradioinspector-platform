@@ -62,8 +62,10 @@ class PackagedPortEnumerationTests(unittest.TestCase):
 
         with self.assertRaises(RuntimeError):
             smoke.serial_candidate_count("http://127.0.0.1", {})
-        with patch.object(smoke, "request", side_effect=HTTPError("http://127.0.0.1", 501, "unavailable", {}, None)):
-            with self.assertRaises(HTTPError):
+        # An HTTPError owns a response stream even when the synthetic body
+        # is empty. Close it before a later CLI test starts capturing stderr.
+        with HTTPError("http://127.0.0.1", 501, "unavailable", {}, None) as unavailable:
+            with patch.object(smoke, "request", side_effect=unavailable), self.assertRaises(HTTPError):
                 smoke.serial_candidate_count("http://127.0.0.1", {"serial_port_candidates": True})
         for body in ({}, {"ports": "usb"}, {"ports": [None]}):
             with self.subTest(body=body), patch.object(smoke, "request", return_value=body):
