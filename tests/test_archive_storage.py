@@ -125,8 +125,14 @@ class ArchiveStorageTests(unittest.TestCase):
 
         node = self.root / "Library/Application Support/OpenRadioInspector/macOS-Development/Rust-nightly"
         volume = self.root / "Volume"
-        (node / ".ori-runtime").mkdir(parents=True, mode=0o700)
-        (volume / ".ori-runtime").mkdir(parents=True, mode=0o700)
+        # mkdir(parents=True) applies mode only to the leaf. The reader also
+        # rejects group-writable ancestors when the runner uses umask 002.
+        for directory in (node, volume):
+            parent = self.root
+            for part in directory.relative_to(self.root).parts:
+                parent /= part
+                parent.mkdir(mode=0o700)
+            (directory / ".ori-runtime").mkdir(mode=0o700)
         identity = {"version": 1, "id": "2" * 64}
         selection = json.dumps({**identity, "directory": str(volume)})
         pointer = node / "sessions.sqlite3"
@@ -135,6 +141,8 @@ class ArchiveStorageTests(unittest.TestCase):
         # The pointer is a binary prefix plus JSON. write_text() would turn the
         # LF into CRLF on Windows and the reader would treat it as a stale
         # marker instead of a relocated archive.
+        # Match the private pointer created by the Supervisor regardless of the runner umask.
+        pointer.touch(mode=0o600, exist_ok=False)
         pointer.write_bytes(b"ORI relocated archive v1\n" + selection.encode("ascii"))
         for path, contents in ((node / ".ori-runtime/archive-location.json", selection),
                                (volume / ".ori-runtime/archive-owner.json", json.dumps(identity))):

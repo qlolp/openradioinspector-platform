@@ -11,7 +11,7 @@
     "build": "tsc --noEmit && vite build",
     "build:native": "tsc --noEmit && vite build --base ./ --outDir ../windows/frontend --emptyOutDir",
     "preview": "vite preview --host 127.0.0.1",
-    "test": "vitest run --maxWorkers=2 --exclude 'e2e/**'",
+    "test": "vitest run --exclude \"e2e/**\"",
     "test:e2e": "playwright test",
     "test:station": "npm run build && playwright test --config playwright.station.config.ts",
     "test:interaction": "playwright test --config playwright.interaction.config.ts",
