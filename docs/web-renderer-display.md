@@ -45,6 +45,29 @@ then offers the new suffix in order to `SpectrumRenderer.update`. DTOs and
 measurement vectors are passed by reference. The first live A/B/C snapshot
 admits A before B and C; latest C is not admitted separately ahead of that suffix.
 
+A live publication also records its animation-frame timestamp on the local
+receipt. Only a single newly appended, retained sweep in an established epoch
+can use that frame. Receiver updates preserve the original receipt. A first
+draw, replay batch, change of scope, or a frame that just released the previous
+owner always uses the ordinary draw callback.
+
+On an idle graph the renderer reserves that callback, then checks again in a
+microtask after the React commit. If the same snapshot still owns the canvas
+and the document timeline still matches the publication frame, it cancels
+only its reserved draw and submits the pixels immediately. This lets the
+summary, waterfall and spectrum reach the compositor in one frame. A missing
+or restricted timeline, a later commit, a pending redraw, or new queued work
+keeps the ordinary schedule. Disposal and invalidation cancel the candidate.
+Both marker callbacks still run after the actual draw. A queued successor
+still waits for observer delivery and a later frame.
+
+The browser regression in `e2e/live-publication.spec.ts` compares actual Canvas
+pixels when the previous marker clears and when the next marker appears two
+frames later. Unit tests exercise frame changes, an unavailable timeline,
+cancellation, and sources arriving before and after the microtask. These
+synthetic checks cover presentation timing. Device performance requires a
+separate hardware run.
+
 Seed and restored checkpoint rows are a zero-new-source baseline: the latest
 baseline may display once, but its history is not queued for replay. Analyzer
 scope changes, archive resets (including reused IDs), restore and an unsupported

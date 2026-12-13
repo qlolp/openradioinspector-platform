@@ -4,6 +4,8 @@ import type { DisplaySweep } from './types';
 export interface PresentationReceipt {
   readonly epoch: object;
   readonly total: bigint;
+  /** Native RAF time for this publication only. No clock conversion or wall time. */
+  readonly publicationFrame?: number;
 }
 export interface LiveSources {
   readonly rows: readonly DisplaySweep[];
@@ -34,6 +36,12 @@ export class LiveSourceCursor {
     this.evicted = (reset ? 0n : this.evicted) + appended - retained;
     // Only a bounded pointer suffix is copied. Source DTOs and vectors stay owned
     // by the existing live buffer; seed/restored rows have no new-append count.
-    return { reset, rows: retained ? rows.slice(-Number(retained)) : [] };
+    return {
+      reset,
+      rows: retained ? rows.slice(-Number(retained)) : [],
+      // A retained suffix of length one can still represent a replay with evictions.
+      publicationFrame:
+        !reset && appended === 1n && retained === 1n ? presentation.publicationFrame : undefined,
+    };
   }
 }

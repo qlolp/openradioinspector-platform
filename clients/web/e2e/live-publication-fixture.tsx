@@ -28,7 +28,7 @@ const envelope = (data: unknown) => ({
 });
 
 export async function runLivePublicationDiagnostic(
-  mode: 'coalesced' | 'spaced' | 'seed-replay' | 'replay-burst',
+  mode: 'coalesced' | 'spaced' | 'seed-replay' | 'replay-burst' | 'idle',
 ) {
   const capture = mode === 'seed-replay' ? captureSeedOrder() : undefined;
   const element = document.createElement('div');
@@ -205,11 +205,23 @@ export async function runLivePublicationDiagnostic(
       action: element.querySelector('[data-testid="action-state"]')?.textContent ?? null,
     };
   };
+  const publications: { total: number; frame: number }[] = [];
+  const submissions: (ReturnType<typeof read> & { previous: string })[] = [];
   const observed: (ReturnType<typeof read> & { id: string })[] = [];
   const observer = new MutationObserver((records) => {
     for (const record of records) {
+      if (record.attributeName === 'data-applied-sources') {
+        const plot = chart();
+        if (plot && record.target === plot && Number(plot.dataset.appliedSources) > 0)
+          publications.push({ total: Number(plot.dataset.appliedSources), frame });
+        continue;
+      }
       const canvas = record.target as HTMLCanvasElement;
       const id = canvas.dataset.sweepId;
+      // On a source handoff draw() clears the old marker after submitting the
+      // pixels. Sample those native pixels before the new marker can be set.
+      if (mode === 'idle' && !id && record.oldValue && chart()?.contains(canvas))
+        submissions.push({ ...read(), previous: record.oldValue });
       if (id && id.startsWith('committed-e\u0301-') && !observed.some((row) => row.id === id))
         observed.push({ ...read(), id });
       if (id) capture?.record({ marker: id, nativeFrame: frame });
@@ -218,7 +230,9 @@ export async function runLivePublicationDiagnostic(
   observer.observe(element, {
     subtree: true,
     attributes: true,
-    attributeFilter: ['data-sweep-id'],
+    attributeOldValue: mode === 'idle',
+    attributeFilter:
+      mode === 'idle' ? ['data-sweep-id', 'data-applied-sources'] : ['data-sweep-id'],
   });
   const letters = mode === 'replay-burst' ? [...'ABCDEFGH'] : [...'ABC'];
   const sources: Sweep[] = letters.map((letter, index) => {
@@ -354,6 +368,8 @@ export async function runLivePublicationDiagnostic(
           await tick();
         if (!observed.some((row) => row.id === sources[index].id))
           throw Error('Spaced source never reached its native marker');
+        // Keep the next live publication outside the previous owner's release frame.
+        if (mode === 'idle') await tick();
       }
     }
     const afterApplied = read();
@@ -396,6 +412,8 @@ export async function runLivePublicationDiagnostic(
       parsed: parsed.map(({ id, sequence, frame }) => ({ id, sequence, frame })),
       maximumPending,
       observed,
+      publications,
+      submissions,
       parsedNegativeZero,
       parsedArraysUnchanged,
       inputArraysUnchanged: sources.every(

@@ -91,7 +91,8 @@ export function Spectrum({
         // A new archive/scope can reuse every visible identity. Explicitly cancel
         // the previous source barrier even when its IDs/grid/unit are identical.
         if (batch.reset) graph.update(undefined, undefined, range);
-        for (const row of batch.rows) graph.update(row, data.comparison, range);
+        for (const row of batch.rows)
+          graph.update(row, data.comparison, range, batch.publicationFrame);
         if (batch.rows.length) return;
       } else if (cursor.epoch) {
         sourceCursor.current = new LiveSourceCursor();

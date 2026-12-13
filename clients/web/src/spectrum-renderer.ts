@@ -52,6 +52,18 @@ export function spectrumColors(css: Pick<CSSStyleDeclaration, 'getPropertyValue'
   };
 }
 
+// Only a native document timeline can establish that a React commit still
+// belongs to the same rendering opportunity as LiveStore's RAF.
+function timelineFrame(): number | undefined {
+  try {
+    const time = typeof document !== 'undefined' ? document.timeline?.currentTime : undefined;
+    if (typeof time === 'number' && Number.isFinite(time)) return time;
+  } catch {
+    // Embedded web views can restrict access to the document timeline.
+  }
+  return undefined;
+}
+
 export class SpectrumRenderer {
   private gl: WebGL2RenderingContext | null;
   private context: CanvasRenderingContext2D;
@@ -81,6 +93,8 @@ export class SpectrumRenderer {
   private ownerGeneration = 0;
   private releaseScheduled = false;
   private coalescedSources = 0;
+  private releasedAt?: number;
+  private publicationDraw?: SpectrumSnapshot;
   constructor(
     private canvas: HTMLCanvasElement,
     private fallback: HTMLCanvasElement,
@@ -152,6 +166,7 @@ export class SpectrumRenderer {
     sweep: DisplaySweep | undefined,
     comparison: Comparison | undefined,
     range: FrequencyRange,
+    publicationFrame?: number,
   ) {
     if (this.disposed) return;
     const previous = this.latest;
@@ -192,7 +207,46 @@ export class SpectrumRenderer {
           this.coalescedSources + offered.length - this.pending.length,
         );
       }
-    } else this.accept(snapshot, true);
+    } else {
+      const idle = !this.raf && !this.acknowledgements.size && !this.pending.length;
+      this.accept(snapshot, true);
+      if (idle && publicationFrame !== undefined)
+        this.drawWithPublication(snapshot, publicationFrame);
+    }
+  }
+  private drawWithPublication(snapshot: SpectrumSnapshot, frame: number) {
+    if (
+      this.releasedAt === undefined ||
+      frame <= this.releasedAt ||
+      !this.raf ||
+      !this.awaitingSource ||
+      !this.drawnSource ||
+      this.active?.dataset.sweepId !== this.drawnSource ||
+      frame !== timelineFrame()
+    )
+      return;
+    // Wait for React's commit to finish before draw() flushes the labels.
+    // The ordinary RAF remains reserved until the last check. A second input,
+    // resize, interaction or context change leaves the ordinary path in place.
+    this.publicationDraw = snapshot;
+    queueMicrotask(() => {
+      if (this.publicationDraw !== snapshot) return;
+      this.publicationDraw = undefined;
+      if (
+        this.disposed ||
+        this.latest !== snapshot ||
+        this.pending.length ||
+        !this.raf ||
+        !this.awaitingSource ||
+        this.width <= 1 ||
+        this.height <= 1 ||
+        frame !== timelineFrame()
+      )
+        return;
+      cancelAnimationFrame(this.raf);
+      this.raf = 0;
+      this.draw();
+    });
   }
   /** Display-only backlog diagnostics; source storage and applied ACKs are independent. */
   get presentationStatus() {
@@ -250,6 +304,8 @@ export class SpectrumRenderer {
     this.schedule();
   }
   private invalidateCanvas() {
+    this.publicationDraw = undefined;
+    this.releasedAt = undefined;
     this.sourceGeneration++;
     this.ownerGeneration++;
     this.awaitingSource = false;
@@ -264,6 +320,7 @@ export class SpectrumRenderer {
     delete this.fallback.dataset.sweepId;
   }
   private schedule() {
+    this.publicationDraw = undefined;
     if (!this.raf && !this.disposed)
       this.raf = requestAnimationFrame(() => {
         this.raf = 0;
@@ -384,6 +441,7 @@ export class SpectrumRenderer {
             if (this.disposed || ownerGeneration !== this.ownerGeneration) return;
             this.awaitingSource = false;
             this.releaseScheduled = false;
+            this.releasedAt = timelineFrame();
             const next = this.pending.shift();
             if (!this.pending.length) this.projectingOverflow = false;
             if (next) this.accept(next, true);
