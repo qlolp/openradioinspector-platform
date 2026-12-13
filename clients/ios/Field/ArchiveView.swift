@@ -19,6 +19,7 @@ struct ArchiveList: View {
     @State private var kind: FieldRecordKind?
 
     var body: some View {
+        let rows = document.rows.filter { kind == nil || $0.id.kind == kind }
         List {
             Section(demo ? "Учебный выезд · синтетические данные" : "Выезд") {
                 Text(verbatim: document.sessionID)
@@ -36,7 +37,16 @@ struct ArchiveList: View {
                         Text(item.title).tag(Optional(item))
                     }
                 }
-                ForEach(document.rows.filter { kind == nil || $0.id.kind == kind }) { row in
+                if rows.isEmpty {
+                    ContentUnavailableView {
+                        Label("Записей нет", systemImage: "tray")
+                    } actions: {
+                        if kind != nil {
+                            Button("Показать все записи") { kind = nil }
+                        }
+                    }
+                }
+                ForEach(rows) { row in
                     NavigationLink(value: row.id) {
                         VStack(alignment: .leading) {
                             Text(row.id.kind.title).font(.headline)
@@ -64,9 +74,11 @@ struct ArchiveRecord: View {
         List {
             if let row = file.document.row(key) {
                 Section {
-                    LabeledContent("ID", value: row.id.identifier.rawValue)
-                    LabeledContent("Поток", value: row.id.stream.rawValue)
-                    LabeledContent("Время", value: row.timeUTC)
+                    LabeledContent("Время UTC", value: MeasurementText.utc(row.timeUTC))
+                    DisclosureGroup("Идентификаторы") {
+                        LabeledContent("Запись", value: row.id.identifier.rawValue)
+                        LabeledContent("Поток", value: row.id.stream.rawValue)
+                    }
                 }
                 if let detail {
                     switch detail {
@@ -114,7 +126,7 @@ struct ArchiveRecord: View {
     }
 
     private func rawRecord(_ raw: String) -> some View {
-        DisclosureGroup("Исходная запись") { Text(verbatim: raw).font(.caption.monospaced()) }
+        DisclosureGroup("Исходная запись JSON") { Text(verbatim: raw).font(.caption.monospaced()) }
     }
 }
 
@@ -122,7 +134,7 @@ struct SweepSections: View {
     let sweep: PlatformSweep
 
     var body: some View {
-        Section("Спектр · " + sweep.levelUnit) {
+        Section("Спектр · " + MeasurementText.unit(sweep.levelUnit)) {
             Canvas { context, size in
                 let frequencies = sweep.frequenciesHz
                 let levels = sweep.levels
@@ -139,13 +151,24 @@ struct SweepSections: View {
                     }
                 }
                 context.stroke(path, with: .color(.accentColor), lineWidth: 1.5)
-            }.frame(height: 150).accessibilityLabel("Спектр, \(sweep.levels.count) точек в \(sweep.levelUnit)")
-            LabeledContent("Диапазон, Гц", value: "\(sweep.frequenciesHz.first!) – \(sweep.frequenciesHz.last!)")
-            LabeledContent("Начало", value: sweep.interval.startedAt)
-            LabeledContent("Окончание", value: sweep.interval.endedAt)
+            }.frame(height: 150).accessibilityLabel("Спектр, \(sweep.levels.count) точек, \(MeasurementText.unit(sweep.levelUnit))")
+            if let first = sweep.frequenciesHz.first, let last = sweep.frequenciesHz.last {
+                VStack(alignment: .leading) {
+                    Text("Диапазон").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: MeasurementText.hertz(first) + " – " + MeasurementText.hertz(last))
+                        .monospacedDigit()
+                }
+            }
+            LabeledContent("Начало UTC", value: MeasurementText.utc(sweep.interval.startedAt))
+            LabeledContent("Окончание UTC", value: MeasurementText.utc(sweep.interval.endedAt))
             NavigationLink("Исходные значения (\(sweep.levels.count))") {
-                List(sweep.levels.indices, id: \.self) { index in
-                    LabeledContent(String(sweep.frequenciesHz[index]) + " Гц", value: String(sweep.levels[index]) + " " + sweep.levelUnit)
+                List {
+                    LabeledContent("Исходная единица", value: sweep.levelUnit).font(.caption)
+                    ForEach(sweep.levels.indices, id: \.self) { index in
+                        LabeledContent(MeasurementText.hertz(sweep.frequenciesHz[index]),
+                                       value: MeasurementText.level(sweep.levels[index], unit: sweep.levelUnit))
+                            .monospacedDigit()
+                    }
                 }.navigationTitle("Исходные значения").textSelection(.enabled)
             }.accessibilityIdentifier("source-values")
         }
@@ -156,11 +179,13 @@ struct ObservationSection: View {
     let observation: PlatformObservation
     var body: some View {
         Section("Наблюдение") {
-            LabeledContent("Частота, Гц", value: String(observation.frequencyHz))
+            LabeledContent("Частота", value: MeasurementText.hertz(observation.frequencyHz)).monospacedDigit()
             LabeledContent("Режим", value: observation.mode)
-            LabeledContent(observation.levelUnit, value: observation.level.map { String($0) } ?? "—")
-            LabeledContent("Начало", value: observation.interval.startedAt)
-            LabeledContent("Окончание", value: observation.interval.endedAt)
+            LabeledContent("Уровень", value: MeasurementText.level(observation.level, unit: observation.levelUnit))
+                .monospacedDigit()
+            LabeledContent("Исходная единица", value: observation.levelUnit).font(.caption)
+            LabeledContent("Начало UTC", value: MeasurementText.utc(observation.interval.startedAt))
+            LabeledContent("Окончание UTC", value: MeasurementText.utc(observation.interval.endedAt))
             if let open = observation.squelchOpen { LabeledContent("Шумоподавитель", value: open ? "Открыт" : "Закрыт") }
             if let mode = observation.decodedMode { LabeledContent("Определённый режим", value: mode) }
         }

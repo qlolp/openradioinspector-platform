@@ -117,6 +117,29 @@ struct NativeSpectrumSample: Equatable {
     let bin: Int
     var frequency: Int64 { sweep.frequenciesHz[bin] }
     var level: Double { sweep.levels[bin] }
+    var readout: String {
+        MeasurementText.hertz(frequency) + " · " + MeasurementText.level(level, unit: sweep.levelUnit)
+            + " · " + NativeSpectrumInspection.interval(sweep)
+    }
+}
+
+/// A working connection or a running acquisition alone cannot establish that the
+/// displayed spectrum is fresh. Offline inspection and a paused display take priority.
+enum NativeSpectrumStatus: String {
+    case archive = "ИСТОРИЯ"
+    case paused = "ПАУЗА ПОКАЗА"
+    case receiving = "ИДЁТ ПРИЁМ"
+    case last = "ПОСЛЕДНИЕ ДАННЫЕ"
+    case waiting = "ОЖИДАНИЕ ДАННЫХ"
+    case empty = "НЕТ ДАННЫХ"
+
+    init(history: Bool, paused: Bool, receiving: Bool, stale: Bool, hasSamples: Bool) {
+        if history { self = .archive }
+        else if paused { self = .paused }
+        else if !hasSamples { self = receiving ? .waiting : .empty }
+        else if stale || !receiving { self = .last }
+        else { self = .receiving }
+    }
 }
 
 struct NativeSpectrumTimeline {
@@ -209,10 +232,14 @@ enum NativeSpectrumInspection {
     }
     static func frequency(_ hz: Double) -> String { String(format: "%.3f МГц", hz / 1_000_000) }
     static func interval(_ sweep: PlatformSweep) -> String {
-        guard let start = NativeSpectrumTimeline.date(sweep.interval.startedAt), let end = NativeSpectrumTimeline.date(sweep.interval.endedAt) else { return "Время неизвестно" }
-        let day = String(sweep.interval.startedAt.prefix(10))
-        let endDay = String(sweep.interval.endedAt.prefix(10))
-        return "\(day) \(NativeSpectrumTimeline.utc(start))–\(day == endDay ? "" : endDay + " ")\(NativeSpectrumTimeline.utc(end)) UTC"
+        let start = MeasurementText.utc(sweep.interval.startedAt)
+        let end = MeasurementText.utc(sweep.interval.endedAt)
+        guard start.hasSuffix("Z"), end.hasSuffix("Z") else { return "Время неизвестно" }
+        let firstDay = start.prefix(10)
+        let endDay = end.prefix(10)
+        let firstTime = start.dropFirst(11).dropLast()
+        let endTime = end.dropFirst(11).dropLast()
+        return "\(firstDay) \(firstTime)–\(firstDay == endDay ? "" : String(endDay) + " ")\(endTime) UTC"
     }
     static func delta(_ a: NativeSpectrumSample, _ b: NativeSpectrumSample) -> String {
         let dt = NativeSpectrumTimeline.date(b.sweep.interval.endedAt).flatMap { end in

@@ -3,6 +3,25 @@ import XCTest
 @testable import SpektrKomandy
 
 final class FieldDocumentTests: XCTestCase {
+    func testMeasurementTextPreservesExactValuesAndUnits() throws {
+        for hz in [Int64(1), 100_000_001, 9_007_199_254_740_993, Int64.max] {
+            let text = MeasurementText.hertz(hz)
+            XCTAssertTrue(text.hasSuffix(" Гц"))
+            XCTAssertEqual(text.filter(\.isNumber), String(hz))
+        }
+        XCTAssertEqual(MeasurementText.utc("2026-12-01T01:00:00.123456789+03:00"), "2026-11-30T22:00:00.123456789Z")
+        XCTAssertEqual(MeasurementText.utc("invalid"), "Время неизвестно")
+        XCTAssertEqual(MeasurementText.level(-100.125, unit: "dBm"), "-100.125 дБм")
+        XCTAssertEqual(MeasurementText.level(-0.0, unit: "dBm"), "-0.0 дБм")
+        XCTAssertEqual(MeasurementText.level(42, unit: "s_meter_count"), "S-метр · 42.0")
+        XCTAssertEqual(MeasurementText.level(nil, unit: "dBm"), "Нет значения")
+        XCTAssertEqual(MeasurementText.level(1.5, unit: "custom"), "1.5 custom")
+        let archive = try PlatformFieldDocument(opening: fixture)
+        let row = try XCTUnwrap(archive.rows.first { $0.id.kind == .observation })
+        XCTAssertTrue(row.summary.contains("S-метр"))
+        XCTAssertFalse(row.summary.contains("дБм"))
+    }
+
     private var fixture: URL {
         URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../contracts/fixtures/field-archive-v1.orifield").standardizedFileURL
