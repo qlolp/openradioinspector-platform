@@ -130,6 +130,50 @@ def sources(db):
     return sha.hexdigest()
 
 
+def _expand_observation(row):
+    checksum, body = json.loads(row["payload_json"])
+    source = to_primitive(_observation(row))
+    if checksum != digest(source):
+        raise ValueError("Observation reference failed verification")
+    body["observation"] = {**source, **body["observation"]}
+    return body
+
+
+def rehearse_v7_rollback(db, baseline):
+    """Materialize only the disposable observation/grid trial. Fail closed before marking it v7."""
+    if db.in_transaction or db.execute("PRAGMA user_version").fetchone()[0] != 9007:
+        raise ValueError("Expected a sealed experimental copy")
+    with db:
+        db.execute("BEGIN IMMEDIATE")
+        db.execute("""UPDATE sweeps SET frequencies_json=(
+                    SELECT hz FROM trial_grids WHERE id=sweeps.trial_grid)""")
+        db.execute("ALTER TABLE sweeps DROP COLUMN trial_grid")
+        db.execute("DROP TABLE trial_grids")
+        query = """SELECT e.sequence,e.payload_json,o.*,p.level_bits_le
+            FROM events e JOIN observations o ON o.id=e.trial_observation AND e.session_id=o.session_id
+            LEFT JOIN ori_observation_level_bits p ON p.observation_id=o.id
+            WHERE e.sequence>? AND e.event_type='observation.received' ORDER BY e.sequence LIMIT 16"""
+        after = 0
+        while rows := db.execute(query, (after,)).fetchall():
+            for row in rows:
+                after = row["sequence"]
+                db.execute("UPDATE events SET payload_json=?,trial_observation=NULL WHERE sequence=?",
+                           (canonical(_expand_observation(row)), after))
+        if db.execute("SELECT 1 FROM events WHERE trial_observation IS NOT NULL LIMIT 1").fetchone():
+            raise ValueError("Unresolved observation in rollback copy")
+        db.execute("ALTER TABLE events DROP COLUMN trial_observation")
+        if db.execute("PRAGMA integrity_check").fetchone()[0] != "ok" or db.execute("PRAGMA foreign_key_check").fetchone():
+            raise ValueError("Materialized v7 failed SQLite integrity")
+        replay_hash, count, _ = replay(db, ())
+        checks = {"source_sha256": sources(db), "events": count, "replay_sha256": replay_hash,
+                  "occupancy_sha256": occupancy(db)[0]}
+        for key, actual in checks.items():
+            if actual != baseline[key]:
+                raise ValueError(f"Restored v7 differs from baseline: {key}")
+        db.execute("PRAGMA user_version=7")
+    return checks
+
+
 def replay(db, encodings):
     sha = hashlib.sha256()
     grid = "g.hz" if "grids" in encodings else "s.frequencies_json"
@@ -153,11 +197,7 @@ def replay(db, encodings):
             break
         for row in rows:
             if "observations" in encodings and row["trial_observation"] is not None:
-                checksum, body = json.loads(row["payload_json"])
-                source = to_primitive(_observation(row))
-                if checksum != digest(source):
-                    raise ValueError("Observation reference failed verification")
-                body["observation"] = {**source, **body["observation"]}
+                body = _expand_observation(row)
             else:
                 body = panorama_events.payload(row)
             after = row["sequence"]
@@ -230,6 +270,13 @@ def compare(native, cycles):
             path = root / f"{name}.sqlite"
             shutil.copyfile(source, path)
             results[name] = measure(path, encodings, writer["baseline_bytes"])
+            if name == "observation_and_grid":
+                # Close the measurement connection first to discard its TEMP views.
+                # Only the temporary copy changes. The native fixture stays sealed.
+                with closing(sqlite3.connect(path)) as db:
+                    db.row_factory = sqlite3.Row
+                    db.execute("PRAGMA foreign_keys=ON")
+                    results[name]["rollback_v7"] = rehearse_v7_rollback(db, results["v7"])
             path.unlink()
         base = results["v7"]
         for result in results.values():

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import closing, contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import errno
 import hashlib
 from importlib.resources import files
@@ -334,9 +334,9 @@ def _known_target_intact(volume, digest, packed_sha, packed_bytes):
     return True
 
 
-def close_days(catalog, bundle, volume_root, *, node, since=None, until=None, max_days=1,
-               max_snapshot_bytes=None, refresh_known=False, as_of_snapshot=False, scratch=None):
-    """Serial, restartable catch-up over a single sealed recovery snapshot."""
+def _day_batch(catalog, bundle, volume_root, *, node, since, until, max_days, max_snapshot_bytes,
+               refresh_known, as_of_snapshot, scratch, apply, closed_only=False, expected_snapshot_sha256=None):
+    """Select a bounded batch from one verified recovery snapshot. Never change the source."""
     if not 1 <= max_days <= 31:
         raise ValueError("Select 1 to 31 UTC days per invocation")
     if node is None:
@@ -353,6 +353,8 @@ def close_days(catalog, bundle, volume_root, *, node, since=None, until=None, ma
         raise ValueError("Recovery snapshot exceeds the selected input byte budget")
     volume = _volume(volume_root)
     manifest = verify_backup(bundle)
+    if expected_snapshot_sha256 is not None and _hash_argument(expected_snapshot_sha256) != manifest["archive"]["sha256"]:
+        raise ValueError("Recovery snapshot does not match the selected SHA-256")
     if manifest["archive_schema"] not in (6, 7):
         raise ValueError("Day closure requires a schema-6 or schema-7 recovery snapshot")
     node = snapshot_node(manifest, node)
@@ -364,7 +366,11 @@ def close_days(catalog, bundle, volume_root, *, node, since=None, until=None, ma
             if kind == "artifact" and table not in tables:
                 continue
             stamp = "created_at" if kind == "artifact" else "started_at"
-            query = (f"SELECT ori_day(r.{stamp}) AS day,count(*),max(s.state='running') "
+            # Draft sessions can also have imported measurements. Rotation only
+            # selects days with a recorded end for every contributing session.
+            incomplete = ("CASE WHEN s.state IN ('stopped','failed') AND s.ended_at<>'' THEN 0 ELSE 1 END"
+                          if closed_only else "s.state='running'")
+            query = (f"SELECT ori_day(r.{stamp}) AS day,count(*),max({incomplete}) "
                      f"FROM {table} r JOIN sessions s ON s.id=r.session_id GROUP BY day")
             for day, count, running in db.execute(query):
                 if day >= upper.isoformat() or (lower is not None and day < lower.isoformat()):
@@ -392,7 +398,7 @@ def close_days(catalog, bundle, volume_root, *, node, since=None, until=None, ma
                     elif (not refresh_known and row["packed_sha256"] is not None and row["coverage"] == coverage
                           and all(row[k + "_count"] == data[k] for k in KINDS)):
                         same_counts[day] = row
-    pending, skipped, requires_snapshot = [], 0, 0
+    pending, skipped, requires_snapshot, older = [], 0, 0, 0
     for day, data in dates.items():
         if data["running"] and not as_of_snapshot:
             requires_snapshot += 1
@@ -402,16 +408,55 @@ def close_days(catalog, bundle, volume_root, *, node, since=None, until=None, ma
             # Counts and lifecycle are a screening hint for insert-only writers.
             # The previous snapshot's watermark remains the only claim until reverified.
             skipped += 1
+            older += int(day not in same_snapshot)
         else:
             pending.append((day in known, day))
     pending.sort()  # Newly encountered dates take precedence over old generations.
+    selected = [day for _, day in pending[:max_days]]
     sealed = []
-    for _, day in pending[:max_days]:
-        sealed.append(_seal(catalog, bundle, day, volume, scratch=scratch, node=node,
-                            as_of_snapshot=as_of_snapshot, manifest=manifest))
+    if apply:
+        for day in selected:
+            sealed.append(_seal(catalog, bundle, day, volume, scratch=scratch, node=node,
+                                as_of_snapshot=as_of_snapshot, manifest=manifest))
     return {"node": node, "snapshot_sha256": manifest["archive"]["sha256"], "sealed": sealed,
-            "more_dates": max(0, len(pending) - len(sealed)), "previously_covered": skipped,
-            "ongoing_dates_requiring_opt_in": requires_snapshot}
+            "more_dates": len(pending) - len(sealed), "previously_covered": skipped,
+            "ongoing_dates_requiring_opt_in": requires_snapshot}, selected, older
+
+
+def close_days(catalog, bundle, volume_root, *, node, since=None, until=None, max_days=1,
+               max_snapshot_bytes=None, refresh_known=False, as_of_snapshot=False, scratch=None):
+    """Serial, restartable catch-up over a single sealed recovery snapshot."""
+    result, _, _ = _day_batch(catalog, bundle, volume_root, node=node, since=since, until=until,
+                             max_days=max_days, max_snapshot_bytes=max_snapshot_bytes, refresh_known=refresh_known,
+                             as_of_snapshot=as_of_snapshot, scratch=scratch, apply=True)
+    return result
+
+
+def rotate_days(catalog, bundle, volume_root, *, node, keep_days=30, max_days=1, max_snapshot_bytes=None,
+                refresh_known=False, scratch=None, apply=False, expected_snapshot_sha256=None):
+    """Archive older closed UTC days. Never retire or truncate a working archive."""
+    today = datetime.now(timezone.utc).date()
+    if type(keep_days) is not int or not 1 <= keep_days < today.toordinal():
+        raise ValueError("Keep a positive number of complete UTC days")
+    cutoff = (today - timedelta(days=keep_days)).isoformat()
+    batch, selected, older = _day_batch(
+        catalog, bundle, volume_root, node=node, since=None, until=cutoff, max_days=max_days,
+        max_snapshot_bytes=max_snapshot_bytes, refresh_known=refresh_known, as_of_snapshot=False,
+        scratch=scratch, apply=apply, closed_only=True, expected_snapshot_sha256=expected_snapshot_sha256)
+    # Constrain the report to dates, checksums and sizes. No paths, measurements or volume labels.
+    copies = [{key: item[key] for key in ("day", "segment", "sqlite_bytes", "compressed_bytes")}
+              for item in batch["sealed"]]
+    raw = sum(item["sqlite_bytes"] for item in copies)
+    packed = sum(item["compressed_bytes"] for item in copies)
+    return {
+        "mode": "apply" if apply else "plan", "keep_days": keep_days, "until_exclusive": cutoff,
+        "snapshot_sha256": batch["snapshot_sha256"], "selected_days": selected, "sealed": copies,
+        "pending_days": batch["more_dates"], "unclosed_days": batch["ongoing_dates_requiring_opt_in"],
+        "already_verified": batch["previously_covered"] - older, "older_equal_counts": older,
+        "sqlite_bytes": raw, "compressed_bytes": packed,
+        "compression_saved_percent": round(100 * (raw - packed) / raw, 2) if raw else None,
+        "source_bytes_removed": 0,
+    }
 
 
 def register(catalog, digest, volume_root, *, scratch=None):
@@ -772,6 +817,17 @@ def main(argv=None):
     batch.add_argument("--max-days", type=int, default=1)
     batch.add_argument("--max-snapshot-bytes", type=int)
     batch.add_argument("--refresh-known", action="store_true", help="Recheck equal-count dates from a new snapshot")
+    rotate = commands.add_parser("rotate-days", help="Plan or seal closed UTC days outside the local working window")
+    for field in ("catalog", "bundle", "volume"):
+        rotate.add_argument(field)
+    rotate.add_argument("--node", required=True)
+    rotate.add_argument("--keep-days", type=int, default=30, help="Leave this many complete UTC days untouched")
+    rotate.add_argument("--max-days", type=int, default=1)
+    rotate.add_argument("--max-snapshot-bytes", type=int)
+    rotate.add_argument("--expected-snapshot-sha256", help="Require the recovery snapshot hash shown by the plan")
+    rotate.add_argument("--refresh-known", action="store_true", help="Recheck equal-count dates from a new snapshot")
+    rotate.add_argument("--scratch")
+    rotate.add_argument("--apply", action="store_true", help="Publish verified copies. Source data is never removed")
     search = commands.add_parser("find", help="Find original IDs and UTC intervals in the local catalog")
     search.add_argument("catalog")
     search.add_argument("--id", dest="source_id")
@@ -810,9 +866,9 @@ def main(argv=None):
         elif action == "close-day":
             result = close_day(args["catalog"], args["bundle"], args["day"], args["volume"],
                                scratch=args["scratch"], node=args["node"], as_of_snapshot=args["as_of_snapshot"])
-        elif action == "close-days":
+        elif action in ("close-days", "rotate-days"):
             args["volume_root"] = args.pop("volume")
-            result = close_days(**args)
+            result = (close_days if action == "close-days" else rotate_days)(**args)
         elif action == "register":
             result = register(args["catalog"], args["segment"], args["volume"], scratch=args["scratch"])
         elif action == "register-restored":
@@ -826,6 +882,10 @@ def main(argv=None):
             result = transfer(args["catalog"], args["segment"], args["volume"], args["destination"],
                               move=(action == "move"), scratch=args["scratch"])
     except (OSError, ValueError, TypeError, KeyError, RuntimeError, sqlite3.Error) as error:
+        if action == "rotate-days":
+            # Low-level validation errors may include source IDs, labels or paths.
+            parser.exit(1, f"archive-history: rotation stopped ({type(error).__name__}). "
+                        "Check snapshot, options, catalog and volume locally. Re-plan before retrying.\n")
         parser.exit(1, f"archive-history: {error}\n")
     print(json.dumps(result, ensure_ascii=False, allow_nan=False))
 
