@@ -88,6 +88,11 @@ def project(source: Path, work: Path, *, gps=False, notes=False):
     with (inputs/field.EVENTS).open('rb') as src, (work/field.EVENTS).open('xb') as events, \
             (work/field.TRACK).open('xb') as track:
         counts[field.EVENTS], counts[field.TRACK] = _events(src, events, track, gps, notes)
+    return write_projection(work, result, counts)
+
+
+def write_projection(work, result, counts):
+    """Build and verify the same canonical ZIP for mobile and node inputs."""
     package = work/'view.orifield'
     result['files'] = {}
     with zipfile.ZipFile(package, 'x', allowZip64=False) as archive:

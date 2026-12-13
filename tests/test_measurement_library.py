@@ -232,6 +232,74 @@ class LibraryTests(unittest.TestCase):
                 library.download(*args, drive=self.drive)
         self.assertFalse(args[-1].exists())
 
+    def _node(self):
+        from radioinspector.session_store import SQLiteSessionStore
+        from radioinspector.session_service import SessionService
+        from tests.test_platform import session_payload
+        from tests.test_persistence import sweep_payload, observation_payload
+
+        db = self.root/'original.sqlite'
+        service = SessionService(store=SQLiteSessionStore(str(db)))
+        try:
+            session = service.create_session(session_payload())
+            service.start_session(session.id)
+            sweep = sweep_payload(session.id, session.streams[0].id)
+            sweep['levels'] = [-0.0, -1.0000000000000002]
+            sweep['settings']['location'] = 'not-for-cloud'
+            service.ingest_sweep(sweep)
+            observation = observation_payload(session.id, session.streams[1].id)
+            observation['audio_uri'] = 'file:///not-for-cloud.wav'
+            service.ingest_observation(observation)
+            service.stop_session(session.id)
+            other = service.create_session(session_payload())
+            service.start_session(other.id)
+            service.ingest_sweep(sweep_payload(other.id, other.streams[0].id, 5))
+        finally:
+            service.close()
+        bundle = self.root/'sealed'
+        manifest = recovery_backup.create_backup(db, bundle)
+        return bundle, session.id, other.id, manifest['archive']['sha256']
+
+    def test_single_stopped_node_session_without_devices_or_adjacent_records(self):
+        bundle, selected, active, digest = self._node()
+        before = recovery_backup._digest(bundle/'archive.sqlite')
+        with patch('sys.stdout', new_callable=StringIO) as out:
+            self.assertEqual(recovery_backup.main(['library', 'sessions', '--backup', str(bundle)]), 0)
+        listing = json.loads(out.getvalue())
+        self.assertEqual([row['id'] for row in listing['sessions']], [selected])
+        self.assertEqual(listing['snapshot_sha256'], digest)
+        with patch('sys.stdout', new_callable=StringIO) as out:
+            result = recovery_backup.main(['library', '--state', str(self.state), 'enqueue-session',
+                                           '--backup', str(bundle), '--session-id', selected,
+                                           '--expected-snapshot-sha256', digest, '--recipient', self.recipient])
+        self.assertEqual(result, 0)
+        self.assertEqual(json.loads(out.getvalue())['pending'], 1)
+        self.assertTrue(library.enqueue_session(self.state, bundle, selected, self.recipient)['duplicate'])
+        library.retry(self.state, drive=self.drive)
+        output = self.root/'desktop.orifield'
+        library.download(self.state, 'file-1', self.identity, output, drive=self.drive)
+        self.assertEqual(recovery_backup._digest(bundle/'archive.sqlite'), before)
+        manifest = field.validate(output)
+        self.assertEqual((manifest['sweep_count'], manifest['observation_count']), (1, 1))
+        for secret in [b'not-for-cloud', b'/dev/tty', active.encode(), b'sweep-5']:
+            self.assertNotIn(secret, output.read_bytes())
+        with zipfile.ZipFile(output) as z:
+            _, sweep, obs = z.read(field.MEASUREMENTS).splitlines()
+        self.assertEqual(struct.pack('2d', *json.loads(sweep)['measurement']['levels']),
+                         struct.pack('2d', -0.0, -1.0000000000000002))
+        self.assertEqual(json.loads(obs)['measurement']['level_unit'], 's_meter_count')
+
+    def test_running_missing_changed_and_damaged_snapshots_do_not_enqueue(self):
+        bundle, selected, active, digest = self._node()
+        for session, expected in [(active, digest), ('absent', digest), (selected, '0'*64)]:
+            with self.assertRaises(ValueError):
+                library.enqueue_session(self.state, bundle, session, self.recipient, expected=expected)
+        with (bundle/'archive.sqlite').open('ab') as target:
+            target.write(b'damaged fixture')
+        with self.assertRaises(ValueError):
+            library.enqueue_session(self.state, bundle, selected, self.recipient)
+        self.assertEqual(library.status(self.state), {'pending': 0, 'uploaded': 0})
+
     def test_cli_status_has_no_owner_details(self):
         with patch('sys.stdout', new_callable=StringIO) as out:
             result = recovery_backup.main(['library', '--state', str(self.state), 'status'])
