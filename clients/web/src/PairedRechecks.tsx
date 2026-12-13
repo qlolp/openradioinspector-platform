@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ResourceScope } from './api';
+import { ResourceScope, tinyDutyProfile } from './api';
 import { hz } from './components';
 import { t } from './i18n';
 import { formatQuantity } from './station';
@@ -80,7 +80,8 @@ export function supportsPairedRechecks(
     streams?.find((stream) => stream.role === 'spectrum_analyzer') ?? project.profile?.analyzer;
   const receiver =
     streams?.find((stream) => stream.role === 'receiver') ?? project.profile?.receiver;
-  const a = analyzer?.settings.adapter,
+  if (!analyzer || !tinyDutyProfile(analyzer)) return false;
+  const a = analyzer.settings.adapter,
     r = receiver?.settings.adapter;
   return (
     (a === 'tinysa-serial' && r === 'ardv1-serial') || (a === 'tinysa-sim' && r === 'ardv1-sim')

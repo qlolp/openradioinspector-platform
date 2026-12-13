@@ -438,6 +438,88 @@ final class PlatformAPITests: XCTestCase {
         )
     }
 
+    func testOnlyLegacyAndZS405ProfilesKeepManualControls() throws {
+        func stream(_ profile: Any?) throws -> PlatformStream {
+            var settings: [String: Any] = ["adapter": "tinysa-serial"]
+            settings["receive_profile"] = profile
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": "a", "device": "tinySA Ultra", "role": "spectrum_analyzer", "level_unit": "dBm",
+                "state": "disconnected", "capabilities": ["sweep"], "settings": settings
+            ])
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(PlatformStream.self, from: data)
+        }
+        XCTAssertTrue(try stream(nil).allowsTinySAControls)
+        XCTAssertTrue(try stream("tinysa-ultra-zs405-receive-v1").allowsTinySAControls)
+        XCTAssertFalse(try stream("unknown").allowsTinySAControls)
+        XCTAssertFalse(try stream(NSNull()).allowsTinySAControls)
+    }
+
+    func testZS407ExplicitSingleWindowRoundTrip() async throws {
+        let profile = PlatformTinySAProfile.zs407
+        let capabilities = #"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true}}"#
+        let client = try client { request in
+            if request.url!.path.hasSuffix("/capabilities") {
+                XCTAssertEqual(request.httpMethod, "GET")
+                return (self.response(request.url!), self.envelope(capabilities))
+            }
+            XCTAssertTrue(request.url!.path.hasSuffix("/sessions"))
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            var streams = body["streams"] as! [[String: Any]]
+            XCTAssertEqual(streams.count, 1)
+            XCTAssertEqual(streams[0]["device"] as? String, "tinySA Ultra+ ZS407")
+            XCTAssertEqual(streams[0]["port"] as? String, "/dev/cu.fixture")
+            let settings = streams[0]["settings"] as! [String: Any]
+            XCTAssertEqual(Set(settings.keys), ["adapter", "receive_profile", "start_hz", "stop_hz", "points", "rbw_hz", "period_s"])
+            XCTAssertEqual(settings["adapter"] as? String, "tinysa-serial")
+            XCTAssertEqual(settings["receive_profile"] as? String, "tinysa-ultra-plus-zs407-receive-v1")
+            XCTAssertEqual(settings["start_hz"] as? Int, 536_920_000)
+            XCTAssertEqual(settings["stop_hz"] as? Int, 538_030_000)
+            XCTAssertEqual(settings["points"] as? Int, 112)
+            XCTAssertEqual(settings["rbw_hz"] as? Int, 10_000)
+            streams[0]["id"] = "analyzer"
+            streams[0]["state"] = "disconnected"
+            let session: [String: Any] = ["id": "s", "name": "ZS407", "state": "draft", "streams": streams]
+            let data = try JSONSerialization.data(withJSONObject: session)
+            return (self.response(request.url!), self.envelope(String(decoding: data, as: UTF8.self)))
+        }
+        let receive = try PlatformSerialReceiveConfiguration(startHz: 536_920_000, stopHz: 538_030_000, points: 112, rbwHz: 10_000)
+        let session = try await client.createSerialSession(name: "ZS407", tinySAPort: " /dev/cu.fixture ", receive: receive, tinySAProfile: profile)
+        let stream = try XCTUnwrap(session.streams.first)
+        XCTAssertTrue(stream.isTinySAAnalyzer)
+        XCTAssertTrue(stream.isZS407)
+        XCTAssertFalse(stream.allowsTinySAControls)
+    }
+
+    func testZS407RefusesMixedProfileExtendedRangeAndMissingFeaturesBeforePost() async throws {
+        let client = try client { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertTrue(request.url!.path.hasSuffix("/capabilities"))
+            return (self.response(request.url!), self.envelope(#"{"features":{"explicit_serial_adapters":true}}"#))
+        }
+        XCTAssertFalse(PlatformTinySAProfile.supportsZS407(["tinysa_zs407_receive"]))
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "Mixed", tinySAPort: "COM1", ardv1Port: "COM2", tinySAProfile: .zs407))
+        let grid = try PlatformSerialReceiveConfiguration(scanPlanStartHz: 900_000_000, totalPoints: 112, rbwHz: 10_000)
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "Grid", tinySAPort: "COM1", receive: grid, tinySAProfile: .zs407))
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "Old node", tinySAPort: "COM1", tinySAProfile: .zs407))
+    }
+
+    func testZS407RejectsSubstitutedProfile() async throws {
+        let client = try client { request in
+            if request.url!.path.hasSuffix("/capabilities") {
+                return (self.response(request.url!), self.envelope(#"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true}}"#))
+            }
+            return (self.response(request.url!), self.envelope(#"{"id":"s","name":"RC","state":"draft","streams":[{"id":"a","device":"tinySA Ultra+ ZS407","role":"spectrum_analyzer","level_unit":"dBm","port":"COM1","capabilities":["sweep"],"state":"disconnected","settings":{"adapter":"tinysa-serial","receive_profile":"tinysa-ultra-zs405-receive-v1"}}]}"#))
+        }
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "RC", tinySAPort: "COM1", tinySAProfile: .zs407))
+    }
+
     func testPersonalRCUsesAnExplicitReceiveRangeAndVerifiedReceiverProfile() async throws {
         let configuration = try PlatformSerialReceiveConfiguration(startHz: 430_000_000, stopHz: 440_000_000, points: 290, rbwHz: 30_000)
         let client = try client { request in

@@ -135,7 +135,7 @@ struct NativeRCPreparationPane: View {
                     ForEach(NativeDutySource.allCases, id: \.self) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented).accessibilityIdentifier("duty.primary")
                 if flow.draft.source == .tinySA {
-                    port("tinySA Ultra", selection: $flow.draft.tinySAPort, identifier: "preparation.tinysa-port")
+                    port("tinySA Ultra ZS405", selection: $flow.draft.tinySAPort, identifier: "preparation.tinysa-port")
                 }
                 if flow.draft.source == .rfExplorer {
                     port("RF Explorer", selection: $flow.draft.explorer.port, identifier: "duty.rf-explorer-port")

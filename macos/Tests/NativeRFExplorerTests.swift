@@ -14,15 +14,19 @@ import SpektrKomandy
         private var holdSessionStart: Bool
         private var failNextWorker: Bool
         let survey: Bool
+        let zs407: Bool
+        private var zs407Supported = true
+        func removeZS407Support() { lock.withLock { zs407Supported = false } }
         private var pendingStart: NativeNodeConnectionTests.Stub?
         var startIsPending: Bool { lock.withLock { pendingStart != nil } }
         var posted: [String] { lock.withLock { actions } }
         let timestamp = ISO8601DateFormatter().string(from: Date())
 
-        init(holdSessionStart: Bool = false, failNextWorker: Bool = false, survey: Bool = false) {
+        init(holdSessionStart: Bool = false, failNextWorker: Bool = false, survey: Bool = false, zs407: Bool = false) {
             self.holdSessionStart = holdSessionStart
             self.failNextWorker = failNextWorker
             self.survey = survey
+            self.zs407 = zs407
         }
 
         func releaseSessionStart() throws {
@@ -75,9 +79,12 @@ import SpektrKomandy
                     }
                 }
                 var streamSettings: [String: Any] = ["adapter": "rf-explorer-3g-serial"]
+                if zs407 {
+                    streamSettings = ["adapter": "tinysa-serial", "receive_profile": PlatformTinySAProfile.zs407.rawValue]
+                }
                 if survey { streamSettings["survey_step_hz"] = 10_000 }
                 let session: [String: Any] = ["id": "rf", "name": "RF Explorer", "state": running ? "running" : "draft",
-                    "streams": [["id": "source", "device": "RF Explorer 3G Combo", "role": "spectrum_analyzer",
+                    "streams": [["id": "source", "device": zs407 ? "tinySA Ultra+ ZS407" : "RF Explorer 3G Combo", "role": "spectrum_analyzer",
                         "level_unit": "dBm", "port": port, "capabilities": ["sweep","waterfall"],
                         "state": acquiring ? "connected" : "disconnected", "settings": streamSettings]]]
                 var worker: [String: Any] = ["stream_id": "source", "state": acquiring ? "running" : "stopped", "alive": acquiring]
@@ -90,7 +97,7 @@ import SpektrKomandy
                 switch path {
                 case "/api/v1/capabilities":
                     try stub.reply(["features": ["rf_explorer_3g_spectrum": true, "rf_explorer_10khz_survey": survey,
-                        "graceful_device_stop": true]])
+                        "explicit_serial_adapters": true, "tinysa_zs407_receive": zs407 && zs407Supported, "graceful_device_stop": true]])
                 case "/api/v1/sessions":
                     if stub.request.httpMethod == "POST" { try stub.reply(session) }
                     else { try stub.reply(created ? [session] : []) }
@@ -132,6 +139,65 @@ import SpektrKomandy
         try await withConnectedCore(Core()) { _, client in retained = client }
         let client = try #require(retained)
         await #expect(throws: CancellationError.self) { try await client.measurementCatalog() }
+    }
+
+    @Test func explicitZS407DraftRequiresPortAndValidSingleWindow() throws {
+        var draft = NativeZS407Draft()
+        #expect(throws: PlatformError.self) { try draft.configuration() }
+        draft.port = "sim://tiny"
+        #expect(throws: PlatformError.self) { try draft.configuration() }
+        draft.port = "/dev/cu.usbserial-fixture"
+        draft.startMHz = "88,5"
+        draft.points = "290"
+        draft.rbwHz = 10_000
+        let expected = try PlatformSerialReceiveConfiguration(startHz: 88_500_000, stopHz: 108_000_000,
+                                                               points: 290, rbwHz: 10_000)
+        #expect(try draft.configuration() == expected)
+        for invalid in ["0", "1", "291", "two"] {
+            draft.points = invalid
+            #expect(throws: PlatformError.self) { try draft.configuration() }
+        }
+        draft.points = "201"
+        draft.stopMHz = "801"
+        #expect(throws: PlatformError.self) { try draft.configuration() }
+    }
+
+    @Test @MainActor func explicitZS407DraftAndStartAreSeparateReceiveOnlyActions() async throws {
+        let core = Core(zs407: true)
+        try await withConnectedCore(core) { model, _ in
+            model.tinySAPort = "other-analyzer"
+            model.receiverPort = "other-receiver"
+            model.showTinySAControl = true
+            model.createSerialSession(zs407Port: core.port)
+            for _ in 0..<400 where model.busy { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(core.posted == ["/api/v1/sessions"])
+            #expect(model.hasZS407)
+            #expect(!model.showTinySAControl && model.tinySAAnalyzer == nil)
+            #expect(!model.allowsProjectControls(in: MonitoringWorkspaceModel()))
+            #expect(model.analyzer?.port == core.port && model.receiver == nil)
+            model.startStream(model.analyzer)
+            for _ in 0..<400 where model.busy { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(core.posted == ["/api/v1/sessions", "/api/v1/sessions/rf/start", "/api/v1/sessions/rf/streams/source/start"])
+            #expect(model.worker(for: "source")?.alive == true)
+            model.stopStream(model.analyzer)
+            for _ in 0..<400 where model.busy { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(core.posted.last == "/api/v1/sessions/rf/streams/source/stop")
+            #expect(model.worker(for: "source")?.alive == false)
+        }
+    }
+
+    @Test @MainActor func zs407RevalidatesNodeBeforeStartingDraft() async throws {
+        let core = Core(zs407: true)
+        try await withConnectedCore(core) { model, _ in
+            model.createSerialSession(zs407Port: core.port)
+            for _ in 0..<400 where model.busy { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(model.hasZS407)
+            core.removeZS407Support()
+            model.startWorkers()
+            for _ in 0..<400 where model.busy { try await Task.sleep(for: .milliseconds(5)) }
+            #expect(core.posted == ["/api/v1/sessions"])
+            #expect(model.errorText?.contains("ZS407") == true)
+        }
     }
 
     @Test func formChoosesWholeInputOrBothMHzBoundsWithoutCarryingOverTheSurveyStep() throws {

@@ -118,6 +118,7 @@ pub fn legacy_monitoring_settings(
     }
     let control = match source["receive_profile"].as_str() {
         Some(RECEIVE_PROFILE) => false,
+        Some(crate::ZS407_RECEIVE_PROFILE) if grid.is_none() => false,
         Some(CONTROL_PROFILE) => true,
         _ => return Err(refuse()),
     };
@@ -134,10 +135,13 @@ pub fn legacy_monitoring_settings(
     }
     let info = identity["info"].as_str().ok_or_else(refuse)?;
     let firmware = identity["firmware"].as_str().ok_or_else(refuse)?;
-    if !crate::tinysa::matches_identity(info, firmware)
-        || identity["deviceid"]
-            .as_str()
-            .is_none_or(|value| value.trim().is_empty())
+    if !crate::tinysa::matches_profile(
+        source["receive_profile"].as_str().ok_or_else(refuse)?,
+        info,
+        firmware,
+    ) || identity["deviceid"]
+        .as_str()
+        .is_none_or(|value| value.trim().is_empty())
     {
         return Err(refuse());
     }

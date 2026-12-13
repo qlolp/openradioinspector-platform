@@ -53,8 +53,11 @@ export function panRange(
     ? clampRange({ low: view.low + delta, high: view.high + delta }, full)
     : { ...view };
 }
+const DBM_LOW = -130,
+  DBM_HIGH = 10,
+  TRACE_LIMIT = 4096;
 export function sourceLevels(sweep?: DisplaySweep): LevelRange {
-  if (!sweep || sweep.level_unit === 'dBm') return { low: -130, high: 10 };
+  if (!sweep || sweep.level_unit === 'dBm') return { low: DBM_LOW, high: DBM_HIGH };
   let low = Infinity,
     high = -Infinity;
   for (const level of sweep.levels) {
@@ -92,7 +95,7 @@ export function traceVertices(
   levels: DisplayNumbers,
   view: FrequencyRange,
   bounds: LevelRange,
-  limit = 4096,
+  limit = TRACE_LIMIT,
 ): Float32Array {
   if (!frequencies.length || frequencies.length !== levels.length || limit < 4)
     return new Float32Array();
@@ -146,6 +149,81 @@ export function traceVertices(
   }
   return output;
 }
+
+// Skip a Canvas line join only if the original samples prove it redundant.
+// A power of two changes the exponent only. Reject non-integral results rather
+// than rounding, so the products are exact integers or the point stays.
+function straight(hz: DisplayNumbers, levels: DisplayNumbers, i: number, minGap: number) {
+  const a = levels[i - 1],
+    b = levels[i],
+    c = levels[i + 1];
+  if (!(
+    a >= DBM_LOW &&
+    a <= DBM_HIGH &&
+    b >= DBM_LOW &&
+    b <= DBM_HIGH &&
+    c >= DBM_LOW &&
+    c <= DBM_HIGH
+  ))
+    return false;
+  const x = hz[i - 1],
+    y = hz[i],
+    z = hz[i + 1];
+  if (!(Number.isSafeInteger(x) && Number.isSafeInteger(y) && Number.isSafeInteger(z) && x >= 0))
+    return false;
+  const left = y - x,
+    right = z - y;
+  if (left <= minGap || right <= minGap) return false;
+  if (a === b && b === c) return true;
+  const scale = 65536;
+  if (!(Number.isInteger(a * scale) && Number.isInteger(b * scale) && Number.isInteger(c * scale)))
+    return false;
+  const lhs = (b - a) * scale * right,
+    rhs = (c - b) * scale * left;
+  return lhs === rhs && Number.isSafeInteger(lhs) && Number.isSafeInteger(rhs);
+}
+
+/** Project the full dBm source for Canvas only. No change to display DTOs or GL. */
+export function canvasSignalVertices(
+  sweep: Pick<DisplaySweep, 'frequencies_hz' | 'levels' | 'level_unit'>,
+  view: FrequencyRange,
+  bounds: LevelRange,
+): Float32Array {
+  const { frequencies_hz: hz, levels } = sweep;
+  const n = hz.length;
+  const span = view.high - view.low;
+  if (
+    sweep.level_unit !== 'dBm' ||
+    bounds.low !== DBM_LOW ||
+    bounds.high !== DBM_HIGH ||
+    n < 3 ||
+    n > TRACE_LIMIT ||
+    n !== levels.length ||
+    view.low !== hz[0] ||
+    view.high !== hz[n - 1] ||
+    !Number.isSafeInteger(span) ||
+    span <= 0
+  )
+    return traceVertices(hz, levels, view, bounds);
+  // Reject X gaps close enough to collapse into one projected float32.
+  // An eligible nonzero Y step is at least 2/140/65536 in normalized units.
+  const minGap = span * 2 ** -23;
+  // Noisy traces seldom have a straight segment. Bound the probe cost before
+  // committing to a full per-point check. Missed runs only cost extra joins.
+  const step = Math.max(1, Math.ceil((n - 2) / 32));
+  let needed = step === 1 ? 1 : 4;
+  for (let i = 1; i < n - 1 && needed; i += step) if (straight(hz, levels, i, minGap)) needed--;
+  if (needed) return traceVertices(hz, levels, view, bounds);
+  const vertices = new Float32Array(n * 2);
+  let used = 0;
+  for (let i = 0; i < n; i++) {
+    if (i > 0 && i < n - 1 && straight(hz, levels, i, minGap)) continue;
+    vertices[used++] = ((hz[i] - view.low) / span) * 2 - 1;
+    vertices[used++] = levelPosition(levels[i], bounds);
+  }
+  return vertices.subarray(0, used);
+}
+
 export function peakPosition(
   sweep: DisplaySweep,
   view: FrequencyRange,

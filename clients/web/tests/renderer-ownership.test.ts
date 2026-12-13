@@ -469,3 +469,21 @@ it('defers a queued owner past the fast draw, both marker callbacks and release'
   await tick();
   expect(canvas.dataset.sweepId).toBe('source-2');
 });
+
+it('submits a straight Canvas trace with one line and waits for both receipt frames', async () => {
+  const { graph, canvas } = fixture();
+  const ctx = canvas.getContext('2d')!;
+  const segment = vi.spyOn(ctx, 'lineTo');
+  const source = sweep(0);
+  source.levels = [-110, -100, -90, -80];
+  source.peak = { index: 3, frequency_hz: range.high, level: -80 };
+  graph.update(source, undefined, range);
+  await tick();
+  expect(segment).toHaveBeenCalledTimes(11); // ten grid segments and one signal segment
+  expect(canvas.dataset.sweepId).toBeUndefined();
+  await tick();
+  expect(canvas.dataset.sweepId).toBeUndefined();
+  await tick();
+  expect(canvas.dataset.sweepId).toBe(source.id);
+  expect(graph.presentationStatus).toEqual({ pendingSources: 0, coalescedSources: 0 });
+});

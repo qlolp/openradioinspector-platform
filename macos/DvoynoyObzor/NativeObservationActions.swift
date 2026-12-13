@@ -70,12 +70,12 @@ struct NativeConsoleSettingsPane<Connection: View>: View {
                 Button("Готово") { dismiss() }.keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("settings.close")
             }
-            if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
+            if model.allowsProjectControls(in: workspace) {
                 Picker("Раздел настроек", selection: $section) {
                     ForEach(NativeConsoleSettings.allCases) { Text($0.title).tag($0) }
                 }.pickerStyle(.segmented).labelsHidden()
             }
-            switch model.isStandaloneRFExplorer && !workspace.includesSession(model.selectedSessionID) ? .connection : section {
+            switch model.allowsProjectControls(in: workspace) ? section : .connection {
             case .connection: connection()
             case .guardSettings:
                 Picker("Режим", selection: $workspaceMode) {

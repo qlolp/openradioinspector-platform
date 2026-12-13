@@ -37,7 +37,7 @@ struct ContentView: View {
     @State private var sourceSheet: PlatformSweep?
     @State private var prepareAfterSettings = false
 
-    private var showGuard: Bool { !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) }
+    private var showGuard: Bool { model.allowsProjectControls(in: workspace) }
 
     private var consoleContext: NativeConsoleContext {
         .init(server: model.client?.baseURL.root.absoluteString ?? "", project: workspace.selected,
@@ -81,7 +81,7 @@ struct ContentView: View {
                 if showGuard {
                     NativeObservationActions(model: model, workspace: workspace, prepare: presentPreparation,
                         settings: { navigation.destination.settings = $0 })
-                } else {
+                } else if !model.hasZS407 {
                     Button("Подготовить дежурство…", action: presentPreparation).disabled(!model.connected)
                         .accessibilityIdentifier("preparation.open")
                 }

@@ -55,7 +55,7 @@ struct NativeMonitoringLifecycle: View {
             }
             .onChange(of: PlatformExactID(workspace.project["active_session_id"].text)) { _, id in
                 if model.operatorClient != nil, let next = sessionFollow.sessionToFollow(endpoint: endpoint, projectID: workspace.selected,
-                                                           activeSessionID: id.rawValue), (!model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID)) {
+                                                           activeSessionID: id.rawValue), model.allowsProjectControls(in: workspace) {
                     model.selectSession(next)
                     Task { await model.reloadSessions() }
                 }

@@ -2647,3 +2647,125 @@ async fn cyclic_scope_restores_raster_on_hold_and_explicitly_tunes_a_resumed_off
     receiver.close().await.unwrap();
     assert_drained(&audit);
 }
+
+#[tokio::test]
+async fn zs405_rejects_multiple_models_before_any_setup() {
+    for info in [
+        "tinySA Ultra ZS405\r\ntinySA ULTRA+ ZS407\r\n",
+        "tinySA ULTRA+ ZS407\r\ntinySA Ultra ZS405\r\n",
+        "tinySA Ultra ZS405\r\ntinySA Ultra ZS405\r\n",
+    ] {
+        let mut steps = setup();
+        steps[0] = Step::text("info", info);
+        steps.truncate(3);
+        let (wire, audit) = Scripted::new(steps);
+        let mut adapter = TinySa::new(wire, receive(), IoLimits::default()).unwrap();
+        assert!(matches!(
+            adapter.prepare().await,
+            Err(InstrumentError::UnsupportedProfile(_))
+        ));
+        assert_eq!(sent(&audit).len(), 3);
+        assert_drained(&audit);
+    }
+}
+
+fn zs407_steps() -> Vec<Step> {
+    let mut steps = setup();
+    steps[0] = Step::text("info", "tinySA ULTRA+ ZS407\r\n");
+    steps[1] = Step::text(
+        "version",
+        "tinySA4_v1.4-217-gc5dd31f\r\nHW Version:V0.5.4 max2871\r\n",
+    );
+    steps
+}
+
+#[tokio::test]
+async fn zs407_requires_opt_in_and_exact_hardware_before_setup() {
+    for (i, mut steps) in (0..9).map(|i| (i, zs407_steps())) {
+        match i {
+            0 => (),
+            1 => steps[0] = setup()[0].clone(),
+            2 => steps[1] = setup()[1].clone(),
+            3 => steps[1] = Step::text("version", "tinySA4_v1.4-217-gc5dd31f\r\n"),
+            4 => steps[0] = Step::text("info", "tinySA ULTRA+ ZS407\r\ntinySA Ultra ZS405\r\n"),
+            5 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.4.5.1\r\n",
+                )
+            }
+            6 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.4-347-gb87432c\r\nHW Version:V0.5.4 max2871\r\n",
+                )
+            }
+            7 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nextra\r\n",
+                )
+            }
+            _ => steps[2] = Step::text("deviceid", "\r\n"),
+        }
+        steps.truncate(3);
+        let (wire, audit) = Scripted::new(steps);
+        let mut adapter = if i == 0 {
+            TinySa::new(wire, receive(), IoLimits::default())
+        } else {
+            TinySa::new_zs407_receive(wire, receive(), IoLimits::default())
+        }
+        .unwrap();
+        assert!(matches!(
+            adapter.prepare().await,
+            Err(InstrumentError::UnsupportedProfile(_))
+        ));
+        assert!(adapter.state().restart_required);
+        assert_eq!(sent(&audit).len(), 3);
+        assert_drained(&audit);
+    }
+}
+
+#[tokio::test]
+async fn zs407_only_archives_its_own_receive_profile_and_denies_control() {
+    for build in ["tinySA4_v1.4-217-gc5dd31f", "tinySA4_v1.4-347-gb87432b"] {
+        check_zs407_receive(build).await;
+    }
+}
+
+async fn check_zs407_receive(build: &str) {
+    let mut steps = zs407_steps();
+    steps[1] = Step::text(
+        "version",
+        &format!("{build}\r\nHW Version:V0.5.4 max2871\r\n"),
+    );
+    steps.push(Step::text(
+        "scan 100M 101M 3 3",
+        "100000000 -90 0\r\n100500000 -42 0\r\n101000000 -80 0\r\n",
+    ));
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = TinySa::new_zs407_receive(wire, receive(), IoLimits::default()).unwrap();
+    assert!(adapter.inspect().await.is_err());
+    assert!(adapter.execute(TinySaControl::EnterLab).await.is_err());
+    assert!(sent(&audit).is_empty());
+    let mut sample = adapter.poll_spectrum().await.unwrap();
+    assert_eq!(sample.settings["receive_profile"], ZS407_RECEIVE_PROFILE);
+    let settings = legacy_monitoring_settings(&sample, &adapter.state(), None).unwrap();
+    assert_eq!(settings["receive_profile"], ZS407_RECEIVE_PROFILE);
+    assert_eq!(
+        settings["device_identity"]["firmware"],
+        format!("{build}\nHW Version:V0.5.4 max2871")
+    );
+    assert!(settings["device_identity"].get("deviceid").is_none());
+    assert!(!acknowledged_tinysa_receive(
+        &settings,
+        &sample.frequencies_hz
+    ));
+    sample.settings["receive_profile"] = RECEIVE_PROFILE.into();
+    assert!(legacy_monitoring_settings(&sample, &adapter.state(), None).is_err());
+    assert!(adapter.inspect().await.is_err());
+    assert!(adapter.execute(TinySaControl::EnterLab).await.is_err());
+    assert!(adapter.poll_band(receive()).await.is_err());
+    assert_eq!(sent(&audit).len(), 10);
+    assert_drained(&audit);
+}

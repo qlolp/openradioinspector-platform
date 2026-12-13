@@ -336,7 +336,12 @@ final class RemoteDualModel {
         if client?.readsMeasurementsOnly == true { return session?.state == "running" }
         return worker(for: analyzer.id)?.alive == true
     }
-    var tinySAAnalyzer: PlatformStream? { analyzer.flatMap { $0.isTinySAAnalyzer ? $0 : nil } }
+    // Only control-capable streams may enter the tinySA workbench.
+    var tinySAAnalyzer: PlatformStream? { analyzer.flatMap { $0.allowsTinySAControls ? $0 : nil } }
+    var hasZS407: Bool { session?.streams.contains(where: \.isZS407) == true }
+    func allowsProjectControls(in workspace: MonitoringWorkspaceModel) -> Bool {
+        !hasZS407 && (!isStandaloneRFExplorer || workspace.includesSession(selectedSessionID))
+    }
     var isStandaloneRFExplorer: Bool { analyzer?.isRFExplorer3G == true && session?.streams.count == 1 }
     var receiver: PlatformStream? { session?.streams.first(where: { $0.isReceiver }) }
     var thresholdDbm: Double? { parseUserNumber(threshold) }
@@ -518,17 +523,22 @@ final class RemoteDualModel {
         }
     }
 
-    func createSerialSession() {
-        guard let client else { return }
-        let spectrumPort = tinySAPort
-        let targetPort = receiverPort
+    func createSerialSession(zs407Port: String? = nil, receive: PlatformSerialReceiveConfiguration = .init()) {
+        guard let client = operatorClient, !busy else { return }
+        let profile: PlatformTinySAProfile = zs407Port == nil ? .zs405 : .zs407
+        let spectrumPort = zs407Port ?? tinySAPort
+        let targetPort = profile == .zs407 ? "" : receiverPort
         let requestGeneration = generation
         busy = true
         Task {
             do {
-                let created = try await client.createSession(
-                    name: "Двойной обзор · serial",
-                    tinySAPort: spectrumPort, receiverPort: targetPort
+                let created = try await client.createSerialSession(
+                    name: profile == .zs407 ? "tinySA Ultra+ ZS407 · приём" : "Двойной обзор · serial",
+                    tinySAPort: spectrumPort, ardv1Port: targetPort, receive: receive, tinySAProfile: profile,
+                    beforePosting: { @MainActor in
+                        guard self.generation == requestGeneration, self.operatorClient === client,
+                              PlatformExactID.same(self.connectedServerURL, self.serverURL) else { throw CancellationError() }
+                    }
                 )
                 let loaded = try await client.listSessions()
                 guard requestGeneration == generation, self.client === client else { return }
@@ -536,7 +546,7 @@ final class RemoteDualModel {
                 selectedSessionID = created.id
                 clearMeasurements()
                 showSerialForm = false
-                status = "Создан serial-профиль с явными адаптерами; стенд не заявляется"
+                status = profile == .zs407 ? "Создан сеанс ZS407. Нажмите «Начать приём»." : "Создан serial-профиль с явными адаптерами; стенд не заявляется"
                 await refresh()
             } catch {
                 guard requestGeneration == generation, self.client === client else { return }
@@ -954,11 +964,54 @@ final class RemoteDualModel {
 
     func startSession() { performSessionAction { try await $0.startSession($1) } }
     func stopSession() { performSessionAction { try await $0.stopSession($1) } }
-    func startWorkers() { performSessionAction { try await $0.startWorkers($1) } }
+    func startWorkers() {
+        if hasZS407 { startStream(analyzer); return }
+        performSessionAction { try await $0.startWorkers($1) }
+    }
     func stopWorkers(mode: PlatformStopMode = .graceful) { performSessionAction { try await $0.stopWorkers($1, mode: mode) } }
+
+    private func startZS407(_ client: PlatformClient, sessionID: String, stream: PlatformStream,
+                             scope: Int) async throws -> PlatformWorker {
+        func checkSelection() throws {
+            guard generation == scope, operatorClient === client, PlatformExactID.same(connectedServerURL, serverURL),
+                  PlatformExactID.same(selectedSessionID, sessionID),
+                  PlatformExactID.same(session?.id, sessionID), session?.streams.count == 1,
+                  analyzer?.isZS407 == true, PlatformExactID.same(analyzer?.id, stream.id),
+                  PlatformExactID.same(analyzer?.port, stream.port) else { throw CancellationError() }
+        }
+        try checkSelection()
+        try await client.requireZS407Support()
+        try checkSelection()
+        if session?.state != "running" {
+            let started = try await client.startSession(sessionID)
+            try checkSelection()
+            guard PlatformExactID.same(started.id, sessionID), started.state == "running",
+                  started.streams.count == 1, let selected = started.streams.first,
+                  selected.isZS407, PlatformExactID.same(selected.id, stream.id),
+                  PlatformExactID.same(selected.port, stream.port) else {
+                throw PlatformError.invalidResponse("Узел не подтвердил запуск выбранного сеанса ZS407.")
+            }
+            session = started
+            if let index = sessions.firstIndex(where: { PlatformExactID.same($0.id, sessionID) }) { sessions[index] = started }
+        }
+        let worker = try await client.startStream(sessionID: sessionID, streamID: stream.id)
+        try checkSelection()
+        guard PlatformExactID.same(worker.streamId, stream.id), worker.alive else {
+            throw PlatformError.invalidResponse(worker.lastError ?? "Узел не подтвердил приём ZS407.")
+        }
+        return worker
+    }
 
     func startStream(_ stream: PlatformStream?) {
         guard client?.readsMeasurementsOnly != true, let stream else { return }
+        if hasZS407 || stream.isZS407 {
+            guard !busy, stream.isZS407, session?.streams.count == 1 else { return }
+            let scope = generation
+            performStreamAction(stream) { client, sessionID in
+                try await self.startZS407(client, sessionID: sessionID, stream: stream, scope: scope)
+            }
+            return
+        }
         if stream.isRFExplorer3G {
             guard !busy else { return }
             let scope = generation
