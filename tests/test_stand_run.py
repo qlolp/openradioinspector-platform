@@ -97,6 +97,28 @@ class StandRun(unittest.TestCase):
             self.execute()
         self.assertEqual(len(self.calls), 1)
 
+        row = json.loads((self.args.output / "1/reference-build.json").read_bytes())
+        self.assertEqual((row["child_exit_code"], row["exit_code"]), (0, 1))
+
+    def test_browser_change_after_second_run_is_not_certified(self):
+        browser = self.base / "browser"
+        browser.write_bytes(b"unchanged")
+        fake = self.fake
+
+        def change_after_second(cmd, **kwargs):
+            completed = fake(cmd, **kwargs)
+            if len(self.calls) == 2:
+                browser.write_bytes(b"changed")
+            return completed
+
+        with patch.dict(launch.os.environ, {"ORI_BROWSER_EXECUTABLE": str(browser)}), \
+                patch.object(launch.subprocess, "run", side_effect=change_after_second):
+            with self.assertRaisesRegex(ValueError, "Browser changed"):
+                self.execute()
+        codes = [json.loads((self.args.output / str(n) / "reference-build.json").read_bytes())["exit_code"]
+                 for n in (1, 2)]
+        self.assertEqual(codes, [0, 1])
+
     def test_wrong_revision_or_unsafe_location(self):
         self.args.revision = "2" * 40
         with self.assertRaisesRegex(ValueError, "revision mismatch"):

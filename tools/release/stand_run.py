@@ -112,25 +112,30 @@ def run(args):
         with (folder / "start.json").open("x", encoding="utf8") as out:
             json.dump(receipt, out, sort_keys=True)
         code = subprocess.run(cmd, cwd=ROOT, env=env, check=False).returncode
-        receipt.update(finish_utc=utc(), exit_code=code)
-        with (folder / "reference-build.json").open("x", encoding="utf8") as out:
-            json.dump(receipt, out, sort_keys=True)
-        report_path = folder / "reference/report.json"
-        if not report_path.is_file():
-            return 1
-        report = json.loads(report_path.read_bytes())
-        phase = report.get("phase_latency", {})
-        print(run_id, report.get("run_status"), phase.get("phases", {}).get("all", {}), flush=True)
-        expected = "diagnostic_passed" if args.mode == "startup" else "passed"
-        if (code or report.get("candidate_sha256") != candidate or report.get("run_status") != expected
-                or phase.get("status") != "measured" or (full and (
-                    report.get("actual_30_minute_run_observed") is not True
-                    or report.get("restore", {}).get("status") != "passed"))):
-            return 1
-        if sha != revision() or web != web_digest() or candidate != digest(binary):
-            raise ValueError("Source or build changed during run")
-        if chromium and browser_hash != digest(Path(chromium)):
-            raise ValueError("Browser changed during run")
+        # A successful child alone cannot certify the executable or browser.
+        # Retain a failed receipt even when parsing or the final checks raise.
+        receipt.update(finish_utc=utc(), child_exit_code=code, exit_code=code or 1)
+        try:
+            report_path = folder / "reference/report.json"
+            if not report_path.is_file():
+                return 1
+            report = json.loads(report_path.read_bytes())
+            phase = report.get("phase_latency", {})
+            print(run_id, report.get("run_status"), phase.get("phases", {}).get("all", {}), flush=True)
+            expected = "diagnostic_passed" if args.mode == "startup" else "passed"
+            if (code or report.get("candidate_sha256") != candidate or report.get("run_status") != expected
+                    or phase.get("status") != "measured" or (full and (
+                        report.get("actual_30_minute_run_observed") is not True
+                        or report.get("restore", {}).get("status") != "passed"))):
+                return 1
+            if sha != revision() or web != web_digest() or candidate != digest(binary):
+                raise ValueError("Source or build changed during run")
+            if chromium and browser_hash != digest(Path(chromium)):
+                raise ValueError("Browser changed during run")
+            receipt["exit_code"] = 0
+        finally:
+            with (folder / "reference-build.json").open("x", encoding="utf8") as out:
+                json.dump(receipt, out, sort_keys=True)
     return 0
 
 
