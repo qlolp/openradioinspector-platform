@@ -46,8 +46,9 @@ def active(snapshot):
 
 
 class PagedHistoryWork(BackgroundWork):
-    def __init__(self, config, node, after_seconds):
+    def __init__(self, config, node, after_seconds, *, diagnostic_only=None):
         super().__init__(config, node, after_seconds, record_paged_get=self._record_connect)
+        self.diagnostic_only = diagnostic_only
         self.report['loopback_tcp'] = dict(requests=0, attempts=0, connect_timeouts=0, no_buffers=0,
                                            requests_without_connection=0, samples=[])
 
@@ -71,11 +72,39 @@ class PagedHistoryWork(BackgroundWork):
             raw = dict(self.raw)
         return dict(export=raw, backup=self.node.backup_state(), qos=self.qos())
 
+    def _workload(self, deadline):
+        if self.diagnostic_only is None:
+            return super()._workload(deadline)
+        if self.diagnostic_only == 'history':
+            return self._history_work(deadline)
+        if self.diagnostic_only == 'live-export':
+            self._export()
+            self.report['live_export'] = dict(self.raw)
+            if self.raw['phase'] != 'completed':
+                raise BenchmarkError('background_failed', 'Isolated live export failed')
+        elif self.diagnostic_only == 'backup':
+            self.node.request_backup()
+            while not self.cancelled.is_set() and time.monotonic() < deadline:
+                backup = self.node.backup_state()
+                if backup['phase'] == 'failed':
+                    raise BenchmarkError('backup_failed', backup['error'] or 'Isolated backup failed')
+                if backup['phase'] == 'completed':
+                    self.report['backup'] = backup
+                    break
+                self.cancelled.wait(.05)
+            else:
+                raise BenchmarkError('background_incomplete', 'Isolated backup did not complete')
+        else:
+            raise BenchmarkError('invalid_config', 'Unknown isolated operation')
+        self.report.update(finished_at=utc(), finished_monotonic_ns=time.monotonic_ns(),
+                           health_after=self.client.json('/api/v1/health'), status='passed')
+
     def _history_work(self, deadline):
         route = self.client.session_path(self.config) + '/sweep-summaries?'
         cursor = last_index = None
         history = dict(kind='cursor_paged_sweep_summaries', pages=0, cursor_pages=0, verified_summaries=0)
         self.report['history'] = history
+        history_only_until = time.monotonic() + self.after if self.diagnostic_only == 'history' else None
         while not self.cancelled.is_set() and time.monotonic() < deadline:
             before = self.snapshot()
             params = dict(stream_id=self.config.spectrum_id, limit=PAGE_SIZE)
@@ -88,6 +117,8 @@ class PagedHistoryWork(BackgroundWork):
             if next_cursor is not None and next_cursor == cursor:
                 raise BenchmarkError('history_invalid', 'Original archive cursor did not advance')
             after = self.snapshot()
+            history.setdefault('started_monotonic_ns', start)
+            history['finished_monotonic_ns'] = end
             history['pages'] += 1
             history['verified_summaries'] += len(indices)
             history['cursor_pages'] += int(cursor is not None)
@@ -97,8 +128,15 @@ class PagedHistoryWork(BackgroundWork):
             raw, backup = after['export'], after['backup']
             if raw['phase'] == 'failed' or backup.get('phase') == 'failed':
                 raise BenchmarkError('background_failed', 'An original live export or online backup failed')
+            if history_only_until is not None and time.monotonic() >= history_only_until:
+                if not history['cursor_pages']:
+                    raise BenchmarkError('history_invalid', 'Isolated pagination never followed a cursor')
+                self.report.update(finished_at=utc(), finished_monotonic_ns=time.monotonic_ns(),
+                                   health_after=self.client.json('/api/v1/health'), status='passed')
+                return
             if raw['phase'] == 'completed' and backup.get('phase') == 'completed':
                 self.report.update(backup=backup, live_export=raw, finished_at=utc(),
+                                   finished_monotonic_ns=time.monotonic_ns(),
                                    health_after=self.client.json('/api/v1/health'))
                 if self.report['overlap'] is None:
                     raise BenchmarkError('background_overlap_unmeasured', 'No verified cursor page bracketed by active export and backup')

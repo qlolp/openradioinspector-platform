@@ -102,6 +102,44 @@ new directory outside Git worktrees. The original managed adapter and descendant
 can be sampled, but Core-only RSS, Pi acceptance, physical RF/hardware operation,
 and physical backup-carrier independence are not inferred from that tree.
 
+## Locating slow presentations
+
+After the clients and producer stop, `phase_latency` in `report.json` joins
+each offered sweep to its original per-client draw markers. It counts missing
+pairs and raw delays above 250 ms. The p95 values use the producer's conservative
+histogram. Acknowledgement times cover accepted sweeps only. Aggregate render
+counts and p95 must match the producer or the breakdown is marked unmeasured.
+
+The offer instant selects a half-open interval before, during or after the
+midpoint work. `during_by_window` subdivides that interval by overlapping receipts.
+Backup uses UTC nanoseconds. Export and the cursor loop use monotonic timestamps.
+The loop includes gaps between pages. Earlier receipts can lack those timestamps,
+so `untimed_operations` lists operations omitted from the subdivision. These
+windows describe correlation. The original simultaneous-owner proof still
+determines whether all operations overlapped.
+
+To compare one operation at a time on Windows, run the following command once
+for each of `backup`, `live-export` and `history`. Use the same revision and a
+normal `reference` run for comparison.
+
+```sh
+gh workflow run windows-load.yml --ref main -f full=false -f diagnostic_only=backup
+```
+
+The equivalent local options are `--history-profile paged-history --smoke-seconds 60
+--diagnostic-only backup`. The original producer, three browsers, deadlines and
+render threshold remain active. History follows cursors for the second half
+of the run. A backup must still restore. A completed diagnostic records
+`run_status=diagnostic_passed`, leaves `successful=false`, uses a distinct
+artifact name and supplies no reference job output. Push and PR runs keep both
+platforms and the combined workload.
+
+The Rust summary query now seeks to the cursor timestamp in the session/time
+index before resolving ties using UTF-8 identifier bytes. On a synthetic
+100,000-row SQLite 3.53.1 fixture, a deep 11-row lookup went from approximately
+600,500 VM instructions to 600, with the same ordered IDs. This isolates SQL
+work. End-to-end Windows latency still requires a native run.
+
 ## Verification status
 
 Python source/AST and corruption/ownership-contract unit tests can be checked
@@ -109,7 +147,7 @@ without a Core build:
 
 ```sh
 python -m unittest benchmarks.tests.test_concurrent \
-  benchmarks.tests.test_endurance benchmarks.tests.test_benchmarks
+  benchmarks.tests.test_endurance benchmarks.tests.test_benchmarks benchmarks.tests.test_paged_history
 ```
 
 ### Linux reference with cursor-paged history, 24 November 2026
