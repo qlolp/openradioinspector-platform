@@ -19,6 +19,7 @@ from .concurrent_proof import ExportProof, MAX_FRAME_BYTES, overlap, reference_c
 from .config import BenchmarkError
 from .endurance import candidate_identity
 from .endurance_node import OwnedCandidate, ROOT, digest, publish_stop, start_owned
+from .phase_latency import phase_latency
 from .runner import atomic_report, output_directory, run
 from .source import BASE, encode
 from tools.modernization.api_parity import load_json
@@ -185,6 +186,9 @@ class BackgroundWork:
                            health_before=self.client.json('/api/v1/health'))
         deadline = time.monotonic() + self.config.bulk_timeout
         self.qos()
+        self._workload(deadline)
+
+    def _workload(self, deadline):
         self.node.request_backup()
         self.export_thread = threading.Thread(target=self._export, name='benchmark-live-export')
         self.export_thread.start()
@@ -342,7 +346,7 @@ def restore(node, output, timeout):
 
 
 def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
-                   run_id=None, smoke_seconds=None, observer_node='node', history_profile='research'):
+                   run_id=None, smoke_seconds=None, observer_node='node', history_profile='research', diagnostic_only=None):
     output = output_directory(output).resolve(strict=True)
     report = dict(report_version=1, successful=False, run_status='failed', errors=[],
                   hardware_tested=False, pi_acceptance_claimed=False, physical_carrier_independence='unmeasured')
@@ -358,6 +362,10 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
         paged = history_profile == 'paged-history'
         report.update(history_profile=history_profile, scientific_worker='not_requested' if paged else 'requested',
                       full_30_minute_reference=smoke_seconds is None, actual_30_minute_run_observed=False)
+        if diagnostic_only is not None:
+            report['diagnostic_only'] = diagnostic_only
+            if diagnostic_only not in ('backup', 'live-export', 'history') or not paged or smoke_seconds != 60:
+                raise BenchmarkError('invalid_config', 'Isolation requires paged-history and a 60-second smoke run')
         if not paged and sys.platform == 'win32':
             raise BenchmarkError('history_worker_unavailable', 'Scientific worker containment is unavailable on Windows; paged-history requires an explicit selection')
         options = dict(observer_node=observer_node)
@@ -392,7 +400,7 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
             if sys.platform == 'win32' else 'Original managed adapter and descendants; separate Core-only RSS acceptance is unmeasured')
         if paged:
             from .paged_history import PagedHistoryWork
-            work = PagedHistoryWork(config, node, config.duration_seconds / 2)
+            work = PagedHistoryWork(config, node, config.duration_seconds / 2, diagnostic_only=diagnostic_only)
         else:
             work = BackgroundWork(config, node, config.duration_seconds / 2)
         work.start()
@@ -406,16 +414,25 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
         node.close()
         work.join()
         report['background'] = work.report
-        report['restore'] = restore(node, output, config.bulk_timeout)
-        if paged and work.report['status'] == 'passed':
-            work.check_production_overlap(output / 'producer' / 'offers.sqlite')
+        ledger = output / 'producer' / 'offers.sqlite'
+        report['phase_latency'] = phase_latency(ledger, work.report, produced['checks']['render_latency'])
+        if diagnostic_only in ('live-export', 'history'):
+            report['restore'] = dict(status='not_run', reason='diagnostic_without_backup')
+        else:
+            report['restore'] = restore(node, output, config.bulk_timeout)
+        if diagnostic_only is not None and report['phase_latency']['status'] != 'measured':
+            raise BenchmarkError('diagnostic_unmeasured', 'Isolated timing evidence was unavailable')
+        if paged and diagnostic_only is None and work.report['status'] == 'passed':
+            work.check_production_overlap(ledger)
         if not paged and digest(python) != node.python_sha256:
             raise BenchmarkError('worker_changed', 'Trusted Python executable changed during the run')
-        report['successful'] = producer_status == 0 and work.report['status'] == 'passed'
+        passed = producer_status == 0 and work.report['status'] == 'passed'
+        report['successful'] = passed and diagnostic_only is None
         report['actual_30_minute_run_observed'] = report['successful'] and smoke_seconds is None \
             and produced['production']['production_elapsed_seconds'] >= 1800
-        report['run_status'] = 'passed' if report['successful'] else 'failed'
-        status = 0 if report['successful'] else 1
+        if passed:
+            report['run_status'] = 'passed' if diagnostic_only is None else 'diagnostic_passed'
+            status = 0
     except Exception as error:
         report['errors'].append(dict(code=getattr(error, 'code', 'fixture_failed'), message=str(error)))
     finally:
@@ -441,6 +458,8 @@ def main(argv=None):
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--history-profile', choices=('research', 'paged-history'), default='research')
+    parser.add_argument('--diagnostic-only', choices=('backup', 'live-export', 'history'),
+                        help='Isolate one midpoint operation for a 60-second paged-history smoke run')
     parser.add_argument('--analysis-python', type=Path)
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument('--research-cgroup', type=Path)
@@ -451,7 +470,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     report, status = run_concurrent(args.output_dir, args.candidate, args.analysis_python,
         cgroup=args.research_cgroup, best_effort=args.research_best_effort, run_id=args.run_id,
-        smoke_seconds=args.smoke_seconds, observer_node=args.observer_node, history_profile=args.history_profile)
+        smoke_seconds=args.smoke_seconds, observer_node=args.observer_node, history_profile=args.history_profile,
+        diagnostic_only=args.diagnostic_only)
     print(encode(dict(report=str(args.output_dir.absolute() / 'report.json'),
                       run_status=report['run_status'], successful=report['successful'])).decode())
     return status

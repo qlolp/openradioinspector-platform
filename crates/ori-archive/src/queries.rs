@@ -721,9 +721,10 @@ impl Archive {
                 }
                 if let Some(after) = query.after {
                     let stamp = validate::utc(&after.started_at)?;
-                    clauses.push(
-                        "(m.started_at<? OR (m.started_at=? AND context_utf8(m.sweep_id)<?))",
-                    );
+                    // Seek to the cursor in the session/time index before
+                    // breaking ties in UTF-8 order, even for UTF-16 archives.
+                    clauses
+                        .push("m.started_at<=? AND (m.started_at,context_utf8(m.sweep_id))<(?,?)");
                     arguments.push(text(&stamp));
                     arguments.push(text(stamp));
                     arguments.push(SqlValue::Blob(after.id.into_bytes()));
@@ -738,7 +739,7 @@ impl Archive {
                 WHERE {} ORDER BY m.started_at DESC,context_utf8(m.sweep_id) DESC LIMIT ?",
                     clauses.join(" AND ")
                 );
-                let mut statement = db.prepare(&sql)?;
+                let mut statement = db.prepare_cached(&sql)?;
                 let mut rows = statement.query(params_from_iter(arguments.iter()))?;
                 let mut items = Vec::new();
                 let mut remaining = maximum;
