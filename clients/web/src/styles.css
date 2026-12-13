@@ -2366,6 +2366,28 @@
   .spectrum-panel .band-overview canvas {
     height: 56px;
   }
+  /* Keep the waterfall in view with the station mode switch and an active
+     alert. The legend and collapsed inspector can wrap on narrower panels. */
+  .spectrum-panel .displayed-band {
+    margin-block: 4px;
+  }
+  .spectrum-panel .displayed-band select {
+    min-height: 32px;
+    padding-block: 4px;
+  }
+  .band-overview > small,
+  .band-overview > .panorama-inspector:not([open]) {
+    width: auto;
+  }
+  .band-overview > .panorama-inspector:not([open]) {
+    margin: 0;
+    border-top: 0;
+    padding-top: 0;
+  }
+  .band-overview > .panorama-inspector summary {
+    min-height: 24px;
+    color: var(--signal);
+  }
   .station-indicators {
     gap: 4px 10px;
     margin-bottom: 2px;
