@@ -2925,3 +2925,253 @@ async fn zs407_rx_timeout_names_second_window_and_recovers_only_on_fresh_transpo
     assert_eq!(recovered.levels, first.levels);
     assert_drained(&audit);
 }
+
+#[test]
+fn zs407_survey_public_windows_validate_plan_and_zero_based_index() {
+    let window =
+        |index| zs407_survey_window(100_000_000, 390_000_000, 1_000_000, 30_000, false, index);
+    let (first, total) = window(0).unwrap();
+    assert_eq!(total, 2);
+    assert_eq!(
+        (first.start_hz, first.stop_hz, first.points),
+        (100_000_000, 245_000_000, 146)
+    );
+    let (last, count) = window(1).unwrap();
+    assert_eq!(count, total);
+    assert_eq!(
+        (last.start_hz, last.stop_hz, last.points),
+        (246_000_000, 390_000_000, 145)
+    );
+    assert_eq!(last.rbw_hz, 30_000);
+    assert!(window(total).is_err());
+    assert!(window(u64::MAX).is_err());
+    let high =
+        |step, rbw, ultra| zs407_survey_window(5_998_000_000, 6_000_000_000, step, rbw, ultra, 0);
+    assert_eq!(
+        high(1_000_000, 30_000, true).unwrap().0.stop_hz,
+        6_000_000_000
+    );
+    assert!(high(1_000_000, 30_000, false).is_err());
+    assert!(high(1_000_000, 10_000, true).is_err());
+    assert!(high(30_000, 30_000, true).is_err());
+    assert!(high(0, 30_000, true).is_err());
+}
+
+#[tokio::test]
+async fn zs407_survey_projection_preserves_window_and_recovery_but_no_unit_identifier() {
+    use serde_json::json;
+    let mut steps = zs407_steps();
+    steps[0] = Step::text("info", "tinySA ULTRA+ ZS407\r\nprivate unit detail\r\n");
+    *steps.iter_mut().find(|s| s.command == "rbw 10").unwrap() = Step::ack("rbw 30");
+    steps.push(Step::ack("ultra on"));
+    let scan = "scan 5998M 6G 3 3";
+    steps.push(Step::text(scan, "5998M -40\r\n6G -50\r\n"));
+    let full = Step::text(scan, "5998M -85\r\n5999M -81\r\n6G -90\r\n");
+    steps.extend([full.clone(), full]);
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = TinySa::new_zs407_survey(
+        wire,
+        5_998_000_000,
+        6_000_000_000,
+        1_000_000,
+        30_000,
+        true,
+        IoLimits::default(),
+    )
+    .unwrap();
+    let sample = adapter.poll_spectrum().await.unwrap();
+    let state = adapter.state();
+    let projected = legacy_monitoring_settings(&sample, &state, None).unwrap();
+    assert_eq!(projected["device_identity"]["info"], "tinySA ULTRA+ ZS407");
+    assert!(!projected.to_string().contains("synthetic-only"));
+    assert!(!projected.to_string().contains("private unit detail"));
+    assert!(projected["device_identity"].get("deviceid").is_none());
+    assert_eq!(projected["instrument_settings"], state.settings);
+    assert_eq!(projected["scan_recovery"]["received"], 2);
+    assert_eq!(projected["scan_recovery"]["expected"], 3);
+    for key in [
+        "scan_start_hz",
+        "scan_stop_hz",
+        "scan_step_hz",
+        "scan_index",
+        "scan_total",
+        "scan_pass",
+        "scan_recovery",
+    ] {
+        assert_eq!(projected[key], sample.settings[key]);
+    }
+    for (key, value) in [
+        ("scan_index", json!(1)),
+        ("scan_total", json!(2)),
+        ("scan_pass", json!(2)),
+        ("sequence", json!(u64::MAX)),
+        ("scan_start_hz", json!(5_997_000_000u64)),
+        ("scan_stop_hz", json!(6_000_000_001u64)),
+        ("scan_step_hz", json!(100_000)),
+        ("scan_recovery", json!(null)),
+        ("scan_rx_evidence", json!({})),
+        ("unexpected", json!(true)),
+    ] {
+        let mut bad = sample.clone();
+        bad.settings[key] = value;
+        assert!(
+            legacy_monitoring_settings(&bad, &state, None).is_err(),
+            "{key}"
+        );
+    }
+    for (key, value) in [
+        ("reason", json!("other")),
+        ("expected", json!(4)),
+        ("received", json!(3)),
+        ("received", json!(0)),
+        ("started_at", json!("not a timestamp")),
+        ("ended_at", json!("2000-01-01T00:00:00Z")),
+        ("ended_at", json!("9999-01-01T00:00:00Z")),
+        ("deviceid", json!("unexpected")),
+    ] {
+        let mut bad = sample.clone();
+        bad.settings["scan_recovery"][key] = value;
+        assert!(
+            legacy_monitoring_settings(&bad, &state, None).is_err(),
+            "{key}"
+        );
+    }
+    for (key, value) in [
+        ("ultra", json!(false)),
+        ("lna", json!(true)),
+        ("deviceid", json!("unexpected")),
+    ] {
+        let mut bad = sample.clone();
+        let mut altered = state.clone();
+        altered.settings[key] = value;
+        bad.settings["instrument_settings"] = altered.settings.clone();
+        assert!(
+            legacy_monitoring_settings(&bad, &altered, None).is_err(),
+            "{key}"
+        );
+    }
+    let mut bad = sample.clone();
+    bad.frequencies_hz[1] += 1;
+    assert!(legacy_monitoring_settings(&bad, &state, None).is_err());
+    let mut bad = sample.clone();
+    bad.settings["receive_profile"] = json!(RECEIVE_PROFILE);
+    bad.settings["device_identity"] =
+        json!({"info":"tinySA Ultra ZS405","firmware":FIRMWARE,"deviceid":"fixture"});
+    assert!(legacy_monitoring_settings(&bad, &state, None).is_err());
+
+    let next = adapter.poll_spectrum().await.unwrap();
+    let settings = legacy_monitoring_settings(&next, &adapter.state(), None).unwrap();
+    assert_eq!(settings["scan_pass"], 2);
+    assert!(settings.get("scan_recovery").is_none());
+    assert_drained(&audit);
+}
+
+#[test]
+fn zs407_fast_rbw_requires_one_mhz_steps_for_custom_ranges() {
+    for step in [30_000, 100_000, 1_000_000] {
+        // The 300 MHz span aligns with all three candidate steps.
+        let window =
+            |rbw, index| zs407_survey_window(100_000_000, 400_000_000, step, rbw, false, index);
+        let (narrow, count) = window(30_000, 0).unwrap();
+        assert_eq!(narrow.rbw_hz, 30_000);
+        for rbw in [849_999, 850_001] {
+            assert!(window(rbw, 0).is_err());
+        }
+        if step != 1_000_000 {
+            assert!(window(850_000, 0).is_err());
+            continue;
+        }
+        for index in 0..count {
+            let (fast, total) = window(850_000, index).unwrap();
+            let (regular, _) = window(30_000, index).unwrap();
+            assert_eq!(total, count);
+            assert_eq!(fast.rbw_hz, 850_000);
+            assert_eq!(fast.start_hz, regular.start_hz);
+            assert_eq!(fast.stop_hz, regular.stop_hz);
+            assert_eq!(fast.points, regular.points);
+        }
+    }
+    let config = ReceiveConfig {
+        rbw_hz: 850_000,
+        ..receive()
+    };
+    let wire = || Scripted::new(vec![]).0;
+    assert!(TinySa::new_zs407_receive(wire(), config, IoLimits::default()).is_err());
+    assert!(TinySa::new(wire(), config, IoLimits::default()).is_err());
+    assert!(TinySa::new_for_grid(wire(), config, IoLimits::default(), true).is_err());
+}
+
+#[tokio::test]
+async fn zs407_fast_rbw_is_acknowledged_and_archived_only_with_a_valid_survey() {
+    let mut steps = zs407_steps();
+    *steps.iter_mut().find(|s| s.command == "rbw 10").unwrap() = Step::ack("rbw 850");
+    steps.push(Step::ack("ultra on"));
+    steps.push(Step::text(
+        "scan 5998M 6G 3 3",
+        "5998M -82\r\n5999M -81\r\n6G -80\r\n",
+    ));
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = TinySa::new_zs407_survey(
+        wire,
+        5_998_000_000,
+        6_000_000_000,
+        1_000_000,
+        850_000,
+        true,
+        IoLimits::default(),
+    )
+    .unwrap();
+    let sample = adapter.poll_spectrum().await.unwrap();
+    let state = adapter.state();
+    let projected = legacy_monitoring_settings(&sample, &state, None).unwrap();
+    assert_eq!(projected["rbw_hz"], 850_000);
+    assert_eq!(projected["rbw_requested_hz"], 850_000);
+    assert_eq!(projected["instrument_settings"]["rbw_hz"], 850_000);
+    assert_eq!(projected["rbw_applied_state"], "unknown");
+    assert_eq!(projected["scan_step_hz"], 1_000_000);
+    let mut mismatched = sample.clone();
+    mismatched.settings["rbw_requested_hz"] = 30_000.into();
+    assert!(legacy_monitoring_settings(&mismatched, &state, None).is_err());
+    let mut missing_plan = sample;
+    missing_plan
+        .settings
+        .as_object_mut()
+        .unwrap()
+        .retain(|key, _| !key.starts_with("scan_"));
+    assert!(legacy_monitoring_settings(&missing_plan, &state, None).is_err());
+    assert_drained(&audit);
+}
+
+#[test]
+fn zs407_fast_rbw_overview_spans_both_endpoints_in_exactly_35_windows() {
+    let start = 100_000u64;
+    let stop = 6_000_000_000u64;
+    let step = 599_990u64;
+    let mut next = start;
+    let mut points = 0;
+    for index in 0..35 {
+        let (window, total) = zs407_survey_window(start, stop, step, 850_000, true, index).unwrap();
+        assert_eq!(total, 35);
+        assert_eq!(window.rbw_hz, 850_000);
+        assert_eq!(window.points, if index < 26 { 286 } else { 285 });
+        assert_eq!(window.start_hz, next);
+        for offset in 0..window.points {
+            assert_eq!(window.start_hz + u64::from(offset) * step, next);
+            next += step;
+            points += 1;
+        }
+        assert_eq!(window.stop_hz, next - step);
+    }
+    assert_eq!(points, 10_001);
+    assert_eq!(next - step, stop);
+    assert!(zs407_survey_window(start, stop, step, 850_000, true, 35).is_err());
+    for (a, b, spacing, rbw, ultra) in [
+        (start + step, stop, step, 850_000, true),
+        (start, stop - step, step, 850_000, true),
+        (start, stop, step * 2, 850_000, true),
+        (start, stop, step, 30_000, true),
+        (start, stop, step, 850_000, false),
+    ] {
+        assert!(zs407_survey_window(a, b, spacing, rbw, ultra, 0).is_err());
+    }
+}

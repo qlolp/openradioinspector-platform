@@ -410,7 +410,13 @@ public struct PlatformStream: Decodable, Identifiable, Equatable, Sendable {
         let receiveProfile: String?
         struct FastScan: Decodable, Equatable, Sendable { let cyclic: Bool? }
         let fastScan: FastScan?
-        private enum Keys: CodingKey { case adapter, surveyStepHz, fastScan, receiveProfile }
+        private(set) var hasZS407Survey = false
+        private(set) var zs407Period: Double?
+        private(set) var zs407Survey: PlatformZS407Survey?
+        private enum Keys: CodingKey {
+            case adapter, surveyStepHz, fastScan, receiveProfile, zs407Survey, periodS
+            case startHz, stopHz, points, rbwHz
+        }
         init(adapter: String) { self.adapter = adapter; surveyStepHz = nil; fastScan = nil; receiveProfile = nil }
         init(from decoder: Decoder) throws {
             // Other adapters can store their own JSON. Keep those sessions browsable.
@@ -425,6 +431,16 @@ public struct PlatformStream: Decodable, Identifiable, Equatable, Sendable {
             receiveProfile = fields.contains(.receiveProfile) ? (try? fields.decode(String.self, forKey: .receiveProfile)) ?? "" : nil
             surveyStepHz = try? fields.decode(Int.self, forKey: .surveyStepHz)
             fastScan = try? fields.decode(FastScan.self, forKey: .fastScan)
+            hasZS407Survey = fields.contains(.zs407Survey)
+            if hasZS407Survey, !fields.contains(.startHz), !fields.contains(.stopHz),
+               !fields.contains(.points), !fields.contains(.rbwHz) {
+                // Existing sessions may use the core default or another valid period.
+                let period = fields.contains(.periodS) ? (try? fields.decode(Double.self, forKey: .periodS)) : 0.25
+                if let period, (0...3600).contains(period) {
+                    zs407Period = period
+                    zs407Survey = try? fields.decode(PlatformZS407Survey.self, forKey: .zs407Survey)
+                }
+            }
         }
     }
     private let settings: Settings?
@@ -470,10 +486,17 @@ public struct PlatformStream: Decodable, Identifiable, Equatable, Sendable {
     public var isZS407: Bool {
         isDbmAnalyzer && adapter == "tinysa-serial" && settings?.receiveProfile == PlatformTinySAProfile.zs407.rawValue
     }
+    public var zs407Survey: PlatformZS407Survey? { isZS407 ? settings?.zs407Survey : nil }
+    public var zs407Period: Double? { zs407Survey == nil ? nil : settings?.zs407Period }
+    /// A malformed survey must not fall back to an ordinary single-window session.
+    public func matchesZS407(survey: PlatformZS407Survey?) -> Bool {
+        isZS407 && settings?.hasZS407Survey == (survey != nil) && zs407Survey == survey
+    }
     /// The absence of a profile is the legacy ZS405 contract. Never infer manual
     /// control support from a label when the stream carries a different profile.
     public var allowsTinySAControls: Bool {
-        isTinySAAnalyzer && (settings?.receiveProfile == nil || settings?.receiveProfile == PlatformTinySAProfile.zs405.rawValue)
+        isTinySAAnalyzer && settings?.hasZS407Survey != true &&
+            (settings?.receiveProfile == nil || settings?.receiveProfile == PlatformTinySAProfile.zs405.rawValue)
     }
     public var tuneModes: [String] {
         capabilities.contains("hardware_decode") ? ["FM", "AM", "DMR", "TETRA"] : ["FM", "AM"]
@@ -847,6 +870,73 @@ public enum PlatformTinySAProfile: String, Sendable {
     public static func supportsZS407(_ features: Set<String>) -> Bool {
         features.contains("tinysa_zs407_receive") && features.contains("explicit_serial_adapters")
     }
+
+    public static func supportsZS407Guard(_ features: Set<String>) -> Bool {
+        supportsZS407(features) && features.contains("tinysa_zs407_guard")
+    }
+}
+
+/// An explicitly selected, receive-only survey. Validate decoded plans just as strictly
+/// as operator input, including the permission to change the instrument's Ultra mode.
+public struct PlatformZS407Survey: Decodable, Equatable, Sendable {
+    public static let fullRangeStepHz = (6_000_000_000 - 100_000) / 10_000
+    public let startHz, stopHz, stepHz, rbwHz, learn, marginDb: Int
+    public let ultra: Bool
+    public var points: Int { (stopHz - startHz) / stepHz + 1 }
+    public var windows: Int { (points + 289) / 290 }
+    fileprivate static let period = 0.05
+
+    public init(startHz: Int, stopHz: Int, stepHz: Int, rbwHz: Int = 30_000,
+                ultra: Bool = false, learn: Int = 12, marginDb: Int = 15) throws {
+        guard startHz >= 100_000, startHz < stopHz, stopHz <= 6_000_000_000 else {
+            throw PlatformError.invalidCommand("Задайте возрастающие границы в пределах 0,1–6000 МГц.")
+        }
+        if stepHz == Self.fullRangeStepHz {
+            guard startHz == 100_000, stopHz == 6_000_000_000, rbwHz == 850_000 else {
+                throw PlatformError.invalidCommand("Шаг 599,99 кГц доступен только для 0,1–6000 МГц с RBW 850 кГц.")
+            }
+        } else {
+            guard [30_000, 100_000, 1_000_000].contains(stepHz),
+                  (stopHz - startHz).isMultiple(of: stepHz), (stopHz - startHz) / stepHz < 200_000 else {
+                throw PlatformError.invalidCommand("Ширина диапазона должна делиться на шаг без остатка. Максимум 200 000 точек.")
+            }
+            guard rbwHz == 30_000 || (stepHz == 1_000_000 && rbwHz == 850_000) else {
+                throw PlatformError.invalidCommand("Выберите RBW 30 кГц. При шаге 1 МГц также доступна полоса 850 кГц.")
+            }
+        }
+        guard (4...30).contains(learn), (3...30).contains(marginDb) else {
+            throw PlatformError.invalidCommand("Выберите от 4 до 30 проходов фона и превышение от 3 до 30 дБ.")
+        }
+        guard ultra == (stopHz > 800_000_000) else {
+            throw PlatformError.invalidCommand("Подтвердите включение Ultra для диапазона выше 800 МГц.")
+        }
+        self.startHz = startHz
+        self.stopHz = stopHz
+        self.stepHz = stepHz
+        self.rbwHz = rbwHz
+        self.ultra = ultra
+        self.learn = learn
+        self.marginDb = marginDb
+    }
+
+    private enum Keys: CodingKey { case startHz, stopHz, stepHz, rbwHz, ultra, learn, marginDb }
+
+    public init(from decoder: Decoder) throws {
+        let fields = try decoder.container(keyedBy: Keys.self)
+        try self.init(startHz: fields.decode(Int.self, forKey: .startHz),
+                      stopHz: fields.decode(Int.self, forKey: .stopHz),
+                      stepHz: fields.decode(Int.self, forKey: .stepHz),
+                      rbwHz: fields.decode(Int.self, forKey: .rbwHz),
+                      ultra: fields.decode(Bool.self, forKey: .ultra),
+                      learn: fields.decode(Int.self, forKey: .learn),
+                      marginDb: fields.decode(Int.self, forKey: .marginDb))
+    }
+
+    fileprivate var setting: PlatformSettingValue {
+        .object(["start_hz": .integer(startHz), "stop_hz": .integer(stopHz),
+                 "step_hz": .integer(stepHz), "rbw_hz": .integer(rbwHz),
+                 "ultra": .boolean(ultra), "learn": .integer(learn), "margin_db": .integer(marginDb)])
+    }
 }
 
 /// The conservative receive profile accepted by the shared core. These values
@@ -1094,9 +1184,13 @@ public final class PlatformClient: Sendable {
         try await createSerialSession(name: name, tinySAPort: tinySAPort, ardv1Port: receiverPort)
     }
 
-    public func requireZS407Support() async throws {
-        guard PlatformTinySAProfile.supportsZS407(try await workbenchFeatures()) else {
+    public func requireZS407Support(guardMode: Bool = false) async throws {
+        let features = try await workbenchFeatures()
+        guard PlatformTinySAProfile.supportsZS407(features) else {
             throw PlatformError.invalidCommand("Для ZS407 нужен узел с поддержкой приёма tinySA Ultra+ через USB.")
+        }
+        if guardMode && !PlatformTinySAProfile.supportsZS407Guard(features) {
+            throw PlatformError.invalidCommand("Узел не поддерживает обучение и охрану для ZS407.")
         }
         try Task.checkCancellation()
     }
@@ -1104,7 +1198,7 @@ public final class PlatformClient: Sendable {
     public func createSerialSession(
         name: String, tinySAPort: String, ardv1Port: String = "",
         receive: PlatformSerialReceiveConfiguration = .init(), monitorReceiverProfile: Bool = false,
-        tinySAProfile: PlatformTinySAProfile = .zs405,
+        tinySAProfile: PlatformTinySAProfile = .zs405, zs407Survey: PlatformZS407Survey? = nil,
         beforePosting: (@Sendable () async throws -> Void)? = nil
     ) async throws -> PlatformSession {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1130,28 +1224,37 @@ public final class PlatformClient: Sendable {
                 throw PlatformError.invalidCommand("Serial-профиль не должен использовать sim://")
             }
         }
+        if zs407Survey != nil && tinySAProfile != .zs407 {
+            throw PlatformError.invalidCommand("Для охраны выберите модель Ultra+ ZS407.")
+        }
         if tinySAProfile == .zs407 {
             guard targetPort.isEmpty, !monitorReceiverProfile else {
                 throw PlatformError.invalidCommand("Для ZS407 создайте отдельный сеанс с одним анализатором.")
             }
-            // A configuration built from a scan plan may exceed the single-window bounds.
-            _ = try PlatformSerialReceiveConfiguration(startHz: receive.startHz, stopHz: receive.stopHz,
-                                                       points: receive.points, rbwHz: receive.rbwHz)
-            try await requireZS407Support()
+            if zs407Survey == nil {
+                // A configuration built from a scan plan may exceed the single-window bounds.
+                _ = try PlatformSerialReceiveConfiguration(startHz: receive.startHz, stopHz: receive.stopHz,
+                                                           points: receive.points, rbwHz: receive.rbwHz)
+            }
+            try await requireZS407Support(guardMode: zs407Survey != nil)
+        }
+        var settings: [String: PlatformSettingValue] = [
+            "adapter": .string("tinysa-serial"), "receive_profile": .string(tinySAProfile.rawValue)
+        ]
+        if let zs407Survey {
+            settings["zs407_survey"] = zs407Survey.setting
+            settings["period_s"] = .floating(PlatformZS407Survey.period)
+        } else {
+            settings["start_hz"] = .integer(receive.startHz)
+            settings["stop_hz"] = .integer(receive.stopHz)
+            settings["points"] = .integer(receive.points)
+            settings["rbw_hz"] = .integer(receive.rbwHz)
+            settings["period_s"] = .floating(0.25)
         }
         let analyzer = StreamDraft(
             device: tinySAProfile == .zs407 ? "tinySA Ultra+ ZS407" : "tinySA Ultra",
             role: "spectrum_analyzer", levelUnit: "dBm",
-            port: spectrumPort, capabilities: ["sweep", "waterfall"],
-            settings: [
-                "adapter": .string("tinysa-serial"),
-                "receive_profile": .string(tinySAProfile.rawValue),
-                "start_hz": .integer(receive.startHz),
-                "stop_hz": .integer(receive.stopHz),
-                "points": .integer(receive.points),
-                "rbw_hz": .integer(receive.rbwHz),
-                "period_s": .floating(0.25),
-            ]
+            port: spectrumPort, capabilities: ["sweep", "waterfall"], settings: settings
         )
         var streams = [analyzer]
         if !targetPort.isEmpty {
@@ -1161,8 +1264,10 @@ public final class PlatformClient: Sendable {
         let created: PlatformSession = try await post("/sessions", body: SessionDraft(name: trimmed, streams: streams))
         if tinySAProfile == .zs407 {
             guard !created.id.isEmpty, created.streams.count == 1, let stream = created.streams.first,
-                  !stream.id.isEmpty, stream.isZS407, PlatformExactID.same(stream.port, spectrumPort) else {
-                throw PlatformError.invalidResponse("Узел не подтвердил профиль или порт ZS407. Проверьте сеансы перед повтором.")
+                  !stream.id.isEmpty, stream.matchesZS407(survey: zs407Survey),
+                  zs407Survey == nil || stream.zs407Period == PlatformZS407Survey.period,
+                  PlatformExactID.same(stream.port, spectrumPort) else {
+                throw PlatformError.invalidResponse("Узел не подтвердил профиль, план или порт ZS407. Проверьте сеансы перед повтором.")
             }
         }
         return created

@@ -19,7 +19,7 @@ pub use actor::*;
 pub use ardv1::{ArDv1, CyclicReceiverScope, ReceiverScope};
 pub use tinysa::{
     CONTROL_PROFILE, FIRMWARE, RECEIVE_PROFILE, TinySa, TinySaRxTimeout, ZS407_RECEIVE_PROFILE,
-    acknowledged_tinysa_receive, decode_scanraw,
+    acknowledged_tinysa_receive, decode_scanraw, zs407_survey_window,
 };
 pub use transport::{AcquisitionWindow, CancellationHandle, ExecutionCheck};
 pub use types::*;

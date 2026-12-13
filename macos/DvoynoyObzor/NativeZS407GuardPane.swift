@@ -1,0 +1,484 @@
+import AppKit
+import Observation
+import SwiftUI
+import SpektrKomandy
+
+private typealias GuardValue = PlatformComparisonSetting
+
+private extension PlatformComparisonSetting {
+    var zsNumber: Double? {
+        guard case let .number(n) = self, n.isFinite else { return nil }
+        return n
+    }
+    var zsInt: Int? { zsNumber.flatMap { Int(exactly: $0) } }
+    var zsHz: Int64? { zsNumber.flatMap { Int64(exactly: $0) } }
+}
+
+extension PlatformZS407JournalPage.Change.Kind {
+    var title: String {
+        switch self {
+        case .new: "Новое превышение"
+        case .persistent: "Устойчивое превышение"
+        case .gone: "Сигнал пропал"
+        case .ended: "Превышение закончилось"
+        case .returned: "Сигнал вернулся"
+        }
+    }
+    var alerts: Bool { self == .new || self == .gone }
+}
+
+struct NativeZS407Change: Identifiable {
+    typealias Kind = PlatformZS407JournalPage.Change.Kind
+
+    struct ID: Hashable {
+        let sweep: PlatformExactID
+        let position: Int
+    }
+
+    let id: ID
+    let time: Date
+    let kind: Kind
+    let hz, startHz, stopHz: Int64
+    let level, reference, threshold: Double
+
+    fileprivate init?(_ raw: GuardValue, id: ID, time: Date, frequencies: [Int64]) {
+        guard case let .object(row) = raw, case let .string(label) = row["kind"],
+              let kind = Kind(rawValue: label), let hz = row["hz"]?.zsHz,
+              let start = row["start_hz"]?.zsHz, let stop = row["stop_hz"]?.zsHz,
+              start <= hz, hz <= stop, frequencies.contains(start), frequencies.contains(stop),
+              frequencies.contains(hz), let level = row["level_dbm"]?.zsNumber,
+              let reference = row["reference_dbm"]?.zsNumber,
+              let threshold = row["threshold_dbm"]?.zsNumber else { return nil }
+        self.id = id
+        self.time = time
+        self.kind = kind
+        self.hz = hz
+        self.startHz = start
+        self.stopHz = stop
+        self.level = level
+        self.reference = reference
+        self.threshold = threshold
+    }
+}
+
+/// The chart and its decisions must come from the same committed window.
+/// Do not project a single scalar threshold over different windows or runs.
+struct NativeZS407GuardFrame {
+    let sweep: PlatformSweep
+    let time: Date
+    let index, windows, pass, completed, count: Int
+    let armed: Bool
+    let thresholds: [Double]
+    let events: [NativeZS407Change]
+
+    struct Scope {
+        let sessionID, streamID: String
+        let plan: PlatformZS407Survey
+    }
+
+    init?(_ sweep: PlatformSweep, scope: Scope, since: Date?) {
+        let frequencies = sweep.frequenciesHz, plan = scope.plan
+        guard !sweep.id.isEmpty, sweep.levelUnit == "dBm",
+              PlatformExactID.same(sweep.sessionId, scope.sessionID),
+              PlatformExactID.same(sweep.streamId, scope.streamID),
+              let begin = NativeSpectrumTimeline.date(sweep.interval.startedAt),
+              let end = NativeSpectrumTimeline.date(sweep.interval.endedAt),
+              begin >= (since ?? .distantPast), end >= begin,
+              let settings = sweep.settings,
+              settings["adapter"] == .string("tinysa-serial"),
+              settings["receive_profile"] == .string(PlatformTinySAProfile.zs407.rawValue),
+              settings["simulated"] == .boolean(false),
+              settings["rbw_requested_hz"]?.zsInt == plan.rbwHz,
+              settings["scan_step_hz"]?.zsInt == plan.stepHz,
+              settings["scan_start_hz"]?.zsInt == plan.startHz,
+              settings["scan_stop_hz"]?.zsInt == plan.stopHz,
+              let index = settings["scan_index"]?.zsInt, (0..<plan.windows).contains(index),
+              settings["scan_total"]?.zsInt == plan.windows,
+              let pass = settings["scan_pass"]?.zsInt, pass > 0,
+              case let .object(report) = settings["field_guard"],
+              report["version"]?.zsInt == 1, report["learn"]?.zsInt == plan.learn,
+              report["margin_db"]?.zsInt == plan.marginDb,
+              let completed = report["completed"]?.zsInt,
+              completed == min(plan.learn, index + 1 == plan.windows ? pass : pass - 1),
+              case let .boolean(armed) = report["armed"], armed == (completed == plan.learn),
+              let count = report["count"]?.zsInt, count >= 0,
+              case let .array(rawEvents) = report["events"],
+              rawEvents.count <= 580, rawEvents.count <= count, armed || count == 0 else { return nil }
+
+        // The survey distributes the remainder over the first windows.
+        let points = plan.points
+        let base = points / plan.windows, extra = points % plan.windows
+        let offset = index * base + min(index, extra)
+        guard frequencies.count == base + (index < extra ? 1 : 0),
+              (2...290).contains(frequencies.count),
+              frequencies.enumerated().allSatisfy({ i, hz in
+                  hz == Int64(plan.startHz + (offset + i) * plan.stepHz)
+              }) else { return nil }
+
+        if armed {
+            guard case let .array(values) = report["thresholds_dbm"], values.count == frequencies.count else { return nil }
+            thresholds = values.compactMap(\.zsNumber)
+            guard thresholds.count == frequencies.count else { return nil }
+        } else {
+            thresholds = []
+        }
+        events = rawEvents.enumerated().compactMap { position, raw in
+            NativeZS407Change(raw, id: .init(sweep: sweep.exactID, position: position),
+                              time: end, frequencies: frequencies)
+        }
+        guard events.count == rawEvents.count else { return nil }
+        self.sweep = sweep
+        self.time = end
+        self.index = index
+        self.windows = plan.windows
+        self.pass = pass
+        self.completed = completed
+        self.armed = armed
+        self.count = count
+    }
+}
+
+/// Retain a small live tail across snapshot rotations. Seed the first snapshot
+/// silently and never play back recovered events after a reconnect.
+struct NativeZS407GuardFeed {
+    private(set) var rows: [NativeZS407Change] = []
+    private(set) var frame: NativeZS407GuardFrame?
+    private var cursor: PlatformExactID?
+    private var through = Date.distantPast
+    private var primed = false
+
+    mutating func update(_ sweeps: [PlatformSweep], scope: NativeZS407GuardFrame.Scope,
+                         since: Date?, live: Bool, now: Date) -> NativeZS407Change? {
+        let first = cursor.flatMap { id in sweeps.lastIndex(where: { $0.exactID == id }).map { $0 + 1 } } ?? 0
+        var notification: NativeZS407Change?
+        for sweep in sweeps[first...] {
+            guard let next = NativeZS407GuardFrame(sweep, scope: scope, since: since),
+                  next.time > through else { continue }
+            frame = next
+            through = next.time
+            if !next.events.isEmpty {
+                rows = Array((next.events + rows).prefix(48))
+                if primed && live && (-1...12).contains(now.timeIntervalSince(next.time)),
+                   let alarm = next.events.first(where: { $0.kind.alerts }) {
+                    notification = alarm
+                }
+            }
+        }
+        cursor = sweeps.last?.exactID
+        primed = true
+        return notification
+    }
+}
+
+private func guardMHz(_ hz: Int64) -> String {
+    (Double(hz) / 1_000_000).formatted(.number.grouping(.never).precision(.fractionLength(0...6))) + " МГц"
+}
+
+private func guardLevel(_ value: Double) -> String {
+    value.formatted(.number.precision(.fractionLength(1)))
+}
+
+private struct NativeZS407WindowChart: View {
+    let frame: NativeZS407GuardFrame
+
+    var body: some View {
+        let levels = frame.sweep.levels, hz = frame.sweep.frequenciesHz
+        if let scale = PlatformSpectrumScale.fit(levels + frame.thresholds), let start = hz.first, let stop = hz.last {
+            VStack(spacing: 6) {
+                HStack {
+                    Label("Спектр", systemImage: "waveform.path").foregroundStyle(.cyan)
+                    if !frame.thresholds.isEmpty {
+                        Label("Порог роста", systemImage: "line.diagonal").foregroundStyle(.orange)
+                    }
+                    Spacer()
+                    Text(NativeSpectrumTimeline.utc(frame.time) + " UTC").monospacedDigit()
+                }.font(.caption)
+                HStack(spacing: 6) {
+                    VStack(alignment: .trailing) {
+                        Text(guardLevel(scale.upper))
+                        Spacer()
+                        Text("дБм")
+                        Spacer()
+                        Text(guardLevel(scale.lower))
+                    }.frame(width: 50, alignment: .trailing).font(.caption.monospacedDigit())
+                    Canvas { context, size in
+                        func point(_ frequency: Int64, _ level: Double) -> CGPoint {
+                            let x = CGFloat(frequency - start) / CGFloat(stop - start)
+                            return CGPoint(x: x * size.width, y: size.height * CGFloat(1 - scale.fraction(level)))
+                        }
+                        for index in 1...3 {
+                            let fraction = CGFloat(index) / 4
+                            var line = Path()
+                            line.move(to: CGPoint(x: 0, y: fraction * size.height))
+                            line.addLine(to: CGPoint(x: size.width, y: fraction * size.height))
+                            line.move(to: CGPoint(x: fraction * size.width, y: 0))
+                            line.addLine(to: CGPoint(x: fraction * size.width, y: size.height))
+                            context.stroke(line, with: .color(.white.opacity(0.16)))
+                        }
+                        func trace(_ samples: [Double]) -> Path {
+                            var path = Path()
+                            for (i, level) in samples.enumerated() {
+                                let value = point(hz[i], level)
+                                if i == 0 { path.move(to: value) } else { path.addLine(to: value) }
+                            }
+                            return path
+                        }
+                        context.stroke(trace(levels), with: .color(.cyan), lineWidth: 1.6)
+                        context.stroke(trace(frame.thresholds), with: .color(.orange),
+                                       style: StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                        for event in frame.events where event.kind.alerts {
+                            let center = point(event.hz, event.level)
+                            let mark = Path(ellipseIn: CGRect(x: center.x - 4, y: center.y - 4, width: 8, height: 8))
+                            context.fill(mark, with: .color(.red))
+                        }
+                    }
+                    .background(Color(red: 0.04, green: 0.09, blue: 0.14))
+                    .clipShape(RoundedRectangle(cornerRadius: 6))
+                    .accessibilityLabel("Уровни в текущем окне, дБм")
+                }
+                NativeZS407Scale(startHz: start, stopHz: stop).padding(.leading, 56)
+            }
+        }
+    }
+}
+
+/// The observer stays mounted while the operator changes tabs. A different node,
+/// session, stream, run or survey always starts with an unannounced snapshot.
+struct NativeZS407GuardRun: Equatable {
+    let server, session, stream: PlatformExactID
+    let connection: Int
+    let startedAt: String?
+    let plan: PlatformZS407Survey
+
+    var scope: NativeZS407GuardFrame.Scope {
+        .init(sessionID: session.rawValue, streamID: stream.rawValue, plan: plan)
+    }
+}
+
+private extension RemoteDualModel {
+    var zs407Run: NativeZS407GuardRun? {
+        guard connected, PlatformExactID.same(connectedServerURL, serverURL),
+              let session, PlatformExactID.same(selectedSessionID, session.id), session.streams.count == 1,
+              let stream = analyzer, stream.isZS407, let plan = stream.zs407Survey else { return nil }
+        return .init(server: PlatformExactID(serverURL), session: session.exactID, stream: stream.exactID,
+                     connection: connectionGeneration, startedAt: worker(for: stream.id)?.startedAt, plan: plan)
+    }
+
+    var zs407Sweeps: [PlatformSweep] {
+        client?.readsMeasurementsOnly == true ? displayInspectorSweeps : comparisonSweeps
+    }
+
+    func zs407Receiving(_ now: Date) -> Bool {
+        guard let worker = worker(for: analyzer?.id) else { return false }
+        return worker.alive && worker.stopping != true && workerStatusCurrent(at: now)
+    }
+}
+
+@MainActor
+@Observable
+final class NativeZS407GuardDisplay {
+    private(set) var run: NativeZS407GuardRun?
+    private(set) var feed = NativeZS407GuardFeed()
+    private(set) var banner: NativeZS407Change?
+    private var liveSince: Date?
+
+    /// Returns true once per new batch of genuine alarm transitions. No sound
+    /// is generated by reading the chart or opening the event history.
+    func update(run next: NativeZS407GuardRun?, sweeps: [PlatformSweep], live: Bool, now: Date) -> Bool {
+        if next != run {
+            run = next
+            feed = NativeZS407GuardFeed()
+            liveSince = nil
+            banner = nil
+        }
+        guard let run else { return false }
+        let start = run.startedAt.flatMap(NativeSpectrumTimeline.date)
+        let receiving = live && start != nil
+        if !receiving { banner = nil }
+        if !receiving || liveSince == nil { liveSince = receiving ? now : nil }
+        guard let alarm = feed.update(sweeps, scope: run.scope, since: start, live: receiving, now: now),
+              let liveSince, alarm.time >= liveSince else { return false }
+        banner = alarm
+        return true
+    }
+}
+
+struct NativeZS407GuardAlerts: View {
+    let model: RemoteDualModel
+    let display: NativeZS407GuardDisplay
+    @AppStorage("native.zs407.guard.sound") private var sound = true
+
+    private struct Update: Equatable {
+        let run: NativeZS407GuardRun?
+        let newest: PlatformExactID?
+        let live: Bool
+    }
+
+    var body: some View {
+        let run = model.zs407Run
+        let latest = run == nil ? nil : model.zs407Sweeps.last?.exactID
+        let live = run != nil && model.zs407Receiving(Date()) && !model.measurementsStale
+        VStack(spacing: 0) {
+            if live, run == display.run, let alarm = display.banner {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    if model.zs407Receiving(context.date), (-1...12).contains(context.date.timeIntervalSince(alarm.time)) {
+                        HStack(spacing: 12) {
+                            Label("ZS407 · \(alarm.kind.title)", systemImage: "bell.fill").font(.headline)
+                            Text("\(guardMHz(alarm.hz)) · \(guardLevel(alarm.level)) дБм").monospacedDigit()
+                            Spacer()
+                            Text(NativeSpectrumTimeline.utc(alarm.time) + " UTC").monospacedDigit()
+                        }
+                        .padding(.horizontal, 12).padding(.vertical, 5)
+                        .background(.orange.opacity(0.16))
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("zs407.guard.alert")
+                    }
+                }
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: Update(run: run, newest: latest, live: live), initial: true) { _, update in
+            let alarm = display.update(run: update.run, sweeps: update.run == nil ? [] : model.zs407Sweeps,
+                                       live: update.live, now: Date())
+            if alarm && sound { NSSound.beep() }
+        }
+    }
+}
+
+struct NativeZS407GuardPane: View {
+    let model: RemoteDualModel
+    let stream: PlatformStream
+    let survey: PlatformZS407Survey
+    let display: NativeZS407GuardDisplay
+    @State private var showJournal = false
+    @State private var showSpectrum = false
+    @AppStorage("native.zs407.guard.sound") private var sound = true
+
+    private var worker: PlatformWorker? { model.worker(for: stream.id) }
+
+    private var feed: NativeZS407GuardFeed {
+        display.run == model.zs407Run ? display.feed : NativeZS407GuardFeed()
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            controls
+            ErrorLine(text: worker?.lastError ?? model.errorText).lineLimit(2)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .top, spacing: 14) {
+                    chart.frame(minWidth: 520)
+                    Divider()
+                    recent.frame(minWidth: 310, idealWidth: 345, maxWidth: 430)
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    chart.frame(minHeight: 220)
+                    Divider()
+                    recent.frame(minHeight: 130)
+                }
+            }
+        }
+        .padding(12)
+        .onChange(of: model.reviewedSweepRequest, initial: true) { _, _ in
+            guard let sweep = model.reviewedSweep, PlatformExactID.same(sweep.streamId, stream.id),
+                  PlatformExactID.same(sweep.sessionId, model.selectedSessionID) else { return }
+            showSpectrum = true
+        }
+        .sheet(isPresented: $showJournal) {
+            if let client = model.client {
+                NativeZS407Journal(client: client, sessionID: model.selectedSessionID, streamID: stream.id)
+            }
+        }
+        .sheet(isPresented: $showSpectrum, onDismiss: { model.reviewedSweep = nil }) {
+            VStack(alignment: .trailing) {
+                Button("Закрыть") { showSpectrum = false }.keyboardShortcut(.cancelAction)
+                RemoteUltraPane(model: model, compact: true)
+            }.padding().frame(minWidth: 850, minHeight: 560)
+        }
+        .accessibilityIdentifier("zs407.guard")
+    }
+
+    private var controls: some View {
+        HStack(spacing: 10) {
+            Label("Охрана ZS407", systemImage: "waveform.path").font(.headline)
+            NativeAnalyzerReceptionLabel(model: model).font(.caption).lineLimit(1)
+            Spacer(minLength: 0)
+            Toggle("Звук", isOn: $sound).toggleStyle(.switch)
+                .help("На всех вкладках оповещать о новых превышениях и пропавших сигналах")
+                .accessibilityIdentifier("zs407.guard.sound")
+            Button("Спектр и анализ") { showSpectrum = true }
+            if model.operatorClient != nil {
+                Button("Начать приём") { model.startStream(stream) }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.coreReachable || model.busy || worker?.alive == true)
+                Button("Завершить приём") { model.stopStream(stream) }
+                    .disabled(!model.coreReachable || model.busy || worker?.alive != true || worker?.stopping == true)
+            }
+        }.controlSize(.small)
+    }
+
+    private var chart: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("\(guardMHz(Int64(survey.startHz))) – \(guardMHz(Int64(survey.stopHz)))   ·   шаг \(FrequencyText.formatKHzRussian(fromHertz: Int64(survey.stepHz))) кГц   ·   RBW \(survey.rbwHz / 1000) кГц")
+                .font(.callout).monospacedDigit()
+            if let frame = feed.frame {
+                TimelineView(.periodic(from: .now, by: 1)) { context in
+                    let live = model.zs407Receiving(context.date) && !model.measurementsStale &&
+                        (-1...RemoteDualModel.measurementFreshnessInterval).contains(context.date.timeIntervalSince(frame.time))
+                    HStack {
+                        if !live || frame.sweep.exactID != model.zs407Sweeps.last?.exactID {
+                            Label("Последнее окно · нет подтверждения приёма", systemImage: "clock").foregroundStyle(.secondary)
+                        } else if frame.armed {
+                            Label("Охрана активна", systemImage: "checkmark.shield").foregroundStyle(.green)
+                        } else {
+                            Label("Обучение", systemImage: "chart.xyaxis.line")
+                        }
+                        Spacer()
+                        Text("Проход \(frame.pass) · окно \(frame.index + 1) из \(frame.windows)")
+                    }.font(.callout).monospacedDigit()
+                }
+                ProgressView(value: Double(frame.index + 1), total: Double(frame.windows))
+                    .accessibilityLabel("Окна текущего прохода")
+                Text("Фон · \(min(frame.completed, survey.learn)) из \(survey.learn) полных проходов   ·   запас \(survey.marginDb) дБ")
+                    .font(.caption).foregroundStyle(.secondary)
+                NativeZS407WindowChart(frame: frame)
+            } else {
+                Text("Проходов для обучения · \(survey.learn)    Окон · \(survey.windows)    Запас · \(survey.marginDb) дБ").foregroundStyle(.secondary)
+                ContentUnavailableView("Нет окна охраны", systemImage: "waveform.path",
+                    description: Text("Начните приём и дождитесь первого полного окна ZS407."))
+                NativeZS407Scale(startHz: Int64(survey.startHz), stopHz: Int64(survey.stopHz))
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+
+    private var recent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                Text("События · \(feed.frame?.count ?? 0)").font(.headline)
+                Spacer()
+                Button("Весь журнал…") { showJournal = true }
+                    .controlSize(.small).disabled(model.client == nil)
+            }
+            if feed.rows.isEmpty {
+                Text("В последних окнах событий нет.").foregroundStyle(.secondary)
+            }
+            ScrollView {
+                LazyVStack(alignment: .leading, spacing: 8) {
+                    ForEach(feed.rows) { event in
+                        HStack {
+                            Text(event.kind.title).fontWeight(.medium)
+                                .foregroundStyle(event.kind.alerts ? Color.orange : Color.primary)
+                            Spacer()
+                            Text(NativeSpectrumTimeline.utc(event.time) + " UTC").font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text("\(guardMHz(event.hz)) · \(guardLevel(event.level)) дБм").monospacedDigit()
+                            .help("\(guardMHz(event.startHz)) – \(guardMHz(event.stopHz))")
+                        Text("Фон \(guardLevel(event.reference)) · порог \(guardLevel(event.threshold)) дБм")
+                            .font(.caption).foregroundStyle(.secondary)
+                        Text(NativeZS407Bands.hint(event.hz)).font(.caption).fixedSize(horizontal: false, vertical: true)
+                        Divider()
+                    }
+                }.textSelection(.enabled)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}

@@ -572,11 +572,15 @@ struct NativeZS407Draft {
     var startMHz = "88", stopMHz = "108", points = "201"
     var rbwHz = 30_000
 
-    func configuration() throws -> PlatformSerialReceiveConfiguration {
+    func validatePort() throws {
         let port = port.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !port.isEmpty, !port.hasPrefix("sim://") else {
             throw PlatformError.invalidCommand("Выберите последовательный порт ZS407 на компьютере ядра.")
         }
+    }
+
+    func configuration() throws -> PlatformSerialReceiveConfiguration {
+        try validatePort()
         guard let count = Int(points.trimmingCharacters(in: .whitespacesAndNewlines)) else {
             throw PlatformError.invalidCommand("Введите целое число точек от 2 до 290.")
         }
@@ -592,9 +596,18 @@ struct RemoteSerialSessionPane: View {
     @State private var rfExplorer = false
     @State private var tinySAProfile: PlatformTinySAProfile = .zs405
     @State private var zs407 = NativeZS407Draft()
+    @State private var guardEnabled = false
+    @State private var survey = NativeZS407SurveyDraft()
     private var supportsZS407: Bool { PlatformTinySAProfile.supportsZS407(features ?? []) }
-    private var zs407Configuration: Result<PlatformSerialReceiveConfiguration, any Error> {
-        Result { try zs407.configuration() }
+    private var supportsGuard: Bool { PlatformTinySAProfile.supportsZS407Guard(features ?? []) }
+    private var zs407Configuration: Result<(receive: PlatformSerialReceiveConfiguration, survey: PlatformZS407Survey?), any Error> {
+        Result {
+            if guardEnabled {
+                try zs407.validatePort()
+                return (PlatformSerialReceiveConfiguration(), try survey.configuration())
+            }
+            return (try zs407.configuration(), nil)
+        }
     }
     @State private var features: Set<String>?
     @State private var supportError: String?
@@ -628,6 +641,11 @@ struct RemoteSerialSessionPane: View {
                             ? workspace.storage : .null, sessionID: workspace.project["active_session_id"].text)
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 240, idealHeight: 400, maxHeight: 440)
+            } else if tinySAProfile == .zs407 && guardEnabled {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 12) { tinySAFields }
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }.frame(minHeight: 300, idealHeight: 490, maxHeight: 510).disabled(model.busy)
             } else {
                 tinySAFields.disabled(model.busy)
             }
@@ -645,13 +663,14 @@ struct RemoteSerialSessionPane: View {
                         .disabled(model.busy || features == nil || supportIssue != nil || (try? configuration.get()) == nil)
                         .accessibilityIdentifier("rf-explorer.connect")
                 } else if tinySAProfile == .zs407 {
-                    Button("Создать сеанс ZS407") {
-                        if case .success(let receive) = zs407Configuration {
-                            model.createSerialSession(zs407Port: zs407.port, receive: receive)
+                    Button(guardEnabled ? "Создать сеанс охраны" : "Создать сеанс ZS407") {
+                        if case .success(let plan) = zs407Configuration {
+                            model.createSerialSession(zs407Port: zs407.port, receive: plan.receive, zs407Survey: plan.survey)
                         }
                     }
                     .buttonStyle(.borderedProminent)
-                    .disabled(model.busy || !supportsZS407 || (try? zs407Configuration.get()) == nil)
+                    .disabled(model.busy || !supportsZS407 || (guardEnabled && !supportsGuard) ||
+                              (try? zs407Configuration.get()) == nil)
                     .accessibilityIdentifier("zs407.create")
                 } else {
                     Button("Создать сеанс") { model.createSerialSession() }
@@ -668,7 +687,13 @@ struct RemoteSerialSessionPane: View {
         .frame(width: 540)
         .interactiveDismissDisabled(model.busy)
         .onAppear { model.refreshSerialPorts() }
+        .onChange(of: tinySAProfile) { guardEnabled = false }
+        .onChange(of: rfExplorer) { guardEnabled = false }
+        .onChange(of: guardEnabled) { survey.ultra = false }
+        .onChange(of: zs407.port) { survey.ultra = false }
         .task(id: model.connectionGeneration) {
+            guardEnabled = false
+            survey.ultra = false
             features = nil
             supportError = nil
             location = .null
@@ -774,7 +799,7 @@ struct RemoteSerialSessionPane: View {
     }
 
     @ViewBuilder private var zs407Fields: some View {
-        Text("Только приём в одном окне. Проверка модели и прошивки выполняется ядром при запуске. Создание сеанса не открывает порт.")
+        Text("При запуске приёма ядро проверит модель и прошивку. Создание сеанса не открывает порт.")
             .font(.callout).foregroundStyle(.secondary)
         LabeledContent("Порт ZS407") {
             TextField("Порт на компьютере ядра", text: $zs407.port)
@@ -786,23 +811,29 @@ struct RemoteSerialSessionPane: View {
                 }
             }
         }
-        Grid(alignment: .leading, horizontalSpacing: 12) {
-            GridRow {
-                Text("Начало, МГц")
-                Text("Конец, МГц")
-                Text("Точек")
-                Text("RBW, кГц")
-            }.font(.caption)
-            GridRow {
-                TextField("88", text: $zs407.startMHz).accessibilityIdentifier("zs407.start")
-                TextField("108", text: $zs407.stopMHz).accessibilityIdentifier("zs407.stop")
-                TextField("201", text: $zs407.points).accessibilityIdentifier("zs407.points")
-                Picker("RBW, кГц", selection: $zs407.rbwHz) {
-                    Text("10").tag(10_000)
-                    Text("30").tag(30_000)
-                }.labelsHidden().pickerStyle(.segmented)
-            }
-        }.textFieldStyle(.roundedBorder)
+        Toggle("Обучение и охрана", isOn: $guardEnabled)
+            .accessibilityIdentifier("zs407.guard")
+        if guardEnabled {
+            NativeZS407SurveyFields(draft: $survey)
+        } else {
+            Grid(alignment: .leading, horizontalSpacing: 12) {
+                GridRow {
+                    Text("Начало, МГц")
+                    Text("Конец, МГц")
+                    Text("Точек")
+                    Text("RBW, кГц")
+                }.font(.caption)
+                GridRow {
+                    TextField("88", text: $zs407.startMHz).accessibilityIdentifier("zs407.start")
+                    TextField("108", text: $zs407.stopMHz).accessibilityIdentifier("zs407.stop")
+                    TextField("201", text: $zs407.points).accessibilityIdentifier("zs407.points")
+                    Picker("RBW, кГц", selection: $zs407.rbwHz) {
+                        Text("10").tag(10_000)
+                        Text("30").tag(30_000)
+                    }.labelsHidden().pickerStyle(.segmented)
+                }
+            }.textFieldStyle(.roundedBorder)
+        }
         Text("Прошивки 217 и 347. Запишите исходные параметры прибора. После остановки развёртка на приборе может остаться на паузе с выбранным RBW.")
             .font(.caption).foregroundStyle(.secondary)
         if let supportError {
@@ -811,6 +842,8 @@ struct RemoteSerialSessionPane: View {
             ProgressView("Проверка возможностей ядра…").controlSize(.small)
         } else if !supportsZS407 {
             ErrorLine(text: "Узел не подтвердил поддержку ZS407. Обновите ядро или выберите другой узел.")
+        } else if guardEnabled && !supportsGuard {
+            ErrorLine(text: "Узел не поддерживает обучение и охрану ZS407. Для обычного приёма выключите охрану.")
         } else if case .failure(let error) = zs407Configuration {
             ErrorLine(text: describeSession(error))
         }

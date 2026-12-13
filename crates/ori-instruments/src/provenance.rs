@@ -34,6 +34,75 @@ pub struct TinySaProvenanceContext {
     pub revision: u64,
 }
 
+/// Validate the survey metadata against the same window planner as the driver.
+/// Only these explicitly checked fields may cross the archive boundary.
+fn survey_settings(sample: &SpectrumSample) -> Option<Map<String, Value>> {
+    let s = &sample.settings;
+    if s["receive_profile"] != crate::ZS407_RECEIVE_PROFILE || s.get("scan_rx_evidence").is_some() {
+        return None;
+    }
+    let index = s["scan_index"].as_u64()?;
+    let step = s["scan_step_hz"].as_u64()?;
+    let ultra = s["instrument_settings"]["ultra"].as_bool()?;
+    let (window, total) = crate::zs407_survey_window(
+        s["scan_start_hz"].as_u64()?,
+        s["scan_stop_hz"].as_u64()?,
+        step,
+        u32::try_from(s["rbw_hz"].as_u64()?).ok()?,
+        ultra,
+        index,
+    )
+    .ok()?;
+    let prior = s["sequence"].as_u64()?.checked_sub(1)?;
+    if s["scan_total"].as_u64()? != total
+        || index != prior % total
+        || s["scan_pass"].as_u64()? != prior / total + 1
+        || sample.frequencies_hz.len() != window.points as usize
+        || sample
+            .frequencies_hz
+            .iter()
+            .enumerate()
+            .any(|(i, &hz)| hz != window.start_hz + i as u64 * step)
+        || sample.levels.iter().any(|v| !(-400.0..=200.0).contains(v))
+        || s["instrument_settings"]
+            != json!({
+                "start_hz": window.start_hz, "stop_hz": window.stop_hz,
+                "points": window.points, "rbw_hz": window.rbw_hz,
+                "ultra": ultra, "lna": false, "attenuation_db": "auto", "calculation": "off"
+            })
+    {
+        return None;
+    }
+
+    let mut fields = Map::new();
+    for key in [
+        "scan_start_hz",
+        "scan_stop_hz",
+        "scan_step_hz",
+        "scan_index",
+        "scan_total",
+        "scan_pass",
+    ] {
+        fields.insert(key.into(), s[key].clone());
+    }
+    if let Some(recovery) = s.get("scan_recovery") {
+        let interval: crate::OperationInterval = serde_json::from_value(recovery.clone()).ok()?;
+        if recovery.as_object()?.len() != 5
+            || recovery["reason"] != "short_scan"
+            || recovery["expected"].as_u64()? != u64::from(window.points)
+            || !(1..u64::from(window.points)).contains(&recovery["received"].as_u64()?)
+            || !recovery["started_at"].as_str()?.ends_with('Z')
+            || !recovery["ended_at"].as_str()?.ends_with('Z')
+            || interval.started_at > interval.ended_at
+            || interval.ended_at > sample.interval.started_at
+        {
+            return None;
+        }
+        fields.insert("scan_recovery".into(), recovery.clone());
+    }
+    Some(fields)
+}
+
 /// Reproduce Python's recorded receive/control settings for a freshly acquired
 /// raw sample. No arrays, units, IDs or timing are changed. Unknown provenance
 /// is refused rather than discarded to make a baseline appear compatible.
@@ -93,10 +162,18 @@ pub fn legacy_monitoring_settings(
         "artifact_kind",
     ];
     let grid = source.get("scan_rx_evidence");
-    if source.len() != fields.len() + usize::from(grid.is_some())
-        || source
-            .keys()
-            .any(|key| !fields.contains(&key.as_str()) && key != "scan_rx_evidence")
+    let survey = source.contains_key("scan_index");
+    let mut result = if survey {
+        survey_settings(sample).ok_or_else(refuse)?
+    } else {
+        Map::new()
+    };
+    if source.len() != fields.len() + usize::from(grid.is_some()) + result.len()
+        || source.keys().any(|key| {
+            !fields.contains(&key.as_str())
+                && key != "scan_rx_evidence"
+                && !result.contains_key(key)
+        })
         || source["adapter"] != "tinysa-serial"
         || source["device_mode"] != "input"
         || source["settings_source"] != "command_acknowledged"
@@ -118,7 +195,12 @@ pub fn legacy_monitoring_settings(
     }
     let control = match source["receive_profile"].as_str() {
         Some(RECEIVE_PROFILE) => false,
-        Some(crate::ZS407_RECEIVE_PROFILE) if grid.is_none() => false,
+        Some(crate::ZS407_RECEIVE_PROFILE)
+            if grid.is_none()
+                && (survey || matches!(source["rbw_hz"].as_u64(), Some(10_000 | 30_000))) =>
+        {
+            false
+        }
         Some(CONTROL_PROFILE) => true,
         _ => return Err(refuse()),
     };
@@ -145,7 +227,14 @@ pub fn legacy_monitoring_settings(
     {
         return Err(refuse());
     }
-    let mut result = Map::new();
+    // A multi-line info reply may contain private unit details alongside
+    // the verified model. Retain only the model and known firmware lines.
+    let info = if survey {
+        result.insert("instrument_settings".into(), state.settings.clone());
+        crate::tinysa::ZS407_MODEL
+    } else {
+        info
+    };
     for name in [
         "adapter",
         "rbw_hz",

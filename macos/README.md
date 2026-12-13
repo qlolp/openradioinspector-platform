@@ -20,6 +20,10 @@ release tooling, tests, and CI. Implementation types remain internal; only the
 application type, its initializer, and scene body are public. Xcode still owns
 app identity, signing, Info.plist generation, and app bundle packaging.
 
+## Охрана спектра на Mac
+
+[Подключение tinySA ULTRA+ ZS407, выбор сетки, обучение и журнал](../docs/field/macos-guard.md).
+
 ## First duty on a reception node
 
 From **Наблюдение**, choose **Первое дежурство…** or **Подготовить дежурство…**.
