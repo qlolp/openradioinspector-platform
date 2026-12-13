@@ -15,6 +15,25 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FieldArchiveTest {
+    @Test fun exportCountsIncludeEveryEventAndRequireAClosedSession() {
+        val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
+        val root = Files.createTempDirectory(cache.toPath(), "field-preview-test").toFile()
+        val id = UUID.randomUUID().toString()
+        val config = FieldConfig(9, "tinysa", 100_000_000, 101_000_000, 0)
+        val reader = SessionReview(root, id)
+        try {
+            FieldArchive.create(root.resolve("field"), id, FieldDevice(9, "Synthetic", listOf("tinysa")), config).use { store ->
+                assertTrue(store.note("Первая заметка"))
+                assertTrue(store.note("Вторая заметка"))
+                assertThrows(IllegalStateException::class.java) { reader.exportContents() }
+                store.finish("Завершение после отказа USB")
+            }
+            assertEquals(ExportContents(0, 0, 2, 1), reader.exportContents())
+        } finally {
+            root.deleteRecursively()
+        }
+    }
+
     @Test fun providerLossPersistsOneGapAndSplitsTheNextGpsSegment() {
         val cache = InstrumentationRegistry.getInstrumentation().targetContext.cacheDir
         val root = Files.createTempDirectory(cache.toPath(), "field-gps-test").toFile()

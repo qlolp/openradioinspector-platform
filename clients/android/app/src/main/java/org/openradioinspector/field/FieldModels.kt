@@ -76,7 +76,17 @@ data class FieldState(
     val receiverSamples: List<FieldSample> = emptyList(),
     val firstCommittedAt: String? = null,
     val lastCommittedAt: String? = null,
+    val exportStatus: String? = null,
 )
+
+internal const val RECORDING_STATUS = "Идёт запись"
+
+internal fun FieldState.captureHeadline(ageSeconds: Long?): String = when {
+    !running || status != RECORDING_STATUS -> status
+    sequence == 0L || firstCommittedAt == null -> "Ожидание первой сохранённой записи"
+    ageSeconds == null || ageSeconds !in -1L..90L -> "Свежие измерения не подтверждены"
+    else -> RECORDING_STATUS
+}
 
 internal fun fixApplies(fixUtcMs: Long, sampleUtcMs: Long, fixElapsedMs: Long, nowElapsedMs: Long): Boolean =
     sampleUtcMs - fixUtcMs in 0..15_000 && nowElapsedMs - fixElapsedMs in 0..15_000
