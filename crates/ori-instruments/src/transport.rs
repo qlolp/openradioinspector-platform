@@ -184,6 +184,14 @@ impl Drop for ExchangeGuard {
     }
 }
 
+/// Progress only. Never retain a command, a reply, or an instrument identifier.
+#[derive(Clone, Copy)]
+pub(crate) enum TextWait {
+    Write,
+    IdentityEcho,
+    Reply,
+}
+
 pub(crate) struct Connection<T> {
     io: CheckedIo<T>,
     stash: Vec<u8>,
@@ -406,6 +414,16 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection<T> {
         deadline: Duration,
         leading_prompt: bool,
     ) -> Result<String> {
+        self.text_with_progress(command, deadline, leading_prompt, &mut TextWait::Write)
+            .await
+    }
+    pub(crate) async fn text_with_progress(
+        &mut self,
+        command: &str,
+        deadline: Duration,
+        leading_prompt: bool,
+        waiting: &mut TextWait,
+    ) -> Result<String> {
         validate_command(command)?;
         let guard = self.begin()?;
         let cancel = self.cancellation_handle();
@@ -422,6 +440,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection<T> {
                 // opened port. Only the first, read-only query can discard
                 // preceding frames, and it must see its own echo.
                 let discarded = self.send_with_startup(command, identifying, None).await?;
+                *waiting = if identifying { TextWait::IdentityEcho } else { TextWait::Reply };
                 let mut need_echo = identifying;
                 let mut allow_prefix = leading_prompt && !identifying;
                 let mut awaiting_first_byte = identifying && !discarded;
@@ -437,6 +456,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Connection<T> {
                         let Some(start) = identity_echo(&self.stash) else { continue; };
                         self.stash.drain(..start);
                         need_echo = false;
+                        *waiting = TextWait::Reply;
                     }
                     if allow_prefix && let Some(body) = self.stash.trim_ascii_start().strip_prefix(b"ch> ") {
                         self.stash.drain(..self.stash.len() - body.len());

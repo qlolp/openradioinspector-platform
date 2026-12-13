@@ -100,6 +100,7 @@ data class FieldState(
     val guard: GuardFrame? = null,
     val guardRecent: List<GuardHit> = emptyList(),
     val guardNotificationError: Boolean = false,
+    val recoveredWindows: Long = 0,
 )
 
 internal const val RECORDING_STATUS = "Идёт запись"

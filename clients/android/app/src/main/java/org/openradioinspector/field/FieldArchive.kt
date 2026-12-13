@@ -44,6 +44,7 @@ internal data class CommittedSample(
     val frequencies: List<Long>, val values: List<Double>, val unit: String,
     val progress: Long, val total: Long, val receiver: FieldSample?, val id: String, val endedAt: String,
     val guard: GuardFrame? = null,
+    val recoveredWindows: Long = 0,
 )
 
 /** Accessed only from the service's ordered archive executor. */
@@ -53,6 +54,7 @@ internal class FieldArchive private constructor(
 ) : Closeable {
     private val gpsCoverage = GpsCoverage(SystemClock.elapsedRealtime())
     private var pass = 1L
+    private var recoveredWindows = 0L
     private var dataBytes = 0L
     private val recentFixes = ArrayDeque<Pair<FieldFix, Long>>()
 
@@ -102,6 +104,25 @@ internal class FieldArchive private constructor(
     }
 
     fun gap(reason: String) = appendEvent(envelope("gap").put("reason", reason))
+
+    private fun recoveryGap(
+        recovery: JSONObject, sweepId: String, retryStart: String, points: Int,
+        passNumber: Long, window: Long, total: Long,
+    ): JSONObject {
+        val received = recovery.opt("received")
+        require(recovery.optString("reason") == "short_scan" && recovery.opt("expected") == points &&
+            received is Int && received in 1 until points) { "Не совпадает число точек повторного измерения" }
+        val start = recovery.getString("started_at")
+        val end = recovery.getString("ended_at")
+        val ended = Instant.parse(end)
+        require(Instant.parse(start) <= ended && ended <= Instant.parse(retryStart)) {
+            "Неверный интервал неполного измерения"
+        }
+        return envelope("gap").put("sweep_id", sweepId).put("time_utc", start)
+            .put("started_at", start).put("ended_at", end)
+            .put("reason", "Проход $passNumber, окно $window из $total. " +
+                "Неполный свип, получено $received из $points точек. Повторное измерение успешно.")
+    }
 
     fun gpsTimeout(): Boolean {
         if (!gpsCoverage.check(SystemClock.elapsedRealtime())) return false
@@ -166,10 +187,19 @@ internal class FieldArchive private constructor(
         val unit = source.getString("level_unit")
         require(frequencies.isNotEmpty() && frequencies.size == values.size) { "Invalid native sample geometry" }
         val guarding = config.guardLearn > 0
+        val recovery = if (config.kind == ZS407_SURVEY && context.has("scan_recovery")) {
+            require(guarding)
+            context.getJSONObject("scan_recovery")
+        } else null
         if (guarding) db.beginTransaction()
         val guard = try {
             val frame = if (guarding) GuardStore.record(db, config, source, frequencies,
                 progress, total, measuredPass, id, utc) else null
+            // The failed attempt is a gap linked to the successful sweep, never a second guard step.
+            if (recovery != null) {
+                appendEvent(recoveryGap(recovery, id, interval.getString("started_at"), frequencies.size,
+                    measuredPass, progress, total))
+            }
             val rawMeasurement = source.toString()
             val bytes = rawMeasurement.toByteArray().size + 64L // largest V1 measurement envelope, including LF
             require(bytes <= FieldExporter.maxLine) { "Измерение превышает размер строки V1" }
@@ -184,9 +214,11 @@ internal class FieldArchive private constructor(
         } finally {
             if (guarding) db.endTransaction()
         }
+        if (recovery != null) recoveredWindows++
         if (progress == total) pass = measuredPass + 1
         return CommittedSample(frequencies, values, unit, progress, total,
-            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null, id, utc, guard)
+            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null,
+            id, utc, guard, recoveredWindows)
     }
 
     fun finish(interruption: String?) {

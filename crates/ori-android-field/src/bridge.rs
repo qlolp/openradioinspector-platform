@@ -6,6 +6,7 @@ use jni::{
     objects::{JObject, JString},
     strings::JNIString,
 };
+use ori_instruments::{InstrumentError, TinySaRxTimeout};
 use std::{
     collections::HashMap,
     io,
@@ -16,6 +17,25 @@ use std::{
     },
 };
 use tokio::runtime::{Builder, Runtime};
+
+fn timeout_message(stage: TinySaRxTimeout) -> String {
+    let detail = match stage {
+        TinySaRxTimeout::Write => "отправка команды".into(),
+        TinySaRxTimeout::IdentityEcho => "не получено эхо info от прибора".into(),
+        TinySaRxTimeout::IdentityReply => "получено эхо info, ответ не завершён".into(),
+        TinySaRxTimeout::Firmware => "чтение версии прошивки".into(),
+        TinySaRxTimeout::DeviceId => "проверка идентификатора".into(),
+        TinySaRxTimeout::Setup => "подтверждение настроек приёма".into(),
+        TinySaRxTimeout::Sweep {
+            pass,
+            window,
+            total,
+        } => format!("чтение спектра, проход {pass}, окно {window} из {total}"),
+    };
+    format!(
+        "tinySA — истекло время ожидания ({detail}). Дождитесь готовности прибора и переподключите USB."
+    )
+}
 
 struct Session {
     runtime: Runtime,
@@ -69,6 +89,15 @@ impl Session {
             Ok(value) => Ok(value.map(|v| v.to_string())),
             Err(e) => {
                 self.failed = true;
+                if matches!(e, InstrumentError::Timeout)
+                    && let Capture::Tiny(adapter) = &self.capture
+                    && let Some(stage) = adapter.rx_timeout()
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        timeout_message(stage),
+                    ));
+                }
                 Err(io::Error::other(e))
             }
         }

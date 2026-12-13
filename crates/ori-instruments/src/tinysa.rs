@@ -1,5 +1,8 @@
 mod survey;
-use crate::{transport::Connection, *};
+use crate::{
+    transport::{Connection, TextWait},
+    *,
+};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::HashSet;
@@ -10,6 +13,19 @@ pub const RECEIVE_PROFILE: &str = "tinysa-ultra-zs405-receive-v1";
 pub const ZS407_RECEIVE_PROFILE: &str = "tinysa-ultra-plus-zs407-receive-v1";
 pub const CONTROL_PROFILE: &str = "tinysa-ultra-zs405-control-v1";
 pub const FIRMWARE: &str = "tinySA4_v1.4-235-gea71dfd";
+/// Stage of a receive-side deadline. Sweep ordinals are one-based.
+/// These diagnostics contain neither raw USB text nor a device identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TinySaRxTimeout {
+    Write,
+    IdentityEcho,
+    IdentityReply,
+    Firmware,
+    DeviceId,
+    Setup,
+    Sweep { pass: u64, window: u64, total: u64 },
+}
+
 /// One independently owned serial connection. A failed or dropped exchange
 /// permanently taints it; recovering requires a newly opened transport.
 pub struct TinySa<T> {
@@ -17,6 +33,7 @@ pub struct TinySa<T> {
     receive: ReceiveConfig,
     receive_profile: &'static str,
     survey: Option<survey::Survey>,
+    rx_timeout: Option<TinySaRxTimeout>,
     // Only the ZS405 grid may request its revision-specific RX extension.
     grid_mode: bool,
     needs_wide_identity: bool,
@@ -89,6 +106,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             receive,
             receive_profile: RECEIVE_PROFILE,
             survey: None,
+            rx_timeout: None,
             grid_mode: false,
             needs_wide_identity: false,
             ready: false,
@@ -150,11 +168,37 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         self.invalidate_device_knowledge();
         Err(error)
     }
-    async fn ack(&mut self, command: &str) -> Result<()> {
-        let body = self
+    /// More detail for an InstrumentError::Timeout on this connection.
+    /// A deadline still taints the connection and never retries a command.
+    pub fn rx_timeout(&self) -> Option<TinySaRxTimeout> {
+        self.rx_timeout
+    }
+
+    async fn rx_text(&mut self, command: &str, stage: TinySaRxTimeout) -> Result<String> {
+        let sweep = matches!(stage, TinySaRxTimeout::Sweep { .. });
+        let deadline = if sweep {
+            self.connection.limits.scan_timeout
+        } else {
+            self.connection.limits.text_timeout
+        };
+        let leading = sweep || stage == TinySaRxTimeout::IdentityReply;
+        let mut waiting = TextWait::Write;
+        let result = self
             .connection
-            .text(command, self.connection.limits.text_timeout, false)
-            .await?;
+            .text_with_progress(command, deadline, leading, &mut waiting)
+            .await;
+        if matches!(result, Err(InstrumentError::Timeout)) {
+            self.rx_timeout = Some(match waiting {
+                TextWait::Write => TinySaRxTimeout::Write,
+                TextWait::IdentityEcho => TinySaRxTimeout::IdentityEcho,
+                TextWait::Reply => stage,
+            });
+        }
+        result
+    }
+
+    async fn ack(&mut self, command: &str) -> Result<()> {
+        let body = self.rx_text(command, TinySaRxTimeout::Setup).await?;
         if !body.is_empty() {
             return self.failed(InstrumentError::Rejected(format!("{command}: {body}")));
         }
@@ -204,10 +248,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         if self.identity_verified {
             return Ok(());
         }
-        let timeout = self.connection.limits.text_timeout;
-        let info = self.connection.text("info", timeout, true).await?;
-        let firmware = self.connection.text("version", timeout, false).await?;
-        let deviceid = self.connection.text("deviceid", timeout, false).await?;
+        let info = self.rx_text("info", TinySaRxTimeout::IdentityReply).await?;
+        let firmware = self.rx_text("version", TinySaRxTimeout::Firmware).await?;
+        let deviceid = self.rx_text("deviceid", TinySaRxTimeout::DeviceId).await?;
         self.identity = json!({"info":info,"firmware":firmware,"deviceid":deviceid});
         if !matches_profile(profile, &info, &firmware)
             || (self.needs_wide_identity && !exact_grid_revision(&firmware))
@@ -432,14 +475,49 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             frequency_token(start),
             frequency_token(stop)
         );
-        let started_at = now();
-        let body = self
-            .connection
-            .text(&command, self.connection.limits.scan_timeout, true)
-            .await?;
-        let (frequencies_hz, levels) = match parse_scan(&body, points, exact_grid) {
-            Ok(value) => value,
-            Err(error) => return self.failed(error),
+        let total = self.survey.map_or(1, |plan| plan.windows);
+        let pass = self.sequence / total + 1;
+        let window = self.sequence % total + 1;
+        let stage = TinySaRxTimeout::Sweep {
+            pass,
+            window,
+            total,
+        };
+        let mut recovery = None;
+        let (started_at, frequencies_hz, levels) = loop {
+            let started_at = now();
+            // Only a complete text exchange ending in a valid prompt gets here.
+            // A transport error or an unparseable row still ends this connection.
+            let body = self.rx_text(&command, stage).await?;
+            let (hz, levels) = match parse_scan_rows(&body, exact_grid) {
+                Ok(value) => value,
+                Err(error) => return self.failed(error),
+            };
+            if hz.len() == points as usize {
+                break (started_at, hz, levels);
+            }
+            if recovery.is_none()
+                && self
+                    .survey
+                    .is_some_and(|plan| plan.is_short_window(self.receive, &hz))
+                && levels.iter().all(|value| (-400.0..=200.0).contains(value))
+            {
+                recovery = Some(json!({
+                    "reason": "short_scan", "received": hz.len(), "expected": points,
+                    "started_at": started_at, "ended_at": now(),
+                }));
+                continue;
+            }
+            let reason = if self.survey.is_some() {
+                let attempt = if recovery.is_some() { 2 } else { 1 };
+                format!(
+                    "scan point count differs from request (pass {pass}, window {window}/{total}, attempt {attempt}, received {}/{points})",
+                    hz.len()
+                )
+            } else {
+                "scan point count differs from request".into()
+            };
+            return self.failed(InstrumentError::Protocol(reason));
         };
         if frequencies_hz.first() != Some(&start) || frequencies_hz.last() != Some(&stop) {
             return self.failed(InstrumentError::Protocol(
@@ -452,6 +530,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             .unwrap_or("dBm")
             .to_owned();
         let mut settings = self.provenance();
+        if let Some(recovery) = recovery {
+            settings["scan_recovery"] = recovery;
+        }
         settings["artifact_kind"] = json!(if self.trace_processed
             || self.settings["calculation"] != "off"
             || unit != "dBm"
@@ -1373,7 +1454,7 @@ fn exact_grid_frequency(token: &str) -> Option<u64> {
         .checked_mul(10u64.pow((scale - significant.len()) as u32))
         .filter(|hz| *hz > 0)
 }
-fn parse_scan(text: &str, points: u32, exact_grid: bool) -> Result<(Vec<u64>, Vec<f64>)> {
+fn parse_scan_rows(text: &str, exact_grid: bool) -> Result<(Vec<u64>, Vec<f64>)> {
     let mut hz = Vec::new();
     let mut levels = Vec::new();
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -1403,11 +1484,6 @@ fn parse_scan(text: &str, points: u32, exact_grid: bool) -> Result<(Vec<u64>, Ve
         }
         hz.push(frequency);
         levels.push(level);
-    }
-    if hz.len() != points as usize {
-        return Err(InstrumentError::Protocol(
-            "scan point count differs from request".into(),
-        ));
     }
     Ok((hz, levels))
 }

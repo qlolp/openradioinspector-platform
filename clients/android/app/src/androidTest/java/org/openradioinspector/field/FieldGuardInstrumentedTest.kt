@@ -118,6 +118,64 @@ class FieldGuardInstrumentedTest {
     }
 
     @Test
+    fun shortScanIsOneLinkedGapAndOnlyTheFullRetryTriggersGuard() {
+        val plan = single.copy(kind = ZS407_SURVEY, points = 300, stopHz = 129_900_000L)
+        val start = Instant.now().minusSeconds(2).toString()
+        val end = Instant.parse(start).plusSeconds(1).toString()
+        capture(plan, { store ->
+            for (seq in 1..9) {
+                val sample = store.measurement(fixture(plan, seq, false, (seq - 1) % 2), plan)
+                assertEquals(0L, sample.recoveredWindows)
+            }
+            val sweep = JSONObject(fixture(plan, 10, true, 1))
+            val recovery = JSONObject().put("reason", "short_scan").put("received", 150)
+                .put("expected", 150).put("started_at", start).put("ended_at", end)
+            sweep.getJSONObject("settings").put("scan_recovery", recovery)
+            // Invalid recovery must roll back the guard frame and its alarm as well.
+            assertThrows(IllegalArgumentException::class.java) { store.measurement(sweep.toString(), plan) }
+            recovery.put("received", 117)
+            val sample = store.measurement(sweep.toString(), plan)
+            assertEquals(1L, sample.recoveredWindows)
+            assertEquals(2L, sample.progress)
+            assertEquals(5L, requireNotNull(sample.guard).completed)
+            assertEquals("new", requireNotNull(sample.guard).hits.single().kind)
+            assertEquals(1L, store.measurement(fixture(plan, 11, false), plan).recoveredWindows)
+        }) { root, id ->
+            val reader = SessionReview(root, id)
+            assertEquals(ExportContents(11, 0, 0, 1), reader.exportContents())
+            val hit = requireNotNull(reader.guardPage(0)).entries.single()
+            val output = FieldExporter.build(FieldArchive.database(File(root, "field"), id),
+                File(root, "export").apply { mkdir() })
+            ZipFile(output).use { zip ->
+                fun records(name: String) = zip.getInputStream(zip.getEntry(name)).bufferedReader()
+                    .useLines { rows -> rows.map { JSONObject(it) }.toList() }
+                val gap = records("events.ndjson").single()
+                assertEquals("gap", gap.getString("kind"))
+                assertEquals(hit.source, gap.getString("sweep_id"))
+                assertEquals(start, gap.getString("time_utc"))
+                assertEquals(start, gap.getString("started_at"))
+                assertEquals(end, gap.getString("ended_at"))
+                assertTrue(gap.getString("reason").contains("Проход 5, окно 2 из 2"))
+                assertTrue(gap.getString("reason").contains("117 из 150 точек"))
+                val sweeps = records("measurements.ndjson").drop(1).map { it.getJSONObject("measurement") }
+                assertEquals((1..11).toList(), sweeps.map { it.getJSONObject("settings").getInt("sequence") })
+                val full = sweeps.single { it.getJSONObject("settings").has("scan_recovery") }
+                assertEquals(hit.source, full.getString("id"))
+                assertEquals(150, full.getJSONArray("frequencies_hz").length())
+                assertTrue(Instant.parse(end) < Instant.parse(full.getJSONObject("interval").getString("started_at")))
+                val settings = full.getJSONObject("settings")
+                assertEquals(10, settings.getInt("sequence"))
+                assertEquals(5, settings.getInt("scan_pass"))
+                assertEquals(1, settings.getInt("scan_index"))
+                assertEquals(117, settings.getJSONObject("scan_recovery").getInt("received"))
+                val events = settings.getJSONObject("field_guard").getJSONArray("events")
+                assertEquals(1, events.length())
+                assertEquals("new", events.getJSONObject(0).getString("kind"))
+            }
+        }
+    }
+
+    @Test
     fun journalIsPagedAndOptional() {
         capture(single, { store ->
             for (seq in 1..27) store.measurement(fixture(single, seq, seq > 4 && seq % 2 == 1), single)

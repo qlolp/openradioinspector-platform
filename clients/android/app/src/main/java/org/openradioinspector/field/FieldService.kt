@@ -230,7 +230,7 @@ class FieldService : Service() {
                                 receiverSamples = sample.receiver?.let { (current.receiverSamples + it).takeLast(256) }
                                     ?: current.receiverSamples,
                                 progress = sample.progress, total = sample.total,
-                                guard = sample.guard,
+                                guard = sample.guard, recoveredWindows = sample.recoveredWindows,
                                 guardRecent = sample.guard?.let { (it.hits.asReversed() + current.guardRecent).take(12) }
                                     ?: emptyList())
                         }

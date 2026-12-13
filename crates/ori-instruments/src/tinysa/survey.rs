@@ -14,7 +14,7 @@ pub(super) struct Survey {
     stop_hz: u64,
     step_hz: u64,
     points: u64,
-    windows: u64,
+    pub(super) windows: u64,
 }
 
 impl Survey {
@@ -52,6 +52,18 @@ impl Survey {
 
     pub(super) fn ultra(self) -> bool {
         self.stop_hz > 800_000_000
+    }
+
+    /// Only a prompt-terminated, ordered subset of this exact window is
+    /// eligible for one fresh scan. Never combine rows across attempts.
+    pub(super) fn is_short_window(self, window: ReceiveConfig, hz: &[u64]) -> bool {
+        !hz.is_empty()
+            && hz.len() < window.points as usize
+            && hz.windows(2).all(|pair| pair[0] < pair[1])
+            && hz.iter().all(|&f| {
+                (window.start_hz..=window.stop_hz).contains(&f)
+                    && (f - window.start_hz).is_multiple_of(self.step_hz)
+            })
     }
 
     fn window(self, index: u64) -> ReceiveConfig {

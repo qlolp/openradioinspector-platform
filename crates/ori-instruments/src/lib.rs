@@ -18,7 +18,7 @@ mod transport;
 pub use actor::*;
 pub use ardv1::{ArDv1, CyclicReceiverScope, ReceiverScope};
 pub use tinysa::{
-    CONTROL_PROFILE, FIRMWARE, RECEIVE_PROFILE, TinySa, ZS407_RECEIVE_PROFILE,
+    CONTROL_PROFILE, FIRMWARE, RECEIVE_PROFILE, TinySa, TinySaRxTimeout, ZS407_RECEIVE_PROFILE,
     acknowledged_tinysa_receive, decode_scanraw,
 };
 pub use transport::{AcquisitionWindow, CancellationHandle, ExecutionCheck};
