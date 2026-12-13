@@ -52,6 +52,10 @@ internal fun GuardLive(state: FieldState) {
                 Text("Изучаем фон. Тревоги начнутся после последнего окна обучения.",
                     style = MaterialTheme.typography.bodySmall)
             }
+            if (state.recoveredWindows > 0) {
+                Text("Восстановлено окон · ${state.recoveredWindows}",
+                    style = MaterialTheme.typography.bodySmall)
+            }
             if (state.running && unavailable) {
                 Text("Системные оповещения недоступны. События видны здесь и в архиве.",
                     style = MaterialTheme.typography.bodySmall)

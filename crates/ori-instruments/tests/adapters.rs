@@ -2769,3 +2769,159 @@ async fn check_zs407_receive(build: &str) {
     assert_eq!(sent(&audit).len(), 10);
     assert_drained(&audit);
 }
+
+fn zs407_timeout_limits() -> IoLimits {
+    IoLimits {
+        write_timeout: Duration::from_millis(10),
+        text_timeout: Duration::from_millis(30),
+        scan_timeout: Duration::from_millis(200),
+        ..IoLimits::default()
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn zs407_rx_timeout_distinguishes_stale_scan_tail_from_partial_identity_reply() {
+    for (fragment, stage) in [
+        ("800000000 -92 0\r\nch> ", TinySaRxTimeout::IdentityEcho),
+        (
+            "info\r\ntinySA ULTRA+ ZS407\r\nch>",
+            TinySaRxTimeout::IdentityReply,
+        ),
+    ] {
+        let (wire, audit) = Scripted::new(vec![Step::bytes("info", fragment.as_bytes().to_vec())]);
+        let limits = zs407_timeout_limits();
+        let mut adapter = TinySa::new_zs407_receive(wire, receive(), limits.clone()).unwrap();
+        let started = tokio::time::Instant::now();
+        assert!(matches!(
+            adapter.poll_spectrum().await,
+            Err(InstrumentError::Timeout)
+        ));
+        // After a first byte the startup deadline allows an interrupted scan to drain.
+        assert!(started.elapsed() >= limits.scan_timeout);
+        assert_eq!(adapter.rx_timeout(), Some(stage));
+        assert!(adapter.state().restart_required);
+        assert!(matches!(
+            adapter.poll_spectrum().await,
+            Err(InstrumentError::Tainted)
+        ));
+        assert_eq!(sent(&audit), ["info\r"]);
+        assert_drained(&audit);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn zs407_rx_timeout_identifies_silent_commands_before_the_first_sweep() {
+    for (command, stage) in [
+        ("info", TinySaRxTimeout::IdentityEcho),
+        ("version", TinySaRxTimeout::Firmware),
+        ("deviceid", TinySaRxTimeout::DeviceId),
+        ("rbw 10", TinySaRxTimeout::Setup),
+    ] {
+        let mut steps = zs407_steps();
+        let index = steps.iter().position(|s| s.command == command).unwrap();
+        steps.truncate(index + 1);
+        steps[index].fragments.clear(); // open connection, no reply
+        let (wire, audit) = Scripted::new(steps);
+        let limits = zs407_timeout_limits();
+        let mut adapter = TinySa::new_zs407_receive(wire, receive(), limits.clone()).unwrap();
+        let started = tokio::time::Instant::now();
+        assert!(matches!(
+            adapter.prepare().await,
+            Err(InstrumentError::Timeout)
+        ));
+        assert!((limits.text_timeout..limits.scan_timeout).contains(&started.elapsed()));
+        assert_eq!(adapter.rx_timeout(), Some(stage));
+        assert_drained(&audit);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn zs407_rx_timeout_distinguishes_blocked_write_from_missing_echo() {
+    // Leave the peer open, with no space for the remainder of "info\r".
+    let (wire, _peer) = tokio::io::duplex(1);
+    let mut adapter = TinySa::new_zs407_receive(wire, receive(), zs407_timeout_limits()).unwrap();
+    assert!(matches!(
+        adapter.prepare().await,
+        Err(InstrumentError::Timeout)
+    ));
+    assert_eq!(adapter.rx_timeout(), Some(TinySaRxTimeout::Write));
+    assert!(matches!(
+        adapter.prepare().await,
+        Err(InstrumentError::Tainted)
+    ));
+}
+
+fn zs407_timeout_survey_steps() -> Vec<Step> {
+    let mut steps = zs407_steps();
+    *steps.iter_mut().find(|s| s.command == "rbw 10").unwrap() = Step::ack("rbw 30");
+    steps.push(Step::ack("ultra off"));
+    let rows: String = (100..=245)
+        .map(|mhz| format!("{} -80 0\r\n", mhz * 1_000_000))
+        .collect();
+    steps.push(Step::text("scan 100M 245M 146 3", &rows));
+    steps
+}
+
+fn zs407_timeout_survey(wire: Scripted) -> TinySa<Scripted> {
+    TinySa::new_zs407_survey(
+        wire,
+        100_000_000,
+        390_000_000,
+        1_000_000,
+        30_000,
+        false,
+        zs407_timeout_limits(),
+    )
+    .unwrap()
+}
+
+#[tokio::test(start_paused = true)]
+async fn zs407_rx_timeout_names_second_window_and_recovers_only_on_fresh_transport() {
+    let mut steps = zs407_timeout_survey_steps();
+    steps.push(Step {
+        command: "scan 246M 390M 145 3".into(),
+        fragments: vec![],
+        eof: false,
+    });
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = zs407_timeout_survey(wire);
+    let first = adapter.poll_spectrum().await.unwrap();
+    assert_eq!(adapter.rx_timeout(), None);
+    assert!(matches!(
+        adapter.poll_spectrum().await,
+        Err(InstrumentError::Timeout)
+    ));
+    assert_eq!(
+        adapter.rx_timeout(),
+        Some(TinySaRxTimeout::Sweep {
+            pass: 1,
+            window: 2,
+            total: 2
+        })
+    );
+    let before = sent(&audit);
+    assert!(matches!(
+        adapter.poll_spectrum().await,
+        Err(InstrumentError::Tainted)
+    ));
+    adapter.close().await.unwrap();
+    assert_eq!(sent(&audit), before);
+    assert_drained(&audit);
+
+    // The old response finishes after reopening. Synchronize only at our
+    // own info echo, even when it arrives later than the short text deadline.
+    let mut steps = zs407_timeout_survey_steps();
+    steps[0].fragments[0].0 = Duration::from_millis(60);
+    steps[0]
+        .fragments
+        .insert(0, (Duration::ZERO, b"390000000 -95 0\r\nch> ".to_vec()));
+    let (wire, audit) = Scripted::new(steps);
+    let mut fresh = zs407_timeout_survey(wire);
+    let recovered = fresh.poll_spectrum().await.unwrap();
+    assert_eq!(fresh.rx_timeout(), None);
+    assert_eq!(recovered.settings["scan_index"], 0);
+    assert_eq!(recovered.settings["scan_pass"], 1);
+    assert_eq!(recovered.frequencies_hz, first.frequencies_hz);
+    assert_eq!(recovered.levels, first.levels);
+    assert_drained(&audit);
+}
