@@ -137,8 +137,11 @@ class Drive:
             os.link(staged, destination)
             recovery_backup._sync_directory(destination.parent)
 
+    def _metadata(self, job):
+        return {'id':job['remote_id'], 'name':job['key']+'.age','mimeType':'application/octet-stream'}
+
     def _start(self, job):
-        metadata = {'id':job['remote_id'], 'name':job['key']+'.age','mimeType':'application/octet-stream'}
+        metadata = self._metadata(job)
         with self._request('POST', self.base+'/upload/drive/v3/files?uploadType=resumable',
                            json.dumps(metadata).encode(), **{'Content-Type':'application/json; charset=UTF-8',
                            'X-Upload-Content-Type':'application/octet-stream',

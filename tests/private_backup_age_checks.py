@@ -13,6 +13,14 @@ from radioinspector.session_store import SQLiteSessionStore
 from tests.test_compact_panorama_events import record
 
 
+def generate_identity(path):
+    """Keep X25519 fixtures compatible with both legacy and hybrid-default age."""
+    help_text = subprocess.run(['age-keygen', '--help'], stdout=subprocess.PIPE,
+                               stderr=subprocess.STDOUT).stdout
+    flags = ['-pq=false'] if b'-pq=false' in help_text else []
+    subprocess.run(['age-keygen', *flags, '-o', path], check=True, capture_output=True)
+
+
 class OwnerRestoreTests(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -22,7 +30,7 @@ class OwnerRestoreTests(unittest.TestCase):
     def test_owner_restores_on_fresh_state_and_rejects_damaged_ciphertext(self):
         from radioinspector.private_backup import configure, enqueue, restore, status
         key = self.root/'owner.key'
-        subprocess.run(['age-keygen', '-o', key], check=True, capture_output=True)
+        generate_identity(key)
         recipient = subprocess.check_output(['age-keygen', '-y', key], text=True).strip()
         source = self.root/'archive.sqlite'
         state = self.root/'sender'
@@ -75,7 +83,7 @@ class QueueTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             key = root/'key'
-            subprocess.run(['age-keygen', '-o', key], check=True, capture_output=True)
+            generate_identity(key)
             recipient = subprocess.check_output(['age-keygen', '-y', key], text=True).strip()
             state = root/'state'
             source = root/'node'
@@ -115,7 +123,7 @@ class AudioRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             owner = root/'identity'
-            subprocess.run(['age-keygen','-o',owner], check=True, capture_output=True)
+            generate_identity(owner)
             recipient = subprocess.check_output(['age-keygen','-y',owner], text=True).strip()
             state = root/'sender'
             configure(state, self.sessions._store.path, recipient, [])
@@ -134,7 +142,7 @@ class InvalidPayloadTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             key = root/'owner'
-            subprocess.run(['age-keygen','-o',key], capture_output=True, check=True)
+            generate_identity(key)
             recipient = subprocess.check_output(['age-keygen','-y',key], text=True).strip()
             blob = root/'unexpected.age'
             with blob.open('xb') as output:
@@ -161,7 +169,7 @@ class ScheduledTickTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             key = root/'owner'
-            subprocess.run(['age-keygen','-o',key], capture_output=True, check=True)
+            generate_identity(key)
             recipient = subprocess.check_output(['age-keygen','-y',key], text=True).strip()
             state = root/'private state'
             with closing(SQLiteSessionStore(str(root/'node'))) as store:
@@ -185,7 +193,7 @@ class ScheduledTickTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             owner = root/'owner'
-            subprocess.run(['age-keygen','-o',owner], capture_output=True, check=True)
+            generate_identity(owner)
             recipient = subprocess.check_output(['age-keygen','-y',owner], text=True).strip()
             state = root/'state'
             with closing(SQLiteSessionStore(str(root/'node'))) as store:
