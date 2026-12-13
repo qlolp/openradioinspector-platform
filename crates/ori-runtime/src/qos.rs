@@ -179,6 +179,20 @@ impl BackgroundQos {
     pub fn under_acquisition_pressure(&self) -> bool {
         self.0.state.lock().map_or(true, |state| state.pressure)
     }
+    /// Best-effort pacing hint for an already registered worker. Unlike
+    /// status(), this never opens or reads the shared ledger. A busy lock
+    /// skips optional pacing, never the mandatory I/O reservation.
+    pub fn has_competing_work(&self) -> bool {
+        self.0.state.try_lock().is_ok_and(|state| {
+            !state.pressure
+                && state
+                    .active
+                    .values()
+                    .filter(|cancel| !cancel.is_cancelled())
+                    .nth(1)
+                    .is_some()
+        })
+    }
     pub fn status(&self) -> QosStatus {
         match self.0.state.lock() {
             Ok(state) => QosStatus {
@@ -321,5 +335,32 @@ impl BackgroundQos {
             }
             std::thread::sleep((end - now).min(Duration::from_millis(10)));
         }
+    }
+}
+
+#[cfg(test)]
+mod pacing_tests {
+    use super::*;
+
+    #[test]
+    fn competition_only_counts_live_registrations_without_waiting_for_the_lock() {
+        let qos = BackgroundQos::default();
+        assert!(!qos.has_competing_work());
+        let _export = qos.register(Cancellation::default()).unwrap();
+        assert!(!qos.has_competing_work());
+        let cancel = Cancellation::default();
+        let _backup = qos.register(cancel.clone()).unwrap();
+        assert!(qos.has_competing_work());
+        {
+            let _busy = qos.0.state.lock().unwrap();
+            assert!(!qos.has_competing_work());
+        }
+        cancel.cancel();
+        assert!(!qos.has_competing_work());
+        let other = qos.register(Cancellation::default()).unwrap();
+        assert!(qos.has_competing_work());
+        drop(other);
+        assert!(!qos.has_competing_work());
+        assert_eq!(qos.status().logical_bytes, 0);
     }
 }
