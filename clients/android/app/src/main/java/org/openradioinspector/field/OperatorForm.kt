@@ -26,6 +26,9 @@ internal fun profileName(profile: String) = when (profile) {
     else -> profile
 }
 
+// The same USB bridge is used by multiple instruments. Never infer a profile from list order.
+internal fun FieldDevice.choiceLabel() = profiles.joinToString(" / ", transform = ::profileName) + " · " + label
+
 // Decimal input is converted directly to integer Hz, including a Russian decimal comma.
 internal fun parseMHz(text: String): Long? {
     val normalized = text.trim().replace(',', '.')

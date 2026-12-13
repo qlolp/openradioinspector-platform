@@ -75,6 +75,36 @@ class OperatorScreenTest {
         assertEquals(filename, intent.getStringExtra(Intent.EXTRA_TITLE))
     }
 
+    @Test fun cancellingTheExportPreviewKeepsTheSessionAndSkipsThePicker() {
+        val field = File(instrument.targetContext.filesDir, "field")
+        val session = UUID.randomUUID().toString()
+        val config = FieldConfig(7, "tinysa", 100_000_000, 101_000_000, 0)
+        val filter = IntentFilter(Intent.ACTION_CREATE_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            addDataType("*/*")
+        }
+        val monitor = instrument.addMonitor(filter, Instrumentation.ActivityResult(Activity.RESULT_CANCELED, null), true)
+        try {
+            FieldArchive.create(field, session, FieldDevice(7, "synthetic", listOf("tinysa")), config).use { store ->
+                assertTrue(store.note("synthetic"))
+                store.finish(null)
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                click("Архив")
+                awaitNode(session)
+                click("Экспортировать .orifield…")
+                awaitNode("Копия всего сеанса")
+                awaitNode("Точек GPS 0 · Заметок 1", scroll = true)
+                click("Отмена")
+                awaitNode(session)
+                assertEquals(0, monitor.hits)
+            }
+        } finally {
+            instrument.removeMonitor(monitor)
+            File(field, session).deleteRecursively()
+        }
+    }
+
     @Test fun tappingTheFrequencyMapOpensTheDisplayedOriginalAndBackRestoresTheFix() {
         val field = File(instrument.targetContext.filesDir, "field")
         val session = UUID.randomUUID().toString()
@@ -97,6 +127,8 @@ class OperatorScreenTest {
                 store.finish(null)
                 chosen
             }
+            val reader = SessionReview(instrument.targetContext.filesDir, session)
+            assertEquals(ExportContents(2, 1, 0, 0), reader.exportContents())
             ActivityScenario.launch(MainActivity::class.java).use { activity ->
                 click("Архив")
                 awaitNode(session)

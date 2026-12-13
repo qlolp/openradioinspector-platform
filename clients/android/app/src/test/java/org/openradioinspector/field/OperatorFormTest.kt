@@ -7,6 +7,30 @@ class OperatorFormTest {
     private val form = ScanForm(7, "ardv1", "ardv1_range", "100", "102", "10000", "",
         "101", "10000", "200", "AM", false, true)
 
+    @Test fun deviceChoicesShowBothProfilesOfTheSharedUsbBridge() {
+        assertEquals("RF Explorer / AR-DV1 · USB 7",
+            FieldDevice(7, "USB 7", listOf("rfexplorer", "ardv1")).choiceLabel())
+        assertEquals("tinySA · USB 8", FieldDevice(8, "USB 8", listOf("tinysa")).choiceLabel())
+    }
+
+    @Test fun headlineRequiresCommittedDataAndDoesNotConfuseExportWithCapture() {
+        val pending = FieldState(running = true, status = "Ожидание разрешения USB")
+        assertEquals(pending.status, pending.captureHeadline(null))
+        val waiting = pending.copy(status = RECORDING_STATUS)
+        assertEquals("Ожидание первой сохранённой записи", waiting.captureHeadline(0))
+        val first = "2026-01-01T10:00:00Z"
+        val recording = waiting.copy(sequence = 1, firstCommittedAt = first, lastCommittedAt = first,
+            exportStatus = "Копия .orifield сохранена")
+        for (age in listOf(-1L, 0L, 90L)) assertEquals(RECORDING_STATUS, recording.captureHeadline(age))
+        for (age in listOf(null, -2L, 91L)) {
+            assertEquals("Свежие измерения не подтверждены", recording.captureHeadline(age))
+        }
+        val finished = recording.copy(running = false, status = "Запись завершена")
+        assertEquals(finished.status, finished.captureHeadline(150))
+        val disconnected = recording.copy(status = "USB-прибор отключён")
+        assertEquals(disconnected.status, disconnected.captureHeadline(150))
+    }
+
     @Test fun noteTargetsTheDisplayedFrameEvenAfterAnotherMeasurementArrives() {
         val visible = FieldState(running = true, sessionId = "session-1",
             measurementKind = "sweep", measurementId = "displayed")

@@ -221,7 +221,7 @@ class FieldService : Service() {
                         val sample = write { requireNotNull(job.archive).measurement(raw, job.config) }
                         events.update { current ->
                             val previous = if (sample.frequencies == current.frequenciesHz) current.waterfall else emptyList()
-                            val status = if (current.running && job.stopReason.get() == null) "Идёт запись" else current.status
+                            val status = if (current.running && job.stopReason.get() == null) RECORDING_STATUS else current.status
                             current.copy(status = status, measurementId = sample.id,
                                 measurementKind = if (sample.receiver == null) "sweep" else "observation", frequenciesHz = sample.frequencies,
                                 firstCommittedAt = current.firstCommittedAt ?: sample.endedAt, lastCommittedAt = sample.endedAt,
@@ -373,14 +373,15 @@ class FieldService : Service() {
 
     fun exportSession(sessionId: String, destination: Uri) {
         if (sessionId == active?.id) {
-            events.update { it.copy(status = "Завершите запись перед экспортом") }
+            events.update { it.copy(exportStatus = "Завершите запись перед экспортом") }
             return
         }
+        events.update { it.copy(exportStatus = "Подготовка копии .orifield…") }
         thread(name = "field-export") {
             val result = runCatching {
                 FieldExporter.export(this, FieldArchive.database(root, sessionId), destination)
             }
-            events.update { it.copy(status = result.fold({ "Архив экспортирован" }, { e -> "Ошибка экспорта: ${e.message}" })) }
+            events.update { it.copy(exportStatus = result.fold({ "Копия .orifield сохранена" }, { e -> "Ошибка экспорта: ${e.message}" })) }
         }
     }
 
