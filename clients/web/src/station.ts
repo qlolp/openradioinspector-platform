@@ -81,13 +81,19 @@ export interface RecoveryNotice {
   error?: string;
 }
 
-export function recoveryNotices(guard?: GuardStatus, storage?: StorageReport): RecoveryNotice[] {
-  const result: RecoveryNotice[] = [];
+export function archiveState(storage?: StorageReport) {
   if (
     storage?.ready === false ||
     storage?.capacity?.state === 'full' ||
     storage?.write_probe === false
   )
+    return 'not ready';
+  return storage?.ready === true ? 'ready' : 'unknown';
+}
+
+export function recoveryNotices(guard?: GuardStatus, storage?: StorageReport): RecoveryNotice[] {
+  const result: RecoveryNotice[] = [];
+  if (archiveState(storage) === 'not ready')
     result.push({
       kind: 'archive',
       title: 'Archive needs attention',
