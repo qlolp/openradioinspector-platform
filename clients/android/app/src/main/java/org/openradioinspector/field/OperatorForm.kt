@@ -4,7 +4,8 @@ import java.math.BigDecimal
 import java.util.Locale
 
 internal val scanLabels = mapOf(
-    "tinysa_rx" to "Спектр",
+    "tinysa_rx" to "Ultra ZS405",
+    "tinysa_zs407_rx" to "ULTRA+ ZS407",
     "rf_explorer_sweep" to "Спектр",
     "rf_explorer_survey" to "Обзор диапазона",
     "ardv1_single" to "Одна частота",
@@ -13,7 +14,8 @@ internal val scanLabels = mapOf(
 )
 
 internal fun kindsFor(profile: String) = when (profile) {
-    "tinysa" -> listOf("tinysa_rx")
+    // Both models share a USB identity. Keep ZS405 first and require explicit ZS407 selection.
+    "tinysa" -> listOf("tinysa_rx", "tinysa_zs407_rx")
     "rfexplorer" -> listOf("rf_explorer_sweep", "rf_explorer_survey")
     "ardv1" -> listOf("ardv1_single", "ardv1_list", "ardv1_range")
     else -> emptyList()
@@ -83,10 +85,13 @@ internal data class ScanForm(
             requireNotNull(step.toLongOrNull()?.takeIf { it > 0 }) { "Укажите положительный шаг в Гц" }
         } else 10000L
         val count = if (profile == "tinysa") {
+            require(first >= 100_000L && last <= 800_000_000L) { "Укажите диапазон в пределах 0,1–800 МГц" }
             requireNotNull(points.toIntOrNull()?.takeIf { it in 2..290 }) { "Допустимо от 2 до 290 точек спектра" }
         } else 101
         val bandwidth = if (profile == "tinysa") {
-            requireNotNull(rbw.toIntOrNull()?.takeIf { it > 0 }) { "Укажите полосу разрешения в Гц" }
+            requireNotNull(rbw.toIntOrNull()?.takeIf { it == 10_000 || it == 30_000 }) {
+                "Выберите полосу разрешения 10 или 30 кГц"
+            }
         } else 10000
         val settling = if (profile == "ardv1") {
             requireNotNull(settle.toIntOrNull()?.takeIf { it in 0..1000 }) { "Время установления — от 0 до 1000 мс" }

@@ -245,13 +245,18 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
         if (device != null && profile in device.profiles && kind in kindsFor(profile)) {
             val kinds = kindsFor(profile)
             if (kinds.size > 1) {
-                Choice("Режим измерения · ${profileName(profile)}", scanLabels.getValue(kind),
+                val label = if (profile == "tinysa") "Модель tinySA" else "Режим измерения · ${profileName(profile)}"
+                Choice(label, scanLabels.getValue(kind),
                     kinds.map { it to scanLabels.getValue(it) }, enabled) {
                     kind = it
                     error = ""
                 }
             } else {
                 Text("${profileName(profile)} · ${scanLabels.getValue(kind)}")
+            }
+            if (profile == "tinysa") {
+                Text("Выберите модель вручную. Спектр в одном окне от 0,1 до 800 МГц.",
+                    style = MaterialTheme.typography.bodySmall)
             }
             if (kind == "ardv1_list") {
                 OutlinedTextField(frequencies, { frequencies = it }, enabled = enabled,
@@ -362,8 +367,8 @@ internal fun <T> Choice(label: String, value: String, options: List<Pair<T, Stri
 
 @Composable
 private fun NumberField(title: String, value: String, change: (String) -> Unit,
-    enabled: Boolean, modifier: Modifier = Modifier.fillMaxWidth()) {
-    OutlinedTextField(value, change, modifier = modifier, label = { Text(title) },
+    enabled: Boolean, modifier: Modifier = Modifier) {
+    OutlinedTextField(value, change, modifier = modifier.fillMaxWidth(), label = { Text(title) },
         enabled = enabled, singleLine = true,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal))
 }
@@ -384,7 +389,7 @@ private fun measurementAge(utc: String?): Long? {
     val tick by produceState(0L) {
         while (true) {
             delay(1000)
-            value++
+            value = value + 1L
         }
     }
     // A new measurement may arrive between ticks. Compare it to the current clock.

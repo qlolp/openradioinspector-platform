@@ -13,6 +13,39 @@ class OperatorFormTest {
         assertEquals("tinySA · USB 8", FieldDevice(8, "USB 8", listOf("tinysa")).choiceLabel())
     }
 
+    @Test fun tinySaUsesZs405ByDefaultAndKeepsTheSelectedModelAndWindowInThePlan() {
+        val kinds = kindsFor("tinysa")
+        assertEquals(listOf("tinysa_rx", "tinysa_zs407_rx"), kinds)
+        assertEquals(listOf("Ultra ZS405", "ULTRA+ ZS407"), kinds.map { scanLabels.getValue(it) })
+        assertEquals(kinds.first(), FieldConfig(7, "tinysa", 88_000_000, 108_000_000, 10_000).kind)
+        for (kind in kinds) {
+            val config = form.copy(profile = "tinysa", kind = kind, start = "88", end = "108",
+                points = "201", rbw = "30000", continuous = true).config()
+            assertEquals(9_600, config.checkedBaud())
+            assertTrue(config.continuous)
+            val plan = config.nativePlan()
+            assertEquals(kind, plan.getString("kind"))
+            assertEquals(88_000_000L, plan.getLong("start_hz"))
+            assertEquals(108_000_000L, plan.getLong("stop_hz"))
+            assertEquals(201, plan.getInt("points"))
+            assertEquals(30_000, plan.getInt("rbw_hz"))
+            assertEquals(5, plan.length())
+        }
+        assertThrows(IllegalArgumentException::class.java) { form.copy(kind = "tinysa_zs407_rx").config() }
+    }
+
+    @Test fun tinySaValidatesTheReceiveWindowBeforeRequestingUsbAccess() {
+        for (kind in kindsFor("tinysa")) {
+            val window = form.copy(profile = "tinysa", kind = kind, start = "0,1", end = "800", points = "290")
+            assertEquals(10_000, window.config().rbwHz)
+            assertEquals(2, window.copy(points = "2").config().points)
+            for (bad in listOf(window.copy(start = "0,099999"), window.copy(end = "800.000001"),
+                window.copy(points = "1"), window.copy(points = "291"), window.copy(rbw = "20000"))) {
+                assertThrows(IllegalArgumentException::class.java) { bad.config() }
+            }
+        }
+    }
+
     @Test fun headlineRequiresCommittedDataAndDoesNotConfuseExportWithCapture() {
         val pending = FieldState(running = true, status = "Ожидание разрешения USB")
         assertEquals(pending.status, pending.captureHeadline(null))

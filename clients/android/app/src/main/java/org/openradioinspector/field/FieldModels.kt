@@ -25,7 +25,7 @@ data class FieldConfig(
     internal fun checkedBaud(): Int {
         val allowedKinds = when (profile) {
             "rfexplorer" -> setOf("rf_explorer_sweep", "rf_explorer_survey")
-            "tinysa" -> setOf("tinysa_rx")
+            "tinysa" -> setOf("tinysa_rx", "tinysa_zs407_rx")
             "ardv1" -> setOf("ardv1_single", "ardv1_list", "ardv1_range")
             else -> error("Unknown instrument profile")
         }
