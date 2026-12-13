@@ -63,8 +63,32 @@ def revision():
     return git("rev-parse", "HEAD")
 
 
+def completed_with_render_failure(folder, report):
+    """Allow a diagnostic second attempt only after a fully closed first run."""
+    nodes = report.get("owned_nodes", [])
+    if (report.get("run_status") != "failed" or report.get("errors") != []
+            or report.get("producer_status") != 1 or report.get("full_30_minute_reference") is not True
+            or report.get("background", {}).get("status") != "passed"
+            or report.get("restore", {}).get("status") != "passed"
+            or report["restore"].get("joined") is not True or len(nodes) != 1
+            or nodes[0].get("joined") is not True or nodes[0].get("graceful") is not True
+            or nodes[0].get("exit_code") != 0):
+        return False
+    producer = json.loads((folder / "reference/producer/report.json").read_bytes())
+    checks = producer.get("checks", {})
+    return (producer.get("errors") == [] and producer.get("observer_completed") is True
+            and producer.get("production", {}).get("production_elapsed_seconds", 0) >= 1800
+            and checks.get("render_latency", {}).get("status") == "failed"
+            and all(checks.get(k, {}).get("status") == "passed"
+                    for k in ("complete_delivery", "archive_integrity", "offered_accounting")))
+
+
 def run(args):
     stand = host()
+    repeat = getattr(args, "repeat_on_render_failure", False)
+    if repeat and args.mode != "pair":
+        raise ValueError("Repeat requires a full pair")
+    failed = False
     if not re.fullmatch(r"[A-Za-z0-9_-]{1,38}", args.series):
         raise ValueError("Invalid series id")
     root = args.output.resolve()
@@ -123,26 +147,34 @@ def run(args):
             phase = report.get("phase_latency", {})
             print(run_id, report.get("run_status"), phase.get("phases", {}).get("all", {}), flush=True)
             expected = "diagnostic_passed" if args.mode == "startup" else "passed"
-            if (code or report.get("candidate_sha256") != candidate or report.get("run_status") != expected
-                    or phase.get("status") != "measured" or (full and (
-                        report.get("actual_30_minute_run_observed") is not True
-                        or report.get("restore", {}).get("status") != "passed"))):
+            if report.get("candidate_sha256") != candidate or phase.get("status") != "measured":
+                return 1
+            retry = (repeat and attempt == 1 and code == 1
+                     and completed_with_render_failure(folder, report))
+            if not retry and (code or report.get("run_status") != expected or (full and (
+                    report.get("actual_30_minute_run_observed") is not True
+                    or report.get("restore", {}).get("status") != "passed"))):
                 return 1
             if sha != revision() or web != web_digest() or candidate != digest(binary):
                 raise ValueError("Source or build changed during run")
             if chromium and browser_hash != digest(Path(chromium)):
                 raise ValueError("Browser changed during run")
-            receipt["exit_code"] = 0
+            if retry:
+                failed = True  # One failed run always fails the entire pair.
+            else:
+                receipt["exit_code"] = 0
         finally:
             with (folder / "reference-build.json").open("x", encoding="utf8") as out:
                 json.dump(receipt, out, sort_keys=True)
-    return 0
+    return int(failed)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--series", required=True)
     parser.add_argument("--revision", required=True)
+    parser.add_argument("--repeat-on-render-failure", action="store_true",
+                        help="Finish a second diagnostic run after a render-only failure. The pair still fails.")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--candidate", type=Path, required=True)
     parser.add_argument("--mode", required=True, choices=("startup", "smoke", "pair"))
