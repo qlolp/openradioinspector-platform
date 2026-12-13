@@ -23,6 +23,12 @@ The observation experiment removes canonical fields from `observation.received`,
 
 Observation references with shared grids meet the space threshold in this workload. Both the measured replay and occupancy times for that pairing increased. These are Python offline reader timings on a shared Linux machine. Native ingestion at the target rate, user-interface latency, backup and history under load, device performance, migration and rollback of such a format still need verification. The acceptance run requires 18,000 offered records at 10/s for 30 minutes with simultaneous backup and history, p95 UI response at most 100 ms, ACK at most 200 ms, commit-to-render at most 250 ms, and at least 30 frames/s.
 
+## Rollback rehearsal for the v8 candidate
+
+The `observation_and_grid` trial now reopens its disposable file after timing, with foreign keys enabled and the experimental schema marker 9007. In a single transaction it expands exact frequency grids, verifies the observation source digests, reapplies event overrides and removes the experimental fields. It checks SQLite integrity, foreign keys, source fingerprints, cursor-ordered replay, event count and both occupancy summaries against the original v7 run. Only a match restores the v7 marker. Failure rolls back the transaction. The JSON report records the resulting fingerprints and event count under `results.observation_and_grid.rollback_v7`.
+
+A second 128-cycle run on Apple silicon with the native v7 fixture measured 5,263,360 bytes of growth for v7 and 3,518,464 bytes for the candidate (33.15% saved). Replay p95 rose from 0.974 to 1.620 ms per 32 events. Occupancy p95 was 2.273 and 2.191 ms respectively. All 1,281 events matched after rollback, as did the source and occupancy fingerprints. This check covers logical equivalence for the synthetic workload. Production continues to use the existing schema and needs separate native migration, recovery and load testing.
+
 ## Reproduce
 
 ```sh
