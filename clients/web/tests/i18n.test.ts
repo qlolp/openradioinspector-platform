@@ -1,5 +1,5 @@
 import { expect, it } from 'vitest';
-import { getLocale, setLocale, t } from '../src/i18n';
+import { getLocale, localNumber, setLocale, t } from '../src/i18n';
 it('defaults to Russian and uses common operator terms', () => {
   expect(getLocale()).toBe('ru');
   expect(t('Monitoring')).toBe('Радиомониторинг');
@@ -31,4 +31,23 @@ it('keeps both explicit catalogs complete for primary operator flows', async () 
     'Error',
   ])
     expect((ru as Record<string, string>)[key]).toMatch(/[А-Яа-яЁё]/);
+});
+
+it('keeps precise integer Hz and axis rounding across language and precision changes', () => {
+  const original = getLocale();
+  try {
+    for (const locale of ['ru', 'en', 'ru'] as const) {
+      setLocale(locale);
+      for (const value of [9007199254740993n, -0, -104.55, 2300000001, 1000.049999, 1e-5]) {
+        expect(localNumber(value)).toBe(value.toLocaleString(locale === 'ru' ? 'ru-RU' : 'en-US'));
+        for (const maximumFractionDigits of [1, 2, 0, 6, 1] as const) {
+          expect(localNumber(value, maximumFractionDigits)).toBe(
+            value.toLocaleString(locale, { maximumFractionDigits }),
+          );
+        }
+      }
+    }
+  } finally {
+    setLocale(original);
+  }
 });
