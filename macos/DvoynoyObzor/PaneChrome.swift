@@ -567,11 +567,35 @@ func workflowFrequency(_ hertz: Int64) -> String {
 }
 
 
+struct NativeZS407Draft {
+    var port = ""
+    var startMHz = "88", stopMHz = "108", points = "201"
+    var rbwHz = 30_000
+
+    func configuration() throws -> PlatformSerialReceiveConfiguration {
+        let port = port.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !port.isEmpty, !port.hasPrefix("sim://") else {
+            throw PlatformError.invalidCommand("Выберите последовательный порт ZS407 на компьютере ядра.")
+        }
+        guard let count = Int(points.trimmingCharacters(in: .whitespacesAndNewlines)) else {
+            throw PlatformError.invalidCommand("Введите целое число точек от 2 до 290.")
+        }
+        return try PlatformSerialReceiveConfiguration(startHz: Int(NativeHistoryFrequencyInput.hz(startMHz)),
+            stopHz: Int(NativeHistoryFrequencyInput.hz(stopMHz)), points: count, rbwHz: rbwHz)
+    }
+}
+
 struct RemoteSerialSessionPane: View {
     @Bindable var model: RemoteDualModel
     @ObservedObject var workspace: MonitoringWorkspaceModel
     var onRFExplorerConnected: () -> Void = {}
     @State private var rfExplorer = false
+    @State private var tinySAProfile: PlatformTinySAProfile = .zs405
+    @State private var zs407 = NativeZS407Draft()
+    private var supportsZS407: Bool { PlatformTinySAProfile.supportsZS407(features ?? []) }
+    private var zs407Configuration: Result<PlatformSerialReceiveConfiguration, any Error> {
+        Result { try zs407.configuration() }
+    }
     @State private var features: Set<String>?
     @State private var supportError: String?
     @State private var draft = NativeRFExplorerDraft()
@@ -592,7 +616,7 @@ struct RemoteSerialSessionPane: View {
             Text("Подключить приборы")
                 .font(.title2.weight(.semibold))
             Picker("Спектроанализатор", selection: $rfExplorer) {
-                Text("tinySA Ultra").tag(false)
+                Text("tinySA").tag(false)
                 Text(PlatformRFExplorerConfiguration.device).tag(true)
             }.pickerStyle(.segmented).disabled(model.busy)
             if rfExplorer {
@@ -605,7 +629,7 @@ struct RemoteSerialSessionPane: View {
                     }.frame(maxWidth: .infinity, alignment: .leading)
                 }.frame(minHeight: 240, idealHeight: 400, maxHeight: 440)
             } else {
-                tinySAFields
+                tinySAFields.disabled(model.busy)
             }
             HStack {
                 Button("Отмена") { model.showSerialForm = false }.disabled(model.busy)
@@ -620,6 +644,15 @@ struct RemoteSerialSessionPane: View {
                     }.buttonStyle(.borderedProminent)
                         .disabled(model.busy || features == nil || supportIssue != nil || (try? configuration.get()) == nil)
                         .accessibilityIdentifier("rf-explorer.connect")
+                } else if tinySAProfile == .zs407 {
+                    Button("Создать сеанс ZS407") {
+                        if case .success(let receive) = zs407Configuration {
+                            model.createSerialSession(zs407Port: zs407.port, receive: receive)
+                        }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(model.busy || !supportsZS407 || (try? zs407Configuration.get()) == nil)
+                    .accessibilityIdentifier("zs407.create")
                 } else {
                     Button("Создать сеанс") { model.createSerialSession() }
                         .buttonStyle(.borderedProminent)
@@ -641,6 +674,7 @@ struct RemoteSerialSessionPane: View {
             location = .null
             locationError = ""
             draft.port = ""
+            zs407.port = ""
             ports = []
             guard let client = model.client else {
                 supportError = "Подключитесь к ядру, чтобы проверить доступные режимы приёма."
@@ -731,6 +765,58 @@ struct RemoteSerialSessionPane: View {
     }
 
     @ViewBuilder private var tinySAFields: some View {
+        Picker("Модель tinySA", selection: $tinySAProfile) {
+            Text("Ultra ZS405").tag(PlatformTinySAProfile.zs405)
+            Text("Ultra+ ZS407").tag(PlatformTinySAProfile.zs407)
+        }.pickerStyle(.segmented).accessibilityIdentifier("tinysa.profile")
+        if tinySAProfile == .zs407 { zs407Fields }
+        else { zs405Fields }
+    }
+
+    @ViewBuilder private var zs407Fields: some View {
+        Text("Только приём в одном окне. Проверка модели и прошивки выполняется ядром при запуске. Создание сеанса не открывает порт.")
+            .font(.callout).foregroundStyle(.secondary)
+        LabeledContent("Порт ZS407") {
+            TextField("Порт на компьютере ядра", text: $zs407.port)
+                .textFieldStyle(.roundedBorder).accessibilityIdentifier("zs407.port")
+            if model.client?.baseURL.isLoopback == true {
+                Menu("Выбрать порт") {
+                    ForEach(ports, id: \.self) { path in Button(path) { zs407.port = path } }
+                    Button("Обновить список") { ports = SerialPort.availablePaths() }
+                }
+            }
+        }
+        Grid(alignment: .leading, horizontalSpacing: 12) {
+            GridRow {
+                Text("Начало, МГц")
+                Text("Конец, МГц")
+                Text("Точек")
+                Text("RBW, кГц")
+            }.font(.caption)
+            GridRow {
+                TextField("88", text: $zs407.startMHz).accessibilityIdentifier("zs407.start")
+                TextField("108", text: $zs407.stopMHz).accessibilityIdentifier("zs407.stop")
+                TextField("201", text: $zs407.points).accessibilityIdentifier("zs407.points")
+                Picker("RBW, кГц", selection: $zs407.rbwHz) {
+                    Text("10").tag(10_000)
+                    Text("30").tag(30_000)
+                }.labelsHidden().pickerStyle(.segmented)
+            }
+        }.textFieldStyle(.roundedBorder)
+        Text("Прошивки 217 и 347. Запишите исходные параметры прибора. После остановки развёртка на приборе может остаться на паузе с выбранным RBW.")
+            .font(.caption).foregroundStyle(.secondary)
+        if let supportError {
+            ErrorLine(text: supportError)
+        } else if features == nil {
+            ProgressView("Проверка возможностей ядра…").controlSize(.small)
+        } else if !supportsZS407 {
+            ErrorLine(text: "Узел не подтвердил поддержку ZS407. Обновите ядро или выберите другой узел.")
+        } else if case .failure(let error) = zs407Configuration {
+            ErrorLine(text: describeSession(error))
+        }
+    }
+
+    @ViewBuilder private var zs405Fields: some View {
         Text("Выберите tinySA. Приёмник AR-DV1 можно добавить, если он подключён. Создание сеанса не запускает измерения.")
             .foregroundStyle(.secondary)
         VStack(alignment: .leading, spacing: 4) {

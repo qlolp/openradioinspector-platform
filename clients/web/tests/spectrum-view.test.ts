@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
 import {
+  canvasSignalVertices,
   clampRange,
   panRange,
   peakPosition,
@@ -142,4 +143,88 @@ it('projects all 4096 f64 samples to identical f32 vertices without changing the
   const result = traceVertices(hz, levels, { low, high: low + 4095 }, { low: -130, high: 10 });
   expect(result).toEqual(expected);
   expect(levels[777]).toBe(-12.125);
+});
+
+it('keeps corners, plateau edges and one-Hz detail on exactly straight Canvas runs', () => {
+  const hz = Float64Array.from(
+    [0, 1, 3, 4, 6, 7, 9, 10, 11],
+    (x) => Number.MAX_SAFE_INTEGER - 11 + x,
+  );
+  const levels = Float64Array.of(-90, -89.875, -89.625, -89.5, -89.5, -89.5, -90, -90.25, -90.5);
+  const source = { frequencies_hz: hz, levels, level_unit: 'dBm' };
+  const before = structuredClone(source);
+  const view = { low: hz[0], high: hz.at(-1)! },
+    bounds = { low: -130, high: 10 };
+  const raw = traceVertices(hz, levels, view, bounds);
+  expect(raw.length).toBe(18);
+  const projected = canvasSignalVertices(source, view, bounds);
+  expect(Array.from(projected)).toEqual([0, 3, 5, 8].flatMap((i) => [raw[2 * i], raw[2 * i + 1]]));
+  expect(source).toEqual(before);
+});
+
+it('retains ambiguous Canvas geometry without an epsilon, resampling or rounding the source', () => {
+  const bounds = { low: -130, high: 10 };
+  for (const [frequencies_hz, levels] of [
+    [
+      [100, 101, 102],
+      [-90, -80 + 2 ** -46, -70],
+    ], // a real bend hidden by float32
+    [
+      [100, 100, 102],
+      [-85, -85, -85],
+    ], // a vertical or repeated sample
+    [
+      [100, 101, 102],
+      [-160, -140, -120],
+    ], // out of scale
+    [
+      [100, 101, 102],
+      [-90, -80, -90],
+    ], // isolated peak
+    [
+      [0, 2 ** 40, 2 ** 41],
+      [-100, -80, -60],
+    ], // unsafe cross-products
+    [
+      [0, 1, 2, 2 ** 40],
+      [-90, -80, -70, -60],
+    ], // indistinguishable projected X
+  ]) {
+    const view = { low: frequencies_hz[0], high: frequencies_hz.at(-1)! };
+    expect(
+      canvasSignalVertices({ frequencies_hz, levels, level_unit: 'dBm' }, view, bounds),
+    ).toEqual(traceVertices(frequencies_hz, levels, view, bounds));
+  }
+});
+
+it('keeps the normal trace for clipped views, non-dBm sources and over-budget data', () => {
+  const bounds = { low: -130, high: 10 };
+  for (const [n, unit, inset] of [
+    [8, 'dBm', 0.5],
+    [8, 'raw', 0],
+    [4097, 'dBm', 0],
+  ] as const) {
+    const frequencies_hz = Array.from({ length: n }, (_, i) => 100 + i);
+    const levels = frequencies_hz.map(() => -70);
+    const view = { low: 100 + inset, high: frequencies_hz.at(-1)! };
+    expect(
+      canvasSignalVertices({ frequencies_hz, levels, level_unit: unit }, view, bounds),
+    ).toEqual(traceVertices(frequencies_hz, levels, view, bounds));
+  }
+});
+
+it('compacts a full display vector but keeps every turn and leaves noise unchanged', () => {
+  const frequencies_hz = Float64Array.from({ length: 2048 }, (_, i) => 90000000 + i * 37);
+  const view = { low: frequencies_hz[0], high: frequencies_hz.at(-1)! };
+  const bounds = { low: -130, high: 10 };
+  const steps = Float64Array.from(frequencies_hz, (_, i) => -95 + (i % 32) / 4);
+  const noise = Float64Array.from(frequencies_hz, (_, i) => -80 + Math.sin(i));
+  const project = (levels: Float64Array<ArrayBuffer>) =>
+    canvasSignalVertices({ frequencies_hz, levels, level_unit: 'dBm' }, view, bounds);
+  const ordinary = (levels: Float64Array<ArrayBuffer>) =>
+    traceVertices(frequencies_hz, levels, view, bounds);
+  const raw = ordinary(steps);
+  const corners = Array.from(raw).filter((_, j) => [0, 31].includes(Math.floor(j / 2) % 32));
+  expect(Array.from(project(steps))).toEqual(corners);
+  expect(project(noise)).toEqual(ordinary(noise));
 });

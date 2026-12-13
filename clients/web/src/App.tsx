@@ -7,6 +7,7 @@ import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { Prepare } from './Prepare';
+import { Zs407Receive } from './Zs407Receive';
 import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
 import { eventGapText, preparationReady } from './station';
 import { BaselineCounts, sourceNames } from './DutySetup';
@@ -1262,13 +1263,16 @@ function Workspace({
           <div>
             <h1 data-testid="workspace-heading">{t('Spectrum desk')}</h1>
           </div>
-          <button
-            className="primary"
-            onClick={() => setWizard('new')}
-            disabled={desk.busy || !desk.connected}
-          >
-            {t('＋ Prepare project')}
-          </button>
+          <div className="actions">
+            <button
+              className="primary"
+              onClick={() => setWizard('new')}
+              disabled={desk.busy || !desk.connected}
+            >
+              {t('＋ Prepare project')}
+            </button>
+            {!readOnly && <Zs407Receive key={desk.connectionVersion} desk={desk} />}
+          </div>
         </div>
         <div className="project-strip">
           <label>
@@ -1318,7 +1322,7 @@ function Workspace({
         </div>
       </div>
     ),
-    [controller, locale],
+    [controller, locale, readOnly],
   );
   const alertBanner = useMemo(
     () => (

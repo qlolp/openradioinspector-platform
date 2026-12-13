@@ -96,7 +96,12 @@ struct NativeConnectionPane: View {
                     }
                 }.disabled(!canOperate)
                 HStack {
-                    if model.isStandaloneRFExplorer {
+                    if model.hasZS407 {
+                        let active = model.worker(for: model.analyzer?.id)?.alive == true
+                        Button("Начать приём ZS407") { model.startStream(model.analyzer) }.disabled(active)
+                        Button("Завершить приём") { model.stopStream(model.analyzer) }.disabled(!active)
+                        Button("Остановить сеанс") { model.stopSession() }.disabled(active || model.session?.state != "running")
+                    } else if model.isStandaloneRFExplorer {
                         let active = model.worker(for: model.analyzer?.id)?.alive == true
                         Button("Начать приём RF Explorer") { model.startStream(model.analyzer) }.disabled(active)
                         Button("Завершить приём RF Explorer") { model.stopStream(model.analyzer) }.disabled(!active)
@@ -253,7 +258,7 @@ struct NativeContinuityBar: View {
                         .accessibilityIdentifier("continuity.recording")
                     Text(archiveLabel(at: context.date))
                         .accessibilityIdentifier("continuity.archive")
-                    if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
+                    if model.allowsProjectControls(in: workspace) {
                         Text(guardLabel(verified: verified))
                             .accessibilityIdentifier("continuity.guard")
                     }
@@ -261,7 +266,7 @@ struct NativeContinuityBar: View {
                     Button("Диагностика") { details.toggle() }.controlSize(.mini)
                         .popover(isPresented: $details) {
                             VStack(alignment: .leading, spacing: 8) {
-                                if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) { Text(coverage(verified: verified)) }
+                                if model.allowsProjectControls(in: workspace) { Text(coverage(verified: verified)) }
                                 Text(model.eventStatus).textSelection(.enabled)
                                 if model.measurementSource != nil { Button("Исходное событие…") { model.exportMeasurementSource() } }
                             }.padding().frame(width: 380)
@@ -271,7 +276,7 @@ struct NativeContinuityBar: View {
                     if let analyzer = model.analyzer {
                         Text(analyzer.device + " · " + activity(analyzer.id, at: context.date)).accessibilityIdentifier("continuity.analyzer")
                     }
-                    if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
+                    if model.allowsProjectControls(in: workspace) {
                         if let receiver = model.receiver {
                             Text("AR-DV1 · " + activity(receiver.id, at: context.date)).accessibilityIdentifier("continuity.receiver")
                         }

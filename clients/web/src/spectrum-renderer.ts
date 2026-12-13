@@ -1,5 +1,6 @@
 import type { Comparison, DisplaySweep } from './types';
 import {
+  canvasSignalVertices,
   peakPosition,
   sourceLevels,
   traceVertices,
@@ -400,7 +401,9 @@ export class SpectrumRenderer {
     }
     if (this.sweep) {
       line(
-        traceVertices(this.sweep.frequencies_hz, this.sweep.levels, this.range, bounds),
+        gl
+          ? traceVertices(this.sweep.frequencies_hz, this.sweep.levels, this.range, bounds)
+          : canvasSignalVertices(this.sweep, this.range, bounds),
         this.colors.signal,
       );
       const peak = peakPosition(this.sweep, this.range, bounds);

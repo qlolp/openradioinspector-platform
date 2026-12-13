@@ -407,19 +407,22 @@ public struct PlatformStream: Decodable, Identifiable, Equatable, Sendable {
     private struct Settings: Decodable, Equatable, Sendable {
         let adapter: String?
         let surveyStepHz: Int?
+        let receiveProfile: String?
         struct FastScan: Decodable, Equatable, Sendable { let cyclic: Bool? }
         let fastScan: FastScan?
-        private enum Keys: CodingKey { case adapter, surveyStepHz, fastScan }
-        init(adapter: String) { self.adapter = adapter; surveyStepHz = nil; fastScan = nil }
+        private enum Keys: CodingKey { case adapter, surveyStepHz, fastScan, receiveProfile }
+        init(adapter: String) { self.adapter = adapter; surveyStepHz = nil; fastScan = nil; receiveProfile = nil }
         init(from decoder: Decoder) throws {
             // Other adapters can store their own JSON. Keep those sessions browsable.
             guard let fields = try? decoder.container(keyedBy: Keys.self) else {
                 adapter = ""
+                receiveProfile = nil
                 surveyStepHz = nil
                 fastScan = nil
                 return
             }
             adapter = fields.contains(.adapter) ? (try? fields.decode(String.self, forKey: .adapter)) ?? "" : nil
+            receiveProfile = fields.contains(.receiveProfile) ? (try? fields.decode(String.self, forKey: .receiveProfile)) ?? "" : nil
             surveyStepHz = try? fields.decode(Int.self, forKey: .surveyStepHz)
             fastScan = try? fields.decode(FastScan.self, forKey: .fastScan)
         }
@@ -463,6 +466,14 @@ public struct PlatformStream: Decodable, Identifiable, Equatable, Sendable {
         guard isDbmAnalyzer else { return false }
         if let adapter { return adapter == "tinysa-serial" || adapter == "tinysa-sim" }
         return ["tinysa", "tinysa ultra"].contains(device.lowercased())
+    }
+    public var isZS407: Bool {
+        isDbmAnalyzer && adapter == "tinysa-serial" && settings?.receiveProfile == PlatformTinySAProfile.zs407.rawValue
+    }
+    /// The absence of a profile is the legacy ZS405 contract. Never infer manual
+    /// control support from a label when the stream carries a different profile.
+    public var allowsTinySAControls: Bool {
+        isTinySAAnalyzer && (settings?.receiveProfile == nil || settings?.receiveProfile == PlatformTinySAProfile.zs405.rawValue)
     }
     public var tuneModes: [String] {
         capabilities.contains("hardware_decode") ? ["FM", "AM", "DMR", "TETRA"] : ["FM", "AM"]
@@ -829,6 +840,15 @@ public struct PlatformRFExplorerConfiguration: Equatable, Sendable {
     }
 }
 
+public enum PlatformTinySAProfile: String, Sendable {
+    case zs405 = "tinysa-ultra-zs405-receive-v1"
+    case zs407 = "tinysa-ultra-plus-zs407-receive-v1"
+
+    public static func supportsZS407(_ features: Set<String>) -> Bool {
+        features.contains("tinysa_zs407_receive") && features.contains("explicit_serial_adapters")
+    }
+}
+
 /// The conservative receive profile accepted by the shared core. These values
 /// configure a new session; constructing it never opens a device.
 public struct PlatformSerialReceiveConfiguration: Equatable, Sendable {
@@ -1074,9 +1094,17 @@ public final class PlatformClient: Sendable {
         try await createSerialSession(name: name, tinySAPort: tinySAPort, ardv1Port: receiverPort)
     }
 
+    public func requireZS407Support() async throws {
+        guard PlatformTinySAProfile.supportsZS407(try await workbenchFeatures()) else {
+            throw PlatformError.invalidCommand("Для ZS407 нужен узел с поддержкой приёма tinySA Ultra+ через USB.")
+        }
+        try Task.checkCancellation()
+    }
+
     public func createSerialSession(
         name: String, tinySAPort: String, ardv1Port: String = "",
         receive: PlatformSerialReceiveConfiguration = .init(), monitorReceiverProfile: Bool = false,
+        tinySAProfile: PlatformTinySAProfile = .zs405,
         beforePosting: (@Sendable () async throws -> Void)? = nil
     ) async throws -> PlatformSession {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -1102,12 +1130,22 @@ public final class PlatformClient: Sendable {
                 throw PlatformError.invalidCommand("Serial-профиль не должен использовать sim://")
             }
         }
+        if tinySAProfile == .zs407 {
+            guard targetPort.isEmpty, !monitorReceiverProfile else {
+                throw PlatformError.invalidCommand("Для ZS407 создайте отдельный сеанс с одним анализатором.")
+            }
+            // A configuration built from a scan plan may exceed the single-window bounds.
+            _ = try PlatformSerialReceiveConfiguration(startHz: receive.startHz, stopHz: receive.stopHz,
+                                                       points: receive.points, rbwHz: receive.rbwHz)
+            try await requireZS407Support()
+        }
         let analyzer = StreamDraft(
-            device: "tinySA Ultra", role: "spectrum_analyzer", levelUnit: "dBm",
+            device: tinySAProfile == .zs407 ? "tinySA Ultra+ ZS407" : "tinySA Ultra",
+            role: "spectrum_analyzer", levelUnit: "dBm",
             port: spectrumPort, capabilities: ["sweep", "waterfall"],
             settings: [
                 "adapter": .string("tinysa-serial"),
-                "receive_profile": .string("tinysa-ultra-zs405-receive-v1"),
+                "receive_profile": .string(tinySAProfile.rawValue),
                 "start_hz": .integer(receive.startHz),
                 "stop_hz": .integer(receive.stopHz),
                 "points": .integer(receive.points),
@@ -1120,7 +1158,14 @@ public final class PlatformClient: Sendable {
             streams.append(Self.secondaryReceiver(port: targetPort, monitorProfile: monitorReceiverProfile))
         }
         try await beforePosting?()
-        return try await post("/sessions", body: SessionDraft(name: trimmed, streams: streams))
+        let created: PlatformSession = try await post("/sessions", body: SessionDraft(name: trimmed, streams: streams))
+        if tinySAProfile == .zs407 {
+            guard !created.id.isEmpty, created.streams.count == 1, let stream = created.streams.first,
+                  !stream.id.isEmpty, stream.isZS407, PlatformExactID.same(stream.port, spectrumPort) else {
+                throw PlatformError.invalidResponse("Узел не подтвердил профиль или порт ZS407. Проверьте сеансы перед повтором.")
+            }
+        }
+        return created
     }
 
     private static func secondaryReceiver(port: String, monitorProfile: Bool) -> StreamDraft {

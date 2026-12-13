@@ -134,3 +134,31 @@ and frequency remain unchanged, including negative zero and decomposed IDs.
 An eight-source replay regression reproduces a second loss after Worker/application acknowledgement. In real Chromium, all eight sequential ACKs completed in one controlled parser publication. The two-slot projection marked A, B and H, leaving five undrawn sources. With the bounded transient FIFO, all eight draw markers were observed in order on distinct browser frames with actual Canvas pixels and the two original paint callbacks. Large overflows still exercise the maximum/newest policy and remain visible as coalesced work. The passive observer records final-epoch applied, evicted-before-presentation and coalesced-before-draw counters in each client's coverage report. These counters help diagnose missing IDs. Actual post-draw markers determine completeness and latency.
 
 The historical hosted ARM64 1,800-second run on revision `7b56972` received 53,977 of 54,000 render markers. No observer drops were reported, and p95 from offer to observed draw was 95.91 ms. That report predates per-source stage diagnostics. The new replay regression establishes a reachable loss path, while acceptance of the revised build still requires all 54,000 markers on each reference platform.
+
+## Canvas spectrum lines
+
+For a full, unclipped dBm view within the normal vertex budget, Canvas can
+stroke consecutive straight segments as a single segment. The check uses
+the original integer frequencies and unrounded levels of the display vector.
+It keeps endpoints, turns, the edges of a flat peak, repeated frequencies
+and frequency steps small enough to collapse in float32. A sloped run
+requires exact integer levels after multiplying by 65,536 and exact equality
+of two safe integer cross-products. There is no tolerance or quantization.
+The normal projection remains available for every other case. A bounded
+probe avoids the full check on noisy traces.
+
+Only the path sent to Canvas changes. The source vector, peak selection,
+waterfall, baseline overlays, WebGL, event order and both animation-frame
+callbacks are unchanged. Straightness is established before projection.
+Chromium can antialias a long stroke differently from adjacent short strokes,
+so this preserves source geometry without promising an identical raster.
+
+A local MacBook Air check used one offline software Canvas (1176 × 206)
+and a one-pixel read after every stroke. With the 4096-point synthetic
+producer and the normal display budget, the mean vertex count over 128
+phases fell from 2046.02 to 68.88. Median time per stroke over nine
+128-frame batches after warmup fell from 0.550 to 0.142 ms. Two noisy
+fixtures kept every vertex and matched the original pixels. Their times
+changed from 7.44 to 7.35 ms and from 8.20 to 8.28 ms. These measurements
+exclude browser composition, other panels, acquisition and the display
+receipt. The three-client ARM64 trial remains necessary.
