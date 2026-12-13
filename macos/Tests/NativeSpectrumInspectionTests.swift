@@ -75,6 +75,8 @@ import SpektrKomandy
         let a = try sweep(start: "2026-11-14T23:59:59.500Z", end: "2026-11-15T00:00:01.250Z")
         #expect(NativeSpectrumTimeline([a]).duration == 1.75)
         #expect(NativeSpectrumInspection.interval(a).contains("23:59:59.500"))
+        let b = try sweep(start: "2026-11-15T02:59:59.123456+03:00", end: "2026-11-15T03:00:00.000001+03:00")
+        #expect(NativeSpectrumInspection.interval(b) == "2026-11-14 23:59:59.123456–2026-11-15 00:00:00.000001 UTC")
     }
     @Test func timelineRetainsPrecisionOfDeviceTimestamps() throws {
         let start = try #require(NativeSpectrumTimeline.date("2026-11-15T21:52:53+03:00"))
@@ -114,6 +116,24 @@ import SpektrKomandy
         #expect(NativeSpectrumInspection.peaks(in: a, range: 300...700).first == 5)
         #expect(a.levels[1] == -50)
     }
+    @Test func spectrumLabelsDoNotClaimLiveDataInHistoryOrWhenStale() {
+        #expect(NativeSpectrumStatus(history: true, paused: true, receiving: true, stale: false, hasSamples: true) == .archive)
+        #expect(NativeSpectrumStatus(history: false, paused: true, receiving: true, stale: false, hasSamples: true) == .paused)
+        #expect(NativeSpectrumStatus(history: false, paused: false, receiving: true, stale: true, hasSamples: true) == .last)
+        #expect(NativeSpectrumStatus(history: false, paused: false, receiving: false, stale: false, hasSamples: true) == .last)
+        #expect(NativeSpectrumStatus(history: false, paused: false, receiving: true, stale: false, hasSamples: false) == .waiting)
+        #expect(NativeSpectrumStatus(history: false, paused: false, receiving: false, stale: true, hasSamples: false) == .empty)
+        #expect(NativeSpectrumStatus(history: false, paused: false, receiving: true, stale: false, hasSamples: true) == .receiving)
+    }
+
+    @Test func readoutIncludesTheUnroundedSourceAndItsInterval() throws {
+        let source = try sweep(frequencies: [100_000_001, 100_000_002], levels: [-101.12345678, -99.123])
+        let sample = NativeSpectrumSample(sweep: source, bin: 0)
+        #expect(sample.readout.contains(MeasurementText.hertz(100_000_001)))
+        #expect(sample.readout.contains("-101.12345678 дБм"))
+        #expect(sample.readout.contains("UTC"))
+    }
+
     @Test func markersRetainRawSamplesAndDeltaUsesSweepEndpoints() throws {
         let first = try sweep()
         let second = try sweep("two", start: "2026-11-14T12:00:05Z", end: "2026-11-14T12:00:09Z")
