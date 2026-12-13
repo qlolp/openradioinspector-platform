@@ -1,6 +1,5 @@
 """Build and verify private pilot packages from a clean, pinned checkout."""
 import argparse
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,6 +9,11 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+if __package__:
+    from .pilot_toolchain import sha256_file as digest
+else:
+    from pilot_toolchain import sha256_file as digest
 
 ROOT = Path(__file__).resolve().parents[2]
 PLATFORMS = {
@@ -29,11 +33,6 @@ DISTRIBUTION_ARTIFACTS = {
     "pi": "OpenRadioInspector-0.4.0-pi-arm64.deb",
     "linux-amd64": "OpenRadioInspector-0.4.0-linux-amd64.deb",
 }
-
-
-def digest(path):
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
 def _validate_signing_target(target, signing):

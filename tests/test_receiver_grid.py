@@ -263,7 +263,7 @@ class ReceiverGridTests(unittest.TestCase):
             ports = {r: dict(loss_db=4,reference_uncertainty_db=.6) for r in ROLES}
             rfref.write_text(json.dumps(dict(source='test source',frequency_hz=LOW,source_output_dbm=-70,
                                              ports=ports,interval=times)))
-            start, end = (datetime.fromisoformat(value) for value in times.values())
+            start, end = (datetime.fromisoformat(value.replace('Z', '+00:00')) for value in times.values())
             def record(role, name, late):
                 offset = timedelta(seconds=10 if late else 0)
                 row = dict(id=name,session_id='s',stream_id=role,interval=times)

@@ -202,6 +202,12 @@ class MonitoringTkTests(unittest.TestCase):
         if hasattr(self, 'root'):
             self.root.destroy()
 
+    def test_empty_selection_cannot_address_a_project_or_history_item(self):
+        self.panel.choice.set('')
+        self.panel.history_choice.set('')
+        self.assertIsNone(self.panel.selected())
+        self.assertIsNone(self.panel._history_item())
+
     def complete(self, response=None):
         operation, callback = self.pending.pop(0)
         if response is not None:
@@ -315,7 +321,7 @@ class MonitoringTkTests(unittest.TestCase):
     def test_audio_input_requires_explicit_selection_and_confirmation(self):
         self.panel.audio_inputs()
         self.complete(dict(available=True, devices=[dict(index=4, name='LISTEN', input_channels=1)], reason=None))
-        self.assertEqual(self.panel.audio_choice.current(), -1)
+        self.assertEqual(self.panel.audio_choice.get(), '')
         self.panel.configure_receiver()
         self.assertEqual(self.pending, [])
         self.panel.audio_choice.current(0)
