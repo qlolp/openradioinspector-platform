@@ -121,13 +121,15 @@ class HttpFixture:
             response=connection.getresponse()
             return response.status,json.loads(response.read())
         finally:connection.close()
-    def arm(self):
+    def prepare_arm(self):
         session=self.sessions.create_session(simulated_session_payload())
         project=self.monitoring.create(dict(name='Synthetic',site='Fixture',session_id=session.id))
         for index in range(20):self.sessions.ingest_sweep(sweep(index,session=session.id,stream=session.streams[0].id))
         self.monitoring.create_baseline(project['id'],dict(name='Quiet',location='Fixture',confirm=True))
         self.monitoring.update_settings(project['id'],{'autostart':True})
-        return self.monitoring.arm(project['id'],{})
+        return project['id']
+    def arm(self):
+        return self.monitoring.arm(self.prepare_arm(),{})
 
 
 class RuntimeBridgeTests(unittest.TestCase):
@@ -261,8 +263,14 @@ class RuntimeBridgeTests(unittest.TestCase):
         self.assertTrue(project['resume_requested']);self.assertTrue(project['autostart'])
     def test_previously_admitted_arm_aborts_unacknowledged_cutover_after_drain(self):
         fixture=HttpFixture(self,self.directory,self.env)
+        # Only the admitted arm belongs inside the race. Building a baseline
+        # involves 20 durable writes and can outlive the HTTP timeout on Windows.
+        project_id = fixture.prepare_arm()
         def arm_later():
-            fixture.entered.set();fixture.release.wait(3);fixture.arm()
+            fixture.entered.set()
+            if not fixture.release.wait(3):
+                raise TimeoutError('arm was not released')
+            fixture.monitoring.arm(project_id,{})
         fixture.mutate=arm_later
         replies=[]
         admitted=threading.Thread(target=lambda:replies.append(fixture.request('POST','/arm',{})))
@@ -270,6 +278,8 @@ class RuntimeBridgeTests(unittest.TestCase):
         self.assertTrue(fixture.entered.wait(2))
         self.assertEqual(fixture.request('POST',SHUTDOWN,shutdown_payload('cutover'))[0],202)
         fixture.release.set();admitted.join(4)
+        self.assertFalse(admitted.is_alive())
+        self.assertEqual(replies, [(200, {'ok': True})])
         deadline=time.monotonic()+3
         while not fixture.bridge.status()['ready'] and time.monotonic()<deadline:time.sleep(.01)
         self.assertTrue(fixture.bridge.status()['guard_armed'])

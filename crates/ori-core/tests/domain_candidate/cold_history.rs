@@ -1,9 +1,13 @@
 //! The independent Python history reader produced the exact-value fingerprints in this fixture.
 use super::Server;
+use ori_runtime::{archive_location::prepare_destination, lease::check_private_input};
 use rusqlite::{Connection, params};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::{fs, path::Path};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+};
 
 const CATALOG: &str = include_str!("../../../../radioinspector/history_catalog.sql");
 const DAY: &str = include_str!("../../../../radioinspector/history_day.sql");
@@ -12,6 +16,20 @@ const BASE: &str = "/api/v1/sessions/cold-session/archive";
 const LOCK_PROBE_RECEIPT: &str = "exclusive writer rejected by the held shared lock";
 const SWEEP: &str = "kind=sweep&source_id=sweep-precise";
 const OBS: &str = "kind=observation&source_id=ar-zero";
+
+fn private_node(directory: &tempfile::TempDir) -> PathBuf {
+    // Only resolve our own scratch directory (/var is a symlink on macOS).
+    let parent = directory.path();
+    #[cfg(unix)]
+    let parent = parent.canonicalize().unwrap();
+    let root = parent.join("node");
+    // On Windows the temp directory may grant access to other users. Have
+    // the runtime create a protected, inheritable owner-only DACL before SQLite
+    // creates either the catalog or the restored files. Readonly alone cannot do this.
+    prepare_destination(&root).expect("create a private local archive node");
+    check_private_input(&root, true).expect("private cold-history node");
+    root
+}
 
 fn mode(path: &Path, bits: u32) {
     let mut permissions = fs::metadata(path).unwrap().permissions();
@@ -44,9 +62,11 @@ fn new_catalog(root: &Path) -> Connection {
         .unwrap();
     catalog.execute_batch(CATALOG).unwrap();
     mode(&path, 0o600);
+    check_private_input(&path, false).expect("private cold-history catalog");
     let local = root.join("cold-restored");
     fs::create_dir(&local).unwrap();
     mode(&local, 0o700);
+    check_private_input(&local, true).expect("private restore directory");
     catalog
 }
 
@@ -142,6 +162,7 @@ fn add_lineage(root: &Path, catalog: &Connection, index: usize, oversize: bool) 
     let target = root.join("cold-restored").join(format!("{sha}.sqlite"));
     fs::rename(&staging, &target).unwrap();
     mode(&target, 0o400);
+    check_private_input(&target, false).expect("private restored day");
     catalog
         .execute("INSERT INTO nodes(name) VALUES(?)", [l("node")])
         .unwrap();
@@ -183,7 +204,7 @@ async fn get(server: &Server, action: &str, query: &str) -> (u16, Value) {
 #[tokio::test]
 async fn cold_catalog_no_creation_wrong_format_and_reader_lock() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = &private_node(&directory);
     let server = Server::start(root).await;
     let file = root.join("cold-history.sqlite");
     for _ in 0..2 {
@@ -253,7 +274,7 @@ fn cold_writer_lock_probe() {
 #[tokio::test]
 async fn cold_original_exact_verification_and_scope_survive_hot_session_removal() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = &private_node(&directory);
     let server = Server::start(root).await;
     let catalog = new_catalog(root);
     let sha = add_lineage(root, &catalog, 0, false);
@@ -375,13 +396,13 @@ async fn cold_original_exact_verification_and_scope_survive_hot_session_removal(
     let (status, error) = get(&server, "original", &raw).await;
     assert_eq!(status, 409, "{error}");
     assert_eq!(error["error"]["code"], "restored_original_mismatch");
+    let link = root.join("second-link");
+    fs::hard_link(&path, &link).unwrap();
+    let (_, r) = get(&server, "locations", SWEEP).await;
+    assert_eq!(r["data"]["restored_copy_status"], "untracked");
+    assert_eq!(get(&server, "original", &raw).await.0, 404);
     #[cfg(unix)]
     {
-        let link = root.join("second-link");
-        fs::hard_link(&path, &link).unwrap();
-        let (_, r) = get(&server, "locations", SWEEP).await;
-        assert_eq!(r["data"]["restored_copy_status"], "untracked");
-        assert_eq!(get(&server, "original", &raw).await.0, 404);
         fs::remove_file(&path).unwrap();
         std::os::unix::fs::symlink(&link, &path).unwrap();
         assert_eq!(get(&server, "original", &raw).await.0, 404);
@@ -392,7 +413,7 @@ async fn cold_original_exact_verification_and_scope_survive_hot_session_removal(
 #[tokio::test]
 async fn cold_conflicting_lineages_beyond_location_limit_require_explicit_selection() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = &private_node(&directory);
     let server = Server::start(root).await;
     let catalog = new_catalog(root);
     let north = add_lineage(root, &catalog, 0, false);
@@ -453,7 +474,7 @@ async fn cold_conflicting_lineages_beyond_location_limit_require_explicit_select
 #[tokio::test]
 async fn cold_oversize_original_is_explicit_and_other_originals_are_available() {
     let directory = tempfile::tempdir().unwrap();
-    let root = directory.path();
+    let root = &private_node(&directory);
     let server = Server::start(root).await;
     let catalog = new_catalog(root);
     let sha = add_lineage(root, &catalog, 0, true);
