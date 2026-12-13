@@ -1,5 +1,7 @@
 # Concurrent background work on one replay Core
 
+The [private two-stand procedure](private-stand-stability.md) covers startup isolation, partial timing evidence, and two consecutive 1,800-second runs per native host.
+
 This trusted operator fixture composes the existing benchmark producer and
 three passive Chromium clients with one Core backup, one live raw NDJSON export
 and one real public History summary job. It adds no production HTTP route or
