@@ -13,7 +13,7 @@ import java.util.UUID
 
 internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kind).apply {
     when (kind) {
-        "rf_explorer_survey", "rf_explorer_sweep", "tinysa_rx", "ardv1_range" -> {
+        "rf_explorer_survey", "rf_explorer_sweep", "tinysa_rx", "tinysa_zs407_rx", "ardv1_range" -> {
             if (kind != "rf_explorer_sweep" || startHz != 0L || stopHz != 0L) {
                 put("start_hz", startHz)
                 put("stop_hz", stopHz)

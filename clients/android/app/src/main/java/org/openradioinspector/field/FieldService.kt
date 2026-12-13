@@ -20,12 +20,12 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Binder
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -101,8 +101,7 @@ class FieldService : Service() {
         requireNotNull(getSystemService(NotificationManager::class.java)).createNotificationChannel(
             NotificationChannel(CHANNEL, "Полевые измерения", NotificationManager.IMPORTANCE_LOW))
         val filter = IntentFilter(USB_PERMISSION).apply { addAction(UsbManager.ACTION_USB_DEVICE_DETACHED) }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-        else registerReceiver(receiver, filter)
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         writer.execute {
             val sessions = FieldArchive.list(root)
             val errors = sessions.filter { it !in openSessions }.mapNotNull {

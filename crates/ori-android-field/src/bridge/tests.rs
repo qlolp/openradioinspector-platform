@@ -1,5 +1,6 @@
 //! Scripted instrument peers on the same connected-socket boundary Kotlin supplies.
 use super::Session;
+use ori_instruments::{RECEIVE_PROFILE, ZS407_RECEIVE_PROFILE};
 use serde_json::{Value, json};
 use std::{
     io::{BufRead, BufReader, Read, Write},
@@ -35,6 +36,9 @@ fn validates_entire_plan_before_sending_bytes() {
         json!({"kind":"rf_explorer_survey","step_hz":1000}),
         json!({"kind":"tinysa_rx","start_hz":100000,"stop_hz":800000001,"points":2,"rbw_hz":10000}),
         json!({"kind":"tinysa_rx","generator":true}),
+        json!({"kind":"tinysa_zs407_rx","start_hz":100000,"stop_hz":800000001,"points":2,"rbw_hz":10000}),
+        json!({"kind":"tinysa_zs407_rx","start_hz":100000,"stop_hz":800000000,"points":291,"rbw_hz":10000}),
+        json!({"kind":"tinysa_zs407_rx","start_hz":100000,"stop_hz":800000000,"points":2,"rbw_hz":30000,"generator":true}),
         json!({"kind":"raw_command","command":"RE1"}),
     ] {
         let (socket, mut peer) = UnixStream::pair().unwrap();
@@ -105,45 +109,112 @@ fn rf_sweep_and_survey_use_readback_and_preserve_each_source_window() {
     }
 }
 
-#[test]
-fn verified_tinysa_uses_only_the_monitoring_command_sequence() {
-    let (mut session, peer) = session(
-        json!({"kind":"tinysa_rx","start_hz":100000000,"stop_hz":101000000,"points":3,"rbw_hz":10000}),
-    );
-    let worker = thread::spawn(move || {
+const ULTRA: &str = "tinySA Ultra ZS405";
+const PLUS: &str = "tinySA ULTRA+ ZS407";
+const FW405: &str = "tinySA4_v1.4-235-gea71dfd";
+const FW407_217: &str = "tinySA4_v1.4-217-gc5dd31f\r\nHW Version:V0.5.4 max2871";
+const FW407_347: &str = "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871";
+
+fn tiny_session(kind: &str) -> (Session, UnixStream) {
+    session(json!({"kind":kind,"start_hz":100000000,"stop_hz":101000000,"points":3,"rbw_hz":10000}))
+}
+
+fn tiny_peer(
+    peer: UnixStream,
+    info: &'static str,
+    firmware: &'static str,
+    accepted: bool,
+) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
         let mut io = BufReader::new(peer);
         for (request, body) in [
-            ("info", "tinySA Ultra ZS405\r\n"),
-            ("version", "tinySA4_v1.4-235-gea71dfd\r\n"),
-            ("deviceid", "synthetic\r\n"),
-            ("output off", ""),
-            ("mode input", ""),
-            ("lna off", ""),
-            ("attenuate auto", ""),
-            ("rbw 10", ""),
-            ("calc off", ""),
-            (
-                "scan 100M 101M 3 3",
-                "100000000 -90 0\r\n100500000 -42.5 0\r\n101000000 -80 0\r\n",
-            ),
+            ("info", info),
+            ("version", firmware),
+            ("deviceid", "synthetic"),
         ] {
             assert_eq!(command(&mut io), request);
-            write!(io.get_mut(), "{request}\r\n{body}ch> ").unwrap();
+            write!(io.get_mut(), "{request}\r\n{body}\r\nch> ").unwrap();
         }
+        if accepted {
+            for request in [
+                "output off",
+                "mode input",
+                "lna off",
+                "attenuate auto",
+                "rbw 10",
+                "calc off",
+            ] {
+                assert_eq!(command(&mut io), request);
+                write!(io.get_mut(), "{request}\r\nch> ").unwrap();
+            }
+            let scan = "scan 100M 101M 3 3";
+            assert_eq!(command(&mut io), scan);
+            write!(
+                io.get_mut(),
+                "{scan}\r\n100000000 -90 0\r\n100500000 -42.5 0\r\n101000000 -80 0\r\nch> "
+            )
+            .unwrap();
+        }
+        // Neither closing nor retrying a rejected identity may write another command.
         assert_eq!(io.read(&mut [0; 32]).unwrap(), 0);
-    });
-    let sample = next(&mut session);
-    assert_eq!(sample["levels"], json!([-90.0, -42.5, -80.0]));
-    assert_eq!(
-        sample["interval"]["started_at"]
-            .as_str()
-            .unwrap()
-            .chars()
-            .last(),
-        Some('Z')
-    );
-    session.close().unwrap();
-    worker.join().unwrap();
+    })
+}
+
+#[test]
+fn verified_tinysa_uses_only_the_monitoring_command_sequence() {
+    for (kind, info, firmware, profile) in [
+        ("tinysa_rx", ULTRA, FW405, RECEIVE_PROFILE),
+        ("tinysa_zs407_rx", PLUS, FW407_217, ZS407_RECEIVE_PROFILE),
+        ("tinysa_zs407_rx", PLUS, FW407_347, ZS407_RECEIVE_PROFILE),
+    ] {
+        let (mut session, peer) = tiny_session(kind);
+        let worker = tiny_peer(peer, info, firmware, true);
+        let sample = next(&mut session);
+        assert_eq!(sample["settings"]["receive_profile"], profile);
+        assert_eq!(
+            sample["settings"]["device_identity"],
+            json!({
+                "info": info, "firmware": firmware.replace("\r\n", "\n"), "deviceid":"synthetic"
+            })
+        );
+        assert_eq!(
+            sample["frequencies_hz"],
+            json!([100000000, 100500000, 101000000])
+        );
+        assert_eq!(sample["levels"], json!([-90.0, -42.5, -80.0]));
+        assert_eq!(sample["level_unit"], "dBm");
+        assert!(
+            sample["interval"]["started_at"]
+                .as_str()
+                .unwrap()
+                .ends_with('Z')
+        );
+        session.close().unwrap();
+        session.close().unwrap();
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn tinysa_profiles_never_fall_back_or_configure_unverified_hardware() {
+    for (kind, info, firmware) in [
+        ("tinysa_rx", PLUS, FW407_347),
+        ("tinysa_zs407_rx", ULTRA, FW405),
+        ("tinysa_zs407_rx", PLUS, FW405),
+        ("tinysa_zs407_rx", PLUS, "tinySA4_v1.4-347-gb87432b"),
+        (
+            "tinysa_zs407_rx",
+            PLUS,
+            "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.4.5.1",
+        ),
+    ] {
+        let (mut session, peer) = tiny_session(kind);
+        let worker = tiny_peer(peer, info, firmware, false);
+        assert!(session.next().is_err());
+        assert!(session.next().is_err());
+        session.close().unwrap();
+        worker.join().unwrap();
+    }
 }
 
 fn receiver_peer(peer: UnixStream) -> thread::JoinHandle<()> {
