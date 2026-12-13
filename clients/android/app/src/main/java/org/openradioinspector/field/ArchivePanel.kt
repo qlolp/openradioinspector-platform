@@ -133,6 +133,7 @@ internal fun ArchiveDetail(reader: SessionReview, export: (() -> Unit)? = null) 
         }
     }
     info?.let { Text(listOf(profileName(it.profile), it.started).filter { part -> part.isNotEmpty() }.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall) }
+    GuardJournal(reader) { open(ReviewKind.DATA, source = it, observation = false) }
     if (export != null) {
         var preview by remember(reader) { mutableStateOf(false) }
         OutlinedButton(onClick = { preview = true }, modifier = Modifier.fillMaxWidth()) {

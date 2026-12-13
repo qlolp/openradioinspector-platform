@@ -16,6 +16,13 @@ pub(crate) enum Plan {
     },
     TinysaRx(ReceiveConfig),
     TinysaZs407Rx(ReceiveConfig),
+    TinysaZs407Survey {
+        start_hz: u64,
+        stop_hz: u64,
+        step_hz: u64,
+        rbw_hz: u32,
+        ultra: bool,
+    },
     Ardv1Single {
         #[serde(default = "tune_default")]
         settle_ms: u64,

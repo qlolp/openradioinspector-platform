@@ -158,5 +158,32 @@ pub extern "system" fn Java_org_openradioinspector_field_NativeCapture_close<'a>
         .resolve::<ThrowRuntimeExAndDefault>()
 }
 
+/// Evaluate an already received RX window. No handles, USB access or shared detector state.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_openradioinspector_field_NativeCapture_guardStep<'a>(
+    mut entry: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    previous: JString<'a>,
+    sweep: JString<'a>,
+    learn: i32,
+    margin: i32,
+) -> JString<'a> {
+    entry
+        .with_env(|env| {
+            let previous = previous.try_to_string(env)?;
+            let sweep = sweep.try_to_string(env)?;
+            let result = ori_monitoring::field_guard::step(
+                (!previous.is_empty()).then_some(previous.as_str()),
+                &sweep,
+                learn.try_into().unwrap_or(0),
+                margin.into(),
+            )
+            .map_err(io::Error::other);
+            let json = report(env, result)?;
+            env.new_string(json)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
 #[cfg(test)]
 mod tests;

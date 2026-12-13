@@ -65,6 +65,7 @@ class FieldService : Service() {
     }
 
     private val events = MutableStateFlow(FieldState())
+    private val guardNotifier by lazy { GuardNotifier(this) }
     val state: StateFlow<FieldState> get() = events
     private val main = Handler(Looper.getMainLooper())
     private val root get() = File(filesDir, "field")
@@ -228,7 +229,17 @@ class FieldService : Service() {
                                 waterfall = if (sample.receiver == null) (previous + listOf(sample.values)).takeLast(64) else emptyList(),
                                 receiverSamples = sample.receiver?.let { (current.receiverSamples + it).takeLast(256) }
                                     ?: current.receiverSamples,
-                                progress = sample.progress, total = sample.total)
+                                progress = sample.progress, total = sample.total,
+                                guard = sample.guard,
+                                guardRecent = sample.guard?.let { (it.hits.asReversed() + current.guardRecent).take(12) }
+                                    ?: emptyList())
+                        }
+                        sample.guard?.takeIf { it.hits.isNotEmpty() }?.let { frame ->
+                            try {
+                                guardNotifier.announce(frame)
+                            } catch (_: RuntimeException) {
+                                events.update { it.copy(guardNotificationError = true) }
+                            }
                         }
                         if (!job.config.continuous && job.config.passComplete(sample.progress, sample.total)) break
                     }

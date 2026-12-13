@@ -75,6 +75,35 @@ class OperatorScreenTest {
         assertEquals(filename, intent.getStringExtra(Intent.EXTRA_TITLE))
     }
 
+    @Test fun guardJournalOpensTheAlertSweepAndItsBandLabel() {
+        val field = File(instrument.targetContext.filesDir, "field")
+        val session = UUID.randomUUID().toString()
+        val config = FieldConfig(7, "tinysa", 100_000_000L, 100_800_000L, 100_000L,
+            points = 9, kind = "tinysa_zs407_rx", continuous = true, rbwHz = 30_000, guardLearn = 4)
+        val fixture = FieldGuardInstrumentedTest()
+        try {
+            val source = FieldArchive.create(field, session, FieldDevice(7, "synthetic", listOf("tinysa")), config).use { store ->
+                for (seq in 1..4) store.measurement(fixture.fixture(config, seq, false), config)
+                val sample = store.measurement(fixture.fixture(config, 5, true), config)
+                store.measurement(fixture.fixture(config, 6, true), config)
+                store.finish(null)
+                sample.id
+            }
+            ActivityScenario.launch(MainActivity::class.java).use {
+                click("Архив")
+                awaitNode(session)
+                click("Журнал охраны · 1")
+                awaitNode("Новое превышение · 100,7 МГц")
+                click("Открыть свип")
+                awaitNode("Все измерения", scroll = true)
+                awaitNode("100–100,8 МГц · FM", scroll = true)
+                awaitNode(source, scroll = true)
+            }
+        } finally {
+            File(field, session).deleteRecursively()
+        }
+    }
+
     @Test fun cancellingTheExportPreviewKeepsTheSessionAndSkipsThePicker() {
         val field = File(instrument.targetContext.filesDir, "field")
         val session = UUID.randomUUID().toString()

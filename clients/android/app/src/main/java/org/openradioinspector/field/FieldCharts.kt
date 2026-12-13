@@ -11,6 +11,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
@@ -30,10 +31,11 @@ private val plotGrid = Color(0xff283744)
 private val traceColor = Color(0xff7dddc6)
 
 @Composable
-internal fun SeriesPlot(x: List<Long>, y: List<Double>, description: String) {
+internal fun SeriesPlot(x: List<Long>, y: List<Double>, description: String, thresholds: List<Double> = emptyList()) {
     if (x.isEmpty() || x.size != y.size || y.any { !it.isFinite() }) return
-    val low = y.min()
-    val high = y.max()
+    val limit = thresholds.takeIf { it.size == y.size && it.all(Double::isFinite) }
+    val low = minOf(y.min(), limit?.min() ?: y.min())
+    val high = maxOf(y.max(), limit?.max() ?: y.max())
     val left = x.min()
     val right = x.max()
     Canvas(Modifier.fillMaxWidth().height(145.dp).background(plotBackground)
@@ -45,13 +47,49 @@ internal fun SeriesPlot(x: List<Long>, y: List<Double>, description: String) {
             drawLine(plotGrid, Offset(col, 0f), Offset(col, size.height))
         }
         val path = Path()
+        val boundary = Path()
+        fun position(value: Double) = if (high == low) size.height / 2
+            else 2f + (size.height - 4f) * ((high - value) / (high - low)).toFloat()
         x.indices.forEach { i ->
             val px = if (right == left) size.width / 2 else size.width * ((x[i] - left).toDouble() / (right - left)).toFloat()
-            val py = if (high == low) size.height / 2 else 2f + (size.height - 4f) * ((high - y[i]) / (high - low)).toFloat()
+            val py = position(y[i])
+            if (limit != null) {
+                if (i == 0) boundary.moveTo(px, position(limit[i])) else boundary.lineTo(px, position(limit[i]))
+            }
             if (i == 0) path.moveTo(px, py) else path.lineTo(px, py)
             if (x.size == 1) drawCircle(traceColor, 3.dp.toPx(), Offset(px, py))
         }
+        if (limit != null) drawPath(boundary, Color(0xffffb754), style = Stroke(1.5.dp.toPx()))
         drawPath(path, traceColor, style = Stroke(2.dp.toPx()))
+    }
+}
+
+private val bandColors = listOf(Color(0xff70dcc2), Color(0xff93b8ff), Color(0xffffca84), Color(0xffeda0d6))
+
+@Composable
+private fun BandScale(left: Long, right: Long) {
+    if (right <= left) return
+    val bands = remember(left, right) { GuardBands.spans(left, right) }
+    if (bands.isEmpty()) return
+    Canvas(Modifier.fillMaxWidth().height(7.dp).background(plotBackground)) {
+        fun position(hz: Long) = size.width * ((hz - left).toDouble() / (right - left)).toFloat()
+        bands.forEachIndexed { index, band ->
+            val start = position(band.startHz)
+            drawRect(bandColors[index % bandColors.size], Offset(start, 0f),
+                Size(position(band.stopHz) - start, size.height))
+        }
+    }
+    var expanded by remember { mutableStateOf(false) }
+    bands.take(if (expanded) bands.size else 3).forEachIndexed { index, band ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(10.dp).background(bandColors[index % bandColors.size]))
+            Spacer(Modifier.width(6.dp))
+            Text("${showMHz(band.startHz)}–${showMHz(band.stopHz)} МГц · ${band.label}",
+                style = MaterialTheme.typography.bodySmall)
+        }
+    }
+    if (bands.size > 3) androidx.compose.material3.TextButton({ expanded = !expanded }) {
+        Text(if (expanded) "Свернуть подписи" else "Все участки · ${bands.size}")
     }
 }
 
@@ -64,12 +102,20 @@ internal fun unitLabel(unit: String) = when (unit.lowercase()) {
 internal fun archivedLevel(value: Double) = value.toString().removeSuffix(".0").replace('.', ',')
 
 @Composable
-internal fun SpectrumPanel(x: List<Long>, y: List<Double>, unit: String, history: List<List<Double>>) {
+internal fun SpectrumPanel(x: List<Long>, y: List<Double>, unit: String, history: List<List<Double>>,
+    thresholds: List<Double> = emptyList()) {
     if (x.isEmpty() || x.size != y.size) return
     val peak = y.indices.maxBy { y[it] }
     Text("Спектр", style = MaterialTheme.typography.titleMedium)
     Text("Пик ${level(y[peak])} ${unitLabel(unit)}  ·  ${showMHz(x[peak])} МГц")
-    SeriesPlot(x, y, "Спектр по частоте, ${unitLabel(unit)}")
+    val compared = thresholds.size == y.size
+    if (compared) Text("Бирюзовый — сигнал · оранжевый — порог появления",
+        style = MaterialTheme.typography.bodySmall)
+    SeriesPlot(x, y, "Спектр по частоте, ${unitLabel(unit)}", thresholds)
+    BandScale(x.first(), x.last())
+    Text(GuardBands.hint(x[peak]), style = MaterialTheme.typography.bodySmall)
+    if (compared) Text("Порог на частоте пика · ${level(thresholds[peak])} дБм",
+        style = MaterialTheme.typography.bodySmall)
     Text("${showMHz(x.first())} – ${showMHz(x.last())} МГц  ·  ${y.size} точек  ·  " +
         "${level(y.min())}…${level(y.max())} ${unitLabel(unit)}", style = MaterialTheme.typography.bodySmall)
     if (history.isEmpty()) return

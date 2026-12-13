@@ -198,6 +198,11 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
     var mode by rememberSaveable { mutableStateOf("FM") }
     var gps by rememberSaveable { mutableStateOf(false) }
     var continuous by rememberSaveable { mutableStateOf(false) }
+    var guardEnabled by rememberSaveable { mutableStateOf(false) }
+    var guardForm by rememberSaveable { mutableStateOf(GuardForm()) }
+    val guard = guardForm.takeIf { guardEnabled && kind == "tinysa_zs407_rx" }
+    val surveying = guard?.survey == true
+    var ultraApproved by remember(deviceId, kind, guard) { mutableStateOf(false) }
     var advanced by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf("") }
     val context = LocalContext.current
@@ -211,6 +216,7 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
     fun selectDevice(id: Int) {
         val selected = devices.firstOrNull { it.id == id } ?: return
         deviceId = id
+        guardEnabled = false
         profile = selected.profiles.singleOrNull().orEmpty()
         kind = kindsFor(profile).firstOrNull().orEmpty()
         error = ""
@@ -249,20 +255,39 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                 Choice(label, scanLabels.getValue(kind),
                     kinds.map { it to scanLabels.getValue(it) }, enabled) {
                     kind = it
+                    guardEnabled = false
                     error = ""
                 }
             } else {
                 Text("${profileName(profile)} · ${scanLabels.getValue(kind)}")
             }
-            if (profile == "tinysa") {
+            if (profile == "tinysa" && !surveying) {
                 Text("Выберите модель вручную. Спектр в одном окне от 0,1 до 800 МГц.",
                     style = MaterialTheme.typography.bodySmall)
+            }
+            if (kind == "tinysa_zs407_rx") {
+                Toggle("Обучение и охрана", guardEnabled, enabled) {
+                    guardEnabled = it
+                    error = ""
+                }
+                if (guard != null) {
+                    GuardSetup(guard, enabled) {
+                        guardForm = it
+                        error = ""
+                    }
+                    if (guard.requiresUltra) {
+                        Toggle("Разрешаю включить Ultra для этого сеанса", ultraApproved, enabled) {
+                            ultraApproved = it
+                            error = ""
+                        }
+                    }
+                }
             }
             if (kind == "ardv1_list") {
                 OutlinedTextField(frequencies, { frequencies = it }, enabled = enabled,
                     label = { Text("Частоты, МГц") }, supportingText = { Text("Разделитель — пробел, строка или ;") },
                     modifier = Modifier.fillMaxWidth())
-            } else if (kind != "rf_explorer_sweep" || !followWindow) {
+            } else if (!surveying && (kind != "rf_explorer_sweep" || !followWindow)) {
                 val rf = profile == "rfexplorer"
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NumberField(if (kind == "ardv1_single") "Частота, МГц" else "От, МГц", if (rf) rfStart else start,
@@ -277,7 +302,7 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                 Text("Время прохода · нет измерений для этой настройки", style = MaterialTheme.typography.bodySmall)
             }
             if (kind == "ardv1_range") NumberField("Шаг, Гц", step, { step = it }, enabled)
-            if (kind != "rf_explorer_survey") {
+            if (!surveying && kind != "rf_explorer_survey") {
                 val summary = when (profile) {
                     "tinysa" -> "Точек · $points   Полоса · ${rbw.toInt() / 1000} кГц"
                     "ardv1" -> "${if (kind == "ardv1_range") "FM" else mode} · $baud бод · $settle мс"
@@ -299,7 +324,7 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                     "Для 112 точек подходит окно 433–434,11 МГц.",
                     style = MaterialTheme.typography.bodySmall)
             }
-            if (advanced && profile == "tinysa") {
+            if (advanced && !surveying && profile == "tinysa") {
                 NumberField("Точки спектра (2–290)", points, { points = it }, enabled)
                 Choice("Полоса разрешения", "${rbw.toInt() / 1000} кГц",
                     listOf("10000" to "10 кГц", "30000" to "30 кГц"), enabled) { rbw = it }
@@ -312,7 +337,7 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                 else Choice("Демодуляция", mode, modes.map { it to it }, enabled) { mode = it }
                 NumberField("Установление частоты, мс", settle, { settle = it }, enabled)
             }
-            Toggle("Повторять проходы", continuous, enabled) { continuous = it }
+            if (guard == null) Toggle("Повторять проходы", continuous, enabled) { continuous = it }
         }
         Toggle("Записывать GPS-трек", gps, enabled) {
             if (!it) gps = false
@@ -321,13 +346,15 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
         }
         if (gps) Text("Точки маршрута попадут в полную копию .orifield.", style = MaterialTheme.typography.bodySmall)
         if (error.isNotEmpty()) Text(error, color = MaterialTheme.colorScheme.error)
-        Button(enabled = enabled && device != null && profile in device.profiles && kind in kindsFor(profile),
+        Button(enabled = enabled && device != null && profile in device.profiles && kind in kindsFor(profile) &&
+            (guard?.requiresUltra != true || ultraApproved),
             modifier = Modifier.fillMaxWidth(), onClick = {
                 try {
                     val rf = profile == "rfexplorer"
                     val config = ScanForm(deviceId, profile, kind, if (rf) rfStart else start,
                         if (rf) rfEnd else end, step, frequencies, points, rbw, settle, mode,
-                        continuous, gps, followWindow).config()
+                        continuous, gps, followWindow, guard, ultraApproved).config()
+                    ultraApproved = false
                     service.start(if (profile == "ardv1") config.copy(baud = baud) else config)
                     error = ""
                     onStarted()
@@ -335,11 +362,11 @@ private fun SetupPanel(service: FieldService, state: FieldState, onStarted: () -
                     advanced = true
                     error = e.message ?: "Проверьте параметры"
                 }
-            }) { Text("Начать приём") }
+            }) { Text(if (guard == null) "Начать приём" else "Начать обучение") }
         if (enabled && device != null) Text("При запуске Android может запросить доступ к USB.",
             style = MaterialTheme.typography.bodySmall)
         if (Build.VERSION.SDK_INT >= 33 && context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            TextButton(onClick = { notification.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Разрешить уведомления о записи") }
+            TextButton(onClick = { notification.launch(Manifest.permission.POST_NOTIFICATIONS) }) { Text("Разрешить уведомления и тревоги") }
         }
     }
 }
@@ -404,6 +431,7 @@ private fun CaptureHeader(state: FieldState, age: Long?, stop: () -> Unit) {
             verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(state.captureHeadline(age), style = MaterialTheme.typography.titleSmall)
+                state.guard?.let { Text(it.phase(state.running), style = MaterialTheme.typography.bodySmall) }
                 if (state.sequence > 0) {
                     Text("Сохранено на телефоне · ${state.sequence}", style = MaterialTheme.typography.bodySmall)
                 }
@@ -423,7 +451,11 @@ private fun LivePanel(service: FieldService, state: FieldState, age: Long?) {
             if (state.sequence > 0) Text("Сохранено на телефоне · ${state.sequence}")
             if (state.sessionId == null) Text("Выберите USB-прибор на вкладке «Прибор» и начните приём.")
         }
-        if (state.total > 0) Text("Проход · ${state.progress} / ${state.total}", fontFamily = FontFamily.Monospace)
+        GuardLive(state)
+        if (state.total > 0 && (state.guard == null || state.total > 1)) {
+            val label = if (state.guard == null) "Проход" else "Окно"
+            Text("$label · ${state.progress} / ${state.total}", fontFamily = FontFamily.Monospace)
+        }
         if (state.firstCommittedAt != null) {
             val first = if (state.measurementKind == "observation") "Первая сохранённая точка" else "Первый сохранённый свип"
             Text(first + " · " + state.firstCommittedAt, style = MaterialTheme.typography.bodySmall)
@@ -432,7 +464,7 @@ private fun LivePanel(service: FieldService, state: FieldState, age: Long?) {
             val elapsed = age?.let { if (it < 0) " · метка опережает часы телефона" else " · $it с назад" }.orEmpty()
             Text("Последняя запись · " + state.lastCommittedAt + elapsed, style = MaterialTheme.typography.bodySmall)
         }
-        if (state.total > 0) LinearProgressIndicator(
+        if (state.total > 0 && (state.guard == null || state.total > 1)) LinearProgressIndicator(
             progress = { (state.progress.toDouble() / state.total).coerceIn(0.0, 1.0).toFloat() },
             modifier = Modifier.fillMaxWidth())
         if (state.receiverSamples.isNotEmpty()) {
@@ -444,7 +476,7 @@ private fun LivePanel(service: FieldService, state: FieldState, age: Long?) {
             Text("По порядку измерения  ·  ${samples.size} отсч.", style = MaterialTheme.typography.bodySmall)
             Text(last.utc, style = MaterialTheme.typography.bodySmall)
         } else if (state.values.isNotEmpty()) {
-            SpectrumPanel(state.frequenciesHz, state.values, state.unit, state.waterfall)
+            SpectrumPanel(state.frequenciesHz, state.values, state.unit, state.waterfall, state.guard?.thresholds.orEmpty())
         } else if (state.running) {
             Text("Ожидание измерений", color = MaterialTheme.colorScheme.onSurfaceVariant)
         } else if (state.sessionId != null) {
