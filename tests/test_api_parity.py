@@ -150,6 +150,23 @@ class ExactWireTests(unittest.TestCase):
         with self.assertRaises(ProtocolError):
             load_json(b'{"value":"large"}', maximum=8)
 
+    def test_decoder_checks_every_number_and_preserves_signed_zero_in_measurement_arrays(self):
+        for literal in (b'-0', b'-0.0', b'-0e2', b'-0E-05', b'-0.0e-10'):
+            for frame in (literal, b'[1,' + literal + b']', b'[1,' + literal + b'\n ]',
+                          b'{"v":' + literal + b'}'):
+                row = load_json(frame)
+                value = row[-1] if isinstance(row, list) else row['v'] if isinstance(row, dict) else row
+                self.assertEqual((value, math.copysign(1, value)), (0.0, -1.0))
+        for tail in (b'1e999', b'-1e999', b'NaN', br'"\ud800"', b'{"k":1,"k":2}', b'{"v":1e999}'):
+            with self.subTest(tail=tail), self.assertRaises(ProtocolError):
+                load_json(b'[0,1.25,' * 3 + tail + b']' * 3)
+        for scalar in (b'0', b'0.1', b'false', b'null', b'""', b'[]', b'{}'):
+            load_json(b'[' * 128 + scalar + b']' * 128)
+            with self.assertRaises(ProtocolError):
+                load_json(b'[' * 129 + scalar + b']' * 129)
+        self.assertEqual(load_json(b'[9007199254740993, -1.0000000000000002]'),
+                         [9007199254740993, math.nextafter(-1.0, -math.inf)])
+
     def test_float_bits_integer_hz_utc_microseconds_and_utf8_identity_are_exact(self):
         vectors = [
             ({"levels": [-0.0]}, {"levels": [0.0]}),
