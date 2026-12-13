@@ -98,7 +98,6 @@ export function traceVertices(
     return new Float32Array();
   const first = lowerBound(frequencies, view.low),
     end = lowerBound(frequencies, view.high, true);
-  const output: number[] = [];
   const boundary = (hz: number, index: number) => {
     const a = index - 1,
       b = index;
@@ -109,16 +108,15 @@ export function traceVertices(
   };
   const left = first > 0 && first < frequencies.length && frequencies[first] > view.low;
   const right = end > 0 && end < frequencies.length && frequencies[end - 1] < view.high;
-  if (left) output.push(-1, boundary(view.low, first));
-  let indices: number[] = [];
   const budget = limit - Number(left) - Number(right);
-  if (end - first <= budget) {
-    for (let i = first; i < end; i++) indices.push(i);
-  } else if (budget === 2) {
+  // Most traces already fit. Project directly to the final buffer, preserving
+  // the original f64 operations and rounding only when writing each vertex.
+  let indices: number[] | undefined;
+  if (end - first > budget && budget === 2) {
     let peak = first;
     for (let i = first + 1; i < end; i++) if (levels[i] > levels[peak]) peak = i;
     indices = peak === first ? [first, end - 1] : [first, peak];
-  } else {
+  } else if (end - first > budget) {
     // Display-only bucket maxima retain first ties and the global visible peak.
     const selected = new Set([first, end - 1]);
     for (let bucket = 0; bucket < budget - 2; bucket++) {
@@ -130,13 +128,23 @@ export function traceVertices(
     }
     indices = [...selected].sort((a, b) => a - b);
   }
-  for (const i of indices)
-    output.push(
-      ((frequencies[i] - view.low) / (view.high - view.low)) * 2 - 1,
-      levelPosition(levels[i], bounds),
-    );
-  if (right) output.push(1, boundary(view.high, end));
-  return new Float32Array(output);
+  const count = indices?.length ?? Math.max(0, end - first);
+  const output = new Float32Array(2 * (count + Number(left) + Number(right)));
+  let offset = 0;
+  if (left) {
+    output[offset++] = -1;
+    output[offset++] = boundary(view.low, first);
+  }
+  for (let j = 0; j < count; j++) {
+    const i = indices ? indices[j] : first + j;
+    output[offset++] = ((frequencies[i] - view.low) / (view.high - view.low)) * 2 - 1;
+    output[offset++] = levelPosition(levels[i], bounds);
+  }
+  if (right) {
+    output[offset++] = 1;
+    output[offset] = boundary(view.high, end);
+  }
+  return output;
 }
 export function peakPosition(
   sweep: DisplaySweep,

@@ -111,14 +111,19 @@ class PagedHistoryWork(BackgroundWork):
             if cursor is not None:
                 params['after'] = cursor
             start = time.monotonic_ns()
-            value = self.client.json(route + urlencode(params))
-            end = time.monotonic_ns()
+            history.setdefault('started_monotonic_ns', start)
+            try:
+                value = self.client.json(route + urlencode(params))
+            finally:
+                # Keep the failed request interval distinct from the last
+                # verified response and the lifetime of the controller.
+                end = time.monotonic_ns()
+                history['finished_monotonic_ns'] = end
             indices, next_cursor = verify_page(self.config, value, last_index)
             if next_cursor is not None and next_cursor == cursor:
                 raise BenchmarkError('history_invalid', 'Original archive cursor did not advance')
             after = self.snapshot()
-            history.setdefault('started_monotonic_ns', start)
-            history['finished_monotonic_ns'] = end
+            history['last_verified_monotonic_ns'] = end
             history['pages'] += 1
             history['verified_summaries'] += len(indices)
             history['cursor_pages'] += int(cursor is not None)

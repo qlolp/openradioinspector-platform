@@ -1,5 +1,7 @@
 // @vitest-environment happy-dom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { WaterfallRenderer } from '../src/waterfall-renderer';
+import { waterfallPixels } from '../src/spectrum-view';
 import { SpectrumRenderer } from '../src/spectrum-renderer';
 import { decimate } from '../src/pipeline';
 import { act, createElement } from 'react';
@@ -256,4 +258,54 @@ it('applies a view change to the displayed owner and every queued source on the 
     await act(() => root.unmount());
     element.remove();
   }
+});
+
+it('scrolls the Canvas history once for a burst, then uploads every new row newest first', () => {
+  const canvas = document.createElement('canvas'),
+    fallback = document.createElement('canvas');
+  const drawImage = vi.fn(),
+    putImageData = vi.fn();
+  vi.stubGlobal(
+    'ImageData',
+    class {
+      constructor(
+        public data: Uint8ClampedArray,
+        public width: number,
+        public height: number,
+      ) {}
+    },
+  );
+  vi.spyOn(canvas, 'getContext').mockReturnValue(null);
+  vi.spyOn(fallback, 'getContext').mockReturnValue({
+    canvas: fallback,
+    drawImage,
+    putImageData,
+  } as unknown as CanvasRenderingContext2D);
+  const graph = new WaterfallRenderer(canvas, fallback, () => {}, undefined, 4);
+  const rows = [sweep(0), sweep(10), sweep(20), sweep(30)];
+  graph.update([rows[0]]);
+  expect(putImageData.mock.calls[0][0].height).toBe(256);
+  putImageData.mockClear();
+  graph.update(rows);
+  graph.update(rows);
+  expect(drawImage).toHaveBeenCalledExactlyOnceWith(fallback, 0, 3);
+  expect(putImageData).toHaveBeenCalledOnce();
+  const strip = putImageData.mock.calls[0][0] as ImageData;
+  expect(strip.height).toBe(3);
+  expect(Array.from(strip.data)).toEqual(
+    rows
+      .slice(1)
+      .reverse()
+      .flatMap((row) => Array.from(waterfallPixels(row, 4))),
+  );
+  expect(graph.newestId).toBe(rows.at(-1)!.id);
+  graph.update([]);
+  expect(putImageData.mock.calls.at(-1)![0].height).toBe(256);
+  expect(graph.newestId).toBe('');
+  graph.update([rows[3]]);
+  expect(graph.newestId).toBe(rows[3].id);
+  expect(Array.from(putImageData.mock.calls.at(-1)![0].data.slice(0, 16))).toEqual(
+    Array.from(waterfallPixels(rows[3], 4)),
+  );
+  graph.dispose();
 });

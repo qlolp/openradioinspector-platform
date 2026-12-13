@@ -128,3 +128,18 @@ it('keeps immutable scan provenance when preparing a display frame', () => {
     scan_band_id: 'fm',
   });
 });
+
+it('projects all 4096 f64 samples to identical f32 vertices without changing the first peak', () => {
+  const low = 8_000_000_000_000_000;
+  const hz = Float64Array.from({ length: 4096 }, (_, i) => low + i);
+  const levels = Float64Array.from(hz, (_, i) => -105 + (i % 59) / 7);
+  levels[777] = levels[4000] = -12.125;
+  const expected = new Float32Array(8192);
+  for (let i = 0; i < hz.length; i++) {
+    expected[i * 2] = (i / 4095) * 2 - 1;
+    expected[i * 2 + 1] = ((levels[i] + 130) / 140) * 2 - 1;
+  }
+  const result = traceVertices(hz, levels, { low, high: low + 4095 }, { low: -130, high: 10 });
+  expect(result).toEqual(expected);
+  expect(levels[777]).toBe(-12.125);
+});

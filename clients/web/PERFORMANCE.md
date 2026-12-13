@@ -22,6 +22,12 @@ No endless animation loop was observed. Canvas row copying, image uploads, geome
 
 The retained report, source provenance, archive audit and all six CPU profiles are in the local verification artifact `ori-client-cpu30-_5k0v_xk`. Future comparisons must retain the original producer/observer denominator and clearly distinguish the durable-replay backend change from rendering changes.
 
+## Bounded display work during export
+
+A 4096-point input still uses the same 2048-point display budget. Ordered bucket maxima retain the original endpoints, first tied peak and source indices. The worker fills the display vectors directly. The normal trace path projects to the final float32 buffer after computing frequency offsets in float64. On Canvas a burst scrolls history once and uploads every new row in newest-first order. The presentation FIFO remains 16 and a draw still crosses two animation frames before its marker is published.
+
+The passive observer sends one batch per page at a time and keeps its 64 waiting slots. Each accepted batch is written asynchronously in order before its binding returns. Shutdown drains pending DOM records and writes before the summary. The browser regression covers three pages with 65 genuine markers each and reports exactly three queue drops per page for a 68-marker burst. These synthetic checks do not establish latency or loss rates under concurrent export on a physical station.
+
 ## Shared spectrum and waterfall rendering
 
 The spectrum now uses WebGL2 with Canvas recovery after context loss. Its resize observer is mounted once; backing dimensions change only on an actual resize. Source, theme, resize and local view interactions request one animation-frame draw. There is no idle animation loop. Source acknowledgements retain the two-animation-frame paint barrier; `data-render-frame` exposes completed draw acknowledgements for diagnostics without product debug text.

@@ -91,16 +91,22 @@ export class WaterfallRenderer {
   }
   update(rows: DisplaySweep[]) {
     if (rows.length > this.height) rows = rows.slice(-this.height);
-    const lastIndex = rows.findIndex((s) => s.id === this.last);
+    let lastIndex = rows.length - 1;
+    while (lastIndex >= 0 && rows[lastIndex].id !== this.last) lastIndex--;
     const reset = lastIndex < 0;
     if (reset) {
+      this.last = '';
       this.row = this.count = 0;
     }
     const pending = rows.slice(lastIndex + 1);
     const gl = this.gl && this.program && !this.gl.isContextLost() ? this.gl : null;
     // Rebuild Canvas once from the bounded source rows after loss/scope change.
     // While GL is active there is no hidden Canvas draw/copy/upload work.
-    const history = !gl && reset ? new Uint8ClampedArray(this.width * this.height * 4) : undefined;
+    // Move the history once per committed batch. Pack every new opaque row,
+    // newest first. The single-row path still wraps the original pixel buffer.
+    const stripHeight = reset ? this.height : pending.length;
+    let strip =
+      !gl && stripHeight > 1 ? new Uint8ClampedArray(this.width * stripHeight * 4) : undefined;
     for (let index = 0; index < pending.length; index++) {
       const sweep = pending[index],
         pixels = waterfallPixels(sweep, this.width, this.band);
@@ -117,20 +123,16 @@ export class WaterfallRenderer {
           gl.UNSIGNED_BYTE,
           pixels,
         );
-      } else if (history) history.set(pixels, (pending.length - 1 - index) * this.width * 4);
-      else {
-        this.fallback.drawImage(this.fallback.canvas, 0, 1);
-        this.fallback.putImageData(
-          new ImageData(new Uint8ClampedArray(pixels.buffer), this.width, 1),
-          0,
-          0,
-        );
-      }
+      } else if (strip) strip.set(pixels, (pending.length - 1 - index) * this.width * 4);
+      else strip = new Uint8ClampedArray(pixels.buffer);
       this.row = (this.row + 1) % this.height;
       this.count = Math.min(this.height, this.count + 1);
       this.last = sweep.id;
     }
-    if (history) this.fallback.putImageData(new ImageData(history, this.width, this.height), 0, 0);
+    if (strip) {
+      if (!reset) this.fallback.drawImage(this.fallback.canvas, 0, stripHeight);
+      this.fallback.putImageData(new ImageData(strip, this.width, stripHeight), 0, 0);
+    }
     if (gl && this.program) {
       gl.viewport(0, 0, this.width, this.height);
       gl.useProgram(this.program);

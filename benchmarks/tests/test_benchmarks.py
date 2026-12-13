@@ -691,6 +691,14 @@ class BenchmarkTests(unittest.TestCase):
                 }
                 if(location.search==='?overflow'){
                   (async()=>{while(i<68){draw();await Promise.resolve();}})();
+                }else if(location.search==='?drain'){
+                  (async()=>{
+                    while(i<64){draw();await Promise.resolve();}
+                    // Finish synchronously after a real draw, before MutationObserver
+                    // delivery. The last marker must be drained exactly once.
+                    draw();
+                    await window.__oriBenchObserverFinish();
+                  })();
                 }else{
                   const timer=setInterval(()=>{
                     const batch=document.createDocumentFragment();
@@ -742,6 +750,23 @@ class BenchmarkTests(unittest.TestCase):
             self.assertEqual(rows[-1]['records'], 65 * 3)
             self.assertEqual(rows[-1]['dropped'], 3 * 3)
             self.assertEqual(rows[-1]['queue_dropped_by_client'], [3, 3, 3])
+            expected = [f'fixture-bench-sweep-{i:09}' for i in range(65)]
+            for client in range(3):
+                self.assertEqual([r['id'] for r in rows if r.get('client') == str(client)], expected)
+
+            # One binding in flight plus all 64 queued slots on every client.
+            drain = self.root / 'browser-drain.ndjson'
+            command[command.index('--url') + 1] = f'http://127.0.0.1:{server.server_port}?drain'
+            command[command.index('--output') + 1] = str(drain)
+            subprocess.run(command, capture_output=True, text=True, timeout=30, check=True)
+            rows = [json.loads(line) for line in drain.read_text().splitlines()]
+            self.assertEqual(rows[-1]['kind'], 'observer_summary')
+            self.assertFalse(rows[-1]['failed'])
+            self.assertEqual(rows[-1]['records'], len(expected) * 3)
+            self.assertEqual(rows[-1]['dropped'], 0)
+            self.assertEqual(rows[-1]['queue_dropped_by_client'], [0, 0, 0])
+            for client in range(3):
+                self.assertEqual([r['id'] for r in rows if r.get('client') == str(client)], expected)
         finally:server.shutdown();server.server_close();thread.join()
 
     def test_summary_source_metadata_must_match_the_original_sweep(self):

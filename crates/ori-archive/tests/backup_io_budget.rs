@@ -69,12 +69,26 @@ async fn denied_io_never_publishes_or_changes_the_original_source() {
     let before = archive.events(0, 100).await.unwrap();
     let hashes = source_hashes(root.path());
     let target = root.path().join("denied");
+    let token = BackupCancellation::with_diagnostics();
     assert!(matches!(
         archive
-            .backup_with_io_budget(&target, options(), Arc::new(Deny))
+            .backup_with_io_budget(
+                &target,
+                BackupOptions {
+                    cancel: token.clone(),
+                    ..options()
+                },
+                Arc::new(Deny)
+            )
             .await,
         Err(ArchiveError::QueryBudget)
     ));
+    let trace = token.diagnostics().unwrap();
+    assert_eq!(trace["phase"], "copy");
+    assert_eq!(trace["reason"], "qos_refused");
+    assert_eq!(trace["qos_calls"], 1);
+    assert_eq!(trace["logical_bytes"], 0);
+    assert!(trace["elapsed_ms"]["cleanup"].is_u64());
     assert!(!target.exists());
     assert!(no_stages(root.path()));
     assert_eq!(archive.events(0, 100).await.unwrap(), before);
@@ -154,8 +168,17 @@ async fn callback_precedes_copy_read_and_write_and_preserves_exact_records() {
         calls: Mutex::new(Vec::new()),
     });
     let target = root.path().join("recovery");
+    assert!(options().cancel.diagnostics().is_none());
+    let token = BackupCancellation::with_diagnostics();
     archive
-        .backup_with_io_budget(&target, options(), budget.clone())
+        .backup_with_io_budget(
+            &target,
+            BackupOptions {
+                cancel: token.clone(),
+                ..options()
+            },
+            budget.clone(),
+        )
         .await
         .unwrap();
     let calls = budget.calls.lock().unwrap().clone();
@@ -170,6 +193,34 @@ async fn callback_precedes_copy_read_and_write_and_preserves_exact_records() {
     assert_eq!(
         calls.iter().map(|(bytes, _)| bytes).sum::<u64>(),
         6 * bytes + 2 * manifest_bytes
+    );
+    let trace = token.diagnostics().unwrap();
+    assert_eq!(trace["phase"], "complete");
+    assert!(trace["reason"].is_null());
+    assert_eq!(trace["snapshot_bytes"], bytes);
+    assert_eq!(trace["logical_bytes"], 6 * bytes + 2 * manifest_bytes);
+    assert_eq!(trace["logical_bytes_by_phase"]["copy"], 2 * bytes);
+    assert_eq!(trace["copy_remaining"], 0);
+    assert_eq!(trace["qos_calls"], calls.len());
+    assert!(trace["qos_under_64k_calls"].as_u64().unwrap() >= 2);
+    for phase in [
+        "queue",
+        "admission",
+        "copy",
+        "integrity",
+        "index",
+        "hash",
+        "verify",
+        "publish",
+        "cleanup",
+    ] {
+        assert!(trace["elapsed_ms"][phase].is_u64(), "{trace}");
+    }
+    assert!(!trace.to_string().contains(expected["id"].as_str().unwrap()));
+    assert!(
+        !trace
+            .to_string()
+            .contains(root.path().file_name().unwrap().to_str().unwrap())
     );
     let restored = root.path().join("restored.sqlite");
     restore_backup(&target, &restored).unwrap();
