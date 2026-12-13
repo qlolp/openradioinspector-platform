@@ -349,3 +349,189 @@ fn complete_synthetic_field_survey_passes_cover_both_requested_grids() {
         worker.join().unwrap();
     }
 }
+
+fn zs407_survey() -> Value {
+    json!({"kind":"tinysa_zs407_survey", "start_hz":5_998_000_000u64,
+        "stop_hz":6_000_000_000u64, "step_hz":1_000_000, "rbw_hz":30_000, "ultra":true})
+}
+
+#[test]
+fn zs407_survey_rejects_invalid_or_implicit_plans_before_io() {
+    let mut missing = zs407_survey();
+    missing.as_object_mut().unwrap().remove("ultra");
+    let mut plans = vec![missing];
+    for (field, value) in [
+        ("start_hz", json!(0)),
+        ("start_hz", json!(6_000_000_000u64)),
+        ("start_hz", json!(u64::MAX)),
+        ("start_hz", json!(5_998_000_001u64)),
+        ("stop_hz", json!(6_001_000_000u64)),
+        ("step_hz", json!(0)),
+        ("step_hz", json!(10_000)),
+        ("rbw_hz", json!(10_000)),
+        ("ultra", json!(false)),
+        ("ultra", Value::Null),
+        ("points", json!(3)),
+        ("generator", json!(true)),
+    ] {
+        let mut plan = zs407_survey();
+        plan[field] = value;
+        plans.push(plan);
+    }
+    let mut low = zs407_survey();
+    low["start_hz"] = json!(799_000_000);
+    low["stop_hz"] = json!(800_000_000);
+    plans.push(low);
+    for plan in plans {
+        let (socket, mut peer) = UnixStream::pair().unwrap();
+        assert!(
+            Session::open(socket.as_raw_fd(), &plan.to_string()).is_err(),
+            "{plan}"
+        );
+        drop(socket);
+        assert_eq!(peer.read(&mut [0; 16]).unwrap(), 0);
+    }
+}
+
+fn survey_setup(io: &mut BufReader<UnixStream>, ultra: bool) {
+    for (request, body) in [
+        ("info", PLUS),
+        ("version", FW407_347),
+        ("deviceid", "synthetic"),
+    ] {
+        assert_eq!(command(io), request);
+        write!(io.get_mut(), "{request}\r\n{body}\r\nch> ").unwrap();
+    }
+    for request in [
+        "output off",
+        "mode input",
+        "lna off",
+        "attenuate auto",
+        "rbw 30",
+        "calc off",
+    ] {
+        assert_eq!(command(io), request);
+        write!(io.get_mut(), "{request}\r\nch> ").unwrap();
+    }
+    assert_eq!(command(io), if ultra { "ultra on" } else { "ultra off" });
+}
+
+#[test]
+fn zs407_survey_requires_identity_and_ultra_ack_before_scanning() {
+    for (model, firmware) in [(ULTRA, FW405), (PLUS, "tinySA4_v1.4-347-gb87432b")] {
+        let (mut session, peer) = session(zs407_survey());
+        let worker = tiny_peer(peer, model, firmware, false);
+        assert!(session.next().is_err());
+        session.close().unwrap();
+        worker.join().unwrap();
+    }
+    let (mut session, peer) = session(zs407_survey());
+    let worker = thread::spawn(move || {
+        let mut io = BufReader::new(peer);
+        survey_setup(&mut io, true);
+        io.get_mut()
+            .write_all(b"ultra on\r\nerror\r\nch> ")
+            .unwrap();
+        assert_eq!(io.read(&mut [0; 16]).unwrap(), 0);
+    });
+    assert!(session.next().is_err());
+    assert!(session.next().is_err());
+    session.close().unwrap();
+    worker.join().unwrap();
+}
+
+#[test]
+fn zs407_survey_checks_every_frequency_through_six_ghz() {
+    for (rows, valid) in [
+        ("5998000000 -70 0\r\n5.999G -65 0\r\n6G -80 0", true),
+        ("5998000000 -70\r\n5999000001 -65\r\n6G -80", false),
+        ("5998000000 -70\r\n5.9990000001G -65\r\n6G -80", false),
+        ("5998000000 -70\r\n6G -80", false),
+        ("5998000000 -70\r\n5.999G -65\r\n5999999999 -80", false),
+        ("1703032704 -70\r\n1704032704 -65\r\n1705032704 -80", false),
+        ("5998000000 -70\r\n5.999G NaN\r\n6G -80", false),
+    ] {
+        let (mut session, peer) = session(zs407_survey());
+        let worker = thread::spawn(move || {
+            let mut io = BufReader::new(peer);
+            survey_setup(&mut io, true);
+            io.get_mut().write_all(b"ultra on\r\nch> ").unwrap();
+            let scan = "scan 5998M 6G 3 3";
+            assert_eq!(command(&mut io), scan);
+            write!(io.get_mut(), "{scan}\r\n{rows}\r\nch> ").unwrap();
+            assert_eq!(io.read(&mut [0; 16]).unwrap(), 0);
+        });
+        if valid {
+            let sample = next(&mut session);
+            assert_eq!(
+                sample["frequencies_hz"],
+                json!([5_998_000_000u64, 5_999_000_000u64, 6_000_000_000u64])
+            );
+            assert_eq!(sample["levels"], json!([-70.0, -65.0, -80.0]));
+            let settings = &sample["settings"];
+            assert_eq!(settings["receive_profile"], ZS407_RECEIVE_PROFILE);
+            assert_eq!(settings["instrument_settings"]["ultra"], true);
+            assert_eq!(settings["scan_index"], 0);
+            assert_eq!(settings["scan_total"], 1);
+            assert_eq!(settings["scan_pass"], 1);
+            assert_eq!(settings["scan_stop_hz"], 6_000_000_000u64);
+        } else {
+            assert!(session.next().is_err(), "{rows}");
+            assert!(session.next().is_err());
+        }
+        session.close().unwrap();
+        worker.join().unwrap();
+    }
+}
+
+#[test]
+fn zs407_survey_repeats_whole_pass_without_duplicates_or_gaps() {
+    let mut plan = zs407_survey();
+    plan["start_hz"] = json!(100_000_000);
+    plan["stop_hz"] = json!(390_000_000);
+    plan["ultra"] = json!(false);
+    let (mut session, peer) = session(plan);
+    let worker = thread::spawn(move || {
+        let mut io = BufReader::new(peer);
+        survey_setup(&mut io, false);
+        io.get_mut().write_all(b"ultra off\r\nch> ").unwrap();
+        for _ in 0..2 {
+            for (first, last) in [(100, 245), (246, 390)] {
+                let scan = format!("scan {first}M {last}M {} 3", last - first + 1);
+                assert_eq!(command(&mut io), scan);
+                let rows = (first..=last)
+                    .map(|mhz| format!("{} -80 0\r\n", mhz * 1_000_000))
+                    .collect::<String>();
+                write!(io.get_mut(), "{scan}\r\n{rows}ch> ").unwrap();
+            }
+        }
+        assert_eq!(io.read(&mut [0; 16]).unwrap(), 0);
+    });
+    for pass in 1..=2 {
+        let mut frequencies = Vec::new();
+        for index in 0..2 {
+            let sample = next(&mut session);
+            frequencies.extend(
+                sample["frequencies_hz"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|v| v.as_u64().unwrap()),
+            );
+            let settings = &sample["settings"];
+            assert_eq!(settings["instrument_settings"]["ultra"], false);
+            assert_eq!(settings["scan_index"], index);
+            assert_eq!(settings["scan_total"], 2);
+            assert_eq!(settings["scan_pass"], pass);
+            assert_eq!(settings["scan_start_hz"], 100_000_000);
+            assert_eq!(settings["scan_step_hz"], 1_000_000);
+            assert_eq!(settings["sequence"], (pass - 1) * 2 + index + 1);
+        }
+        assert_eq!(
+            frequencies,
+            (100..=390).map(|i| i * 1_000_000u64).collect::<Vec<_>>()
+        );
+    }
+    session.close().unwrap();
+    worker.join().unwrap();
+}

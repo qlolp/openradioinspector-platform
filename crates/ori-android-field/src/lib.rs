@@ -49,6 +49,17 @@ impl Capture {
                     io, config, limits,
                 )?)));
             }
+            Plan::TinysaZs407Survey {
+                start_hz,
+                stop_hz,
+                step_hz,
+                rbw_hz,
+                ultra,
+            } => {
+                return Ok(Self::Tiny(Box::new(TinySa::new_zs407_survey(
+                    io, start_hz, stop_hz, step_hz, rbw_hz, ultra, limits,
+                )?)));
+            }
             Plan::Ardv1Single {
                 frequency_hz,
                 mode,

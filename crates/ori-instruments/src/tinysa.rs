@@ -1,3 +1,4 @@
+mod survey;
 use crate::{transport::Connection, *};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
@@ -5,7 +6,7 @@ use std::collections::HashSet;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub const RECEIVE_PROFILE: &str = "tinysa-ultra-zs405-receive-v1";
-/// Explicit single-window RX only. Never used as a fallback for another device.
+/// Explicit ZS407 RX only. Never used as a fallback for another device.
 pub const ZS407_RECEIVE_PROFILE: &str = "tinysa-ultra-plus-zs407-receive-v1";
 pub const CONTROL_PROFILE: &str = "tinysa-ultra-zs405-control-v1";
 pub const FIRMWARE: &str = "tinySA4_v1.4-235-gea71dfd";
@@ -15,7 +16,8 @@ pub struct TinySa<T> {
     connection: Connection<T>,
     receive: ReceiveConfig,
     receive_profile: &'static str,
-    // Only a validated logical grid may request the RX extension.
+    survey: Option<survey::Survey>,
+    // Only the ZS405 grid may request its revision-specific RX extension.
     grid_mode: bool,
     needs_wide_identity: bool,
     ready: bool,
@@ -71,12 +73,24 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         wide: bool,
     ) -> Result<Self> {
         validate_receive(receive, if wide { 1_300_000_000 } else { 800_000_000 })?;
+        let mut adapter = Self::from_validated_window(transport, receive, limits)?;
+        adapter.grid_mode = grid_mode;
+        adapter.needs_wide_identity = wide;
+        Ok(adapter)
+    }
+
+    fn from_validated_window(
+        transport: T,
+        receive: ReceiveConfig,
+        limits: IoLimits,
+    ) -> Result<Self> {
         Ok(Self {
             connection: Connection::new(transport, limits)?,
             receive,
             receive_profile: RECEIVE_PROFILE,
-            grid_mode,
-            needs_wide_identity: wide,
+            survey: None,
+            grid_mode: false,
+            needs_wide_identity: false,
             ready: false,
             device_mode: DeviceMode::Unknown,
             control_mode: ControlMode::Monitoring,
@@ -173,6 +187,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             if self.grid_mode {
                 self.set_grid_path(self.receive.stop_hz > 800_000_000)
                     .await?;
+            } else if let Some(plan) = self.survey {
+                self.set_ultra_path(plan.ultra()).await?;
             }
             self.ready = true;
             Ok(())
@@ -316,6 +332,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
                 "ZS405 HW0.4.5.1 wide RX".into(),
             ));
         }
+        self.set_ultra_path(wide).await
+    }
+
+    async fn set_ultra_path(&mut self, wide: bool) -> Result<()> {
         self.ack(if wide { "ultra on" } else { "ultra off" })
             .await?;
         self.settings["ultra"] = json!(wide);
@@ -346,7 +366,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         self.settings["stop_hz"] = json!(config.stop_hz);
         self.settings["points"] = json!(config.points);
         self.settings["rbw_hz"] = json!(config.rbw_hz);
-        let mut sample = self.poll_spectrum_for(grid).await?;
+        let mut sample = self
+            .poll_spectrum_for(grid || self.survey.is_some())
+            .await?;
         if grid
             && sample
                 .frequencies_hz
@@ -369,6 +391,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Ok(sample)
     }
     pub async fn poll_spectrum(&mut self) -> Result<SpectrumSample> {
+        if let Some(plan) = self.survey {
+            return self.poll_survey(plan).await;
+        }
         self.poll_spectrum_for(false).await
     }
     async fn poll_spectrum_for(&mut self, exact_grid: bool) -> Result<SpectrumSample> {

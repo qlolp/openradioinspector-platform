@@ -13,6 +13,12 @@ import java.util.UUID
 
 internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kind).apply {
     when (kind) {
+        ZS407_SURVEY -> {
+            put("start_hz", startHz)
+            put("stop_hz", stopHz)
+            put("step_hz", stepHz)
+            put("ultra", ultra)
+        }
         "rf_explorer_survey", "rf_explorer_sweep", "tinysa_rx", "tinysa_zs407_rx", "ardv1_range" -> {
             if (kind != "rf_explorer_sweep" || startHz != 0L || stopHz != 0L) {
                 put("start_hz", startHz)
@@ -29,7 +35,7 @@ internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kin
         put("settle_ms", settleMs)
     }
     if (profile == "tinysa") {
-        put("points", points)
+        if (kind != ZS407_SURVEY) put("points", points)
         put("rbw_hz", rbwHz)
     }
 }
@@ -37,6 +43,7 @@ internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kin
 internal data class CommittedSample(
     val frequencies: List<Long>, val values: List<Double>, val unit: String,
     val progress: Long, val total: Long, val receiver: FieldSample?, val id: String, val endedAt: String,
+    val guard: GuardFrame? = null,
 )
 
 /** Accessed only from the service's ordered archive executor. */
@@ -158,18 +165,28 @@ internal class FieldArchive private constructor(
         (survey ?: context).put("pass_id", "$streamId-$measuredPass")
         val unit = source.getString("level_unit")
         require(frequencies.isNotEmpty() && frequencies.size == values.size) { "Invalid native sample geometry" }
-        val rawMeasurement = source.toString()
-        val bytes = rawMeasurement.toByteArray().size + 64L // largest V1 measurement envelope, including LF
-        require(bytes <= FieldExporter.maxLine) { "Измерение превышает размер строки V1" }
-        admit(bytes)
-        db.insertOrThrow(if (receiver) "observations" else "sweeps", null, ContentValues().apply {
-            put("id", id)
-            put("fix_id", fixId)
-            put("json", rawMeasurement)
-        })
+        val guarding = config.guardLearn > 0
+        if (guarding) db.beginTransaction()
+        val guard = try {
+            val frame = if (guarding) GuardStore.record(db, config, source, frequencies,
+                progress, total, measuredPass, id, utc) else null
+            val rawMeasurement = source.toString()
+            val bytes = rawMeasurement.toByteArray().size + 64L // largest V1 measurement envelope, including LF
+            require(bytes <= FieldExporter.maxLine) { "Измерение превышает размер строки V1" }
+            admit(bytes)
+            db.insertOrThrow(if (receiver) "observations" else "sweeps", null, ContentValues().apply {
+                put("id", id)
+                put("fix_id", fixId)
+                put("json", rawMeasurement)
+            })
+            if (guarding) db.setTransactionSuccessful()
+            frame
+        } finally {
+            if (guarding) db.endTransaction()
+        }
         if (progress == total) pass = measuredPass + 1
         return CommittedSample(frequencies, values, unit, progress, total,
-            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null, id, utc)
+            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null, id, utc, guard)
     }
 
     fun finish(interruption: String?) {
@@ -215,6 +232,8 @@ internal class FieldArchive private constructor(
             require(dataLimit in 0..DATA_LIMIT)
             val plan = config.nativePlan().put("baud", config.checkedBaud())
                 .put("gps", config.gps).put("continuous", config.continuous)
+            if (config.guardLearn > 0) plan.put("guard_learn", config.guardLearn)
+                .put("guard_margin_db", config.guardMarginDb)
             require(plan.toString().toByteArray().size + JSONObject.quote(device.label).toByteArray().size < 256 * 1024 - 4096) {
                 "Конфигурация превышает лимит манифеста V1"
             }
@@ -235,6 +254,7 @@ internal class FieldArchive private constructor(
                     }
                     db.execSQL("CREATE TABLE events(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, json TEXT NOT NULL)")
                     db.execSQL("CREATE INDEX events_kind ON events(kind,seq)")
+                    if (config.guardLearn > 0) GuardStore.create(db)
                     db.insertOrThrow("sessions", null, ContentValues().apply {
                         put("id", id)
                         put("stream_id", streamId)

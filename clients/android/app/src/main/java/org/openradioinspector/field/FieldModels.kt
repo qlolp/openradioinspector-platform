@@ -21,15 +21,35 @@ data class FieldConfig(
     val settleMs: Int = 200,
     val rbwHz: Int = 10_000,
     val baud: Int = 0,
+    val guardLearn: Int = 0,
+    val guardMarginDb: Int = 15,
+    val ultra: Boolean = false,
 ) {
     internal fun checkedBaud(): Int {
         val allowedKinds = when (profile) {
             "rfexplorer" -> setOf("rf_explorer_sweep", "rf_explorer_survey")
-            "tinysa" -> setOf("tinysa_rx", "tinysa_zs407_rx")
+            "tinysa" -> setOf("tinysa_rx", "tinysa_zs407_rx", ZS407_SURVEY)
             "ardv1" -> setOf("ardv1_single", "ardv1_list", "ardv1_range")
             else -> error("Unknown instrument profile")
         }
         require(kind in allowedKinds) { "Scan mode does not match the instrument" }
+        if (kind == ZS407_SURVEY) {
+            surveySize(startHz, stopHz, stepHz)
+            require(rbwHz == 30_000) { "Для обзора нужна полоса 30 кГц" }
+            require(ultra == (stopHz > ZS407_LOW_LIMIT)) { "Подтвердите режим Ultra для частот выше 800 МГц" }
+            require(guardLearn != 0) { "Для обзора включите обучение и охрану" }
+        } else require(!ultra) { "Режим Ultra доступен только для обзора по окнам" }
+        if (guardLearn != 0) {
+            require(kind == "tinysa_zs407_rx" || kind == ZS407_SURVEY) { "Для охраны выберите ULTRA+ ZS407" }
+            require(continuous) { "Охрана требует повторных проходов" }
+            require(guardLearn in 4..30) { "Для обучения задайте от 4 до 30 проходов" }
+            require(guardMarginDb in 3..30) { "Задайте превышение от 3 до 30 дБ" }
+            if (kind == "tinysa_zs407_rx") {
+                require(startHz >= 100_000 && stopHz > startHz && stopHz <= ZS407_LOW_LIMIT &&
+                    points in 2..290 && stopHz - startHz >= points - 1 &&
+                    (rbwHz == 10_000 || rbwHz == 30_000)) { "Проверьте границы окна, число точек и полосу" }
+            }
+        }
         val rate = if (baud != 0) baud else when (profile) {
             "rfexplorer" -> 500_000
             "tinysa" -> 9_600
@@ -77,6 +97,9 @@ data class FieldState(
     val firstCommittedAt: String? = null,
     val lastCommittedAt: String? = null,
     val exportStatus: String? = null,
+    val guard: GuardFrame? = null,
+    val guardRecent: List<GuardHit> = emptyList(),
+    val guardNotificationError: Boolean = false,
 )
 
 internal const val RECORDING_STATUS = "Идёт запись"

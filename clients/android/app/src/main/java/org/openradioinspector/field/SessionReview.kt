@@ -48,6 +48,9 @@ internal class SessionReview(private val file: File, private val sessionId: Stri
         }
     fun info(): SessionInfo = read { db, _ -> info(db) }
 
+    fun guardPage(index: Int): GuardPage? = if (imported != null) null
+        else read { db, _ -> GuardStore.page(db, index) }
+
     // Count the whole finalized session, independent of the current map filter or page.
     fun exportContents(): ExportContents = read { db, _ ->
         check(imported == null)

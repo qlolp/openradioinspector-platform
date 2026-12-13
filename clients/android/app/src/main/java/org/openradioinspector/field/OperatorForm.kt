@@ -14,7 +14,7 @@ internal val scanLabels = mapOf(
 )
 
 internal fun kindsFor(profile: String) = when (profile) {
-    // Both models share a USB identity. Keep ZS405 first and require explicit ZS407 selection.
+    // USB IDs identify the transport, not the exact model. Keep ZS405 first.
     "tinysa" -> listOf("tinysa_rx", "tinysa_zs407_rx")
     "rfexplorer" -> listOf("rf_explorer_sweep", "rf_explorer_survey")
     "ardv1" -> listOf("ardv1_single", "ardv1_list", "ardv1_range")
@@ -57,14 +57,80 @@ internal fun rfSurveyWindows(startMHz: String, stopMHz: String): Long? {
 
 internal fun level(value: Double) = String.format(Locale.forLanguageTag("ru"), "%.1f", value)
 
+internal const val ZS407_SURVEY = "tinysa_zs407_survey"
+internal const val ZS407_LOW_LIMIT = 800_000_000L
+internal val surveySteps = listOf(30_000L, 100_000L, 1_000_000L)
+
+internal data class SurveySize(val points: Int) {
+    val windows: Int get() = (points + 289) / 290
+}
+
+internal fun surveySize(startHz: Long, stopHz: Long, stepHz: Long): SurveySize {
+    require(startHz >= 100_000 && stopHz <= 6_000_000_000L && stopHz > startHz) {
+        "Укажите возрастающие границы в пределах 0,1–6000 МГц"
+    }
+    require(stepHz in surveySteps) { "Выберите шаг 30, 100 или 1000 кГц" }
+    val span = stopHz - startHz
+    require(span % stepHz == 0L) { "Ширина диапазона должна делиться на шаг без остатка" }
+    val points = span / stepHz + 1
+    require(points in 2L..200_000L) { "За проход допустимо от 2 до 200 000 точек" }
+    return SurveySize(points.toInt())
+}
+
+// Keep the survey bounds separate so that returning to a single window restores the original settings.
+// Consent to changing the instrument's Ultra mode is deliberately not stored in this saved state.
+internal data class GuardForm(
+    val survey: Boolean = false,
+    val learn: String = "12",
+    val marginDb: String = "15",
+    val start: String = "88",
+    val end: String = "108",
+    val stepHz: Long = 100_000L,
+) : java.io.Serializable {
+    val requiresUltra: Boolean get() = survey && (parseMHz(end) ?: 0) > ZS407_LOW_LIMIT
+
+    fun alignedEnd(): String? {
+        val first = parseMHz(start) ?: return null
+        val last = parseMHz(end) ?: return null
+        if (first < 100_000 || last > 6_000_000_000L || first >= last || stepHz !in surveySteps) return null
+        val aligned = last - (last - first) % stepHz
+        return if (aligned > first && aligned < last) showMHz(aligned) else null
+    }
+
+    fun size(): SurveySize = surveySize(parseMHz(start) ?: 0L, parseMHz(end) ?: 0L, stepHz)
+}
+
 internal data class ScanForm(
     val deviceId: Int?, val profile: String, val kind: String,
     val start: String, val end: String, val step: String, val list: String,
     val points: String, val rbw: String, val settle: String, val mode: String,
     val continuous: Boolean, val gps: Boolean, val followWindow: Boolean = true,
+    val guard: GuardForm? = null, val ultraApproved: Boolean = false,
 ) {
     fun config(): FieldConfig {
         require(deviceId != null && kind in kindsFor(profile)) { "Выберите USB-прибор и профиль" }
+        require(!ultraApproved || guard?.requiresUltra == true) { "Проверьте выбор режима Ultra" }
+        if (guard != null) {
+            require(kind == "tinysa_zs407_rx") { "Для охраны выберите ULTRA+ ZS407" }
+            val learn = requireNotNull(guard.learn.toIntOrNull()?.takeIf { it in 4..30 }) {
+                "Для обучения задайте от 4 до 30 проходов"
+            }
+            val margin = requireNotNull(guard.marginDb.toIntOrNull()?.takeIf { it in 3..30 }) {
+                "Задайте превышение от 3 до 30 дБ"
+            }
+            val input = if (guard.survey) {
+                val size = guard.size()
+                FieldConfig(deviceId, profile, requireNotNull(parseMHz(guard.start)), requireNotNull(parseMHz(guard.end)),
+                    guard.stepHz, gps = gps, points = size.points, kind = ZS407_SURVEY,
+                    rbwHz = 30_000, ultra = ultraApproved)
+            } else plainConfig(deviceId)
+            return input.copy(continuous = true, guardLearn = learn, guardMarginDb = margin)
+                .also { it.checkedBaud() }
+        }
+        return plainConfig(deviceId)
+    }
+
+    private fun plainConfig(deviceId: Int): FieldConfig {
         if (kind == "rf_explorer_sweep" && followWindow) {
             // The native RF Explorer adapter reads both endpoints from the active board.
             return FieldConfig(deviceId, profile, 0, 0, 10_000, gps = gps, kind = kind, continuous = continuous)
