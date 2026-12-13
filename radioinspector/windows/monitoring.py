@@ -19,6 +19,12 @@ from .client import PlatformClientError
 RECEIVER_MODES = ('AUTO', 'FM', 'AM', 'DSTAR', 'YSF', 'ALINCO', 'NXDN', 'P25', 'DPMR', 'DMR')
 
 
+def _selection_index(box):
+    # With Tk 9 an empty selection may return "" from the Tcl current
+    # command. Older tkinter wrappers try to convert that to an integer.
+    return box.current() if box.get() else -1
+
+
 def _checked_wav(raw):
     if not isinstance(raw, bytes) or len(raw) > 8 * 1024 * 1024:
         raise ValueError('Некорректная или слишком большая WAV-запись')
@@ -228,7 +234,7 @@ class MonitoringPanel(TkTimerOwner):
         self.project_changed()
 
     def selected(self):
-        index = self.choice.current()
+        index = _selection_index(self.choice)
         return self.items[index]['id'] if 0 <= index < len(self.items) else None
 
     def project_changed(self, _event=None):
@@ -432,7 +438,7 @@ class MonitoringPanel(TkTimerOwner):
 
     def configure_receiver(self):
         if not self._configurable(): return
-        index = self.audio_choice.current()
+        index = _selection_index(self.audio_choice)
         if not 0 <= index < len(self.devices) or not self.audio_confirm.get():
             self.render({'error': 'Явно выберите аудиовход ядра и подтвердите подключение AR-DV1.'}); return
         device = self.devices[index]
@@ -757,7 +763,7 @@ class MonitoringPanel(TkTimerOwner):
         self._research('history', None, completed, query=query, guard=lambda: self._filter_signature() == signature)
 
     def _history_item(self):
-        index = self.history_choice.current()
+        index = _selection_index(self.history_choice)
         return self.history_items[index] if 0 <= index < len(self.history_items) else None
 
     def history_selected(self, _event=None):

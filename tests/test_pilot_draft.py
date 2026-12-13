@@ -17,7 +17,9 @@ class PilotDraftTests(unittest.TestCase):
         self.data = json.loads(draft.INVENTORY.read_text(encoding="utf-8"))
         self.rev = self.data["source_sha"]
         self.local = self.root / "reviewed.json"
-        self.enterContext(patch.object(draft, "INVENTORY", self.local))
+        inventory = patch.object(draft, "INVENTORY", self.local)
+        inventory.start()
+        self.addCleanup(inventory.stop)
 
     def stage(self, platform):
         candidate = self.data["targets"][platform]

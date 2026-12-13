@@ -100,6 +100,15 @@ class ContractTests(unittest.TestCase):
             TimeInterval(BASE + timedelta(seconds=1), BASE)
         self.assertEqual(parse_time("2026-01-01T00:00:00Z").tzinfo, timezone.utc)
 
+    def test_fractional_seconds_with_utc_and_explicit_offset(self) -> None:
+        for digits in ("1", "01", "123", "1234", "00001", "123456"):
+            expected = datetime(2026, 1, 1, microsecond=int(digits.ljust(6, "0")), tzinfo=timezone.utc)
+            with self.subTest(digits=digits):
+                self.assertEqual(parse_time(f"2026-01-01T00:00:00.{digits}Z"), expected)
+                self.assertEqual(parse_time(f"2026-01-01T03:00:00.{digits}+03:00"), expected)
+        with self.assertRaises(ValueError):
+            parse_time("2026-01-01T00:00:00.1")
+
     def test_sweep_preserves_raw_unit_and_integer_hz(self) -> None:
         sweep = Sweep(
             session_id="session",
