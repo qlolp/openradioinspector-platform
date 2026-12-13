@@ -1,9 +1,11 @@
 // @vitest-environment happy-dom
-import { act } from 'react';
+import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { Research } from '../src/Research';
+import * as chartModule from '../src/charts';
+import * as alertModule from '../src/AlertBanner';
 import * as researchModule from '../src/Research';
 import * as scanModule from '../src/ScanPlan';
 import * as eventModule from '../src/EventSidePanel';
@@ -17,7 +19,10 @@ import type { EventSequence } from '../src/sequence';
 
 // Graphics need a real browser; state, hooks, API envelopes and response ordering
 // below are real. Assertions target Research/App DOM, never this drawing stub.
-vi.mock('../src/charts', () => ({ Spectrum: () => null, Waterfall: () => null }));
+vi.mock('../src/charts', () => ({
+  Spectrum: ({ belowPlot }: { belowPlot?: ReactNode }) => belowPlot ?? null,
+  Waterfall: () => null,
+}));
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -917,6 +922,89 @@ it('publishes every new measurement without running unchanged controller panels 
     expect(fixture.cursors).toHaveLength(1);
   } finally {
     for (const panel of panels) panel.mockRestore();
+  }
+});
+
+it('isolates ten spectrum updates from ten interleaved receiver observations', async () => {
+  const fixture = new CoreFixture();
+  const spectrum = vi.spyOn(chartModule, 'Spectrum');
+  const waterfall = vi.spyOn(chartModule, 'Waterfall');
+  const independent = [
+    vi.spyOn(eventModule, 'EventSidePanel'),
+    vi.spyOn(stationModule, 'StationStatus'),
+    vi.spyOn(alertModule, 'AlertBanner'),
+    vi.spyOn(researchModule, 'Research'),
+    vi.spyOn(scanModule, 'ScanPlan'),
+  ];
+  const spies = [spectrum, waterfall, ...independent];
+  try {
+    await mount(fixture);
+    for (const spy of spies) {
+      expect(spy).toHaveBeenCalled();
+      spy.mockClear();
+    }
+    for (let index = 0; index < 10; index++) {
+      const sequence = 101 + index * 2;
+      fixture.highWater = sequence;
+      await act(async () => {
+        expect(await fixture.deliver(sequence)).toBe(sequence);
+      });
+      await settle();
+      const id = 'committed-' + sequence;
+      expect(spectrum.mock.calls.at(-1)?.[0].sweep?.id).toBe(id);
+      expect(waterfall.mock.calls.at(-1)?.[0].rows.at(-1)?.id).toBe(id);
+      const observation = {
+        id: 'rx-' + index,
+        session_id: 'session',
+        stream_id: 'receiver',
+        frequency_hz: 100_000_000 + index,
+        mode: 'FM',
+        level: 120 + index,
+        level_unit: 's_meter_count',
+        interval: sweep(id).interval,
+      };
+      fixture.highWater = sequence + 1;
+      await act(async () => {
+        expect(
+          await fixture.receive!(
+            JSON.stringify(
+              envelope({
+                sequence: sequence + 1,
+                event_type: 'observation.received',
+                payload: { observation },
+              }),
+            ),
+          ),
+        ).toBe(sequence + 1);
+      });
+      await settle();
+      expect(container.querySelector('.receiver-frequency')?.textContent).toBe(
+        '100,000,00' + index + ' Hz',
+      );
+      expect(container.querySelector('.receiver-stats')?.textContent).toContain(
+        String(120 + index),
+      );
+      expect(container.querySelector('.spectrum-metrics')?.textContent).toContain(
+        '#' + (sequence + 1),
+      );
+      expect(container.querySelector('[data-testid="source-id"]')?.textContent).toBe(id);
+      expect(spectrum).toHaveBeenCalledTimes(index + 1);
+      expect(waterfall).toHaveBeenCalledTimes(index + 1);
+    }
+    for (const spy of independent) expect(spy).not.toHaveBeenCalled();
+    await act(async () => {
+      setLocale('ru');
+    });
+    for (const spy of independent) expect(spy).toHaveBeenCalled();
+    expect(container.querySelector('.receiver-frequency')?.textContent).toContain('Гц');
+    await act(async () => {
+      setLocale('en');
+    });
+    await click(button('Details'));
+    expect(eventCard()).toBeTruthy();
+    expect(fixture.cursors).toHaveLength(1);
+  } finally {
+    for (const spy of spies) spy.mockRestore();
   }
 });
 
