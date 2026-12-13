@@ -13,7 +13,10 @@ use ori_archive::{
     ArchiveError, SnapshotExport, SnapshotExportInfo, SnapshotExportKind, SnapshotExportLimits,
     SnapshotExportQuery,
 };
-use ori_runtime::{qos::BackgroundWorkGuard, worker::Cancellation};
+use ori_runtime::{
+    qos::{BackgroundQos, BackgroundWorkGuard},
+    worker::Cancellation,
+};
 use serde_json::json;
 use std::{
     collections::BTreeMap,
@@ -354,6 +357,40 @@ fn body_authorized(auth: &AuthReceipt, cancel: &Cancellation) -> std::io::Result
         Ok(())
     }
 }
+
+// Keep spare CPU for acquisition and live clients while a second background
+// operation owns a registration. The stream already owns one registration.
+// This is a per-stream interval, never a replacement for shared I/O accounting.
+fn frame_pause(
+    cpus: Option<std::num::NonZeroUsize>,
+    bytes: usize,
+    elapsed: Duration,
+    qos: &BackgroundQos,
+) -> Option<Duration> {
+    const RATE: u64 = 3 * 1024 * 1024 / 2;
+    if bytes < 32 * 1024 || cpus.is_none_or(|n| n.get() > 4) {
+        return None;
+    }
+    let interval = Duration::from_micros((bytes as u64).saturating_mul(1_000_000).div_ceil(RATE));
+    let remaining = interval
+        .min(Duration::from_millis(50))
+        .saturating_sub(elapsed);
+    (!remaining.is_zero() && qos.has_competing_work()).then_some(remaining)
+}
+
+async fn pause_delivery(
+    cursor: &Cursor,
+    shutdown: &mut watch::Receiver<bool>,
+    delay: Duration,
+) -> std::io::Result<()> {
+    tokio::select! {
+        biased;
+        _ = interrupted(cursor) => Err(std::io::Error::other("raw export request authority ended")),
+        _ = shutdown.wait_for(|closed| *closed) => Err(std::io::Error::other("core shutting down")),
+        _ = tokio::time::sleep(delay) => body_authorized(&cursor.auth, &cursor.cancel),
+    }
+}
+
 pub(crate) async fn get(
     core: &Core,
     parts: &[String],
@@ -412,6 +449,7 @@ pub(crate) async fn get(
         .qos
         .clone();
     let mut shutdown = core.shutdown.subscribe();
+    let cpus = std::thread::available_parallelism().ok();
     let header = if ndjson {
         let mut header=ori_contracts::to_json_vec(&json!({"format":"openradioinspector-archive-ndjson","format_version":1,"session_id":info.session_id})).map_err(|_|Failure::Failed.api())?;
         header.push(b'\n');
@@ -425,6 +463,7 @@ pub(crate) async fn get(
             body_authorized(&auth,&held.0.cancel)?;
             yield header;
             let mut observations=false;let mut first=true;
+            let mut started = tokio::time::Instant::now();
             loop {
                 let frame=tokio::select! {
                     biased;
@@ -439,6 +478,12 @@ pub(crate) async fn get(
                 for chunk in frame.bytes.chunks(8*1024*1024) {
                     qos.account(chunk.len() as u64,&held.0.cancel).await.map_err(|_|std::io::Error::other("raw export delivery paused"))?;
                 }
+                // Include socket backpressure, reading, encoding and mandatory QoS.
+                // Waiting here holds neither the encoder permit nor an I/O lock.
+                if let Some(delay) = frame_pause(cpus, frame.bytes.len(), started.elapsed(), &qos) {
+                    pause_delivery(&held.0, &mut shutdown, delay).await?;
+                }
+                started = tokio::time::Instant::now();
                 if ndjson {
                     body_authorized(&auth,&held.0.cancel)?;
                     yield Bytes::from_static(if matches!(frame.kind,SnapshotExportKind::Sweep){b"{\"kind\":\"sweep\",\"measurement\":"}else{b"{\"kind\":\"observation\",\"measurement\":"});
@@ -495,6 +540,72 @@ pub(crate) async fn get(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pacing_only_fills_unused_frame_time_on_competing_small_hosts() {
+        let qos = BackgroundQos::default();
+        let _export = qos.register(Cancellation::default()).unwrap();
+        let four = std::num::NonZeroUsize::new(4);
+        let pause = |cpus, bytes, elapsed| frame_pause(cpus, bytes, elapsed, &qos);
+        let frame = 71 * 1024;
+        assert_eq!(pause(four, frame, Duration::ZERO), None);
+        let backup = qos.register(Cancellation::default()).unwrap();
+        assert_eq!(pause(None, frame, Duration::ZERO), None);
+        assert_eq!(
+            pause(std::num::NonZeroUsize::new(5), frame, Duration::ZERO),
+            None
+        );
+        assert_eq!(pause(four, 512, Duration::ZERO), None);
+        assert_eq!(pause(four, 32 * 1024 - 1, Duration::ZERO), None);
+        let target = pause(four, frame, Duration::ZERO).unwrap();
+        assert_eq!(target, Duration::from_micros(46_224));
+        let spent = Duration::from_millis(19);
+        assert_eq!(pause(four, frame, spent), Some(target - spent));
+        assert_eq!(pause(four, frame, target), None);
+        assert_eq!(pause(four, frame, Duration::from_millis(91)), None);
+        assert_eq!(
+            pause(four, 2 * 1024 * 1024, spent),
+            Some(Duration::from_millis(31))
+        );
+        // One 15-minute snapshot at 10 sweeps/s. Small observations add no timer.
+        assert_eq!(target * 9000, Duration::from_millis(416_016));
+        drop(backup);
+        assert_eq!(pause(four, frame, Duration::ZERO), None);
+        assert_eq!(qos.status().logical_bytes, 0);
+    }
+
+    #[tokio::test]
+    async fn paused_frame_is_rejected_on_shutdown_cancellation_or_authority_revocation() {
+        let data = tempfile::tempdir().unwrap();
+        let core = core(data.path()).await;
+        let registry = core.raw_exports.get().unwrap();
+        let body = registry.open(&core, query(), auth(&core).await).unwrap();
+        body.0.ready().await.unwrap();
+        let (closing, mut shutdown) = watch::channel(false);
+        let pause = pause_delivery(&body.0, &mut shutdown, Duration::from_millis(50));
+        tokio::pin!(pause);
+        assert!(futures_util::poll!(pause.as_mut()).is_pending());
+        closing.send_replace(true);
+        assert!(pause.await.is_err());
+        let mut shutdown = core.shutdown.subscribe();
+        let pause = pause_delivery(&body.0, &mut shutdown, Duration::from_millis(50));
+        tokio::pin!(pause);
+        assert!(futures_util::poll!(pause.as_mut()).is_pending());
+        body.0.cancel.cancel();
+        assert!(pause.await.is_err());
+        body.0.close().await.unwrap();
+
+        // Revoke just the authority while the shutdown signal is still false.
+        let body = registry.open(&core, query(), auth(&core).await).unwrap();
+        body.0.ready().await.unwrap();
+        let mut shutdown = core.shutdown.subscribe();
+        let pause = pause_delivery(&body.0, &mut shutdown, Duration::from_millis(50));
+        tokio::pin!(pause);
+        assert!(futures_util::poll!(pause.as_mut()).is_pending());
+        core.security.begin_shutdown();
+        assert!(pause.await.is_err());
+        core.close().await.unwrap();
+    }
 
     async fn core(data: &std::path::Path) -> Arc<Core> {
         let core = Core::open(crate::CoreConfig::replay(data)).await.unwrap();
