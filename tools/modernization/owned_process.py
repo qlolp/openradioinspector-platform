@@ -350,7 +350,17 @@ class ManagedProcess:
             raise ManagedError("cleanup_unconfirmed: " + self.recovery)
         self._code = self.returncode
         self._pid = self.pid
-        shutil.rmtree(self.directory)
+        # A Windows file handle can still be closing after the job reaches
+        # zero active processes. Only retry sharing/lock violations *after*
+        # closure is proven. Never convert access denial or exhaustion to success.
+        for delay in (0.01, 0.02, 0.04, 0.08, 0.16, 0.32, None):
+            try:
+                shutil.rmtree(self.directory)
+                break
+            except OSError as exc:
+                if delay is None or getattr(exc, "winerror", None) not in (32, 33):
+                    raise
+                time.sleep(delay)
         self._disposed = True
         _retained.pop(self.directory, None)
         # Release reaped process handles only after the original authority has
