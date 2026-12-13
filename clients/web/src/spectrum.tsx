@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { FrequencyCursor, hz } from './components';
-import { getLocale, t, useLocale } from './i18n';
+import { localNumber, t, useLocale } from './i18n';
 import { sameSpectrumContext, SpectrumRenderer, type DrawnSpectrum } from './spectrum-renderer';
 import {
   clampRange,
@@ -266,7 +266,7 @@ export function Spectrum({
   const levelLabel = (value: number) =>
     Math.abs(value) >= 1e7 || (value !== 0 && Math.abs(value) < 0.001)
       ? value.toExponential(0)
-      : value.toLocaleString(getLocale(), { maximumFractionDigits: 1 });
+      : localNumber(value, 1);
   return (
     <div
       className="spectrum-chart"

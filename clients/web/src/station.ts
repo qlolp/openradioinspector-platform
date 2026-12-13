@@ -1,4 +1,4 @@
-import { getLocale, t } from './i18n';
+import { localNumber, t } from './i18n';
 import type { GuardStatus, Preflight, StorageReport, WorkerStatus } from './types';
 
 export function preparationReady(preflight?: Preflight): boolean {
@@ -6,9 +6,7 @@ export function preparationReady(preflight?: Preflight): boolean {
 }
 
 export function formatQuantity(value: number | bigint, digits = 1): string {
-  return typeof value === 'bigint'
-    ? value.toLocaleString(getLocale())
-    : value.toLocaleString(getLocale(), { maximumFractionDigits: digits });
+  return localNumber(value, typeof value === 'bigint' ? undefined : digits);
 }
 
 export function formatBytes(bytes?: number | bigint | null, exact = false): string {

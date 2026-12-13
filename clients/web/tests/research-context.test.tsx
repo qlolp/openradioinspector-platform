@@ -4,6 +4,10 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { App } from '../src/App';
 import { Research } from '../src/Research';
+import * as researchModule from '../src/Research';
+import * as scanModule from '../src/ScanPlan';
+import * as eventModule from '../src/EventSidePanel';
+import * as stationModule from '../src/StationPanels';
 import { setLocale } from '../src/i18n';
 import { useDesk } from '../src/useDesk';
 import { parseFrame, type FrameInput } from '../src/pipeline';
@@ -868,6 +872,52 @@ it('does not treat overlapping samples read in reverse order as an archive rollb
   expect(container.querySelector('[data-testid="archive-generation"]')!.textContent).toBe('0');
   expect(row('A')).toBeTruthy();
   expect(action()).not.toContain('Archive changed');
+});
+
+it('publishes every new measurement without running unchanged controller panels or their idle countdown', async () => {
+  const fixture = new CoreFixture();
+  const panels = [
+    vi.spyOn(researchModule, 'Research'),
+    vi.spyOn(scanModule, 'ScanPlan'),
+    vi.spyOn(eventModule, 'EventSidePanel'),
+    vi.spyOn(stationModule, 'StationStatus'),
+  ];
+  try {
+    await mount(fixture);
+    for (const panel of panels) {
+      expect(panel).toHaveBeenCalled();
+      panel.mockClear();
+    }
+    for (let sequence = 101; sequence <= 110; sequence++) {
+      fixture.highWater = sequence;
+      await act(async () => {
+        expect(await fixture.deliver(sequence)).toBe(sequence);
+      });
+      await settle();
+      expect(container.querySelector('[data-testid="source-id"]')!.textContent).toBe(
+        'committed-' + sequence,
+      );
+    }
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1100);
+    });
+    for (const panel of panels) expect(panel).not.toHaveBeenCalled();
+
+    // Locale invalidates all translated content, including the mounted hidden
+    // form. The event controls remain wired to the current controller.
+    await act(async () => {
+      setLocale('ru');
+    });
+    for (const panel of panels) expect(panel).toHaveBeenCalled();
+    await act(async () => {
+      setLocale('en');
+    });
+    await click(button('Details'));
+    expect(eventCard()).toBeTruthy();
+    expect(fixture.cursors).toHaveLength(1);
+  } finally {
+    for (const panel of panels) panel.mockRestore();
+  }
 });
 
 it('places research before live charts and preserves its state while switching local workspaces', async () => {
