@@ -96,15 +96,17 @@ The hosted Chocolatey Ninja can put an I386 shim on `PATH` even though its
 upstream Ninja payload is x64. The resolver recognizes only the exact observed
 392,704-byte shims with SHA256
 `6a4dd2358fccbb483729091586413cc2f2f74e72d329187f5a6b4cbba3c025ad`,
-`5f28a6e14a6a821714290cd7456be145efed75df6dc01914f1cf5553b0372c15`, or
-`f213802f4b23a49434a637200adb4efdc03a9afc6041e35cccb806796839770c`,
+`5f28a6e14a6a821714290cd7456be145efed75df6dc01914f1cf5553b0372c15`,
+`f213802f4b23a49434a637200adb4efdc03a9afc6041e35cccb806796839770c`, or
+`f6bde436fe1ecabf4d8e9aab9cf453232a142071b645bf13103915fe88767076`,
 with valid DOS/PE/I386 headers in the Chocolatey `bin` layout. The second identity
 was observed on `windows-2025-vs2026` image `20261116.315.1` in
 the archived CI run,
 diagnostic artifact `14460401458`. The third identity was observed on image
-`20261103.298` in modern-windows diagnostics artifact `15524039650`. Recognizing a
-shim only permits inspection of
-the installed package; it neither executes nor accepts the shim as a build tool.
+`20261103.298` in modern-windows diagnostics artifact `15524039650`. The fourth came
+from `windows-2025-vs2026` image `20261207.335.1` in job `150932702847`,
+diagnostics artifact `16656393941`. Recognizing a shim only permits inspection
+of the installed package. The resolver never executes the shim.
 The resolver reads the
 existing `lib/ninja/ninja.nupkg`, requires the published 1.13.2 package SHA512 and
 Nuspec identity/version, then verifies the embedded `tools/ninja-win_x32.zip` against

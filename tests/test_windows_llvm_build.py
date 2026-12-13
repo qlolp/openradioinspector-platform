@@ -685,8 +685,9 @@ class LLVMToolAndCacheTests(unittest.TestCase):
             llvm.validate_cmake(self.cache(CMAKE_MAKE_PROGRAM=str(self.choco_shim),
                                            CMAKE_TOOLCHAIN_FILE=selected['cmake_toolchain']), selected)
 
-    def test_second_observed_shim_still_requires_the_exact_upstream_payload(self):
-        for pin_name in ('NINJA_SHIM_20261116_SHA256', 'NINJA_SHIM_20261201_SHA256'):
+    def test_each_additional_observed_shim_still_requires_the_exact_upstream_payload(self):
+        for pin_name in ('NINJA_SHIM_20261116_SHA256', 'NINJA_SHIM_20261201_SHA256',
+                         'NINJA_SHIM_20261207_SHA256'):
             for corrupt_target in (False, True):
                 with self.subTest(pin_name=pin_name, corrupt_target=corrupt_target):
                     pins = self.chocolatey_fixture()

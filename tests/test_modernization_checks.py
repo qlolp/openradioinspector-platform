@@ -356,7 +356,12 @@ class ParallelismAndCacheTests(unittest.TestCase):
             for name in ('modern-rust-clippy', 'modern-rust-tests', 'modern-swift-contracts', 'modern-swift-protobuf'):
                 command = by_name[name]
                 self.assertEqual(command[command.index('-j') + 1], '4', name)
-            self.assertIn('--maxWorkers=4', by_name['modern-web-tests'])
+            command = by_name['modern-web-tests']
+            self.assertEqual([arg for arg in command if arg.startswith('--maxWorkers')], ['--maxWorkers=4'])
+            # npm appends those arguments to the package script. A second
+            # --maxWorkers there makes Vitest reject even matching values.
+            package = json.loads((release.ROOT / 'clients/web/package.json').read_text(encoding='utf-8'))
+            self.assertNotIn('--maxWorkers', package['scripts']['test'])
 
     def test_cache_directory_defaults_to_run_temporary_and_validates_provisioning(self):
         from tools.modernization import checks
