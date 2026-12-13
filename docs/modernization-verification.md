@@ -192,6 +192,14 @@ names, PIDs, elapsed times and read/truncation flags are reported. The original
 the cause of the earlier Linux full-workspace readiness timeouts remains
 unproven, and a passing focused control does not replace a full gate.
 
+Unix `supervision` tests run in parallel, each in its own process. A sibling
+test launching a child can otherwise keep a temporary listener open between
+fork and exec after its owner drops it. Port claims protect against competing
+allocators but cannot release that descriptor. The runner requires a matching
+case marker and a successful exit, so an empty exact filter fails. Listener
+probe failures report the error kind and OS error number. These synthetic
+tests use the original deadlines and never retry a failed scenario.
+
 Every command uses the existing `run_command` supervisor, deadline, process group
 or Windows Job Object and descendant-cleanup checks. The same runner scope owns
 private temporary directories and fixture cleanup. Rust builds/tests and Go/Rayon build workers are capped at two threads; BLAS
