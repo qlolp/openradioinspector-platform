@@ -7,7 +7,7 @@ import { decimate } from '../src/pipeline';
 import { act, createElement } from 'react';
 import { createRoot } from 'react-dom/client';
 import { Spectrum } from '../src/spectrum';
-import { t } from '../src/i18n';
+import { getLocale, setLocale, t } from '../src/i18n';
 
 let frames: Map<number, FrameRequestCallback>;
 let nextFrame: number;
@@ -254,6 +254,26 @@ it('applies a view change to the displayed owner and every queued source on the 
     expect(afterPan).toEqual({ ...zoomed, label: label(A) });
     expect(following.map((row) => row.label)).toEqual([label(A), label(B), label(C)]);
     expect(following.every((row) => row.low === zoomed.low && row.high === zoomed.high)).toBe(true);
+
+    // A fixed viewport can reuse tick labels, but the source unit, locale
+    // and visible bounds must invalidate them immediately.
+    const frequency = () => element.querySelector('.spectrum-frequency-axis span')?.textContent;
+    const levels = () => element.querySelector('.spectrum-level-axis')?.textContent;
+    const priorLocale = getLocale();
+    try {
+      await act(() => setLocale('en'));
+      expect(frequency()).toBe('100.750');
+      await act(() => setLocale('ru'));
+      expect(frequency()).toBe('100,750');
+      const originalScale = levels();
+      await act(() => root.render(createElement(Spectrum, { sweep: sweep(44, 's_meter_count') })));
+      await act(tick);
+      expect(element.querySelector('.spectrum-unit')?.textContent).toBe('s_meter_count');
+      expect(levels()).not.toBe(originalScale);
+      expect(frequency()).toBe('100,000');
+    } finally {
+      await act(() => setLocale(priorLocale));
+    }
   } finally {
     await act(() => root.unmount());
     element.remove();
