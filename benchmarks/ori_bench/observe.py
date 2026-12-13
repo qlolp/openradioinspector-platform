@@ -8,6 +8,7 @@ import json
 from pathlib import Path
 import re
 import socket
+import sqlite3
 import sys
 
 from .config import BenchmarkError,Config
@@ -28,6 +29,27 @@ def correlate(path,config,ledger,histogram):
     path=Path(path)
     if not path.is_file() or path.stat().st_size>MAX_OBSERVER_BYTES:
         raise BenchmarkError('observer_invalid','Observer evidence is missing or exceeds 64 MiB')
+    # Both callers have finished producing and verifying offers. Replace the
+    # previous attachment atomically, including checks that run after the last
+    # marker. A valid but incomplete observation still records coverage gaps.
+    pending = Histogram()
+    with ledger.lock:
+        if ledger.db.in_transaction:
+            raise BenchmarkError('observer_invalid', 'Observer requires an idle benchmark ledger')
+        with ledger.db:
+            ledger.db.execute('BEGIN IMMEDIATE')
+            ledger.db.execute('DELETE FROM rendered')
+            result = _read_evidence(path, ledger, pending)
+    # Publish only the committed histogram. Reusing the output on a second
+    # import must neither accumulate old samples nor retain a rejected prefix.
+    with histogram.lock:
+        histogram.bins[:] = pending.bins
+        histogram.count, histogram.total = pending.count, pending.total
+        histogram.minimum, histogram.maximum = pending.minimum, pending.maximum
+    return result
+
+
+def _read_evidence(path, ledger, histogram):
     host_sha=hashlib.sha256(socket.gethostname().encode()).hexdigest()
     metadata=None;summary=None;observed=0;duplicates=0;digest=hashlib.sha256()
     observed_by_client = []
@@ -61,9 +83,8 @@ def correlate(path,config,ledger,histogram):
         except (ValueError,TypeError,KeyError):raise BenchmarkError('observer_invalid','Invalid render clock value') from None
         latency=(rendered-source['offered_wall_ns'])/1_000_000
         if latency<0 or rendered>2**63-1:raise BenchmarkError('observer_invalid','Render clock precedes the offer or exceeds int64')
-        with ledger.db:
-            changed=ledger.db.execute('INSERT OR IGNORE INTO rendered VALUES (?,?,?)',
-                                     (source['id'],row['client'],rendered)).rowcount
+        changed=ledger.db.execute('INSERT OR IGNORE INTO rendered VALUES (?,?,?)',
+                                  (source['id'],row['client'],rendered)).rowcount
         if changed:
             histogram.add(latency)
             observed += 1
@@ -133,7 +154,6 @@ def main(argv=None):
         config=Config(base_url=report['endpoint']['origin'],output_dir=root,
                       **{key:value for key,value in report['workload'].items() if key in allowed})
         ledger=Ledger(root/'offers.sqlite',existing=True)
-        ledger.db.execute('DELETE FROM rendered');ledger.db.commit()
         histogram=Histogram()
         result=correlate(args.render_events,config,ledger,histogram)
         report['checks']['render_latency']=result
@@ -142,7 +162,7 @@ def main(argv=None):
         atomic_report(root,report)
         print(json.dumps(result,sort_keys=True))
         return 0 if result['status']=='passed' else 1
-    except (BenchmarkError,OSError,ValueError,KeyError,TypeError) as error:
+    except (BenchmarkError,OSError,ValueError,KeyError,TypeError,sqlite3.Error) as error:
         print(json.dumps({'status':'failed','code':getattr(error,'code','observer_invalid'),
                           'message':getattr(error,'message','Observer evidence could not be attached')}))
         return 2
