@@ -82,8 +82,8 @@ def build_info(root, stand, attempt):
     check(row["os"].startswith(prefix) and row["architecture"].lower() in machines, "wrong_platform")
     check(re.fullmatch("[A-Za-z0-9_-]{1,38}", row["series_id"])
           and row["run_id"] == f"{row['series_id']}-{stand}-{attempt}", "invalid_series")
-    if "exit_code" in row:
-        fields(row, "run_failed", exit_code=0)
+    fields(row, "run_failed", exit_code=0)
+    check(row["browser_sha256"] is None or sha(row["browser_sha256"]), "invalid_browser_digest")
     check(_wall_ns(row["finish_utc"]) - _wall_ns(row["start_utc"]) >= 1800 * SECOND, "short_run")
     return row
 
@@ -100,14 +100,27 @@ def check_reports(build, outer, producer):
     fields(outer, "incomplete_reference", report_version=1, run_status="passed", successful=True,
            errors=[], producer_status=0, producer_report="producer/report.json", history_profile="paged-history",
            full_30_minute_reference=True, actual_30_minute_run_observed=True,
-           candidate_sha256=build["candidate_sha256"], hardware_tested=False, pi_acceptance_claimed=False)
+           candidate_sha256=build["candidate_sha256"], hardware_tested=False, pi_acceptance_claimed=False,
+           scientific_worker="not_requested", worker_provenance=None)
     fields(producer, "incomplete_producer", report_version=1, run_status="completed", errors=[],
            accelerated_source_time=False, observer_completed=True, hardware_tested=False, pi_acceptance_claimed=False)
     check("diagnostic_only" not in outer and "diagnostic_only" not in producer, "diagnostic_run")
     host = producer["host"]
-    check(host["platform"] == build["os"] and host["machine"].lower() == build["architecture"].lower(),
+    check(host["hardware_tested"] is False and host["platform"] == build["os"]
+          and host["machine"].lower() == build["architecture"].lower(),
           "producer_host_mismatch")
-    config = reference_config("http://127.0.0.1:1", Path("."), build["run_id"])
+    # concurrent.run binds the OS-assigned process root after readiness.
+    # Both platforms record the same PID in the sampler, even when Windows
+    # cannot measure process-tree RSS. PID reuse between launches is valid.
+    pid = outer["workload"]["pids"]["owned_node_tree"]
+    check(positive(pid) and positive(producer["workload"]["pids"]["owned_node_tree"]),
+          "invalid_node_pid")
+    fields(producer["resources"]["process_trees"]["owned_node_tree"], "invalid_node_pid", root_pid=pid)
+    nodes = outer["owned_nodes"]
+    check(isinstance(nodes, list) and len(nodes) == 1, "unexpected_node_count")
+    fields(nodes[0], "unclean_shutdown", epoch=0, joined=True, graceful=True, exit_code=0)
+    check(not nodes[0].get("forced_cleanup") and not nodes[0].get("cleanup_failed"), "unclean_shutdown")
+    config = reference_config("http://127.0.0.1:1", Path("."), build["run_id"], pids={"owned_node_tree": pid})
     expected = config.public()
     check(expected["planned_counts"] == COUNTS and expected["planned_audio_frames"] == FRAMES,
           "unsupported_reference_profile")
@@ -123,6 +136,16 @@ def check_reports(build, outer, producer):
     wall = (_wall_ns(build["finish_utc"]) - _wall_ns(build["start_utc"])) / SECOND
     check(production["scheduled_wall_seconds"] == 1800 and type(elapsed) in (int, float)
           and 1800 <= elapsed <= wall, "duration_mismatch")
+    ready, stopped = nodes[0]["ready_monotonic"], nodes[0]["stopped_monotonic"]
+    runtime = producer["elapsed_seconds"]
+    check(all(type(t) in (int, float) and t >= 0 for t in (ready, stopped, runtime))
+          and elapsed <= runtime <= stopped - ready, "node_lifetime")
+    setup = producer["observer_setup"]
+    fields(setup, "observer_setup", session_id=config.run_id, clients=3)
+    fields(setup["readiness"], "observer_setup", ready=True, session_id=config.run_id,
+           clients=3, project_id=setup["project_id"])
+    fields(producer["producer_diagnostics"]["queue"], "producer_queue",
+           enqueued=sum(COUNTS.values()), rejections=0)
     checks = producer["checks"]
     fields(checks["complete_delivery"], "delivery_failed", status="passed")
     check(outer["producer_complete_delivery"] == checks["complete_delivery"], "delivery_mismatch")
@@ -144,11 +167,14 @@ def check_background(root, outer):
     history, export, backup = work["history"], work["live_export"], work["backup"]
     fields(history, "history_incomplete", kind="cursor_paged_sweep_summaries")
     pages, cursors, total = history["pages"], history["cursor_pages"], history["verified_summaries"]
+    # Each followed cursor proves its preceding page was full (limit + 1 query).
+    # A terminal page can be partial, and the scan can restart at the newest row.
     check(all(positive(n) for n in (pages, cursors, total)) and cursors < pages
-          and pages <= total <= pages * PAGE_SIZE, "history_incomplete")
+          and cursors * PAGE_SIZE + (pages - cursors) <= total <= pages * PAGE_SIZE,
+          "history_incomplete")
     fields(export, "export_failed", status="passed", phase="completed", all_planned_inputs_claimed=False)
     counts = export["source_counts"]
-    check(sha(export["ndjson_sha256"]) and positive(export["ndjson_bytes"])
+    check(sha(export["ndjson_sha256"]) and positive(export["ndjson_bytes"]) and positive(export["source_boundary"])
           and set(counts) == {"sweep", "observation"} and export["declared_counts"] == counts
           and all(positive(n) and n <= COUNTS[k] for k, n in counts.items())
           and export["verified_records"] == sum(counts.values()), "export_mismatch")
@@ -172,10 +198,15 @@ def check_background(root, outer):
           "inactive_overlap")
     for snapshot in (before, after):
         check(snapshot["backup"]["started_at"] == backup["started_at"]
-              and snapshot["export"]["started_monotonic_ns"] == export["started_monotonic_ns"],
+              and snapshot["export"]["started_monotonic_ns"] == export["started_monotonic_ns"]
+              and snapshot["export"]["source_boundary"] == export["source_boundary"]
+              and snapshot["export"]["declared_counts"] == counts,
               "changed_operation")
     start, finish = overlap["started_monotonic_ns"], overlap["finished_monotonic_ns"]
-    check(positive(start) and positive(finish) and start < finish
+    # PagedHistoryWork.check_production_overlap uses inclusive ticks. A verified
+    # cursor response may finish in the same tick on Windows. Both active snapshots,
+    # the positive full history interval and the source ledger remain mandatory.
+    check(positive(start) and positive(finish) and start <= finish
           and work["started_monotonic_ns"] <= history["started_monotonic_ns"] < start
           and finish <= history["last_verified_monotonic_ns"] == history["finished_monotonic_ns"] <= work["finished_monotonic_ns"]
           and work["started_monotonic_ns"] <= export["started_monotonic_ns"] <= start
@@ -192,7 +223,7 @@ def check_background(root, outer):
     return overlap
 
 
-def ledger(root, build, config, overlap, elapsed):
+def ledger(root, build, config, overlap, elapsed, node):
     """Recreate the real-time schedule and bind every observation to its original source ID."""
     path = file(root, "reference/producer/offers.sqlite", 256 << 20)
     for suffix in ("-wal", "-journal"):
@@ -230,9 +261,11 @@ def ledger(root, build, config, overlap, elapsed):
                 if kind == "sweep":
                     sweeps[key] = (offered, wall)
         check(rows.fetchone() is None, "extra_offer")
+        check(node["ready_monotonic"] <= anchor / SECOND
+              and (anchor + round(elapsed * SECOND)) / SECOND <= node["stopped_monotonic"], "node_lifetime")
         first, last = sweeps[identifier(config, "sweep", 0)][0], sweeps[identifier(config, "sweep", 17_999)][0]
         start, end = overlap["started_monotonic_ns"], overlap["finished_monotonic_ns"]
-        check(overlap["verified_offers_bracket_ns"] == [first, last] and first <= start < end <= last
+        check(overlap["verified_offers_bracket_ns"] == [first, last] and first <= start <= end <= last
               and all(sweeps[identifier(config, "sweep", i)][0] <= start for i in overlap["verified_indices"]),
               "page_outside_acquisition")
         for key, client, when in db.execute("SELECT id,client,rendered_wall_ns FROM rendered"):
@@ -291,7 +324,10 @@ def check_draws(root, build, outer, producer, sweeps, rendered):
     fields(phase, "phase_unmeasured", status="measured")
     totals = phase["phases"]["all"]
     fields(totals, "phase_mismatch", sweep_offers=18_000, accepted_acks=18_000,
-           observed_renders=RENDERS, missing_renders=0)
+           observed_renders=RENDERS, missing_renders=0, queue_dropped_sweeps=0,
+           unacknowledged_sweeps=0)
+    for i in range(3):
+        fields(totals["clients"][str(i)], "phase_mismatch", observed=COUNTS["sweep"])
     check(totals["offer_to_render_p95_upper_ms"] == result["p95_upper_ms"], "phase_mismatch")
     return p95
 
@@ -306,27 +342,28 @@ def validate(paths):
     for a, b in (builds[:2], builds[2:]):
         check(all(a[key] == b[key] for key in ("host_sha256", "series_id", "candidate_sha256", "web_sha256")),
               "inconsistent_pair")
-        check(a.get("browser_sha256") == b.get("browser_sha256")
-              and (a.get("browser_sha256") is None or sha(a["browser_sha256"])), "browser_mismatch")
+        check(a["browser_sha256"] == b["browser_sha256"], "browser_mismatch")
         check(a["run_id"] != b["run_id"] and _wall_ns(a["finish_utc"]) <= _wall_ns(b["start_utc"]),
               "repeated_or_overlapping_run")
-    results = []
-    for root, build in zip(roots, builds):
-        outer = receipt(root, "reference/report.json")
-        producer = receipt(root, "reference/producer/report.json")
-        config = check_reports(build, outer, producer)
-        overlap = check_background(root, outer)
-        check(_wall_ns(build["start_utc"]) <= _wall_ns(outer["background"]["started_at"])
-              < _wall_ns(outer["background"]["finished_at"]) <= _wall_ns(build["finish_utc"]),
-              "background_outside_run")
-        elapsed = producer["production"]["production_elapsed_seconds"]
-        sweeps, renders = ledger(root, build, config, overlap, elapsed)
-        p95 = check_draws(root, build, outer, producer, sweeps, renders)
-        results.append(dict(stand_id=build["stand_id"], attempt=build["attempt"], seconds=elapsed,
-                            sweeps=COUNTS["sweep"], observations=COUNTS["observation"], pcm_frames=FRAMES,
-                            unique_renders=len(renders), offer_to_render_p95_upper_ms=p95,
-                            verified_cursor_pages=outer["background"]["history"]["cursor_pages"]))
-    return results
+    return [check_run(root, build) for root, build in zip(roots, builds)]
+
+
+def check_run(root, build):
+    """Verify one run against its checked build. Only validate() decides series stability."""
+    outer = receipt(root, "reference/report.json")
+    producer = receipt(root, "reference/producer/report.json")
+    config = check_reports(build, outer, producer)
+    overlap = check_background(root, outer)
+    check(_wall_ns(build["start_utc"]) <= _wall_ns(outer["background"]["started_at"])
+          < _wall_ns(outer["background"]["finished_at"]) <= _wall_ns(build["finish_utc"]),
+          "background_outside_run")
+    elapsed = producer["production"]["production_elapsed_seconds"]
+    sweeps, renders = ledger(root, build, config, overlap, elapsed, outer["owned_nodes"][0])
+    p95 = check_draws(root, build, outer, producer, sweeps, renders)
+    return dict(stand_id=build["stand_id"], attempt=build["attempt"], seconds=elapsed,
+                   sweeps=COUNTS["sweep"], observations=COUNTS["observation"], pcm_frames=FRAMES,
+                   unique_renders=len(renders), offer_to_render_p95_upper_ms=p95,
+                   verified_cursor_pages=outer["background"]["history"]["cursor_pages"])
 
 
 def main(argv=None):
