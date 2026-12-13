@@ -73,8 +73,9 @@ issues no SQL. Source size is bounded by the existing History policy.
 
 The live export streams the existing session `archive/export.ndjson` path with
 an 8 GiB total bound, 16 MiB frame bound and the original bulk socket timeout.
-It verifies every source ID, integer Hz, raw unit, UTC interval and f64 bits with
-the original producer's `measurement_hash`. It requires declared stable boundary
+It verifies every source ID, integer Hz, raw unit, UTC interval and f64 bits.
+Sweeps use the producer's exact `same_sweep` comparison and observations use
+`measurement_hash`. It requires declared stable boundary
 and count headers, rejects duplicate/missing/partial records, and records only
 counts, maximum frame size and the actual NDJSON SHA-256. Its midload snapshot
 does not claim all final planned inputs; the unchanged producer separately
@@ -174,7 +175,7 @@ New synthetic offer ledgers store monotonic nanoseconds for dequeue, HTTP reques
 
 For the failed run above the original sweep events and all three client receipts locate two different delays. During seconds 655–675 the p95 from offer to creation of the event in the writer was 8.57 s, and from there to a verified producer ACK it was 0.50 s. In seconds 912–924 the corresponding values were 6.58 s and 0.52 s. The first slowdown started before the scheduled history/export/backup. There is no historical sample of host CPU pressure for these intervals.
 
-The producer now compares the complete frequency vectors, binary64 level bits and typed metadata in its hot path. The offline archive check still computes the original canonical hashes. PCM generation reuses the exact 65,536-sample period and retains each segment's original frame boundaries. WebUI skips a duplicate draw when a receiver update leaves the sweep, comparison and viewport identical. A new sweep, changed range, theme or graphics context still requests a draw with the original presentation barrier.
+The producer now compares the complete frequency vectors, binary64 level bits and typed metadata in its hot path. The post-run archive check uses the same per-source comparisons and hashes the full NDJSON byte stream. PCM generation reuses the exact 65,536-sample period and retains each segment's original frame boundaries. WebUI skips a duplicate draw when a receiver update leaves the sweep, comparison and viewport identical. A new sweep, changed range, theme or graphics context still requests a draw with the original presentation barrier.
 
 On Linux, `producer/report.json` includes `resources.linux_scheduling`. Match the monotonic start/end of its eight longest sampling gaps to the offer ledger. The guest-wide counters come from `/proc/stat`. The producer's cgroup v2 supplies cumulative CPU use, throttled time, throttled periods and configured quota when available. Counter resets and unreadable intervals supply no deltas. Total throttled time can exceed wall time across runnable threads. These diagnostics do not change the delivery or latency verdict.
 
