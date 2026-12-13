@@ -92,12 +92,23 @@ def status(state):
 
 
 def enqueue(state, source, recipient, *, gps=False, notes=False):
+    return _enqueue(state, recipient, lambda work: project(source, work, gps=gps, notes=notes),
+                    gps=gps, notes=notes)
+
+
+def enqueue_session(state, backup, session_id, recipient, *, expected=None):
+    from .library_snapshot import project_session
+    return _enqueue(state, recipient, lambda work: project_session(backup, work, session_id, expected=expected),
+                    gps=False, notes=False)
+
+
+def _enqueue(state, recipient, build, *, gps, notes):
     private_bundle.validate_recipient(recipient)
     with _store(state) as (spool, db):
         work = spool/'snapshot-stage'
         work.mkdir(mode=0o700)
         try:
-            package, manifest = project(source, work, gps=gps, notes=notes)
+            package, manifest = build(work)
             summary = {'format': FORMAT, 'session_id': manifest['session_id'],
                        'sweeps': manifest['sweep_count'], 'observations': manifest['observation_count'],
                        'gps': gps, 'notes': notes, 'audio': False,
@@ -312,6 +323,13 @@ def main(argv=None):
     add.add_argument('--recipient', required=True, help='Public age X25519 recipient')
     add.add_argument('--gps', action='store_true', help='Include position fixes and track')
     add.add_argument('--notes', action='store_true', help='Include free-text notes')
+    inspect = commands.add_parser('sessions', help='List stopped sessions in a sealed recovery bundle')
+    inspect.add_argument('--backup', type=Path, required=True)
+    session = commands.add_parser('enqueue-session', help='Encrypt one stopped node session offline')
+    session.add_argument('--backup', type=Path, required=True)
+    session.add_argument('--session-id', required=True)
+    session.add_argument('--recipient', required=True)
+    session.add_argument('--expected-snapshot-sha256')
     commands.add_parser('status', help='Local counts only')
     commands.add_parser('retry', help='Upload pending objects after drive authorize')
     for name in ('list', 'download'):
@@ -330,6 +348,12 @@ def main(argv=None):
     try:
         if args.command == 'enqueue':
             result = enqueue(state, args.input, args.recipient, gps=args.gps, notes=args.notes)
+        elif args.command == 'sessions':
+            from .library_snapshot import sessions
+            result = sessions(args.backup)
+        elif args.command == 'enqueue-session':
+            result = enqueue_session(state, args.backup, args.session_id, args.recipient,
+                                     expected=args.expected_snapshot_sha256)
         elif args.command == 'retry':
             result = retry(state)
         elif args.command == 'status':

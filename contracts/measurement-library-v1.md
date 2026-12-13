@@ -1,6 +1,6 @@
 # Measurement library V1
 
-The owner CLI imports a validated, finalized Field V1 package. No changes to the core HTTP API, archive schema, original measurements or Field ZIP contract are required. Session discovery and payload download are distinct operations. Each version is immutable. There is no last-writer-wins merge by session ID.
+The owner CLI imports a validated, finalized Field V1 package or a stopped session from a verified recovery snapshot. No changes to the core HTTP API, archive schema, original measurements or Field ZIP contract are required. Session discovery and payload download are distinct operations. Each version is immutable. There is no last-writer-wins merge by session ID.
 
 | Google Drive binary | Private app property `ori_library_v1` | Content |
 | --- | --- | --- |
@@ -21,6 +21,10 @@ Object type, size and Drive timestamps remain visible to the service. Session id
 [Reference writer](../radioinspector/field_projection.py) and [test vectors](../tests/test_measurement_library.py) are normative for this revision. Use the [Field fixture](fixtures/field-archive-v1.orifield) to test all four consent combinations. Preserve measurement IDs, UTC intervals, integer Hz, original units, binary64 including signed zero, gaps and order. Only the allowlisted fields survive. Free-form gap reasons become `gap`. Omit audio URIs by setting them to null. Remove disallowed events and references, regenerate the GeoJSON solely from retained fixes, and recompute every member receipt.
 
 Use uncompressed classic ZIP entries in Field order, a fixed 1980-01-01 timestamp, Unix creator, no extras, and the manifest last. Serialize compact UTF-8 JSON with sorted keys, finite numbers, Python-compatible round-trip float representation and LF terminators. Verify authenticated decryption, bounded decompression, checksums, Field validation and byte identity of a second projection under the claimed permissions before publishing a new file. An unsupported representation must fail closed. Third-party writers must reproduce canonical bytes before claiming compatibility.
+
+## Desktop input
+
+The snapshot reader requires an existing stopped session with a recorded end time and at least one measurement. Select by exact session ID. Read through the common SQLite snapshot decoder and keep the original timestamp strings, level bits and native units. Use the stream role for the profile label. Do not convert the node journal into Field events. Desktop V1 uses an empty event stream and track, with all three sensitive categories disabled. The result must pass the ordinary Field projection verifier on download. The source bundle must still match its digest after reading.
 
 ## Transport
 
