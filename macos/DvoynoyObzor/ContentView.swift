@@ -36,6 +36,7 @@ struct ContentView: View {
     @State private var restoredNavigation = false
     @State private var sourceSheet: PlatformSweep?
     @State private var prepareAfterSettings = false
+    @State private var zs407Display = NativeZS407GuardDisplay()
 
     private var showGuard: Bool { model.allowsProjectControls(in: workspace) }
 
@@ -77,6 +78,7 @@ struct ContentView: View {
             Divider()
             NativeOperatorHeader(model: model, setupExpanded: $setupExpanded, workspace: mode,
                                  openWorkspace: { navigation.destination.settings = .guardSettings })
+            NativeZS407GuardAlerts(model: model, display: zs407Display)
             if navigation.destination.page != .duty {
                 if showGuard {
                     NativeObservationActions(model: model, workspace: workspace, prepare: presentPreparation,
@@ -90,7 +92,15 @@ struct ContentView: View {
                 switch navigation.destination.page {
                 case .observation:
                     HSplitView {
-                        if let receiver = model.receiver, receiver.isCyclicARDV1, let client = model.client {
+                        if let stream = model.analyzer, stream.isZS407, let survey = stream.zs407Survey,
+                           model.session?.streams.count == 1,
+                           PlatformExactID.same(model.session?.id, model.selectedSessionID) {
+                            NativeZS407GuardPane(model: model, stream: stream, survey: survey, display: zs407Display)
+                                .id([PlatformExactID(model.serverURL), PlatformExactID(model.selectedSessionID),
+                                     stream.exactID, PlatformExactID(String(model.connectionGeneration)),
+                                     PlatformExactID(model.worker(for: stream.id)?.startedAt ?? "")])
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if let receiver = model.receiver, receiver.isCyclicARDV1, let client = model.client {
                             NativeReceiverPanoramaPane(model: model, workspace: workspace, client: client,
                                 stream: receiver, session: model.selectedSessionID)
                                 .id([PlatformExactID(model.selectedSessionID), PlatformExactID(receiver.id), PlatformExactID(String(model.connectionGeneration))])

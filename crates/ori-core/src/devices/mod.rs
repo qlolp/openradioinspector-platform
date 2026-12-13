@@ -9,6 +9,7 @@ mod duty_heads;
 mod rf_explorer;
 mod scan;
 mod simulator;
+mod zs407;
 pub(crate) use acquisition::AcquisitionHealth;
 #[cfg(test)]
 mod tests;
@@ -382,6 +383,7 @@ impl DeviceManager {
     }
     pub fn validate_guard_profiles(&self, session: &Session) -> DeviceResult<()> {
         for stream in &session.streams {
+            zs407::Plan::for_session(stream, session, self.mode == crate::CoreMode::Live)?;
             scan::Plan::read(stream)?;
             let settings = stream.settings.clone().unwrap_or_default();
             simulator::period(&settings)?;
@@ -771,6 +773,8 @@ impl DeviceManager {
             }
         }
         let settings = stream.settings.clone().unwrap_or_default();
+        let zs407_plan =
+            zs407::Plan::for_session(&stream, &session, self.mode == crate::CoreMode::Live)?;
         let scan_plan = scan::Plan::read(&stream)?;
         let period = if scan_plan.as_ref().is_some_and(|p| p.uses_grid())
             && !settings.contains_key("period_s")
@@ -888,7 +892,17 @@ impl DeviceManager {
                     )?))
                 }
                 Profile::Analyzer(config) => Native::Analyzer(TinySaActor::spawn(
-                    if zs407_rx(&stream) {
+                    if let Some(plan) = zs407_plan {
+                        TinySa::new_zs407_survey(
+                            transport,
+                            plan.start_hz,
+                            plan.stop_hz,
+                            plan.step_hz,
+                            plan.rbw_hz,
+                            plan.ultra,
+                            self.options.io_limits.clone(),
+                        )?
+                    } else if zs407_rx(&stream) {
                         TinySa::new_zs407_receive(
                             transport,
                             config,
@@ -989,6 +1003,7 @@ impl DeviceManager {
             },
             scope_points,
             cyclic_scan,
+            zs407_plan,
             scan_plan,
             scan_coverage: Mutex::new(scan::Coverage::default()),
             lifecycle: ticket.lifecycle.clone(),
@@ -1345,6 +1360,9 @@ pub(crate) fn validate_duty_profile(raw: &Value) -> DeviceResult<()> {
 
 impl Profile {
     fn read(stream: &DeviceStream) -> DeviceResult<Self> {
+        if let Some(plan) = zs407::Plan::read(stream)? {
+            return Ok(Self::Analyzer(plan.first()?.0));
+        }
         let s = stream.settings.clone().unwrap_or_default();
         match s.get("adapter").and_then(Value::as_str) {
             Some(rf_explorer::ADAPTER) => {
@@ -1554,6 +1572,7 @@ struct Worker {
     max_errors: u64,
     scope_points: Option<usize>,
     cyclic_scan: Option<cyclic_scan::Scan>,
+    zs407_plan: Option<zs407::Plan>,
     scan_plan: Option<scan::Plan>,
     scan_coverage: Mutex<scan::Coverage>,
     lifecycle: Arc<Lifecycle>,
@@ -1884,6 +1903,7 @@ impl Worker {
         adapter: &mut Adapter,
         window: Option<ori_guard::ScanWindow>,
         cyclic_point: Option<cyclic_scan::Cursor>,
+        guard: Option<&mut zs407::Guard>,
     ) -> DeviceResult<Value> {
         self.live()?;
         match adapter {
@@ -1943,7 +1963,6 @@ impl Worker {
                             return Err(DeviceError::NonRawMonitoring(Box::new(sample)));
                         }
                         let mut result = value(&sample)?;
-                        let object = result.as_object_mut().expect("spectrum object");
                         let state = actor.state();
                         let context = state.control_profile_verified.then(|| {
                             ori_instruments::TinySaProvenanceContext {
@@ -1960,6 +1979,10 @@ impl Worker {
                             settings["scan_ultra_input"] = state.settings["ultra"].clone();
                             settings["scan_ultra_source"] = json!("command_acknowledged");
                         }
+                        if let Some(guard) = guard {
+                            guard.prepare(&result, &mut settings)?;
+                        }
+                        let object = result.as_object_mut().expect("spectrum object");
                         object.insert("settings".into(), settings);
                         object.remove("kind");
                         object.insert("id".into(), crate::new_id().into());
@@ -2181,6 +2204,7 @@ impl Worker {
         self.control.refresh(self.native.as_ref());
         self.acquisition_ready();
         let _ = initialized.send(Ok(()));
+        let mut guard = self.zs407_plan.map(zs407::Guard::new);
         let mut scan_index = 0usize;
         let mut window_index = 0u32;
         'running: loop {
@@ -2225,7 +2249,7 @@ impl Worker {
                 .as_ref()
                 .and_then(cyclic_scan::Scan::next_point);
             let result = self
-                .poll(&mut adapter, window, cyclic_point)
+                .poll(&mut adapter, window, cyclic_point, guard.as_mut())
                 .await
                 .and_then(|mut source| {
                     if let (Some(scan), Some(point)) = (&self.cyclic_scan, cyclic_point) {
@@ -2267,7 +2291,19 @@ impl Worker {
                 Ok(mut measurement) => {
                     self.acquisition_commit_started();
                     let committed = if self.stream.role == DeviceRole::SpectrumAnalyzer {
-                        self.archive.append_sweeps(vec![measurement]).await
+                        if let Some(event) = guard
+                            .as_ref()
+                            .and_then(|g| g.event(&self.stream, &measurement))
+                        {
+                            self.archive
+                                .apply(vec![
+                                    Mutation::Sweeps(vec![measurement]),
+                                    Mutation::Event(event),
+                                ])
+                                .await
+                        } else {
+                            self.archive.append_sweeps(vec![measurement]).await
+                        }
                     } else {
                         // The same worker owns the poll and the tune revision.
                         // Bind committed samples to their acquisition context.
@@ -2289,6 +2325,9 @@ impl Worker {
             let mut continue_band = false;
             match committed {
                 Ok(mut committed) => {
+                    if let Some(guard) = guard.as_mut() {
+                        guard.commit();
+                    }
                     let source = &committed.items[0];
                     if let (Some(scan), Some(point)) = (&self.cyclic_scan, cyclic_point) {
                         scan.committed(point, source);
@@ -2339,7 +2378,8 @@ impl Worker {
                     }
                 }
                 Err(error) => {
-                    let fatal = matches!(error, DeviceError::Archive(_))
+                    let fatal = guard.is_some()
+                        || matches!(error, DeviceError::Archive(_))
                         || self
                             .native
                             .as_ref()

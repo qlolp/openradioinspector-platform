@@ -523,18 +523,21 @@ final class RemoteDualModel {
         }
     }
 
-    func createSerialSession(zs407Port: String? = nil, receive: PlatformSerialReceiveConfiguration = .init()) {
+    func createSerialSession(zs407Port: String? = nil, receive: PlatformSerialReceiveConfiguration = .init(),
+                             zs407Survey: PlatformZS407Survey? = nil) {
         guard let client = operatorClient, !busy else { return }
         let profile: PlatformTinySAProfile = zs407Port == nil ? .zs405 : .zs407
         let spectrumPort = zs407Port ?? tinySAPort
         let targetPort = profile == .zs407 ? "" : receiverPort
+        let zs407Name = zs407Survey == nil ? "tinySA Ultra+ ZS407 · приём" : "tinySA Ultra+ ZS407 · охрана"
         let requestGeneration = generation
         busy = true
         Task {
             do {
                 let created = try await client.createSerialSession(
-                    name: profile == .zs407 ? "tinySA Ultra+ ZS407 · приём" : "Двойной обзор · serial",
+                    name: profile == .zs407 ? zs407Name : "Двойной обзор · serial",
                     tinySAPort: spectrumPort, ardv1Port: targetPort, receive: receive, tinySAProfile: profile,
+                    zs407Survey: zs407Survey,
                     beforePosting: { @MainActor in
                         guard self.generation == requestGeneration, self.operatorClient === client,
                               PlatformExactID.same(self.connectedServerURL, self.serverURL) else { throw CancellationError() }
@@ -546,7 +549,11 @@ final class RemoteDualModel {
                 selectedSessionID = created.id
                 clearMeasurements()
                 showSerialForm = false
-                status = profile == .zs407 ? "Создан сеанс ZS407. Нажмите «Начать приём»." : "Создан serial-профиль с явными адаптерами; стенд не заявляется"
+                if zs407Survey != nil {
+                    status = "Создан сеанс охраны ZS407. Нажмите «Начать приём» для обучения."
+                } else {
+                    status = profile == .zs407 ? "Создан сеанс ZS407. Нажмите «Начать приём»." : "Создан serial-профиль с явными адаптерами; стенд не заявляется"
+                }
                 await refresh()
             } catch {
                 guard requestGeneration == generation, self.client === client else { return }
@@ -972,22 +979,28 @@ final class RemoteDualModel {
 
     private func startZS407(_ client: PlatformClient, sessionID: String, stream: PlatformStream,
                              scope: Int) async throws -> PlatformWorker {
+        let survey = stream.zs407Survey
+        guard stream.matchesZS407(survey: survey) else {
+            throw PlatformError.invalidResponse("План охраны ZS407 повреждён. Создайте новый сеанс.")
+        }
         func checkSelection() throws {
             guard generation == scope, operatorClient === client, PlatformExactID.same(connectedServerURL, serverURL),
                   PlatformExactID.same(selectedSessionID, sessionID),
                   PlatformExactID.same(session?.id, sessionID), session?.streams.count == 1,
-                  analyzer?.isZS407 == true, PlatformExactID.same(analyzer?.id, stream.id),
+                  analyzer?.matchesZS407(survey: survey) == true, analyzer?.zs407Period == stream.zs407Period,
+                  PlatformExactID.same(analyzer?.id, stream.id),
                   PlatformExactID.same(analyzer?.port, stream.port) else { throw CancellationError() }
         }
         try checkSelection()
-        try await client.requireZS407Support()
+        try await client.requireZS407Support(guardMode: survey != nil)
         try checkSelection()
         if session?.state != "running" {
             let started = try await client.startSession(sessionID)
             try checkSelection()
             guard PlatformExactID.same(started.id, sessionID), started.state == "running",
                   started.streams.count == 1, let selected = started.streams.first,
-                  selected.isZS407, PlatformExactID.same(selected.id, stream.id),
+                  selected.matchesZS407(survey: survey), selected.zs407Period == stream.zs407Period,
+                  PlatformExactID.same(selected.id, stream.id),
                   PlatformExactID.same(selected.port, stream.port) else {
                 throw PlatformError.invalidResponse("Узел не подтвердил запуск выбранного сеанса ZS407.")
             }

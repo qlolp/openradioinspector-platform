@@ -5,26 +5,34 @@ use super::*;
 
 const MAX_POINTS: u64 = 200_000;
 const WINDOW_POINTS: u64 = 290;
+const MIN_HZ: u64 = 100_000;
 const MAX_HZ: u64 = 6_000_000_000;
-const RBW_HZ: u32 = 30_000;
+const OVERVIEW_STEP_HZ: u64 = (MAX_HZ - MIN_HZ) / 10_000;
+const NARROW_RBW_HZ: u32 = 30_000;
+const FAST_RBW_HZ: u32 = 850_000;
 
 #[derive(Clone, Copy)]
 pub(super) struct Survey {
     start_hz: u64,
     stop_hz: u64,
     step_hz: u64,
+    rbw_hz: u32,
     points: u64,
     pub(super) windows: u64,
 }
 
 impl Survey {
     fn new(start_hz: u64, stop_hz: u64, step_hz: u64, rbw_hz: u32, ultra: bool) -> Result<Self> {
-        if start_hz < 100_000
+        if start_hz < MIN_HZ
             || stop_hz > MAX_HZ
             || start_hz >= stop_hz
-            || !matches!(step_hz, 30_000 | 100_000 | 1_000_000)
+            || !matches!(
+                (start_hz, stop_hz, step_hz, rbw_hz),
+                (_, _, 30_000 | 100_000 | 1_000_000, NARROW_RBW_HZ)
+                    | (_, _, 1_000_000, FAST_RBW_HZ)
+                    | (MIN_HZ, MAX_HZ, OVERVIEW_STEP_HZ, FAST_RBW_HZ)
+            )
             || !(stop_hz - start_hz).is_multiple_of(step_hz)
-            || rbw_hz != RBW_HZ
         {
             return Err(InstrumentError::InvalidRequest(
                 "invalid ZS407 survey bounds, step or RBW".into(),
@@ -45,6 +53,7 @@ impl Survey {
             start_hz,
             stop_hz,
             step_hz,
+            rbw_hz,
             points,
             windows: points.div_ceil(WINDOW_POINTS),
         })
@@ -78,9 +87,30 @@ impl Survey {
             start_hz,
             stop_hz: start_hz + (count - 1) * self.step_hz,
             points: count as u32,
-            rbw_hz: RBW_HZ,
+            rbw_hz: self.rbw_hz,
         }
     }
+}
+
+/// Validate a ZS407 survey and return one zero-based receive window and
+/// the number of windows per pass, without opening a transport. The standard
+/// grids support 30 kHz RBW. 850 kHz is allowed on the 1 MHz grid and on
+/// the exact 10,001-point overview from 100 kHz to 6 GHz (599,990 Hz steps).
+pub fn zs407_survey_window(
+    start_hz: u64,
+    stop_hz: u64,
+    step_hz: u64,
+    rbw_hz: u32,
+    ultra: bool,
+    index: u64,
+) -> Result<(ReceiveConfig, u64)> {
+    let plan = Survey::new(start_hz, stop_hz, step_hz, rbw_hz, ultra)?;
+    if index >= plan.windows {
+        return Err(InstrumentError::InvalidRequest(
+            "ZS407 survey window index out of range".into(),
+        ));
+    }
+    Ok((plan.window(index), plan.windows))
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
@@ -145,7 +175,7 @@ mod tests {
             (100_000, MAX_HZ, 100_000),
             (1_000_000, MAX_HZ, 1_000_000),
         ] {
-            let plan = Survey::new(start, stop, step, RBW_HZ, stop > 800_000_000).unwrap();
+            let plan = Survey::new(start, stop, step, NARROW_RBW_HZ, stop > 800_000_000).unwrap();
             let mut next = start;
             for i in 0..plan.windows {
                 let config = plan.window(i);

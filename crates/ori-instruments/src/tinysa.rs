@@ -6,9 +6,11 @@ use crate::{
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+pub use survey::zs407_survey_window;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub const RECEIVE_PROFILE: &str = "tinysa-ultra-zs405-receive-v1";
+pub(crate) const ZS407_MODEL: &str = "tinySA ULTRA+ ZS407";
 /// Explicit ZS407 RX only. Never used as a fallback for another device.
 pub const ZS407_RECEIVE_PROFILE: &str = "tinysa-ultra-plus-zs407-receive-v1";
 pub const CONTROL_PROFILE: &str = "tinysa-ultra-zs405-control-v1";
@@ -1332,7 +1334,7 @@ fn unique_tinysa_model(info: &str) -> Option<&str> {
 pub(crate) fn matches_profile(profile: &str, info: &str, firmware: &str) -> bool {
     match profile {
         ZS407_RECEIVE_PROFILE => {
-            unique_tinysa_model(info) == Some("tinySA ULTRA+ ZS407")
+            unique_tinysa_model(info) == Some(ZS407_MODEL)
                 && matches!(
                     firmware.lines().collect::<Vec<_>>().as_slice(),
                     [
