@@ -1,4 +1,5 @@
 import { t, useLocale } from './i18n';
+import { StationGuide } from './StationGuide';
 import { LocaleControls } from './LocaleControls';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
@@ -393,7 +394,7 @@ export function App({
   const availableRf = rfExplorerAvailable(desk.capabilities?.features);
   const [theme, setTheme] = useState(() => remember('theme', 'system'));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [displayPaused, setDisplayPaused] = useState(false);
+  const [pausedPlot, setPausedPlot] = useState<{ scope: string; rows: DisplaySweep[] }>();
   const [soundEnabled, setSoundEnabled] = useState(() => remember('alert-sound', '1') !== '0');
   const [eventsCollapsed, setEventsCollapsed] = useState(false);
   const [unread, setUnread] = useState<Set<string>>(() => new Set());
@@ -417,7 +418,6 @@ export function App({
   const audio = useRef<HTMLAudioElement>(null),
     dialogGeneration = useRef(0),
     dialogAbort = useRef(new AbortController());
-  const pausedRows = useRef<DisplaySweep[]>([]);
   const p = desk.project;
   const receiverOnly = p?.primary_source_kind === 'ardv1',
     rfPrimary = p?.primary_source_kind === 'rf_explorer';
@@ -452,10 +452,24 @@ export function App({
       ? desk.live.rows.filter((row) => scanKey(row) === selectedBand)
       : desk.live.rows;
   }, [selectedBand, desk.live.rows, rfSavedRows, analyzerWorker]);
-  const displayRows = useMemo(() => {
-    if (!displayPaused) pausedRows.current = liveRows;
-    return displayPaused ? pausedRows.current : liveRows;
-  }, [displayPaused, liveRows]);
+  // Freeze the selected plot only. Never carry measurements to another project,
+  // instrument session, search or scan band when the operator switches context.
+  const plotScope = JSON.stringify([
+    desk.connectionVersion,
+    desk.projectId,
+    p?.active_session_id,
+    desk.rfActive,
+    desk.search?.session_id,
+    selectedBand,
+  ]);
+  const displayPaused = pausedPlot?.scope === plotScope;
+  const displayRows = displayPaused ? pausedPlot.rows : liveRows;
+  function setDisplayPaused(paused: boolean) {
+    setPausedPlot(paused ? { scope: plotScope, rows: liveRows } : undefined);
+  }
+  useEffect(() => {
+    setPausedPlot((previous) => (previous?.scope === plotScope ? previous : undefined));
+  }, [plotScope]);
   const planBand = p?.scan_plan?.config.bands.find(
     (band) => JSON.stringify([p.scan_plan!.id, band.id]) === selectedBand,
   );
@@ -492,7 +506,9 @@ export function App({
     latest = unavailable ? undefined : displayRows.at(-1),
     receiver = desk.live.observation;
   const receiverWorker = desk.guard?.workers.find(
-    (worker) => worker.stream_id === p?.receiver_stream_id,
+    (worker) =>
+      worker.stream_id === p?.receiver_stream_id &&
+      (!worker.session_id || worker.session_id === p?.active_session_id),
   );
   const receiverSettings = receiverWorker?.current;
   const actualFrequency = receiverSettings?.observed_frequency_hz;
@@ -1058,6 +1074,7 @@ export function App({
               {t('Project')}
               <select
                 aria-label={t('Project')}
+                id="station-project"
                 data-testid="project-select"
                 disabled={desk.busy}
                 value={desk.projectId}
@@ -1099,28 +1116,22 @@ export function App({
             </div>
           </div>
         </div>
-        <div className="station-indicators" aria-label={t('Station indicators')}>
-          <span className={'indicator ' + (desk.health ? 'ok' : 'warn')}>
-            {t('Core')}: {desk.health ? t('online') : t('connecting')}
-          </span>
-          <span
-            className={
-              'indicator ' + (analyzerWorker?.alive || receiverWorker?.alive ? 'ok' : 'warn')
-            }
-          >
-            {t('Receive')}:{' '}
-            {analyzerWorker?.alive || receiverWorker?.alive ? t('active') : t('idle')}
-          </span>
-          <span className={'indicator ' + (desk.storage ? 'ok' : 'warn')}>
-            {t('Archive')}: {desk.storage ? t('ready') : t('unknown')}
-          </span>
-          <span className={'indicator ' + (desk.guard?.active ? 'ok' : 'warn')}>
-            {t('Guard')}: {desk.guard?.active ? t('armed') : t('stopped')}
-          </span>
-          <span className={'indicator ' + (displayPaused ? 'warn' : latest ? 'ok' : 'warn')}>
-            {t('Display')}: {displayPaused ? t('paused') : latest ? t('live') : t('waiting')}
-          </span>
-        </div>
+        <StationGuide
+          desk={desk}
+          display={{
+            analyzer: analyzerWorker,
+            receiver: receiverWorker,
+            measurement: receiverOnly ? receiver : latest,
+            transport: desk.live.state,
+            paused: displayPaused,
+          }}
+          onNew={() => setWizard('new')}
+          onResume={() => setDisplayPaused(false)}
+          onChecks={() => {
+            setScreen('monitoring');
+            document.getElementById('receive-preparation')?.focus();
+          }}
+        />
         <AlertBanner
           events={desk.events}
           soundEnabled={soundEnabled}
@@ -1174,7 +1185,7 @@ export function App({
             <button
               className="text-button"
               disabled={desk.busy}
-              onClick={() => setDisplayPaused((value) => !value)}
+              onClick={() => setDisplayPaused(!displayPaused)}
             >
               {displayPaused ? t('Resume display') : t('Pause display')}
             </button>
@@ -1200,6 +1211,7 @@ export function App({
                 !desk.preflight?.ready ||
                 !desk.preflight?.baseline_ready
               }
+              id="station-arm"
               onClick={() => void desk.command('arm')}
             >
               {t('Arm guard')}
@@ -1232,6 +1244,7 @@ export function App({
         <div className="live-grid">
           {receiverOnly ? (
             <ReceiverPanorama
+              paused={displayPaused}
               key={JSON.stringify([
                 desk.connectionVersion,
                 p?.active_session_id,
@@ -1250,6 +1263,7 @@ export function App({
                 <SweepDisplayBadge
                   sweep={unavailable ?? latest}
                   worker={analyzerWorker}
+                  paused={displayPaused}
                   running={
                     !!desk.guard?.active || !!desk.search?.active || p?.state === 'collecting'
                   }
@@ -1274,7 +1288,7 @@ export function App({
                     session={p.active_session_id}
                     stream={p.primary_stream_id}
                     running={!!analyzerWorker?.alive}
-                    paused={false}
+                    paused={displayPaused}
                     bookmarks={desk.capabilities.features.frequency_bookmarks === true}
                     readOnly={readOnly}
                     hold={rfHold}
