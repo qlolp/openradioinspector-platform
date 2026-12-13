@@ -37,6 +37,37 @@ mod fixture {
         copy_timeout_ms: u64,
         total_timeout_ms: u64,
     }
+    // Never record OS, SQLite or application error text in a fixture receipt.
+    fn backup_error(error: &ori_core::CoreError) -> &'static str {
+        use ori_archive::ArchiveError;
+        use ori_core::CoreError;
+        match error {
+            CoreError::Archive(ArchiveError::QueryBudget) => {
+                "archive query exceeded its time or response budget"
+            }
+            CoreError::Archive(ArchiveError::Closed) => "archive is closing or closed",
+            CoreError::Archive(ArchiveError::WorkerStopped) => "archive worker stopped",
+            CoreError::Archive(_) => "archive backup failed",
+            CoreError::Background(_) => "background admission failed",
+            _ => "core backup failed",
+        }
+    }
+
+    #[test]
+    fn private_backup_error_has_no_file_name_or_application_detail() {
+        let detail = "private-user-or-file-name";
+        for error in [
+            ori_core::CoreError::Io(std::io::Error::other(detail)),
+            ori_core::CoreError::Archive(ori_archive::ArchiveError::Corrupt(detail.into())),
+        ] {
+            assert!(!backup_error(&error).contains(detail));
+        }
+        let trace = BackupCancellation::with_diagnostics()
+            .diagnostics()
+            .unwrap();
+        assert_eq!(trace["reason"], "not_admitted");
+    }
+
     fn default_workload_profile() -> String {
         "modernization".into()
     }
@@ -264,7 +295,7 @@ mod fixture {
         let done = Arc::new(AtomicBool::new(false));
         let (sender, mut commands) = mpsc::channel(1);
         let input = input(&core, done.clone(), sender)?;
-        let cancel = BackupCancellation::default();
+        let cancel = BackupCancellation::with_diagnostics();
         let mut serving = tokio::spawn(core.clone().serve(listener));
         let mut backup = None;
         let mut accepting = true;
@@ -284,12 +315,12 @@ mod fixture {
                             let result = core.backup(&profile.bundle, BackupOptions {
                                 max_snapshot_bytes: profile.max_snapshot_bytes,
                                 copy_timeout: Duration::from_millis(profile.copy_timeout_ms),
-                                total_timeout: Duration::from_millis(profile.total_timeout_ms), cancel: token }).await;
+                                total_timeout: Duration::from_millis(profile.total_timeout_ms), cancel: token.clone() }).await;
                             receipt(&profile.receipts.join("backup-finished.json"), json!({
                                 "phase":if result.is_ok(){"completed"}else{"failed"},
                                 "started_at":started,"finished_at":chrono::Utc::now().to_rfc3339(),
-                                "elapsed_ms":began.elapsed().as_millis(),
-                                "manifest":result.as_ref().ok(),"error":result.as_ref().err().map(ToString::to_string)}))?;
+                                "elapsed_ms":began.elapsed().as_millis(), "diagnostics":token.diagnostics(),
+                                "manifest":result.as_ref().ok(),"error":result.as_ref().err().map(backup_error)}))?;
                             result?;
                             Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
                         }));

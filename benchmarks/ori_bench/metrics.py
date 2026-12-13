@@ -10,7 +10,7 @@ import subprocess
 import threading
 import time
 
-from .scheduling import SchedulerSamples
+from .scheduling import SamplerClock, SchedulerSamples, windows_cpu_ticks
 
 class Histogram:
     """Fixed memory, conservative bucket upper bounds (about 2% resolution)."""
@@ -70,9 +70,16 @@ class Sampler:
         self.identities={};self.stop_event=threading.Event();self.thread=None
         self.snapshot_errors=0
         self.scheduler = SchedulerSamples() if sys.platform == 'linux' else None
+        self.clock = SamplerClock(Histogram())
     def sample(self):
+        now = time.monotonic_ns()
+        try:
+            cpu = time.process_time_ns()
+        except OSError:
+            cpu = None
+        self.clock.sample(now, cpu, windows_cpu_ticks() if sys.platform == 'win32' else None)
         if self.scheduler is not None:
-            self.scheduler.sample(time.monotonic_ns())
+            self.scheduler.sample(now)
         try:
             if sys.platform=='darwin':
                 from .mac_acceptance.resources import darwin_processes
@@ -108,13 +115,16 @@ class Sampler:
         def loop():
             deadline=anchor+self.interval
             while not self.stop_event.wait(max(0,deadline-time.monotonic())):
+                self.clock.wakeup(time.monotonic() - deadline)
                 self.sample()
                 deadline+=self.interval
                 now=time.monotonic()
                 if deadline<now:
                     # Keep actual late timestamps and skip elapsed ticks. Never
                     # create catch-up samples to hide an unobserved interval.
-                    deadline+=(math.floor((now-deadline)/self.interval)+1)*self.interval
+                    skipped = math.floor((now-deadline)/self.interval) + 1
+                    self.clock.skipped_ticks += skipped
+                    deadline += skipped * self.interval
         self.thread=threading.Thread(target=loop,name='benchmark-resource-sampler',daemon=True)
         self.thread.start();return self
     def __exit__(self,*args):
@@ -122,9 +132,12 @@ class Sampler:
     def report(self):
         result={label:record|{'status':'measured' if record['samples'] else 'unmeasured'}
                 for label,record in self.result.items()}
+        method = {'darwin': 'sampled Darwin ps RSS', 'linux': 'sampled /proc RSS'}.get(sys.platform)
         return {'status':('failed' if self.snapshot_errors else 'measured') if sys.platform in ('linux','darwin') else 'unmeasured',
-            'method':('sampled Darwin ps RSS' if sys.platform=='darwin' else 'sampled /proc RSS')+' sums; shared pages double-counted; short-lived peaks can be missed',
+            'method': (method + ' sums; shared pages double-counted; short-lived peaks can be missed'
+                       if method else 'RSS sampling unavailable on this platform'),
             'snapshot_errors':self.snapshot_errors,
+            'sampler_clock':self.clock.report(), 'windows_cpu':self.clock.windows_report(),
             'linux_scheduling':self.scheduler.report() if self.scheduler is not None else {'status':'unmeasured'},
             'interval_seconds':self.interval,'process_trees':result,
             'core_process_tree_status':'measured' if any(record['samples'] for label,record in self.result.items()

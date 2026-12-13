@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { decimate, parseFrame, FrameBuffer, SequenceGate } from '../src/pipeline';
+import { decimate, prepareSweep, parseFrame, FrameBuffer, SequenceGate } from '../src/pipeline';
 
 const sweep = {
   id: 'source/1',
@@ -22,6 +22,39 @@ describe('display-only reduction', () => {
     expect(result.interval.started_at).toBe('2026-11-11T00:00:00.123456Z');
     expect(result.levels.length).toBeLessThanOrEqual(4);
     expect(sweep).toEqual(before);
+  });
+  it('keeps exactly the endpoint and first-max bucket indices on 4096-point typed and JSON traces', () => {
+    const frequencies = Array.from({ length: 4096 }, (_, i) => 100_000_000 + i);
+    const levels = frequencies.map((_, i) => -100 + ((i * 31) % 13));
+    levels[7] = levels[8] = levels[4094] = -0;
+    for (const limit of [3, 4, 31, 2048, 4096]) {
+      const chosen = new Set([0, 4095, 7]);
+      if (limit === 4096) frequencies.forEach((_, i) => chosen.add(i));
+      else
+        for (let b = 0; b < limit - 3; b++) {
+          const start = Math.floor((b * 4096) / (limit - 3)),
+            end = Math.floor(((b + 1) * 4096) / (limit - 3));
+          const bucket = levels.slice(start, end);
+          chosen.add(start + bucket.indexOf(Math.max(...bucket)));
+        }
+      const expected = [...chosen].sort((a, b) => a - b);
+      for (const typed of [false, true]) {
+        const result = prepareSweep(
+          {
+            ...sweep,
+            frequencies_hz: typed ? BigUint64Array.from(frequencies, BigInt) : frequencies,
+            levels: typed ? new Float64Array(levels) : levels,
+          },
+          limit,
+          typed,
+        ).sweep!;
+        expect(Array.from(result.source_indices)).toEqual(expected);
+        expect(Array.from(result.frequencies_hz)).toEqual(expected.map((i) => frequencies[i]));
+        expect(Array.from(result.levels)).toEqual(expected.map((i) => levels[i]));
+        expect(result.peak.index).toBe(7);
+        expect(Object.is(result.peak.level, -0)).toBe(true);
+      }
+    }
   });
   it('retains the RF Explorer acquisition detector and distinguishes reported RBW from bin spacing', () => {
     const settings = {

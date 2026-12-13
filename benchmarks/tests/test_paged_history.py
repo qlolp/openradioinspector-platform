@@ -151,6 +151,86 @@ class PagedHistoryTests(unittest.TestCase):
                     self.assertEqual(work.report['history']['started_monotonic_ns'], 1)
                     self.assertEqual(work.report['history']['finished_monotonic_ns'], 4)
 
+    def test_history_error_retains_actual_request_and_controller_exit_separately(self):
+        work = PagedHistoryWork(self.config, Mock(), 30)
+        work.snapshot = Mock(return_value={})
+        work.client.json = Mock(side_effect=BenchmarkError('transport_error', 'page timeout'))
+        work._operations = lambda: work._history_work(time.monotonic() + 30)
+        work._run()
+        self.assertEqual(work.report['status'], 'failed')
+        self.assertNotIn('finished_monotonic_ns', work.report)
+        history = work.report['history']
+        self.assertLessEqual(history['started_monotonic_ns'], history['finished_monotonic_ns'])
+        self.assertLessEqual(history['finished_monotonic_ns'], work.report['controller_finished_monotonic_ns'])
+        self.assertNotIn('last_verified_monotonic_ns', history)
+        self.assertEqual(history['pages'], 0)
+
+    def test_export_failure_before_response_headers_preserves_request_interval(self):
+        work = PagedHistoryWork(self.config, Mock(), 30)
+        work.client.open = Mock(side_effect=BenchmarkError('transport_error', 'timeout'))
+        work._export()
+        self.assertEqual(work.raw['phase'], 'failed')
+        self.assertLessEqual(work.raw['started_monotonic_ns'], work.raw['finished_monotonic_ns'])
+        self.assertEqual(work.raw['verified_records'], 0)
+
+
+class StartupDiagnosticTests(unittest.TestCase):
+    def test_invalid_durations_and_non_paged_profile_are_rejected(self):
+        for profile, seconds, mode in [('research', 150, 'startup'), ('paged-history', 60, 'startup'),
+                                        ('paged-history', 150, None), ('paged-history', 150, 'history')]:
+            with self.subTest(mode=mode, seconds=seconds), tempfile.TemporaryDirectory() as temp:
+                report, code = run_concurrent(Path(temp) / 'new', Path(sys.executable).resolve(), None,
+                                              history_profile=profile, smoke_seconds=seconds, diagnostic_only=mode)
+                self.assertEqual(code, 1)
+                self.assertFalse(report['successful'])
+                self.assertEqual(report['errors'][0]['code'], 'invalid_config')
+
+    def test_startup_keeps_full_source_and_browser_checks_without_midpoint_work(self):
+        checks = dict(complete_delivery=dict(status='passed'), archive_integrity=dict(status='passed'),
+                      offered_accounting=dict(status='passed'), render_latency=dict(status='passed', clients=3,
+                      expected_renders=4500, observed_unique_renders=4500))
+        cases = [(None, None), (150, None), (150, 'complete_delivery'), (150, 'archive_integrity'),
+                 (150, 'render_latency'), (150, 'missing_pair'), (150, 'timing'), (150, 'pcm')]
+        for seconds, fault in cases:
+            node = Mock()
+            node.start.return_value = 'http://127.0.0.1:1'
+            node.owner.status.return_value = dict(child_pid=123)
+            node.owner.core_memory.return_value = {}
+            node.sha256, node.records = 'test', []
+            caps = dict(candidate=dict(history_worker_configured=False), features=dict(sweep_summaries=True))
+            producer = dict(checks=copy.deepcopy(checks),
+                            audio=dict(verified_frames=7_200_000, all_offered_pcm_preserved=fault != 'pcm'))
+            if fault in checks:
+                producer['checks'][fault]['status'] = 'failed'
+            if fault == 'missing_pair':
+                producer['checks']['render_latency']['observed_unique_renders'] -= 1
+            evidence = dict(status='partial' if fault == 'timing' else 'measured')
+            with (self.subTest(seconds=seconds, fault=fault), tempfile.TemporaryDirectory() as temp,
+                  patch('benchmarks.ori_bench.concurrent.BackgroundCandidate', return_value=node),
+                  patch('benchmarks.ori_bench.concurrent.Client.json', return_value=caps),
+                  patch('benchmarks.ori_bench.concurrent.candidate_identity'),
+                  patch('benchmarks.ori_bench.concurrent.phase_latency', return_value=evidence),
+                  patch('benchmarks.ori_bench.paged_history.PagedHistoryWork') as controller,
+                  patch('benchmarks.ori_bench.concurrent.restore') as restore,
+                  patch('benchmarks.ori_bench.concurrent.run', return_value=(producer, 0)) as run):
+                report, code = run_concurrent(Path(temp) / 'new', Path(sys.executable).resolve(), None,
+                                              history_profile='paged-history', smoke_seconds=seconds,
+                                              diagnostic_only='startup')
+                config = run.call_args.args[0]
+                self.assertEqual(config.planned_counts(), dict(sweep=1500, observation=1500, audio=15))
+                self.assertEqual((config.duration_seconds, config.speed, config.points), (150, 1, 4096))
+                self.assertEqual((config.observer_clients, config.observe_render, config.queue_capacity), (3, True, 64))
+                controller.assert_not_called()
+                restore.assert_not_called()
+                node.request_backup.assert_not_called()
+                self.assertEqual(code, int(fault is not None), report['errors'])
+                self.assertEqual(report['run_status'], 'failed' if fault else 'diagnostic_passed')
+                self.assertFalse(report['successful'])
+                self.assertFalse(report['full_30_minute_reference'])
+                self.assertFalse(report['actual_30_minute_run_observed'])
+                self.assertEqual(report['background']['status'], 'not_requested')
+                self.assertEqual(report['restore']['status'], 'not_run')
+
 
 class PhaseLatencyTests(unittest.TestCase):
     def setUp(self):
@@ -194,12 +274,87 @@ class PhaseLatencyTests(unittest.TestCase):
         self.assertEqual([phases[k]['sweep_offers'] for k in ('before', 'during', 'after')], [1, 3, 1])
         self.assertEqual(phases['all']['accepted_acks'], 4)
         self.assertEqual(phases['all']['missing_renders'], 3)
+        self.assertEqual(phases['all']['queue_dropped_sweeps'], 1)
+        self.assertEqual(phases['all']['missing_renders_for_queue_drops'], 2)
+        self.assertEqual(phases['all']['other_missing_renders'], 1)
+        self.assertEqual(phases['after']['unacknowledged_sweeps'], 1)
         self.assertEqual(phases['during']['renders_over_250_ms'], 2)
         self.assertEqual(phases['during']['clients']['1']['observed'], 2)
         self.assertIsNone(phases['after']['offer_to_render_p95_upper_ms'])
         self.assertEqual(set(result['during_by_window']), {'backup', 'backup+live_export+history', 'history'})
         self.assertEqual(result['during_by_window']['backup']['missing_renders'], 1)
         self.assertEqual(self.render['status'], 'failed')
+
+    def test_startup_measures_all_pairs_without_inventing_background_windows(self):
+        background = dict(status='not_requested', reason='startup_diagnostic')
+        result = phase_latency(self.path, background, self.render)
+        self.assertEqual(result['status'], 'measured')
+        self.assertEqual(set(result['phases']), {'all'})
+        self.assertEqual(result['phases']['all']['observed_renders'], 7)
+        self.assertEqual(result['windows'], {})
+        self.assertEqual(result['during_by_window'], {})
+
+    def test_partial_timing_preserves_known_intervals_without_inferring_a_finish(self):
+        del self.background['finished_monotonic_ns']
+        self.background['controller_finished_monotonic_ns'] = 120
+        del self.background['history']['finished_monotonic_ns']
+        result = phase_latency(self.path, self.background, self.render)
+        self.assertEqual(result['status'], 'partial')
+        self.assertIsNone(result['windows']['background']['end_ns'])
+        self.assertEqual(result['untimed_operations'], ['history'])
+        self.assertEqual(set(result['during_by_window']), {'backup', 'backup+live_export'})
+        phases = result['phases']
+        self.assertNotIn('after', phases)
+        self.assertEqual([phases[k]['sweep_offers'] for k in ('before', 'during', 'unattributed')], [1, 2, 2])
+        for key in ('observed_renders', 'missing_renders', 'renders_over_250_ms', 'accepted_acks'):
+            self.assertEqual(phases['all'][key], sum(phases[k][key] for k in ('before', 'during', 'unattributed')))
+
+    def test_legacy_wall_clock_pairs_and_absent_midpoint_are_distinguished(self):
+        older = dict(started_monotonic_ns=9, **self.background['backup'])
+        result = phase_latency(self.path, older, self.render)
+        self.assertEqual(result['status'], 'measured')
+        self.assertEqual(result['windows']['background']['clock'], 'unix_wall')
+        self.assertEqual(result['phases']['during']['sweep_offers'], 2)
+        result = phase_latency(self.path, dict(status='failed'), self.render)
+        self.assertEqual(result['status'], 'partial')
+        self.assertNotIn('before', result['phases'])
+        self.assertNotIn('after', result['phases'])
+        self.assertEqual(result['phases']['all'], result['phases']['unattributed'])
+
+    def test_failed_shutdown_keeps_terminal_backup_and_original_draw_evidence(self):
+        node, work = Mock(), Mock()
+        node.start.return_value = 'http://127.0.0.1:1'
+        node.owner.status.return_value = dict(child_pid=123)
+        node.owner.core_memory.return_value = {}
+        node.sha256, node.records = 'test', []
+        node.close.side_effect = [BenchmarkError('candidate_close_failed', 'original close failed'), None]
+        node.backup_requested = True
+        node.backup_state.return_value = dict(self.background['backup'], phase='failed', error='timeout',
+                                              diagnostics=dict(phase='verify'))
+        work.node = node
+        work.report = dict(status='failed', started_monotonic_ns=100, controller_finished_monotonic_ns=120)
+        caps = dict(candidate=dict(history_worker_configured=False), features=dict(sweep_summaries=True))
+
+        def run(config):
+            config.output_dir.mkdir()
+            (config.output_dir / 'offers.sqlite').write_bytes(self.path.read_bytes())
+            return dict(checks=dict(complete_delivery=dict(status='failed'), render_latency=self.render)), 1
+
+        with (patch('benchmarks.ori_bench.concurrent.BackgroundCandidate', return_value=node),
+              patch('benchmarks.ori_bench.concurrent.Client.json', return_value=caps),
+              patch('benchmarks.ori_bench.concurrent.candidate_identity'),
+              patch('benchmarks.ori_bench.paged_history.PagedHistoryWork', return_value=work),
+              patch('benchmarks.ori_bench.concurrent.run', side_effect=run)):
+            report, code = run_concurrent(self.path.parent / 'failed', Path(sys.executable).resolve(), None,
+                                          history_profile='paged-history')
+        self.assertEqual(code, 1)
+        self.assertFalse(report['successful'])
+        self.assertEqual(report['restore']['reason'], 'backup_failed')
+        self.assertEqual(report['background']['backup']['diagnostics']['phase'], 'verify')
+        self.assertEqual([e['code'] for e in report['errors']], ['backup_failed', 'candidate_close_failed'])
+        self.assertEqual(report['phase_latency']['status'], 'partial')
+        self.assertEqual(report['phase_latency']['during_by_window']['backup']['sweep_offers'], 2)
+        self.assertEqual(report['phase_latency']['phases']['all']['observed_renders'], 7)
 
     def test_incomplete_or_inconsistent_evidence_cannot_generate_timings(self):
         for background, render in [
