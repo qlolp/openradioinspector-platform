@@ -261,3 +261,19 @@ it('cancels an old marker and labels across a same-ID epoch reset before a repla
     await fixture.close();
   }
 });
+
+it('passes a publication frame only for exactly one new live row in an established epoch', () => {
+  const cursor = new LiveSourceCursor();
+  const epoch = {};
+  const A = source('A'),
+    B = source('B'),
+    C = source('C');
+  const take = (total: bigint, rows: LiveSources['rows']) =>
+    cursor.take({ rows, presentation: { epoch, total, publicationFrame: 72 } });
+  expect(take(1n, [A]).publicationFrame).toBeUndefined();
+  expect(take(2n, [A, B]).publicationFrame).toBe(72);
+  expect(take(2n, [A, B]).publicationFrame).toBeUndefined();
+  expect(take(4n, [A, B, C]).publicationFrame).toBeUndefined();
+  expect(take(6n, [C]).publicationFrame).toBeUndefined();
+  expect(cursor.presentationStatus.retainedRowEvictions).toBe(1n);
+});

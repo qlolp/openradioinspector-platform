@@ -79,3 +79,43 @@ test('an eight-sweep replay burst draws every acknowledged source after browser 
   expect(new Set(result.observed.map((row: any) => row.frame)).size).toBe(ids.length);
   expect(result.inputArraysUnchanged && result.parsedArraysUnchanged).toBe(true);
 });
+
+for (const timeline of [true, false]) {
+  const title = timeline
+    ? 'an idle live sweep draws in the publication frame and exposes its marker two frames later'
+    : 'an idle live sweep without a document timeline keeps the draw RAF and both marker RAFs';
+  test(title, async ({ page }, info) => {
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(String(error)));
+    if (!timeline)
+      await page.addInitScript(() => {
+        Object.defineProperty(document, 'timeline', { value: undefined });
+      });
+    await page.goto('./e2e/live-publication.html', { waitUntil: 'networkidle' });
+    const result = await page.evaluate(() => (window as any).runLivePublicationDiagnostic('idle'));
+    await writeFile(info.outputPath('idle-frames.json'), JSON.stringify(result, null, 2));
+    const ids = [...'ABC'].map((letter) => 'committed-e\u0301-' + letter);
+    expect(result.applied.map((row: any) => row.id)).toEqual(ids);
+    expect(result.observed.map((row: any) => row.id)).toEqual(ids);
+    expect(result.publications.map((row: any) => row.total)).toEqual([1, 2, 3]);
+    expect(result.submissions.map((row: any) => row.previous)).toEqual(ids.slice(0, 2));
+    // A establishes the initial owner. B and C arrive independently on an idle plot.
+    for (const index of [1, 2]) {
+      const previous = result.observed[index - 1];
+      const draw = result.submissions[index - 1];
+      const marker = result.observed[index];
+      expect(draw.frame).toBeGreaterThan(previous.frame);
+      expect(draw.frame).toBe(result.publications[index].frame + (timeline ? 0 : 1));
+      expect(draw.marker).toBeNull();
+      expect(draw.sourceFooter).toBe(ids[index]);
+      expect(draw.pixels).not.toBeNull();
+      expect(draw.pixels).not.toBe(previous.pixels);
+      expect(marker.pixels).toBe(draw.pixels);
+      expect(marker.marker).toBe(ids[index]);
+      expect(marker.frame).toBe(draw.frame + 2);
+    }
+    expect(result.inputArraysUnchanged && result.parsedArraysUnchanged).toBe(true);
+    expect(result.subscriptionClosed).toBe(true);
+    expect(errors).toEqual([]);
+  });
+}

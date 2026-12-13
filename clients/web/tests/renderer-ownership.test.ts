@@ -329,3 +329,143 @@ it('scrolls the Canvas history once for a burst, then uploads every new row newe
   );
   graph.dispose();
 });
+
+async function idlePlot() {
+  const { graph, canvas } = fixture();
+  const pixels = vi.spyOn(canvas.getContext('2d')!, 'clearRect');
+  const timeline = { currentTime: 10 };
+  vi.stubGlobal('document', { timeline });
+  graph.update(sweep(0), undefined, range, 10);
+  // The first source must establish ownership through the normal draw RAF.
+  await Promise.resolve();
+  expect(pixels).not.toHaveBeenCalled();
+  for (let i = 0; i < 3; i++) await tick();
+  expect(canvas.dataset.sweepId).toBe('source-0');
+  expect(frames.size).toBe(0);
+  pixels.mockClear();
+  timeline.currentTime = 20;
+  return { graph, canvas, pixels, timeline };
+}
+
+it('submits an idle live source after commit and leaves both receipt RAFs intact', async () => {
+  const { graph, canvas, pixels } = await idlePlot();
+  graph.update(sweep(1), undefined, range, 20);
+  expect(pixels).not.toHaveBeenCalled();
+  expect(canvas.dataset.sweepId).toBe('source-0');
+  const reserved = [...frames.keys()][0];
+  await Promise.resolve();
+  expect(pixels).toHaveBeenCalledOnce();
+  expect(frames.has(reserved)).toBe(false);
+  expect(canvas.dataset.sweepId).toBeUndefined();
+  await tick();
+  expect(canvas.dataset.sweepId).toBeUndefined();
+  await tick();
+  expect(canvas.dataset.sweepId).toBe('source-1');
+  expect(pixels).toHaveBeenCalledOnce();
+  expect(frames.size).toBe(0);
+});
+
+it('keeps the next idle source in a later frame when the previous marker just released', async () => {
+  const { graph, canvas, pixels, timeline } = await idlePlot();
+  timeline.currentTime = 10;
+  graph.update(sweep(1), undefined, range, 10);
+  await Promise.resolve();
+  expect(pixels).not.toHaveBeenCalled();
+  expect(canvas.dataset.sweepId).toBe('source-0');
+  timeline.currentTime = 20;
+  await tick();
+  expect(pixels).toHaveBeenCalledOnce();
+  expect(canvas.dataset.sweepId).toBeUndefined();
+});
+
+it.each(['before commit', 'after commit', 'missing', 'null', 'nonfinite', 'restricted'] as const)(
+  'preserves the reserved RAF for an uncertain publication frame (%s)',
+  async (reason) => {
+    const { graph, canvas, pixels, timeline } = await idlePlot();
+    if (reason === 'before commit') timeline.currentTime++;
+    if (reason === 'missing') vi.stubGlobal('document', {});
+    if (reason === 'null') vi.stubGlobal('document', { timeline: { currentTime: null } });
+    if (reason === 'nonfinite') timeline.currentTime = NaN;
+    if (reason === 'restricted')
+      vi.stubGlobal('document', {
+        get timeline() {
+          throw Error('restricted');
+        },
+      });
+    graph.update(sweep(1), undefined, range, 20);
+    if (reason === 'after commit') timeline.currentTime++;
+    await Promise.resolve();
+    expect(pixels).not.toHaveBeenCalled();
+    expect(canvas.dataset.sweepId).toBe('source-0');
+    await tick();
+    expect(pixels).toHaveBeenCalledOnce();
+    await tick();
+    expect(canvas.dataset.sweepId).toBeUndefined();
+    await tick();
+    expect(canvas.dataset.sweepId).toBe('source-1');
+  },
+);
+
+it('keeps the FIFO prefix when another source arrives before the publication microtask', async () => {
+  const { graph, canvas, pixels } = await idlePlot();
+  graph.update(sweep(1), undefined, range, 20);
+  graph.update(sweep(2), undefined, range, 20);
+  graph.update(sweep(3), undefined, range, 20);
+  await Promise.resolve();
+  expect(pixels).not.toHaveBeenCalled();
+  expect(graph.presentationStatus).toEqual({ pendingSources: 2, coalescedSources: 0 });
+  for (let i = 1; i <= 3; i++) {
+    await tick();
+    expect(pixels).toHaveBeenCalledTimes(i);
+    expect(canvas.dataset.sweepId).toBeUndefined();
+    await tick();
+    expect(canvas.dataset.sweepId).toBeUndefined();
+    await tick();
+    expect(canvas.dataset.sweepId).toBe('source-' + i);
+  }
+});
+
+it.each(['dispose', 'scope', 'lost', 'view', 'resize', 'theme'] as const)(
+  'drops the queued publication microtask on %s',
+  async (reason) => {
+    const { graph, canvas, pixels } = await idlePlot();
+    graph.update(sweep(1), undefined, range, 20);
+    if (reason === 'scope') graph.update({ ...sweep(2), stream_id: 'other' }, undefined, range, 20);
+    else if (reason === 'view') graph.view({ ...range, low: range.low + 100 });
+    else if (reason === 'resize') graph.resize(500, 300);
+    else graph[reason]();
+    await Promise.resolve();
+    expect(pixels).not.toHaveBeenCalled();
+    for (let i = 0; i < 3; i++) await tick();
+    if (reason === 'dispose') {
+      expect(pixels).not.toHaveBeenCalled();
+      expect(canvas.dataset.sweepId).toBeUndefined();
+    } else {
+      expect(pixels).toHaveBeenCalledOnce();
+      expect(canvas.dataset.sweepId).toBe(reason === 'scope' ? 'source-2' : 'source-1');
+    }
+  },
+);
+
+it('defers a queued owner past the fast draw, both marker callbacks and release', async () => {
+  const { graph, canvas, pixels, timeline } = await idlePlot();
+  graph.update(sweep(1), undefined, range, 20);
+  await Promise.resolve();
+  expect(pixels).toHaveBeenCalledOnce();
+  graph.update(sweep(2), undefined, range, 20);
+  expect(graph.presentationStatus.pendingSources).toBe(1);
+  timeline.currentTime = 30;
+  await tick();
+  expect(canvas.dataset.sweepId).toBeUndefined();
+  timeline.currentTime = 40;
+  await tick();
+  expect(canvas.dataset.sweepId).toBe('source-1');
+  expect(pixels).toHaveBeenCalledOnce();
+  timeline.currentTime = 50;
+  await tick();
+  expect(pixels).toHaveBeenCalledTimes(2);
+  expect(canvas.dataset.sweepId).toBeUndefined();
+  await tick();
+  await tick();
+  expect(canvas.dataset.sweepId).toBe('source-2');
+});
