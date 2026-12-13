@@ -15,12 +15,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
 
+// USB IDs identify candidate transports only. The native adapter verifies the selected model.
+internal fun usbProfiles(vendorId: Int, productId: Int): List<String> = when (vendorId to productId) {
+    0x0483 to 0x5740, 0x1781 to 0x0a44 -> listOf("tinysa")
+    0x10c4 to 0xea60 -> listOf("rfexplorer", "ardv1")
+    else -> emptyList()
+}
+
 internal fun UsbDevice.fieldDevice(): FieldDevice? {
-    val profiles = when (vendorId to productId) {
-        0x0483 to 0x5740 -> listOf("tinysa")
-        0x10c4 to 0xea60 -> listOf("rfexplorer", "ardv1")
-        else -> return null
-    }
+    val profiles = usbProfiles(vendorId, productId)
+    if (profiles.isEmpty()) return null
     return FieldDevice(deviceId, "%04X:%04X · %s".format(vendorId, productId, deviceName), profiles)
 }
 
