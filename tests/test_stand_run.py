@@ -81,6 +81,47 @@ class StandRun(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
         self.assertTrue((self.args.output / "1/reference-build.json").is_file())
 
+    def render_failure(self, *, joined=True, elapsed=1800, errors=None):
+        self.args.repeat_on_render_failure = True
+        fake = self.fake
+
+        def first_failed(cmd, **kwargs):
+            completed = fake(cmd, **kwargs)
+            if "--check" in cmd or len(self.calls) != 1:
+                return completed
+            root = self.args.output / "1/reference"
+            path = root / "report.json"
+            report = json.loads(path.read_bytes())
+            report.update(run_status="failed", producer_status=1, errors=[], full_30_minute_reference=True,
+                          actual_30_minute_run_observed=False, background={"status": "passed"},
+                          restore={"status": "passed", "joined": joined},
+                          owned_nodes=[dict(joined=True, graceful=True, exit_code=0)])
+            path.write_text(json.dumps(report))
+            (root / "producer").mkdir()
+            checks = {k: dict(status="passed") for k in ("complete_delivery", "archive_integrity", "offered_accounting")}
+            checks["render_latency"] = dict(status="failed")
+            data = dict(errors=errors or [], checks=checks, observer_completed=True,
+                        production=dict(production_elapsed_seconds=elapsed))
+            (root / "producer/report.json").write_text(json.dumps(data))
+            return subprocess.CompletedProcess(cmd, 1)
+
+        with patch.object(launch.subprocess, "run", side_effect=first_failed):
+            self.assertEqual(self.execute(), 1)
+
+    def test_repeat_never_turns_failed_first_attempt_into_success(self):
+        self.render_failure()
+        self.assertEqual(len(self.calls), 2)
+        codes = [json.loads((self.args.output / str(n) / "reference-build.json").read_bytes())["exit_code"]
+                 for n in (1, 2)]
+        self.assertEqual(codes, [1, 0])
+
+    def test_repeat_rejects_unfinished_or_errored_run(self):
+        for i, options in enumerate([dict(joined=False), dict(elapsed=1799), dict(errors=["bad"])]):
+            self.calls.clear()
+            self.args.output = self.base / ("negative-" + str(i))
+            self.render_failure(**options)
+            self.assertEqual(len(self.calls), 1)
+
     def test_diagnostic_cannot_claim_full_trial(self):
         for mode, flag in [("startup", "--diagnostic-only"), ("smoke", "--smoke-seconds")]:
             self.args.mode = mode
