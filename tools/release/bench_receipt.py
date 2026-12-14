@@ -1,12 +1,11 @@
 """Prepare a blank acceptance form or compare it with retained private bench records."""
 import argparse
-from contextlib import closing
 from hashlib import sha256
 import json
 from pathlib import Path
-import sqlite3
 
 from . import hardware_runs, release_acceptance as gate
+from .bench_ledger import completed_ledger
 from .macos_rc_package import digest, read_json
 from .release_artifacts import ARTIFACTS, DEBIAN_VERSIONS, LINUX_AMD64, LINUX_CI, TARGETS, check_manifest, require, verify_sums
 
@@ -49,11 +48,7 @@ def template(platform, revision, artifact_hash, manifest_hash, run_id, *, native
 
 
 def display_ledger(path):
-    require(path.is_file() and not path.is_symlink() and not Path(str(path) + '-wal').exists(),
-            'use the completed, checkpointed three-client benchmark ledger')
-    with closing(sqlite3.connect(path.resolve().as_uri() + '?mode=ro&immutable=1', uri=True)) as db:
-        require(db.execute('PRAGMA application_id').fetchone() == (0x4F524942,)
-                and db.execute('PRAGMA user_version').fetchone() == (1,), 'unexpected benchmark ledger format')
+    with completed_ledger(path) as db:
         sources = db.execute("SELECT id, status, verified FROM offers WHERE kind='sweep' ORDER BY id LIMIT 18001").fetchall()
         require(len(sources) == 18000 and all(row[1:] == ('accepted', 1) for row in sources),
                 'all 18000 offered sweeps must be accepted and verified')

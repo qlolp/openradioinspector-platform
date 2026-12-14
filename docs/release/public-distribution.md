@@ -59,6 +59,17 @@ python -m tools.release.bench_receipt check --platform "$PLATFORM" --candidate "
 
 Для `--private-reports` скопируйте необходимые файлы в приватный каталог. Общие файлы — `hardware.json`, `protocol.json`, `load-three-clients.json`, `three-client-ledger.sqlite`. Для Mac, Windows и Pi нужен `installation.json`, на Mac ещё `load-binary-v1.json` и `load-sse.json`. Для Linux amd64 нужны два файла установки, описанные ниже. Для каждого RBW нужны `direct-10000.json`, `export-10000.ndjson`, `scan-10000.json`, `stream-10000.txt` со значением stream ID и аналогичная группа для 30000. Для обеих сеток нужны результаты `panorama_storage --enforce-rc` под именами `storage-290.json` и `storage-4096.json`. Проверяющий повторяет расчёт сканирования по исходному экспорту, проверяет байты обеих баз из нативного отчёта и использует штатную проверку двух Mac load reports. [Протокол Mac](macos-post-test-comprehensive-acceptance.md) · [Стенды Pi/Windows](pi-windows-rc1.md) · [Аппаратная приёмка](hardware-acceptance.md)
 
+Для проверки трёх клиентов используйте завершённый журнал
+`producer/offers.sqlite` в формате ORIB v1 или v2. Версия 2 добавляет временные
+метки этапов обработки. Остановите тест штатно и убедитесь, что запись завершена
+и контрольная точка SQLite сохранена. Если остался непустой WAL, проверку
+отложите. Не удаляйте его вручную. Для завершённого журнала без WAL или с
+нулевым WAL сохраните побайтовую копию основной базы под именем
+`three-client-ledger.sqlite` в отдельном каталоге без WAL и сравните SHA-256
+с оригиналом. Не меняйте `user_version`. Проверка сверяет набор ID каждого
+клиента. Для Debian дополнительно сверяются индексы и принадлежность источников
+прогону, сохранённые отсчёты PCM и временные границы фоновых операций.
+
 ## Подтверждение оператором и публикация
 
 При штатном пути запустите **Review installed platform evidence**. Передайте идентификатор native build и base64 точных байтов UTF-8 `receipt.json`. В summary появятся его SHA и приватно сверяемые результаты. Включите required reviewers в Environment `release-acceptance`, ограничьте deployment branches. Владелец доступа к стенду сверяет оригиналы и подтверждает это задание через GitHub. Workflow проверяет факт одобрения в GitHub API и выпускает GitHub artifact attestation на точные байты формы с привязкой к SHA/ветке/пути workflow. Для этого пути оператору достаточно учётной записи GitHub.
