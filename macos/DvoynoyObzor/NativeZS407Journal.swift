@@ -109,6 +109,7 @@ private struct JournalPanel: View {
                                     if !event.rule.isEmpty { Text("«\(event.rule)»") }
                                     Text("\(guardMHz(event.hz)) · \(event.comparison)").monospacedDigit()
                                     Text("\(event.visitsLabel) · первый проход \(event.firstPass)")
+                                    if let detail = event.detail { NativeSmartDetail(detail: detail, expanded: true) }
                                     Text(verbatim: event.source).font(.callout)
                                     Text(verbatim: event.reason).foregroundStyle(.secondary).font(.caption)
                                 }.padding(.vertical, 4).textSelection(.enabled)

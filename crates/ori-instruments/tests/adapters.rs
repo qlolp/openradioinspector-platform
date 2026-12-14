@@ -3323,10 +3323,15 @@ fn priority_scan_step(index: u64, level: i32) -> Step {
     Step::text(&command, &body)
 }
 
-fn priority_first_pass() -> Vec<Step> {
+fn overview_setup() -> Vec<Step> {
     let mut steps = zs407_steps();
     *steps.iter_mut().find(|s| s.command == "rbw 10").unwrap() = Step::ack("rbw 850");
     steps.push(Step::ack("ultra on"));
+    steps
+}
+
+fn priority_first_pass() -> Vec<Step> {
+    let mut steps = overview_setup();
     steps.extend((0..35).map(|i| priority_scan_step(i, -80)));
     steps
 }
@@ -3424,4 +3429,193 @@ async fn zs407_priority_fails_closed_on_invalid_input() {
     assert!(adapter.poll_spectrum().await.is_err());
     assert!(adapter.state().restart_required);
     assert_drained(&audit);
+}
+
+fn detail_rows(start: u64) -> String {
+    use std::fmt::Write;
+    let mut rows = String::new();
+    for i in 0..161 {
+        let hz = start + i * 30_000;
+        let level = if i == 80 { -55 } else { -98 };
+        write!(rows, "{hz} {level}\r\n").unwrap();
+    }
+    rows
+}
+
+#[tokio::test]
+async fn zs407_detail_preserves_overview_and_priority_with_one_owned_actor() {
+    let mut steps = priority_first_pass();
+    steps.extend((0..8).map(|i| priority_scan_step(i, -90)));
+    steps.extend([
+        Step::ack("rbw 30"),
+        Step::text("scan 97600k 102400k 161 3", &detail_rows(97_600_000)),
+        Step::ack("rbw 850"),
+        priority_scan_step(34, -60),
+        priority_scan_step(8, -91),
+    ]);
+    let (wire, audit) = Scripted::new(steps);
+    let adapter = priority_adapter(wire)
+        .with_survey_priority(Some(6_000_000_000), 1)
+        .unwrap();
+    let actor = TinySaActor::spawn(adapter, 1).unwrap();
+    let poll = |request| async {
+        let result = actor.enqueue(request).unwrap().result().await.unwrap();
+        let TinySaReply::Spectrum(sample) = result else {
+            panic!("expected spectrum")
+        };
+        sample
+    };
+    for _ in 0..43 {
+        poll(TinySaRequest::Poll).await;
+    }
+    let before = actor.state();
+    let detail = poll(TinySaRequest::PollZs407Detail {
+        target_hz: 100_000_000,
+    })
+    .await;
+    assert_eq!(detail.kind, SpectrumKind::RawSpectrum);
+    assert_eq!(detail.level_unit, "dBm");
+    assert_eq!(detail.frequencies_hz.len(), 161);
+    assert_eq!(detail.frequencies_hz[80], 100_000_000);
+    assert_eq!(detail.levels[80], -55.0);
+    assert_eq!(detail.settings["instrument_settings"]["rbw_hz"], 30_000);
+    assert_eq!(detail.settings["rbw_requested_hz"], 30_000);
+    assert_eq!(detail.settings["rbw_applied_state"], "unknown");
+    assert!(detail.settings.get("sequence").is_none());
+    assert!(detail.settings.get("device_identity").is_none());
+    assert!(!detail.settings.to_string().contains("synthetic-only"));
+    assert_eq!(actor.state().settings, before.settings);
+    let next = poll(TinySaRequest::Poll).await;
+    let settings = legacy_monitoring_settings(&next, &actor.state(), None).unwrap();
+    assert_eq!(settings["sequence"], 44);
+    assert_eq!(settings["scan_pass"], 2);
+    assert_eq!(settings["scan_index"], 8);
+    assert_eq!(settings["rbw_requested_hz"], 850_000);
+    assert_eq!(settings["priority_scan"]["index"], 34);
+    assert_eq!(settings["priority_scan"]["levels"][0], -60.0);
+    assert_eq!(next.levels[0], -91.0);
+    assert_drained(&audit);
+}
+
+#[tokio::test]
+async fn zs407_detail_shifts_the_complete_window_at_both_limits() {
+    let mut steps = overview_setup();
+    for (command, start) in [
+        ("scan 100k 4900k 161 3", 100_000),
+        ("scan 5995200k 6G 161 3", 5_995_200_000),
+    ] {
+        steps.extend([
+            Step::ack("rbw 30"),
+            Step::text(command, &detail_rows(start)),
+            Step::ack("rbw 850"),
+        ]);
+    }
+    steps.push(priority_scan_step(0, -86));
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = priority_adapter(wire);
+    adapter.prepare().await.unwrap();
+    for (hz, first) in [(100_000, 100_000), (6_000_000_000, 5_995_200_000)] {
+        let detail = adapter.poll_zs407_detail(hz).await.unwrap();
+        assert_eq!(detail.frequencies_hz[0], first);
+        assert_eq!(detail.frequencies_hz[160], first + 4_800_000);
+        assert_eq!(detail.settings["instrument_settings"]["ultra"], true);
+        let projected = zs407_detail_settings(&detail, hz).unwrap();
+        assert_eq!(projected.as_object().unwrap().len(), 7);
+        assert_eq!(projected["frequencies_hz"][0], first);
+        assert_eq!(projected["levels"][80], -55.0);
+        assert_eq!(projected["rbw_requested_hz"], 30_000);
+        assert!(zs407_detail_settings(&detail, first + 1).is_none());
+        let mut bad = detail.clone();
+        bad.frequencies_hz[100] += 1;
+        assert!(zs407_detail_settings(&bad, hz).is_none());
+        let mut bad = detail.clone();
+        bad.levels[1] = f64::NAN;
+        assert!(zs407_detail_settings(&bad, hz).is_none());
+        let mut bad = detail.clone();
+        bad.settings["instrument_settings"]["deviceid"] = "private".into();
+        assert!(zs407_detail_settings(&bad, hz).is_none());
+        let mut bad = detail;
+        bad.settings["rbw_applied_state"] = "verified".into();
+        assert!(zs407_detail_settings(&bad, hz).is_none());
+    }
+    assert_eq!(
+        adapter.poll_spectrum().await.unwrap().settings["sequence"],
+        1
+    );
+    assert_drained(&audit);
+}
+
+#[tokio::test]
+async fn zs407_detail_requires_prepared_overview_and_internal_request() {
+    let (wire, audit) = Scripted::new(vec![]);
+    let mut adapter = priority_adapter(wire);
+    assert!(matches!(
+        adapter.poll_zs407_detail(100_000).await,
+        Err(InstrumentError::UnsafeState(_))
+    ));
+    let actor = TinySaActor::spawn(adapter, 1).unwrap();
+    for target_hz in [99_999, 6_000_000_001, u64::MAX] {
+        assert!(matches!(
+            actor.enqueue(TinySaRequest::PollZs407Detail { target_hz }),
+            Err(InstrumentError::InvalidRequest(_))
+        ));
+    }
+    let command = TinySaRequest::PollZs407Detail { target_hz: 100_000 };
+    assert!(serde_json::to_string(&command).is_err());
+    let forged = serde_json::json!({"PollZs407Detail":{"target_hz":100_000}});
+    assert!(serde_json::from_value::<TinySaRequest>(forged).is_err());
+    assert_drained(&audit);
+    let (wire, audit) = Scripted::new(zs407_timeout_survey_steps());
+    let mut narrow = zs407_timeout_survey(wire);
+    narrow.poll_spectrum().await.unwrap();
+    assert!(matches!(
+        narrow.poll_zs407_detail(100_000_000).await,
+        Err(InstrumentError::InvalidRequest(_))
+    ));
+    assert!(!narrow.state().restart_required);
+    assert_drained(&audit);
+}
+
+#[tokio::test(start_paused = true)]
+async fn zs407_detail_rejects_corrupt_or_interrupted_scans_and_failed_rbw_restore() {
+    let command = "scan 97600k 102400k 161 3";
+    let rows = detail_rows(97_600_000);
+    for (scan, restore) in [
+        (Step::text(command, "97600k -70\r\n"), false),
+        (
+            Step::text(command, &rows.replace("100000000 -55", "100000001 -55")),
+            false,
+        ),
+        (Step::text(command, &rows.replace("-55", "-401")), false),
+        (
+            Step {
+                command: command.into(),
+                fragments: vec![],
+                eof: false,
+            },
+            false,
+        ),
+        (Step::text(command, &rows), true),
+    ] {
+        let mut steps = overview_setup();
+        steps.extend([Step::ack("rbw 30"), scan]);
+        if restore {
+            steps.push(Step::text("rbw 850", "synthetic-only\r\n"));
+        }
+        let (wire, audit) = Scripted::new(steps);
+        let mut adapter = priority_adapter(wire);
+        adapter.prepare().await.unwrap();
+        let err = adapter.poll_zs407_detail(100_000_000).await.unwrap_err();
+        assert!(!err.to_string().contains("synthetic-only"));
+        assert!(matches!(
+            err,
+            InstrumentError::Protocol(_) | InstrumentError::Timeout | InstrumentError::Rejected(_)
+        ));
+        assert!(adapter.state().restart_required);
+        assert!(matches!(
+            adapter.poll_spectrum().await,
+            Err(InstrumentError::Tainted)
+        ));
+        assert_drained(&audit);
+    }
 }
