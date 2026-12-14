@@ -224,18 +224,25 @@ def run_lock(output):
         yield
 
 
-def close_interrupted(node, folder, draft):
+def stored_session(node, draft, *, allow_missing):
     path = '/sessions/' + draft['id']
     try:
         stored = node.request(path)
-        if stored['id'] != draft['id'] or stored['metadata'] != draft['metadata']:
-            raise ValueError('Interrupted session belongs to a different archive')
-        state = stored['state']
     except RuntimeError as exc:
-        if 'returned 404:' in str(exc):
-            return
+        if allow_missing and str(exc).startswith(f'{path} returned 404:'):
+            return None
         raise
-    if state == 'running':
+    if stored['id'] != draft['id'] or stored['metadata'] != draft['metadata']:
+        raise ValueError('Session belongs to a different archive')
+    return stored
+
+
+def close_interrupted(node, folder, draft):
+    stored = stored_session(node, draft, allow_missing=True)
+    if stored is None:
+        return
+    path = '/sessions/' + draft['id']
+    if stored['state'] == 'running':
         node.request(path + '/stop', {})
     if not any((folder / name).exists() for name in ('originals.ndjson', 'recovered.ndjson')):
         node.export(path, draft['id'], folder / 'recovered.ndjson')
@@ -269,10 +276,10 @@ def resume_manifest(args, node, plan, ports):
     last = args.output / f'{max(1, completed):04d}' / 'session.json'
     if completed or last.exists():
         draft = json.loads(last.read_bytes())
-        stored = node.request('/sessions/' + draft['id'])
-        if stored['id'] != draft['id'] or stored['metadata'] != draft['metadata']:
-            raise ValueError('Resume belongs to a different archive')
-    elif not manifest.get('runtime') or node.request('/health').get('runtime_instance_id') != manifest['runtime']:
+        # capture_remaining writes the draft before capture creates the session.
+        if stored_session(node, draft, allow_missing=completed == 0) is not None:
+            return manifest
+    if not manifest.get('runtime') or node.request('/health').get('runtime_instance_id') != manifest['runtime']:
         raise ValueError('Cannot verify the original archive before the first window')
     return manifest
 
