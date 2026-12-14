@@ -438,6 +438,345 @@ final class PlatformAPITests: XCTestCase {
         )
     }
 
+    func testOnlyLegacyAndZS405ProfilesKeepManualControls() throws {
+        func stream(_ profile: Any?) throws -> PlatformStream {
+            var settings: [String: Any] = ["adapter": "tinysa-serial"]
+            settings["receive_profile"] = profile
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": "a", "device": "tinySA Ultra", "role": "spectrum_analyzer", "level_unit": "dBm",
+                "state": "disconnected", "capabilities": ["sweep"], "settings": settings
+            ])
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(PlatformStream.self, from: data)
+        }
+        XCTAssertTrue(try stream(nil).allowsTinySAControls)
+        XCTAssertTrue(try stream("tinysa-ultra-zs405-receive-v1").allowsTinySAControls)
+        XCTAssertFalse(try stream("unknown").allowsTinySAControls)
+        XCTAssertFalse(try stream(NSNull()).allowsTinySAControls)
+    }
+
+    func testZS407ExplicitSingleWindowRoundTrip() async throws {
+        let profile = PlatformTinySAProfile.zs407
+        let capabilities = #"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true}}"#
+        let client = try client { request in
+            if request.url!.path.hasSuffix("/capabilities") {
+                XCTAssertEqual(request.httpMethod, "GET")
+                return (self.response(request.url!), self.envelope(capabilities))
+            }
+            XCTAssertTrue(request.url!.path.hasSuffix("/sessions"))
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            var streams = body["streams"] as! [[String: Any]]
+            XCTAssertEqual(streams.count, 1)
+            XCTAssertEqual(streams[0]["device"] as? String, "tinySA Ultra+ ZS407")
+            XCTAssertEqual(streams[0]["port"] as? String, "/dev/cu.fixture")
+            let settings = streams[0]["settings"] as! [String: Any]
+            XCTAssertEqual(Set(settings.keys), ["adapter", "receive_profile", "start_hz", "stop_hz", "points", "rbw_hz", "period_s"])
+            XCTAssertEqual(settings["adapter"] as? String, "tinysa-serial")
+            XCTAssertEqual(settings["receive_profile"] as? String, "tinysa-ultra-plus-zs407-receive-v1")
+            XCTAssertEqual(settings["start_hz"] as? Int, 536_920_000)
+            XCTAssertEqual(settings["stop_hz"] as? Int, 538_030_000)
+            XCTAssertEqual(settings["points"] as? Int, 112)
+            XCTAssertEqual(settings["rbw_hz"] as? Int, 10_000)
+            streams[0]["id"] = "analyzer"
+            streams[0]["state"] = "disconnected"
+            let session: [String: Any] = ["id": "s", "name": "ZS407", "state": "draft", "streams": streams]
+            let data = try JSONSerialization.data(withJSONObject: session)
+            return (self.response(request.url!), self.envelope(String(decoding: data, as: UTF8.self)))
+        }
+        let receive = try PlatformSerialReceiveConfiguration(startHz: 536_920_000, stopHz: 538_030_000, points: 112, rbwHz: 10_000)
+        let session = try await client.createSerialSession(name: "ZS407", tinySAPort: " /dev/cu.fixture ", receive: receive, tinySAProfile: profile)
+        let stream = try XCTUnwrap(session.streams.first)
+        XCTAssertTrue(stream.isTinySAAnalyzer)
+        XCTAssertTrue(stream.isZS407)
+        XCTAssertFalse(stream.allowsTinySAControls)
+    }
+
+    func testZS407SurveyBoundsGridAndConsent() throws {
+        let fm = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 108_000_000, stepHz: 100_000)
+        XCTAssertEqual(fm.points, 201)
+        XCTAssertEqual(fm.windows, 1)
+        XCTAssertFalse(fm.ultra)
+        XCTAssertEqual(fm.learn, 12)
+        XCTAssertEqual(fm.marginDb, 15)
+        XCTAssertEqual(try PlatformZS407Survey(startHz: 88_000_000, stopHz: 800_000_000,
+                                              stepHz: 1_000_000, learn: 4, marginDb: 3).points, 713)
+        XCTAssertEqual(try PlatformZS407Survey(startHz: 100_000, stopHz: 130_000,
+                                              stepHz: 30_000, learn: 30, marginDb: 30).points, 2)
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 1_000, stopHz: 101_000, stepHz: 100_000))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 100_000, stepHz: 100_000))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_100_000, stepHz: 100_000, ultra: true))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: 100_000))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 800_000_000, stepHz: 100_000, ultra: true))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 800_000_000, stepHz: 50_000))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 800_000_000, stepHz: 30_000))
+        for count in [3, 31] {
+            XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 200_000, stepHz: 100_000, learn: count))
+        }
+        for margin in [2, 31] {
+            XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 200_000, stepHz: 100_000, marginDb: margin))
+        }
+    }
+
+    private func guardClient(monitor: Bool = false, _ inspect: @escaping (inout [String: Any]) throws -> Void) throws -> PlatformClient {
+        try client { request in
+            if request.url!.path.hasSuffix("/capabilities") {
+                let features = #"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true,"tinysa_zs407_guard":true,"tinysa_zs407_monitor":\#(monitor)}}"#
+                return (self.response(request.url!), self.envelope(features))
+            }
+            XCTAssertTrue(request.url!.path.hasSuffix("/sessions"))
+            XCTAssertEqual(request.httpMethod, "POST")
+            let body = try JSONSerialization.jsonObject(with: request.httpBody!) as! [String: Any]
+            var streams = body["streams"] as! [[String: Any]]
+            XCTAssertEqual(streams.count, 1)
+            var settings = try XCTUnwrap(streams[0]["settings"] as? [String: Any])
+            try inspect(&settings)
+            streams[0]["settings"] = settings
+            streams[0]["id"] = "guard"
+            streams[0]["state"] = "disconnected"
+            let session: [String: Any] = ["id": "s", "name": "ZS407", "state": "draft", "streams": streams]
+            let data = try JSONSerialization.data(withJSONObject: session)
+            return (self.response(request.url!), self.envelope(String(decoding: data, as: UTF8.self)))
+        }
+    }
+
+    func testZS407MonitorRoundTripAndRejectionOfChangedPolicy() async throws {
+        let plan = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000,
+            stepHz: PlatformZS407Survey.fullRangeStepHz, rbwHz: 850_000, ultra: true, learn: 170)
+        let reference = UUID().uuidString.lowercased()
+        let monitor = PlatformZS407Monitor(site: "Офис", reference: reference, reuse: true,
+            rules: [.init(name: "Общая полоса", kind: .limit, startHz: 2_400_000_000,
+                          stopHz: 2_480_000_000, limitDbm: -58.5)], priorityHz: 2_442_000_000)
+        let api = try guardClient(monitor: true) { settings in
+            let raw = try XCTUnwrap(settings["zs407_monitor"] as? [String: Any])
+            XCTAssertEqual(raw["site"] as? String, "Офис")
+            XCTAssertEqual(raw["reuse"] as? Bool, true)
+            XCTAssertEqual(raw["priority_hz"] as? Int, 2_442_000_000)
+            XCTAssertEqual(raw["reference"] as? String, reference)
+            let rule = try XCTUnwrap((raw["rules"] as? [[String: Any]])?.first)
+            XCTAssertEqual(rule["kind"] as? String, "limit")
+            XCTAssertEqual(rule["limit_dbm"] as? Double, -58.5)
+            XCTAssertEqual(rule["start_hz"] as? Int, 2_400_000_000)
+        }
+        let session = try await api.createSerialSession(name: "Guard", tinySAPort: "COM1", tinySAProfile: .zs407,
+                                                        zs407Survey: plan, zs407Monitor: monitor)
+        XCTAssertEqual(session.streams.first?.zs407Monitor, monitor)
+        XCTAssertEqual(session.streams.first?.zs407Survey?.learn, 170)
+        let tampered = try guardClient(monitor: true) { settings in
+            var raw = try XCTUnwrap(settings["zs407_monitor"] as? [String: Any])
+            raw["rules"] = []
+            settings["zs407_monitor"] = raw
+        }
+        await XCTAssertThrowsPlatformError(try await tampered.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Survey: plan, zs407Monitor: monitor))
+        let old = try guardClient { _ in XCTFail("No POST for unsupported or incompatible monitor") }
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Survey: plan, zs407Monitor: monitor))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Survey: plan))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Monitor: monitor))
+    }
+
+    func testZS407MonitorBoundsAndGrid() throws {
+        let plan = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 108_000_000, stepHz: 100_000, learn: 90)
+        func check(_ start: Int = 88_000_000, _ stop: Int = 108_000_000, limit: Double = -60,
+                   site: String = "A", count: Int = 1, priority: Int? = nil) throws {
+            let rule = PlatformZS407Monitor.Rule(name: "B", kind: .immediate, startHz: start, stopHz: stop, limitDbm: limit)
+            try PlatformZS407Monitor(site: site, reference: UUID().uuidString.lowercased(), reuse: false,
+                rules: Array(repeating: rule, count: count), priorityHz: priority).validate(for: plan)
+        }
+        XCTAssertNoThrow(try check(88_000_001, 88_100_000, limit: -160, count: 32))
+        XCTAssertNoThrow(try check(108_000_000, 108_000_000, limit: 0, site: String(repeating: "Ж", count: 64)))
+        XCTAssertThrowsError(try check(88_000_001, 88_099_999))
+        XCTAssertThrowsError(try check(Int.min, Int.max))
+        XCTAssertThrowsError(try check(98_000_000, 97_000_000))
+        XCTAssertThrowsError(try check(limit: .nan))
+        XCTAssertThrowsError(try check(limit: -161))
+        XCTAssertThrowsError(try check(count: 33))
+        XCTAssertThrowsError(try check(site: String(repeating: "Ж", count: 65)))
+        XCTAssertThrowsError(try check(site: " "))
+        XCTAssertThrowsError(try check(priority: 98_000_000))
+        let large = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: 100_000, ultra: true)
+        XCTAssertThrowsError(try PlatformZS407Monitor(site: "A", reference: UUID().uuidString.lowercased(), reuse: false,
+                                                    rules: []).validate(for: large))
+    }
+
+    func testZS407SurveyRoundTripKeepsOnlyOneNestedPlan() async throws {
+        let plan = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: 100_000,
+                                           ultra: true, learn: 17, marginDb: 13)
+        XCTAssertEqual(plan.points, 60_000)
+        XCTAssertEqual(plan.windows, 207)
+        let api = try guardClient { settings in
+            XCTAssertEqual(Set(settings.keys), ["adapter", "receive_profile", "period_s", "zs407_survey"])
+            XCTAssertEqual(settings["adapter"] as? String, "tinysa-serial")
+            XCTAssertEqual(settings["receive_profile"] as? String, PlatformTinySAProfile.zs407.rawValue)
+            XCTAssertEqual(settings["period_s"] as? Double, 0.05)
+            let survey = try XCTUnwrap(settings["zs407_survey"] as? [String: Any])
+            XCTAssertEqual(Set(survey.keys), ["start_hz", "stop_hz", "step_hz", "rbw_hz", "ultra", "learn", "margin_db"])
+            XCTAssertEqual(survey["start_hz"] as? Int, 100_000)
+            XCTAssertEqual(survey["stop_hz"] as? Int, 6_000_000_000)
+            XCTAssertEqual(survey["step_hz"] as? Int, 100_000)
+            XCTAssertEqual(survey["rbw_hz"] as? Int, 30_000)
+            XCTAssertEqual(survey["ultra"] as? Bool, true)
+            XCTAssertEqual(survey["learn"] as? Int, 17)
+            XCTAssertEqual(survey["margin_db"] as? Int, 13)
+        }
+        let session = try await api.createSerialSession(name: "Guard", tinySAPort: "COM1", tinySAProfile: .zs407, zs407Survey: plan)
+        let stream = try XCTUnwrap(session.streams.first)
+        XCTAssertEqual(stream.zs407Survey, plan)
+        XCTAssertTrue(stream.matchesZS407(survey: plan))
+        XCTAssertFalse(stream.matchesZS407(survey: nil))
+        XCTAssertFalse(stream.allowsTinySAControls)
+    }
+
+    func testZS407FullRangeContainsBothEdgesAndRequiresItsExactSettings() async throws {
+        let step = PlatformZS407Survey.fullRangeStepHz
+        XCTAssertEqual(step, 599_990)
+        let plan = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: step, rbwHz: 850_000, ultra: true)
+        XCTAssertEqual(plan.points, 10_001)
+        XCTAssertEqual(plan.windows, 35)
+        XCTAssertEqual(plan.startHz + (plan.points - 1) * plan.stepHz, plan.stopHz)
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: step, ultra: true))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: step, rbwHz: 850_000))
+        // Both of these truncated ranges still divide exactly by the step.
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000 + step, stopHz: 6_000_000_000,
+                                                      stepHz: step, rbwHz: 850_000, ultra: true))
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000 - step,
+                                                      stepHz: step, rbwHz: 850_000, ultra: true))
+        let api = try guardClient { settings in
+            let survey = try XCTUnwrap(settings["zs407_survey"] as? [String: Any])
+            XCTAssertEqual(survey["step_hz"] as? Int, 599_990)
+            XCTAssertEqual(survey["rbw_hz"] as? Int, 850_000)
+            XCTAssertEqual(survey["start_hz"] as? Int, 100_000)
+            XCTAssertEqual(survey["stop_hz"] as? Int, 6_000_000_000)
+        }
+        let session = try await api.createSerialSession(name: "Full", tinySAPort: "COM1", tinySAProfile: .zs407, zs407Survey: plan)
+        XCTAssertEqual(session.streams.first?.zs407Survey, plan)
+    }
+
+    func testZS407WideRBWOnAnOrdinaryGridNeedsMegahertzStepAndUltraConsent() async throws {
+        let start = 1_000_000, stop = 6_000_000_000
+        let regular = try PlatformZS407Survey(startHz: start, stopHz: stop, stepHz: 1_000_000, ultra: true)
+        XCTAssertEqual(regular.rbwHz, 30_000)
+        let wide = try PlatformZS407Survey(startHz: start, stopHz: stop, stepHz: 1_000_000, rbwHz: 850_000, ultra: true)
+        XCTAssertEqual(wide.points, 6_000)
+        XCTAssertEqual(wide.windows, 21)
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: start, stopHz: stop, stepHz: 1_000_000, rbwHz: 850_000))
+        for step in [30_000, 100_000] {
+            XCTAssertThrowsError(try PlatformZS407Survey(startHz: start, stopHz: start + step, stepHz: step, rbwHz: 850_000))
+        }
+        XCTAssertThrowsError(try PlatformZS407Survey(startHz: start, stopHz: stop, stepHz: 1_000_000, rbwHz: 800_000, ultra: true))
+        let api = try guardClient { settings in
+            let survey = try XCTUnwrap(settings["zs407_survey"] as? [String: Any])
+            XCTAssertEqual(survey["step_hz"] as? Int, 1_000_000)
+            XCTAssertEqual(survey["rbw_hz"] as? Int, 850_000)
+            XCTAssertEqual(survey["ultra"] as? Bool, true)
+        }
+        let session = try await api.createSerialSession(name: "Wide", tinySAPort: "COM1", tinySAProfile: .zs407, zs407Survey: wide)
+        let stream = try XCTUnwrap(session.streams.first)
+        XCTAssertEqual(stream.zs407Survey, wide)
+        XCTAssertFalse(stream.matchesZS407(survey: regular))
+        XCTAssertEqual(stream.zs407Period, 0.05)
+    }
+
+    func testZS407ExistingSurveyCanHaveADifferentPeriod() throws {
+        func stream(period: Double?) throws -> PlatformStream {
+            let survey: [String: Any] = ["start_hz": 88_000_000, "stop_hz": 108_000_000, "step_hz": 100_000,
+                                         "rbw_hz": 30_000, "ultra": false, "learn": 12, "margin_db": 15]
+            var settings: [String: Any] = ["adapter": "tinysa-serial", "receive_profile": PlatformTinySAProfile.zs407.rawValue,
+                                           "zs407_survey": survey]
+            if let period { settings["period_s"] = period }
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": "s", "device": "ZS407", "role": "spectrum_analyzer", "level_unit": "dBm",
+                "state": "disconnected", "capabilities": ["sweep"], "settings": settings
+            ])
+            let decoder = JSONDecoder()
+            decoder.keyDecodingStrategy = .convertFromSnakeCase
+            return try decoder.decode(PlatformStream.self, from: data)
+        }
+        let plan = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 108_000_000, stepHz: 100_000)
+        XCTAssertEqual(try stream(period: nil).zs407Period, 0.25)
+        for period in [0.0, 0.25, 1.5, 3600.0] {
+            let selected = try stream(period: period)
+            XCTAssertEqual(selected.zs407Survey, plan)
+            XCTAssertEqual(selected.zs407Period, period)
+        }
+        for period in [-0.01, 3600.1] {
+            let selected = try stream(period: period)
+            XCTAssertNil(selected.zs407Survey)
+            XCTAssertFalse(selected.matchesZS407(survey: nil))
+        }
+    }
+
+    func testZS407GuardRequiresDedicatedProfileAndFeatureBeforePosting() async throws {
+        let plan = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 108_000_000, stepHz: 100_000)
+        let old = try client { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            return (self.response(request.url!), self.envelope(#"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true}}"#))
+        }
+        XCTAssertFalse(PlatformTinySAProfile.supportsZS407Guard(["tinysa_zs407_guard", "explicit_serial_adapters"]))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(
+            name: "Mixed", tinySAPort: "COM1", ardv1Port: "COM2", tinySAProfile: .zs407, zs407Survey: plan))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(
+            name: "ZS405", tinySAPort: "COM1", zs407Survey: plan))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(
+            name: "Guard", tinySAPort: "COM1", tinySAProfile: .zs407, zs407Survey: plan))
+        try await old.requireZS407Support()
+        await XCTAssertThrowsPlatformError(try await old.requireZS407Support(guardMode: true))
+    }
+
+    func testZS407RejectsChangedOrAmbiguousGuardResponse() async throws {
+        let plan = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 108_000_000, stepHz: 100_000)
+        let changes: [(inout [String: Any]) throws -> Void] = [
+            { $0["zs407_survey"] = nil },
+            { $0["points"] = 201 },
+            { $0["period_s"] = 0.25 },
+            { $0["period_s"] = nil },
+            { settings in
+                var survey = try XCTUnwrap(settings["zs407_survey"] as? [String: Any])
+                survey["margin_db"] = 16
+                settings["zs407_survey"] = survey
+            },
+        ]
+        for change in changes {
+            let api = try guardClient(change)
+            await XCTAssertThrowsPlatformError(try await api.createSerialSession(
+                name: "Guard", tinySAPort: "COM1", tinySAProfile: .zs407, zs407Survey: plan))
+        }
+        let invalid = try guardClient { $0["zs407_survey"] = NSNull() }
+        await XCTAssertThrowsPlatformError(try await invalid.createSerialSession(
+            name: "Plain", tinySAPort: "COM1", tinySAProfile: .zs407))
+    }
+
+    func testZS407RefusesMixedProfileExtendedRangeAndMissingFeaturesBeforePost() async throws {
+        let client = try client { request in
+            XCTAssertEqual(request.httpMethod, "GET")
+            XCTAssertTrue(request.url!.path.hasSuffix("/capabilities"))
+            return (self.response(request.url!), self.envelope(#"{"features":{"explicit_serial_adapters":true}}"#))
+        }
+        XCTAssertFalse(PlatformTinySAProfile.supportsZS407(["tinysa_zs407_receive"]))
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "Mixed", tinySAPort: "COM1", ardv1Port: "COM2", tinySAProfile: .zs407))
+        let grid = try PlatformSerialReceiveConfiguration(scanPlanStartHz: 900_000_000, totalPoints: 112, rbwHz: 10_000)
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "Grid", tinySAPort: "COM1", receive: grid, tinySAProfile: .zs407))
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "Old node", tinySAPort: "COM1", tinySAProfile: .zs407))
+    }
+
+    func testZS407RejectsSubstitutedProfile() async throws {
+        let client = try client { request in
+            if request.url!.path.hasSuffix("/capabilities") {
+                return (self.response(request.url!), self.envelope(#"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true}}"#))
+            }
+            return (self.response(request.url!), self.envelope(#"{"id":"s","name":"RC","state":"draft","streams":[{"id":"a","device":"tinySA Ultra+ ZS407","role":"spectrum_analyzer","level_unit":"dBm","port":"COM1","capabilities":["sweep"],"state":"disconnected","settings":{"adapter":"tinysa-serial","receive_profile":"tinysa-ultra-zs405-receive-v1"}}]}"#))
+        }
+        await XCTAssertThrowsPlatformError(try await client.createSerialSession(
+            name: "RC", tinySAPort: "COM1", tinySAProfile: .zs407))
+    }
+
     func testPersonalRCUsesAnExplicitReceiveRangeAndVerifiedReceiverProfile() async throws {
         let configuration = try PlatformSerialReceiveConfiguration(startHz: 430_000_000, stopHz: 440_000_000, points: 290, rbwHz: 30_000)
         let client = try client { request in

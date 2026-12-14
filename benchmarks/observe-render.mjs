@@ -38,17 +38,19 @@ if (options['ready-file']) {
     throw new Error('Readiness marker must be new and beside the owned observation file');
 }
 fs.mkdirSync(path.dirname(output), { recursive: true });
-const descriptor = fs.openSync(output, 'wx', 0o600);
+const descriptor = await fs.promises.open(output, 'wx', 0o600);
 const maxBytes = 64 * 1024 * 1024;
 let written = 0; let records = 0; let dropped = 0; let legacyConsentPages = 0; let browser; const pages = [];
-function write(value, final = false) {
+let writing = Promise.resolve();
+function encode(value, final = false) {
   const raw = Buffer.from(JSON.stringify(value) + '\n');
   if (!final && written + raw.length > maxBytes - 4096) { dropped++; return; }
-  fs.writeSync(descriptor, raw); written += raw.length;
+  written += raw.length;
+  return raw;
 }
-write({ kind: 'observer_metadata', version: 1, clients, clock: 'unix-wall-ns',
+await descriptor.writeFile(encode({ kind: 'observer_metadata', version: 1, clients, clock: 'unix-wall-ns',
   host_sha256: crypto.createHash('sha256').update(os.hostname()).digest('hex'),
-  draw_contract: 'data-sweep-id-after-draw' });
+  draw_contract: 'data-sweep-id-after-draw' }));
 let status = 0;
 const finalPresentation = [];
 const queueDropsByClient = Array(clients).fill(0);
@@ -65,9 +67,12 @@ try {
     progress('page ' + client + ' setup');
     const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
     pages.push(page);
-    await page.exposeBinding('__oriBenchAfterDraw', (_source, batch) => {
-      if (!Array.isArray(batch) || batch.length > 65) { dropped++; return; }
+    let inFlight = false;
+    await page.exposeBinding('__oriBenchAfterDraw', async (_source, batch) => {
+      if (inFlight || !Array.isArray(batch) || batch.length > 65) { dropped++; return; }
+      const lines = [];
       for (const value of batch) {
+        if (!value || typeof value !== 'object') { dropped++; continue; }
         if (value.drop) {
           if (Number.isSafeInteger(value.drop) && value.drop > 0 &&
               Number.isSafeInteger(value.queue_full) && value.queue_full >= 0 && value.queue_full <= value.drop) {
@@ -80,42 +85,61 @@ try {
         }
         if (typeof value.id !== 'string' || !value.id.startsWith(runId + '-sweep-') || value.id.length > 128 ||
             !/^\d{1,20}$/.test(value.rendered_wall_ns)) { dropped++; continue; }
-        const before = written;
-        write({ kind: 'render', id: value.id, client: String(client), rendered_wall_ns: value.rendered_wall_ns });
-        if (written > before) records++;
+        const line = encode({ kind: 'render', id: value.id, client: String(client), rendered_wall_ns: value.rendered_wall_ns });
+        if (line) lines.push(line);
       }
+      if (!lines.length) return;
+      // One outstanding binding per page. Serialize complete NDJSON batches
+      // without blocking all clients on a synchronous file write per marker.
+      inFlight = true;
+      writing = writing.then(async () => {
+        try {
+          await descriptor.writeFile(lines.length === 1 ? lines[0] : Buffer.concat(lines));
+          records += lines.length;
+        } catch {
+          dropped += lines.length;
+          status = 1;
+        }
+      });
+      try { await writing; } finally { inFlight = false; }
     });
     await page.addInitScript(({ prefix }) => {
       const previous = new WeakMap();
       const queued = [];
       let pending;
+      let transferFailed = false;
       let locallyDropped = 0;
       let queueFull = 0;
-      const flush = async () => {
-        if (pending) { await pending; return flush(); }
-        if (!queued.length && !locallyDropped) return;
-        const batch = queued.splice(0, 64);
-        if (locallyDropped) {
-          batch.push({ drop: locallyDropped, queue_full: queueFull });
-          locallyDropped = 0;
-          queueFull = 0;
-        }
-        pending = window.__oriBenchAfterDraw(batch);
-        try { await pending; } finally { pending = undefined; }
-        if (queued.length || locallyDropped) await flush();
+      const drain = async () => {
+        try {
+          while (queued.length || locallyDropped) {
+            const batch = queued.splice(0, 64);
+            if (locallyDropped) {
+              batch.push({ drop: locallyDropped, queue_full: queueFull });
+              locallyDropped = 0;
+              queueFull = 0;
+            }
+            await window.__oriBenchAfterDraw(batch);
+          }
+        } catch {
+          // A rejected transport must never produce successful evidence.
+          transferFailed = true;
+        } finally { pending = undefined; }
       };
-      Object.defineProperty(window, '__oriBenchObserverFinish', { value: flush });
       const scan = (nodes) => {
         for (const node of nodes) {
           if (!(node instanceof Element)) continue;
           const candidates = node.matches('[data-sweep-id]') ? [node] : [];
-          const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
-          let visits = 0;
-          for (let element = walker.nextNode(); element; element = walker.nextNode()) {
-            if (++visits > 4096) { locallyDropped++; break; }
-            if (!element.matches('[data-sweep-id]')) continue;
-            if (candidates.length === 64) { locallyDropped++; break; }
-            candidates.push(element);
+          // The hot path is a leaf canvas. Only inserted subtrees need traversal.
+          if (node.firstElementChild) {
+            const walker = document.createTreeWalker(node, NodeFilter.SHOW_ELEMENT);
+            let visits = 0;
+            for (let element = walker.nextNode(); element; element = walker.nextNode()) {
+              if (++visits > 4096) { locallyDropped++; break; }
+              if (!element.matches('[data-sweep-id]')) continue;
+              if (candidates.length === 64) { locallyDropped++; break; }
+              candidates.push(element);
+            }
           }
           for (const element of candidates) {
             const id = element.getAttribute('data-sweep-id');
@@ -129,9 +153,9 @@ try {
             queued.push({ id, rendered_wall_ns: String(Math.round((performance.timeOrigin + performance.now()) * 1e6)) });
           }
         }
-        if (!pending) void flush();
+        if (!pending && (queued.length || locallyDropped)) pending = drain();
       };
-      const observer = new MutationObserver((records) => {
+      const collect = (records) => {
         const nodes = [];
         for (const record of records) {
           if (record.type === 'attributes') {
@@ -146,7 +170,14 @@ try {
           }
         }
         scan(nodes);
-      });
+      };
+      const observer = new MutationObserver(collect);
+      Object.defineProperty(window, '__oriBenchObserverFinish', { value: async () => {
+        collect(observer.takeRecords());
+        observer.disconnect();
+        await pending;
+        if (transferFailed) throw new Error('Observer marker transfer failed');
+      } });
       observer.observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-sweep-id'] });
     }, { prefix: runId + '-sweep-' });
     const seed = options['session-id'] ? page.waitForEvent('requestfinished', { predicate: async request => {
@@ -218,8 +249,11 @@ try {
   process.stderr.write('Observer failed at ' + stage + '; no UI latency acceptance claim was made\n');
 } finally {
   if (browser) await browser.close();
-  write({ kind: 'observer_summary', records, dropped, failed: status !== 0,
-    queue_dropped_by_client: queueDropsByClient, final_presentation_epoch: finalPresentation }, true);
-  fs.fsyncSync(descriptor); fs.closeSync(descriptor);
+  await writing;
+  try {
+    await descriptor.writeFile(encode({ kind: 'observer_summary', records, dropped, failed: status !== 0,
+      queue_dropped_by_client: queueDropsByClient, final_presentation_epoch: finalPresentation }, true));
+    await descriptor.sync();
+  } finally { await descriptor.close(); }
 }
 process.exitCode = status;

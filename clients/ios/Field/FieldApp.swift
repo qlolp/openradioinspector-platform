@@ -208,8 +208,16 @@ struct FieldHome: View {
                                         open(url, demo: true)
                                     }
                                 }.accessibilityIdentifier("open-demo")
+                            } header: {
+                                Text("Быстрый старт")
                             } footer: {
-                                Text("Учебный выезд содержит синтетические измерения, заметку и точку GPS. Доступ к сети не требуется.")
+                                Text("Выберите файл .orifield или изучите пример без сети. В учебном выезде откройте заметку, затем исходный свип и его значения.")
+                            }
+                            Section("Для работы с узлом") {
+                                Button("Подключиться к узлу", systemImage: "network") { tab = 1 }
+                                    .accessibilityIdentifier("start-node")
+                                Text("Смотрите сохранённые измерения с Mac или Raspberry Pi в режиме чтения.")
+                                    .font(.footnote).foregroundStyle(.secondary)
                             }
                             Section("О приложении") {
                                 NavigationLink(FieldInformation.privacy.title) {

@@ -1,6 +1,13 @@
 import XCTest
 
 final class FieldUITests: XCTestCase {
+    @MainActor func testQuickStartOpensNode() {
+        let app = XCUIApplication()
+        app.launch()
+        app.buttons["start-node"].tap()
+        XCTAssertTrue(app.navigationBars["Локальный узел"].waitForExistence(timeout: 8))
+    }
+
     @MainActor func testPrivacyAndSupportOpenInsideTheApp() {
         let app = XCUIApplication()
         app.launch()
@@ -46,7 +53,9 @@ final class FieldUITests: XCTestCase {
         let original = app.buttons["linked-sweep"]
         if !original.isHittable { app.swipeUp() }
         original.tap()
-        app.buttons["source-values"].tap()
+        let values = app.buttons["source-values"]
+        if !values.isHittable { app.swipeUp() }
+        values.tap()
         XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "-100.125")).firstMatch.waitForExistence(timeout: 8))
         app.navigationBars.buttons.element(boundBy: 0).tap()
         let fix = app.buttons["linked-gps"]
@@ -59,6 +68,7 @@ final class FieldUITests: XCTestCase {
         let observation = app.buttons["row-observation"]
         XCTAssertTrue(observation.waitForExistence(timeout: 10))
         observation.tap()
-        XCTAssertTrue(app.staticTexts["s_meter_count"].waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "S-метр")).firstMatch.waitForExistence(timeout: 8))
+        XCTAssertTrue(app.staticTexts.containing(NSPredicate(format: "label CONTAINS %@", "s_meter_count")).firstMatch.waitForExistence(timeout: 8))
     }
 }

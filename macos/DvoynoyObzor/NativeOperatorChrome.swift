@@ -10,7 +10,7 @@ struct NativeOperatorHeader: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            if model.isStandaloneRFExplorer {
+            if model.isStandaloneRFExplorer || model.hasZS407 {
                 Label("Спектроанализ", systemImage: "waveform.path").accessibilityIdentifier("workbench.space")
             } else {
                 Button(action: openWorkspace) { Label(workspace.title, systemImage: workspace.symbol) }

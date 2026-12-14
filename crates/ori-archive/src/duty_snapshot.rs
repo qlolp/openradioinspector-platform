@@ -1,4 +1,5 @@
 //! A single WAL snapshot of recent originals for a duty desk cursor.
+use crate::query_indexes::DUTY_MS;
 use crate::{Archive, ArchiveError, Result, rows, validate};
 use chrono::{DateTime, SecondsFormat, TimeDelta};
 use rusqlite::{Connection, params};
@@ -50,9 +51,9 @@ fn source_records(
     // predicate and tie-break retain the original microseconds and source IDs.
     let sql = format!(
         "SELECT id,{size},context_utc(started_at),context_utc(ended_at) FROM {table}
-        WHERE session_id=?1 AND stream_id=?2 AND julianday(ended_at)<=julianday(?3)
+        WHERE session_id=?1 AND stream_id=?2 AND {DUTY_MS}<=julianday(substr(?3,1,23)||'Z')
         AND context_utc(ended_at)<=?3
-        ORDER BY julianday(ended_at) DESC,context_utc(ended_at) DESC,id DESC LIMIT ?4"
+        ORDER BY {DUTY_MS} DESC,context_utc(ended_at) DESC,id DESC LIMIT ?4"
     );
     let mut statement = db.prepare(&sql)?;
     let mut select = |cutoff: &str, count: usize| -> Result<Vec<Record>> {

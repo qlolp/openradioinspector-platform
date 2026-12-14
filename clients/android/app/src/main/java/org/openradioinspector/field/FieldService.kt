@@ -20,12 +20,12 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.net.Uri
 import android.os.Binder
-import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
+import androidx.core.content.ContextCompat
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.Callable
@@ -65,6 +65,7 @@ class FieldService : Service() {
     }
 
     private val events = MutableStateFlow(FieldState())
+    private val guardNotifier by lazy { GuardNotifier(this) }
     val state: StateFlow<FieldState> get() = events
     private val main = Handler(Looper.getMainLooper())
     private val root get() = File(filesDir, "field")
@@ -101,8 +102,7 @@ class FieldService : Service() {
         requireNotNull(getSystemService(NotificationManager::class.java)).createNotificationChannel(
             NotificationChannel(CHANNEL, "Полевые измерения", NotificationManager.IMPORTANCE_LOW))
         val filter = IntentFilter(USB_PERMISSION).apply { addAction(UsbManager.ACTION_USB_DEVICE_DETACHED) }
-        if (Build.VERSION.SDK_INT >= 33) registerReceiver(receiver, filter, RECEIVER_NOT_EXPORTED)
-        else registerReceiver(receiver, filter)
+        ContextCompat.registerReceiver(this, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         writer.execute {
             val sessions = FieldArchive.list(root)
             val errors = sessions.filter { it !in openSessions }.mapNotNull {
@@ -221,7 +221,7 @@ class FieldService : Service() {
                         val sample = write { requireNotNull(job.archive).measurement(raw, job.config) }
                         events.update { current ->
                             val previous = if (sample.frequencies == current.frequenciesHz) current.waterfall else emptyList()
-                            val status = if (current.running && job.stopReason.get() == null) "Идёт запись" else current.status
+                            val status = if (current.running && job.stopReason.get() == null) RECORDING_STATUS else current.status
                             current.copy(status = status, measurementId = sample.id,
                                 measurementKind = if (sample.receiver == null) "sweep" else "observation", frequenciesHz = sample.frequencies,
                                 firstCommittedAt = current.firstCommittedAt ?: sample.endedAt, lastCommittedAt = sample.endedAt,
@@ -229,7 +229,17 @@ class FieldService : Service() {
                                 waterfall = if (sample.receiver == null) (previous + listOf(sample.values)).takeLast(64) else emptyList(),
                                 receiverSamples = sample.receiver?.let { (current.receiverSamples + it).takeLast(256) }
                                     ?: current.receiverSamples,
-                                progress = sample.progress, total = sample.total)
+                                progress = sample.progress, total = sample.total,
+                                guard = sample.guard, recoveredWindows = sample.recoveredWindows,
+                                guardRecent = sample.guard?.let { (it.hits.asReversed() + current.guardRecent).take(12) }
+                                    ?: emptyList())
+                        }
+                        sample.guard?.takeIf { it.hits.isNotEmpty() }?.let { frame ->
+                            try {
+                                guardNotifier.announce(frame)
+                            } catch (_: RuntimeException) {
+                                events.update { it.copy(guardNotificationError = true) }
+                            }
                         }
                         if (!job.config.continuous && job.config.passComplete(sample.progress, sample.total)) break
                     }
@@ -373,14 +383,15 @@ class FieldService : Service() {
 
     fun exportSession(sessionId: String, destination: Uri) {
         if (sessionId == active?.id) {
-            events.update { it.copy(status = "Завершите запись перед экспортом") }
+            events.update { it.copy(exportStatus = "Завершите запись перед экспортом") }
             return
         }
+        events.update { it.copy(exportStatus = "Подготовка копии .orifield…") }
         thread(name = "field-export") {
             val result = runCatching {
                 FieldExporter.export(this, FieldArchive.database(root, sessionId), destination)
             }
-            events.update { it.copy(status = result.fold({ "Архив экспортирован" }, { e -> "Ошибка экспорта: ${e.message}" })) }
+            events.update { it.copy(exportStatus = result.fold({ "Копия .orifield сохранена" }, { e -> "Ошибка экспорта: ${e.message}" })) }
         }
     }
 

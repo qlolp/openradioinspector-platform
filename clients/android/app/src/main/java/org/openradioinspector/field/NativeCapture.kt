@@ -7,4 +7,5 @@ internal object NativeCapture {
     external fun open(fd: Int, planJson: String): Long
     external fun next(handle: Long): String?
     external fun close(handle: Long)
+    external fun guardStep(previous: String, sweep: String, learn: Int, margin: Int): String
 }

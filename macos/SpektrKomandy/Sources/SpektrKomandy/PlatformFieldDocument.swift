@@ -1,6 +1,35 @@
 import Foundation
 import ORIContracts
 
+/// Operator-facing text only. Keep integer Hz and the shortest round-trip Double
+/// representation, including signed zero. The original JSON stays available separately.
+public enum MeasurementText {
+    public static func hertz(_ frequency: Int64) -> String {
+        frequency.formatted(.number.locale(Locale(identifier: "ru_RU"))) + " Гц"
+    }
+
+    /// Offset conversion includes the UTC day and Android fractions beyond microseconds.
+    public static func utc(_ source: String) -> String {
+        guard let instant = try? FieldInstant(source) else { return "Время неизвестно" }
+        let utc = instant.timestamp.canonicalUTC
+        return String(utc.dropLast()) + instant.remainder + "Z"
+    }
+
+    public static func unit(_ source: String) -> String {
+        switch source {
+        case "s_meter_count": "отсчёты S-метра"
+        case "dBm": "дБм"
+        default: source
+        }
+    }
+
+    public static func level(_ value: Double?, unit source: String) -> String {
+        guard let value else { return "Нет значения" }
+        if source == "s_meter_count" { return "S-метр · " + String(value) }
+        return String(value) + " " + unit(source)
+    }
+}
+
 private func hasFieldText(_ value: String) -> Bool {
     !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
 }
@@ -202,12 +231,12 @@ public struct PlatformFieldDocument: Sendable {
             if let sweep = record.sweep {
                 guard hasFieldText(sweep.levelUnit) else { throw FieldReadError.invalid("единица измерения") }
                 (id, session, stream, interval) = (sweep.id, sweep.sessionId, sweep.streamId, sweep.interval)
-                summary = "\(sweep.frequenciesHz.first!)–\(sweep.frequenciesHz.last!) Гц · \(sweep.levels.count) точек · \(sweep.levelUnit)"
+                summary = "\(MeasurementText.hertz(sweep.frequenciesHz.first!)) – \(MeasurementText.hertz(sweep.frequenciesHz.last!)) · \(sweep.levels.count) точек · \(MeasurementText.unit(sweep.levelUnit))"
                 sweepCount += 1
             } else if let observation = record.observation {
                 guard observation.frequencyHz > 0, hasFieldText(observation.mode), hasFieldText(observation.levelUnit) else { throw FieldReadError.invalid("частота наблюдения") }
                 (id, session, stream, interval) = (observation.id, observation.sessionId, observation.streamId, observation.interval)
-                summary = "\(observation.frequencyHz) Гц · \(observation.mode) · \(observation.level.map { String($0) } ?? "—") \(observation.levelUnit)"
+                summary = "\(MeasurementText.hertz(observation.frequencyHz)) · \(observation.mode) · \(MeasurementText.level(observation.level, unit: observation.levelUnit))"
                 observationCount += 1
             } else { throw FieldReadError.invalid("измерение отсутствует") }
             guard try FieldInstant(interval.startedAt) <= FieldInstant(interval.endedAt) else { throw FieldReadError.invalid("интервал измерения") }

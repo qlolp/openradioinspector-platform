@@ -47,6 +47,7 @@ trait Accounting {
     fn check(&self) -> Result<()> {
         Ok(())
     }
+    fn copy_progress(&self, _pages: i32, _remaining: i32, _busy: bool) {}
     fn copy_size(&self, _bytes: u64) -> Result<()> {
         Ok(())
     }
@@ -146,12 +147,25 @@ impl<A: Accounting> Write for AccountedWriter<'_, A> {
         self.output.flush()
     }
 }
-fn write_json_record<A: Accounting>(
+// Payload reads interleave with index writes. Forward the same budget through
+// the writer so no reservation is made until a bounded batch is ready to flush.
+impl<A: Accounting> Accounting for BufWriter<AccountedWriter<'_, A>> {
+    fn before_io(&mut self, bytes: u64) -> Result<()> {
+        self.get_mut().budget.before_io(bytes)
+    }
+    fn account(&mut self, bytes: u64) -> Result<()> {
+        self.get_mut().budget.account(bytes)
+    }
+    fn check(&self) -> Result<()> {
+        self.get_ref().budget.check()
+    }
+}
+
+fn write_buffered<A: Accounting, T>(
     output: &mut File,
-    value: &Value,
-    pretty: bool,
     budget: &mut A,
-) -> Result<()> {
+    encode: impl FnOnce(&mut BufWriter<AccountedWriter<'_, A>>) -> Result<T>,
+) -> Result<T> {
     let mut writer = BufWriter::with_capacity(
         65536,
         AccountedWriter {
@@ -160,16 +174,10 @@ fn write_json_record<A: Accounting>(
             error: None,
         },
     );
-    let result = (|| -> Result<()> {
-        if pretty {
-            serde_json::to_writer_pretty(&mut writer, value)?;
-        } else {
-            serde_json::to_writer(&mut writer, value)?;
-        }
-        writer.write_all(b"\n")?;
+    let result = encode(&mut writer).and_then(|value| {
         writer.flush()?;
-        Ok(())
-    })();
+        Ok(value)
+    });
     // Never retry a refused write while dropping the serialization buffer.
     let (writer, _) = writer.into_parts();
     match writer.error {
@@ -177,9 +185,26 @@ fn write_json_record<A: Accounting>(
         None => result,
     }
 }
+
+fn write_index(db: &Connection, file: &mut File, budget: &mut impl Accounting) -> Result<u64> {
+    // A separate flush for each small line incurred a separate blocking QoS
+    // wait (especially costly on Windows). Preserve order and charge all bytes
+    // before each write, including the last partial batch.
+    write_buffered(file, budget, |writer| {
+        artifacts(db, writer, |entry, writer| {
+            serde_json::to_writer(&mut *writer, &entry)?;
+            writer.write_all(b"\n")?;
+            Ok(())
+        })
+    })
+}
 fn write_budgeted_json(path: &Path, value: &Value, budget: &mut impl Accounting) -> Result<()> {
     let mut file = OpenOptions::new().write(true).create_new(true).open(path)?;
-    write_json_record(&mut file, value, true, budget)?;
+    write_buffered(&mut file, budget, |writer| {
+        serde_json::to_writer_pretty(&mut *writer, value)?;
+        writer.write_all(b"\n")?;
+        Ok(())
+    })?;
     file.sync_all()?;
     private_file(path)
 }
@@ -425,6 +450,11 @@ fn copy_snapshot(
             budget.before_io(next)?;
             let result = backup.step(step)?;
             let progress = backup.progress();
+            budget.copy_progress(
+                progress.pagecount,
+                progress.remaining,
+                matches!(result, StepResult::Busy | StepResult::Locked),
+            );
             budget.copy_size(progress.pagecount as u64 * page_size as u64)?;
             let now = (progress.pagecount - progress.remaining) as i64;
             budget.account(now.saturating_sub(copied).max(0) as u64 * page_size as u64 * 2)?;
@@ -482,9 +512,7 @@ fn make_backup(source: &Connection, destination: &Path, timeout: Duration) -> Re
         .write(true)
         .create_new(true)
         .open(&path)?;
-    let artifact_count = artifacts(&db, &mut budget, |entry, budget| {
-        write_json_record(&mut index, &entry, false, budget)
-    })?;
+    let artifact_count = write_index(&db, &mut index, &mut budget)?;
     index.sync_all()?;
     private_file(&path)?;
     let manifest = json!({"backup_version":1,"purpose":"private-recovery","archive_schema":db.query_row("PRAGMA user_version",[],|row|row.get::<_,i64>(0))?,"archive":{"file":"archive.sqlite","sha256":digest_file(&archive,&mut budget)?,"bytes":fs::metadata(&archive)?.len()},"artifacts":{"file":"artifacts.ndjson","sha256":digest_file(&path,&mut budget)?},"counts":counts(&db,artifact_count)?,"event_watermark":db.query_row("SELECT COALESCE(MAX(sequence),0) FROM events",[],|row|row.get::<_,i64>(0))?});

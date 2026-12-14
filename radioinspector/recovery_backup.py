@@ -242,11 +242,15 @@ def restore_backup(directory, destination):
 
 def main(argv=None):
     arguments = sys.argv[1:] if argv is None else argv
+    if arguments and arguments[0] == 'library':
+        from .measurement_library import main as library_main
+        return library_main(arguments[1:])
     if arguments and arguments[0] == 'drive':
         from .private_backup import main as private_main
         return private_main(arguments[1:])
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest='command', required=True)
+    commands.add_parser('library', help='Opt-in encrypted measurement library in My Drive')
     commands.add_parser('drive', help='Owner-operated encrypted My Drive recovery')
     create = commands.add_parser('create')
     create.add_argument('--source', required=True)

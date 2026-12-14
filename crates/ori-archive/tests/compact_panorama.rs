@@ -305,6 +305,8 @@ store.close()
         "UPDATE events SET ori_sweep_ref_v1=NULL WHERE sequence=1",
         "UPDATE events SET ori_sweep_ref_v1=NULL, payload_json=char(32,9,10,13)||payload_json WHERE sequence=1",
         "UPDATE sweeps SET levels_json='[1,2,3,4]'",
+        // Valid JSON with identical measurements and a different digest.
+        "UPDATE sweeps SET levels_json=levels_json||char(32)",
         "UPDATE events SET event_type='other' WHERE sequence=1",
     ].iter().enumerate() {
         let source = temp.path().join(format!("bad-{index}"));
@@ -314,6 +316,8 @@ store.close()
         db.execute_batch(change).unwrap();
         drop(db);
         let reader = Archive::open(ArchiveConfig::new(&source)).unwrap();
+        assert!(reader.events(0, 1).await.is_err());
+        assert_eq!(reader.events(1, 1).await.unwrap(), [expected[1].clone()]);
         assert!(reader.events(0,10).await.is_err());
         assert!(reader.latest_events(10).await.is_err());
         let backup = temp.path().join("rejected-backup");
@@ -421,6 +425,84 @@ async fn sweep_receipt_byte_limit_is_exact_for_inline_and_compact_events() {
                 assert_eq!(event["payload"]["sweep"], receipt.items[0]);
             }
             archive.close().await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn single_event_replay_preserves_wire_and_charges_the_whole_page() {
+    use ori_contracts::{Envelope, to_json_vec};
+
+    for version in [6, 7] {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("events.sqlite");
+        let mut config = ArchiveConfig::new(&path);
+        config.compact_sweep_events = version == 7;
+        let archive = Archive::open(config).unwrap();
+        let mut source = fixture();
+        source["session"]["created_at"] = json!("2026-11-11T12:00:00Z");
+        archive
+            .create_session(source["session"].take())
+            .await
+            .unwrap();
+        source["sweep"]["settings"]["vendor"] = json!({
+            "$serde_json::private::Number": "literal",
+            "counter": 9_007_199_254_740_993_u64
+        });
+        let sweep = archive
+            .append_sweeps(vec![source["sweep"].take()])
+            .await
+            .unwrap();
+        let observation = archive
+            .append_observations(vec![source["observation"].take()])
+            .await
+            .unwrap();
+        let batch = archive.events(1, 2).await.unwrap();
+        assert_eq!(
+            batch,
+            [sweep.events[0].clone(), observation.events[0].clone()]
+        );
+        for (after, event) in [(1, &batch[0]), (2, &batch[1])] {
+            let page = archive.events(after, 1).await.unwrap();
+            assert_eq!(page.as_slice(), std::slice::from_ref(event));
+            // Reproduce the former json! envelope including its field order under preserve_order.
+            let legacy = json!({
+                "sequence": event["sequence"],
+                "event_type": event["event_type"],
+                "occurred_at": event["occurred_at"],
+                "session_id": event["session_id"],
+                "payload": event["payload"],
+            });
+            assert_eq!(
+                to_json_vec(&Envelope::new(&page[0])).unwrap(),
+                to_json_vec(&Envelope::new(legacy)).unwrap()
+            );
+        }
+        let levels = &batch[0]["payload"]["sweep"]["levels"];
+        assert_eq!(levels[1].as_f64().unwrap().to_bits(), (-0.0_f64).to_bits());
+        assert_eq!(
+            levels[2].as_f64().unwrap().to_bits(),
+            (-1.0000000000000002_f64).to_bits()
+        );
+        archive.close().await.unwrap();
+        inspect(&path, version);
+
+        // Even an empty response costs two bytes. A single object fitting
+        // the budget is insufficient when its array delimiters do not fit.
+        for (after, limit, rows) in [(1, 1, &batch[..1]), (1, 2, &batch[..]), (3, 1, &batch[..0])] {
+            let expected = serde_json::to_vec(rows).unwrap();
+            for budget in [expected.len() - 1, expected.len()] {
+                let mut config = ArchiveConfig::new(&path);
+                config.max_response_bytes = budget;
+                let archive = Archive::open(config).unwrap();
+                let page = archive.events(after, limit).await;
+                if budget == expected.len() {
+                    assert_eq!(serde_json::to_vec(&page.unwrap()).unwrap(), expected);
+                } else {
+                    assert!(matches!(page, Err(ori_archive::ArchiveError::QueryBudget)));
+                }
+                archive.close().await.unwrap();
+            }
         }
     }
 }

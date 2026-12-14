@@ -1,26 +1,59 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
-import json
 from pathlib import Path
 import struct
 import wave
 
+from tools.modernization.api_parity import load_json
+
 from .client import LINE_LIMIT,JSON_LIMIT,segment
 from .config import BenchmarkError
-from .source import audio_segment,measurement_hash,observation,pcm_chunks,start_us,sweep
+from .source import audio_segment,measurement_hash,observation,pcm_chunks,same_sweep,start_us,sweep
+
+
+@contextmanager
+def _verified_ids(ledger):
+    """Group post-run evidence only. Never hold the database lock during HTTP reads."""
+    pending = set()
+
+    def flush():
+        if not pending:
+            return
+        rows = [(key,) for key in pending]
+        pending.clear()  # A failed commit must not be retried from finally.
+        with ledger.lock, ledger.db:
+            changed = ledger.db.executemany(
+                'UPDATE offers SET verified=1 WHERE id=? AND verified=0', rows
+            ).rowcount
+            if changed != len(rows):
+                raise BenchmarkError('archive_invalid', 'Duplicate or missing source measurement')
+
+    def confirm(row):
+        if row['verified'] or row['id'] in pending:
+            raise ValueError('Duplicate source measurement')
+        pending.add(row['id'])
+        if len(pending) == 512:
+            flush()
+
+    try:
+        yield confirm
+    finally:
+        # Preserve the already checked prefix even if the stream is truncated.
+        flush()
 
 
 def archive(client,config,ledger):
     path=client.session_path(config)+'/archive/export.ndjson'
     digest=hashlib.sha256();size=0;counts={'sweep':0,'observation':0};header=True
-    with client.open(path,timeout=config.bulk_timeout) as response:
+    with _verified_ids(ledger) as confirm, client.open(path,timeout=config.bulk_timeout) as response:
         if response.status!=200:raise BenchmarkError('archive_invalid','Archive download failed')
         while raw:=response.readline(LINE_LIMIT+1):
             if len(raw)>LINE_LIMIT or not raw.endswith(b'\n'):
                 raise BenchmarkError('archive_invalid','Archive contains an oversized or incomplete line')
             digest.update(raw);size+=len(raw)
-            try:value=json.loads(raw)
+            try:value=load_json(raw, LINE_LIMIT)
             except (ValueError,RecursionError):raise BenchmarkError('archive_invalid','Invalid NDJSON record') from None
             if header:
                 if value!={'format':'openradioinspector-archive-ndjson','format_version':1,'session_id':config.session_id}:
@@ -33,8 +66,11 @@ def archive(client,config,ledger):
                         or row['status'] not in ('accepted','transport_unknown','invalid_ack'):
                     raise ValueError()
                 expected=(sweep if kind=='sweep' else observation)(config,row['idx'])
-                if measurement_hash(kind,item)!=measurement_hash(kind,expected) or not ledger.verified(item['id']):
+                matches = (same_sweep(item, expected) if kind == 'sweep'
+                           else measurement_hash(kind, item) == measurement_hash(kind, expected))
+                if not matches:
                     raise ValueError()
+                confirm(row)
                 counts[kind]+=1
             except (ValueError,KeyError,TypeError,OverflowError,RecursionError):
                 raise BenchmarkError('archive_invalid','Missing, duplicate, changed, or foreign source measurement') from None

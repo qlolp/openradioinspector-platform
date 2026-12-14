@@ -8,6 +8,7 @@ on:
       - 'docs/field/support.md'
       - 'crates/**'
       - 'tools/field_archive.py'
+      - 'radioinspector/field_archive.py'
       - 'tools/field/android_release.py'
       - 'tools/field/android_upgrade.py'
       - 'tools/field/android_notices.py'

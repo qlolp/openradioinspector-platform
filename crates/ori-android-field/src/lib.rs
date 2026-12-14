@@ -4,7 +4,7 @@
 mod bridge;
 mod plan;
 mod receiver;
-use ori_instruments::{IoLimits, ReceiveConfig, Result, RfExplorer, TinySa};
+use ori_instruments::{IoLimits, Result, RfExplorer, TinySa};
 use plan::{Plan, bounds, invalid};
 use receiver::{Receiver, ReceiverRun};
 use serde_json::{Value, json};
@@ -41,21 +41,23 @@ impl Capture {
                     limits,
                 )?)));
             }
-            Plan::TinysaRx {
+            Plan::TinysaRx(config) => {
+                return Ok(Self::Tiny(Box::new(TinySa::new(io, config, limits)?)));
+            }
+            Plan::TinysaZs407Rx(config) => {
+                return Ok(Self::Tiny(Box::new(TinySa::new_zs407_receive(
+                    io, config, limits,
+                )?)));
+            }
+            Plan::TinysaZs407Survey {
                 start_hz,
                 stop_hz,
-                points,
+                step_hz,
                 rbw_hz,
+                ultra,
             } => {
-                return Ok(Self::Tiny(Box::new(TinySa::new(
-                    io,
-                    ReceiveConfig {
-                        start_hz,
-                        stop_hz,
-                        points,
-                        rbw_hz,
-                    },
-                    limits,
+                return Ok(Self::Tiny(Box::new(TinySa::new_zs407_survey(
+                    io, start_hz, stop_hz, step_hz, rbw_hz, ultra, limits,
                 )?)));
             }
             Plan::Ardv1Single {

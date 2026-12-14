@@ -228,7 +228,7 @@ function ReceiverPlot({
   );
 }
 
-export function ReceiverPanorama({ desk }: { desk: Desk }) {
+export function ReceiverPanorama({ desk, paused = false }: { desk: Desk; paused?: boolean }) {
   const project = desk.project!;
   const sid = project.active_session_id,
     stream = project.primary_stream_id || project.receiver_stream_id!;
@@ -255,7 +255,7 @@ export function ReceiverPanorama({ desk }: { desk: Desk }) {
     desk.api,
     available ? base + query(chosen?.pass, chosen?.context) : undefined,
     acquiring && !chosen ? 3000 : 0,
-    false,
+    paused,
     retry,
   );
   const current = reading?.value,

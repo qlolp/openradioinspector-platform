@@ -27,10 +27,16 @@ def proof(reports):
     tests = read_json(runs[0].with_name("python-results.json"))
     baseline = read_json(reports / "baseline/baseline.json")
     sources = {name: baseline["sources"][name] for name in ("offered", "persisted", "verified")}
+    # New baselines include PRAGMA user_version alongside the workload.
+    # Keep accepting historical reports without it and reject unknown inputs.
+    workload = dict(baseline["workload"])
+    schema = workload.pop("archive_schema", 0)
     if (summary["successful"] is not True or summary["profile"] != "legacy"
             or summary["hardware_validation"] != "not_run" or summary["swift_requested"] is not False
             or tests["successful"] is not True or tests["unexpected_skips"] or tests["tests_run"] <= 0
-            or baseline["workload"] != {"synthetic": True, "sweeps": 128, "bins": 290}
+            or type(schema) is not int or schema < 0
+            or workload.get("synthetic") is not True
+            or workload != {"synthetic": True, "sweeps": 128, "bins": 290}
             or baseline["raw_preserved"] is not True or set(sources.values()) != {128}):
         raise ValueError("release suite or raw source verification did not pass")
     # Compare identities of allowed skips without exporting host paths or diagnostic text.

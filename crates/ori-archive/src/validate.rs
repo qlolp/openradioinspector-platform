@@ -21,6 +21,7 @@ pub(crate) const KINDS: &[&str] = &[
     "duty-reference-block",
     "duty-reference-build",
     "receiver-point-detector",
+    "zs407-reference-v1",
     "audio-mark",
 ];
 pub(crate) fn text<'a>(value: &'a Value, key: &str) -> Result<&'a str> {

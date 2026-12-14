@@ -4,6 +4,7 @@ import {
   receiveSession,
   receiverGridCount,
   tinyDutyPlan,
+  tinyDutyProfile,
   type DutySource,
   type ReceiveForm,
 } from './api';
@@ -126,7 +127,10 @@ function sourceOf(session?: Session): DutySource | undefined {
       ? 'ardv1'
       : undefined;
   if (analyzer[0].settings?.adapter === 'rf-explorer-3g-serial') return 'rf_explorer';
-  if (['tinysa-sim', 'tinysa-serial'].includes(String(analyzer[0].settings?.adapter)))
+  if (
+    tinyDutyProfile(analyzer[0]) &&
+    ['tinysa-sim', 'tinysa-serial'].includes(String(analyzer[0].settings?.adapter))
+  )
     return 'tinysa';
 }
 function ExistingDutyPlan({ session, kind }: { session: Session; kind: DutySource }) {

@@ -1,4 +1,5 @@
 //! Explicit policy for one private recovery copy. Legacy policy stays separate.
+mod diagnostics;
 use super::*;
 use std::sync::atomic::AtomicBool;
 
@@ -14,15 +15,18 @@ pub trait BackupIoBudget: Send + Sync {
 /// Shared, permanent cancellation for one explicitly admitted recovery backup.
 /// Signal cancellation and await the backup task to observe completed cleanup.
 #[derive(Clone, Default)]
-pub struct BackupCancellation(Arc<AtomicBool>);
+pub struct BackupCancellation {
+    cancelled: Arc<AtomicBool>,
+    trace: Option<Arc<std::sync::Mutex<diagnostics::Trace>>>,
+}
 impl BackupCancellation {
     /// Request cooperative cancellation; this does not wait for file I/O to drain.
     pub fn cancel(&self) {
-        self.0.store(true, Ordering::Release);
+        self.cancelled.store(true, Ordering::Release);
     }
     /// Whether this token or any of its clones requested cancellation.
     pub fn is_cancelled(&self) -> bool {
-        self.0.load(Ordering::Acquire)
+        self.cancelled.load(Ordering::Acquire)
     }
 }
 /// All policy is explicit. This quota covers the SQLite snapshot, not the
@@ -76,6 +80,7 @@ impl Policy {
             return Err(ArchiveError::Closed);
         }
         if Instant::now() >= self.total_deadline {
+            self.cancel.failure("total_deadline");
             return Err(ArchiveError::QueryBudget);
         }
         Ok(())
@@ -83,6 +88,7 @@ impl Policy {
     fn check_copy(&self) -> Result<()> {
         self.check_total()?;
         if Instant::now() >= self.copy_deadline {
+            self.cancel.failure("copy_deadline");
             return Err(ArchiveError::QueryBudget);
         }
         Ok(())
@@ -90,6 +96,7 @@ impl Policy {
     fn admit_size(&self, bytes: u64) -> Result<()> {
         self.check_copy()?;
         if bytes > self.max_snapshot_bytes {
+            self.cancel.failure("snapshot_quota");
             return Err(ArchiveError::QueryBudget);
         }
         // Integer nanoseconds, rounded up: no overflow or floating epoch math.
@@ -100,6 +107,7 @@ impl Policy {
                 .saturating_duration_since(Instant::now())
                 .as_nanos()
         {
+            self.cancel.failure("copy_rate_budget");
             return Err(ArchiveError::QueryBudget);
         }
         Ok(())
@@ -150,9 +158,19 @@ impl Accounting for LimitedBudget {
         if bytes != 0
             && let Some(budget) = &self.policy.io_budget
         {
+            let token = &self.policy.cancel;
+            let start = token.trace.as_ref().map(|_| Instant::now());
             let result = budget.account(bytes);
+            if let Some(start) = start {
+                token.charge(bytes, start, result.is_ok());
+            }
             self.check()?;
-            result?;
+            if let Err(error) = result {
+                if matches!(error, ArchiveError::QueryBudget) {
+                    token.failure("qos_refused");
+                }
+                return Err(error);
+            }
         }
         self.check()
     }
@@ -183,8 +201,12 @@ impl Accounting for LimitedBudget {
             self.policy.check_total()
         }
     }
+    fn copy_progress(&self, pages: i32, remaining: i32, busy: bool) {
+        self.policy.cancel.progress(pages, remaining, busy);
+    }
     fn copy_size(&self, bytes: u64) -> Result<()> {
         if bytes > self.policy.max_snapshot_bytes {
+            self.policy.cancel.failure("snapshot_quota");
             Err(ArchiveError::QueryBudget)
         } else {
             Ok(())
@@ -227,12 +249,15 @@ fn limited_backup(
     owner: &actor::Inner,
     hooks: Hooks,
 ) -> Result<Value> {
+    policy.cancel.phase("admission");
     let mut budget = LimitedBudget::new(policy.clone());
     budget.configure(source)?;
     source.query_row("SELECT name FROM sqlite_master LIMIT 1", [], |row| {
         row.get::<_, String>(0)
     })?;
-    policy.admit_size(schema::database_bytes(source)?)?;
+    let size = schema::database_bytes(source)?;
+    policy.cancel.snapshot(size);
+    policy.admit_size(size)?;
     absent(destination)?;
     #[cfg(test)]
     let mut hooks = hooks;
@@ -262,6 +287,10 @@ fn limited_backup(
         hooks,
     );
     // No connection/file handle from fill_and_publish survives this point.
+    if let Err(error) = &result {
+        policy.cancel.error(error);
+    }
+    policy.cancel.phase("cleanup");
     let mut cleanup_failed = stage.close().is_err();
     let result = result.and_then(|value| {
         policy.check_total()?;
@@ -290,6 +319,7 @@ fn fill_and_publish(
     hooks: Hooks,
 ) -> Result<Value> {
     let archive = stage.join("archive.sqlite");
+    budget.policy.cancel.phase("copy");
     copy_snapshot(source, &archive, budget.policy.copy_deadline, budget)?;
     #[cfg(test)]
     let mut hooks = hooks;
@@ -302,20 +332,21 @@ fn fill_and_publish(
     budget.copy_size(fs::metadata(&archive)?.len())?;
     source.execute_batch("ROLLBACK")?;
     budget.copying = false;
+    budget.policy.cancel.phase("integrity");
     let mut db = db_open(&archive)?;
     budget.configure(&mut db)?;
     budget.check_integrity(&db)?;
+    budget.policy.cancel.phase("index");
     let index_path = stage.join("artifacts.ndjson");
     let mut index = OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&index_path)?;
-    let artifact_count = artifacts(&db, budget, |entry, budget| {
-        write_json_record(&mut index, &entry, false, budget)
-    })?;
+    let artifact_count = write_index(&db, &mut index, budget)?;
     index.sync_all()?;
     drop(index);
     private_file(&index_path)?;
+    budget.policy.cancel.phase("hash");
     let manifest = json!({"backup_version":1,"purpose":"private-recovery",
         "archive_schema":db.query_row("PRAGMA user_version",[],|row|row.get::<_,i64>(0))?,
         "archive":{"file":"archive.sqlite","sha256":digest_file(&archive,budget)?,"bytes":fs::metadata(&archive)?.len()},
@@ -330,9 +361,13 @@ fn fill_and_publish(
     }
     #[cfg(not(test))]
     let _ = hooks;
+    budget.policy.cancel.phase("verify");
     verify_with_budget(stage, budget)?;
-    actor::check_response_size(&manifest, max_response_bytes)?;
+    actor::check_response_size(&manifest, max_response_bytes).inspect_err(|_| {
+        budget.policy.cancel.failure("response_budget");
+    })?;
     budget.check()?;
+    budget.policy.cancel.phase("publish");
     let mut builder = fs::DirBuilder::new();
     builder.recursive(false);
     #[cfg(unix)]
@@ -386,6 +421,25 @@ impl Archive {
             .await
     }
     async fn backup_with_policy(
+        &self,
+        destination: &Path,
+        options: BackupOptions,
+        hooks: Hooks,
+        io_budget: Option<Arc<dyn BackupIoBudget>>,
+    ) -> Result<Value> {
+        let token = options.cancel.clone();
+        token.phase("queue");
+        let result = self
+            .execute_backup(destination, options, hooks, io_budget)
+            .await;
+        if let Err(error) = &result {
+            token.error(error);
+        }
+        token.phase(if result.is_ok() { "complete" } else { "failed" });
+        result
+    }
+
+    async fn execute_backup(
         &self,
         destination: &Path,
         options: BackupOptions,
@@ -461,6 +515,65 @@ mod tests {
     }
 
     #[cfg(unix)]
+    #[test]
+    fn index_batches_tiny_records_with_exact_charges_and_no_retry_after_refusal() {
+        #[derive(Default)]
+        struct Charges {
+            writes: Vec<u64>,
+            refuse: bool,
+        }
+        impl Accounting for Charges {
+            fn before_io(&mut self, bytes: u64) -> Result<()> {
+                self.writes.push(bytes);
+                if self.refuse {
+                    return Err(ArchiveError::QueryBudget);
+                }
+                Ok(())
+            }
+            fn account(&mut self, _: u64) -> Result<()> {
+                Ok(())
+            }
+        }
+        let db = Connection::open_in_memory().unwrap();
+        db.execute_batch("CREATE TABLE instrument_artifacts(id TEXT,kind TEXT,mime_type TEXT,sha256 TEXT,payload BLOB)").unwrap();
+        // Empty payloads isolate the index admissions from content reads.
+        db.execute("WITH RECURSIVE n(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000)
+          INSERT INTO instrument_artifacts SELECT printf('%04d',i),'audio','audio/wav',?,X'' FROM n",
+          [hex(&Sha256::digest([]))]).unwrap();
+        let mut output = tempfile::NamedTempFile::new().unwrap();
+        let mut charges = Charges::default();
+        assert_eq!(
+            write_index(&db, output.as_file_mut(), &mut charges).unwrap(),
+            1000
+        );
+        let index = fs::read_to_string(output.path()).unwrap();
+        assert_eq!(index.lines().count(), 1000);
+        for (i, line) in index.lines().enumerate() {
+            assert_eq!(
+                serde_json::from_str::<Value>(line).unwrap()["id"],
+                format!("{:04}", i + 1)
+            );
+        }
+        assert_eq!(charges.writes.iter().sum::<u64>(), index.len() as u64);
+        assert!(
+            (2..=4).contains(&charges.writes.len()),
+            "{:?}",
+            charges.writes
+        );
+        assert!(charges.writes.iter().all(|bytes| *bytes <= 65536));
+        let mut refused = tempfile::tempfile().unwrap();
+        let mut charges = Charges {
+            refuse: true,
+            ..Default::default()
+        };
+        assert!(matches!(
+            write_index(&db, &mut refused, &mut charges),
+            Err(ArchiveError::QueryBudget)
+        ));
+        assert_eq!(charges.writes.len(), 1);
+        assert_eq!(refused.metadata().unwrap().len(), 0);
+    }
+
     #[tokio::test]
     async fn recovery_stage_is_private_before_verification_and_publication() {
         use std::os::unix::fs::PermissionsExt;
@@ -587,14 +700,42 @@ mod tests {
         archive.close().await.unwrap();
     }
 
+    #[test]
+    fn diagnostic_total_deadline_while_verifying_preserves_first_failure() {
+        let token = BackupCancellation::with_diagnostics();
+        let mut policy = Policy::new(
+            BackupOptions {
+                cancel: token.clone(),
+                ..options()
+            },
+            Instant::now(),
+        )
+        .unwrap();
+        token.phase("verify");
+        policy.total_deadline = Instant::now() - Duration::from_millis(1);
+        assert!(matches!(
+            policy.check_total(),
+            Err(ArchiveError::QueryBudget)
+        ));
+        token.phase("cleanup");
+        token.error(&ArchiveError::WorkerStopped);
+        let report = token.diagnostics().unwrap();
+        assert_eq!(report["phase"], "verify");
+        assert_eq!(report["reason"], "total_deadline");
+    }
+
     #[tokio::test]
     async fn deadline_expiring_after_the_final_copy_step_cannot_publish_a_success() {
         let (root, archive) = seeded(2).await;
         let target = root.path().join("late");
+        let token = BackupCancellation::with_diagnostics();
         let result = archive
             .backup_with_hooks(
                 &target,
-                options(),
+                BackupOptions {
+                    cancel: token.clone(),
+                    ..options()
+                },
                 Hooks {
                     // Deterministic expiration after a real complete SQLite copy.
                     after_copy: Some(Box::new(|budget| {
@@ -605,6 +746,11 @@ mod tests {
             )
             .await;
         assert!(matches!(result, Err(ArchiveError::QueryBudget)));
+        let receipt = token.diagnostics().unwrap();
+        assert_eq!(receipt["phase"], "copy");
+        assert_eq!(receipt["reason"], "copy_deadline");
+        assert!(receipt["elapsed_ms"]["cleanup"].is_u64());
+        assert!(receipt["elapsed_ms"].get("publish").is_none());
         assert!(!target.exists());
         assert!(no_stages(root.path()));
         archive.close().await.unwrap();

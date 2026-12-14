@@ -14,6 +14,27 @@ struct NativeConnectionPane: View {
     var localServiceRequired = false
     var localServiceReady = true
     var onLocalConnect: (() -> Void)?
+    @AppStorage("connection.showAdvancedControls") private var showAdvanced = false
+
+    private var canOperate: Bool {
+        model.coreReachable && model.operatorClient != nil && !model.busy
+    }
+
+    private var nextStep: String {
+        if connection.isBusy { return "Проверяем доступ к ядру…" }
+        if !model.connected {
+            if localServiceRequired && !localServiceReady { return "Запустите локальную службу ядра." }
+            return localServiceRequired ? "Нажмите «Подключить»." : "Проверьте адрес ядра и нажмите «Подключить»."
+        }
+        if !model.coreReachable { return "Проверьте доступ к ядру и нажмите «Обновить»." }
+        if model.operatorClient == nil { return "Только чтение. Выберите сеанс для просмотра измерений." }
+        if model.busy { return "Дождитесь завершения операции." }
+        if model.session == nil {
+            return "Выберите сеанс или подключите приборы. Для знакомства без приборов откройте «Профи» и выберите «Учебный сеанс»."
+        }
+        if model.session?.streams.isEmpty == true { return "В сеансе нет источников. Нажмите «Подключить приборы…»." }
+        return "Для управления приёмом откройте «Профи». Состояние записи проверяйте в строке архива."
+    }
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
@@ -23,7 +44,12 @@ struct NativeConnectionPane: View {
                     .foregroundStyle(model.coreReachable ? Color.green : Color.secondary)
                 Button("Подключить приборы…") { model.showSerialForm = true }
                     .accessibilityIdentifier("connection.open-devices")
-                    .disabled(!model.connected || model.busy)
+                    .disabled(!canOperate)
+            }
+            if !showAdvanced || model.operatorClient == nil {
+                Label("Быстрый старт · " + nextStep, systemImage: "arrow.right.circle")
+                    .font(.callout)
+                    .accessibilityIdentifier("connection.quick-start")
             }
             HStack {
                 TextField("Адрес ядра", text: $model.serverURL).textFieldStyle(.roundedBorder).disabled(localServiceRequired || model.connected || connection.isBusy)
@@ -60,7 +86,7 @@ struct NativeConnectionPane: View {
                 Label("Локальное вспомогательное ядро: завершается вместе с приложением. Для автономной охраны подключите отдельную службу ядра.", systemImage: "desktopcomputer")
                     .font(.caption).foregroundStyle(.secondary)
             }
-            DisclosureGroup("Сеанс и приборы") {
+            DisclosureGroup("Профи · сеанс и приборы", isExpanded: $showAdvanced) {
                 HStack {
                     Button("Пустой сеанс") { model.createSession(simulated: false) }
                     Button("Учебный сеанс") { model.createSession(simulated: true) }
@@ -68,9 +94,14 @@ struct NativeConnectionPane: View {
                     if model.tinySAAnalyzer != nil {
                         Button("Экран и управление tinySA") { model.showTinySAControl = true }
                     }
-                }.disabled(!model.connected || model.busy)
+                }.disabled(!canOperate)
                 HStack {
-                    if model.isStandaloneRFExplorer {
+                    if model.hasZS407 {
+                        let active = model.worker(for: model.analyzer?.id)?.alive == true
+                        Button("Начать приём ZS407") { model.startStream(model.analyzer) }.disabled(active)
+                        Button("Завершить приём") { model.stopStream(model.analyzer) }.disabled(!active)
+                        Button("Остановить сеанс") { model.stopSession() }.disabled(active || model.session?.state != "running")
+                    } else if model.isStandaloneRFExplorer {
                         let active = model.worker(for: model.analyzer?.id)?.alive == true
                         Button("Начать приём RF Explorer") { model.startStream(model.analyzer) }.disabled(active)
                         Button("Завершить приём RF Explorer") { model.stopStream(model.analyzer) }.disabled(!active)
@@ -80,7 +111,7 @@ struct NativeConnectionPane: View {
                         Button(model.session?.streams.count == 1 ? "Начать приём" : "Начать приём на обоих") { model.startWorkers() }
                         Button(model.session?.streams.count == 1 ? "Завершить приём" : "Завершить приём на обоих") { model.stopWorkers() }
                     }
-                }.disabled(model.session == nil || model.busy)
+                }.disabled(model.session == nil || !canOperate)
                 Text(model.status).font(.caption).foregroundStyle(.secondary)
             }
         }.padding(.horizontal, 16).padding(.vertical, 10)
@@ -227,7 +258,7 @@ struct NativeContinuityBar: View {
                         .accessibilityIdentifier("continuity.recording")
                     Text(archiveLabel(at: context.date))
                         .accessibilityIdentifier("continuity.archive")
-                    if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
+                    if model.allowsProjectControls(in: workspace) {
                         Text(guardLabel(verified: verified))
                             .accessibilityIdentifier("continuity.guard")
                     }
@@ -235,7 +266,7 @@ struct NativeContinuityBar: View {
                     Button("Диагностика") { details.toggle() }.controlSize(.mini)
                         .popover(isPresented: $details) {
                             VStack(alignment: .leading, spacing: 8) {
-                                if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) { Text(coverage(verified: verified)) }
+                                if model.allowsProjectControls(in: workspace) { Text(coverage(verified: verified)) }
                                 Text(model.eventStatus).textSelection(.enabled)
                                 if model.measurementSource != nil { Button("Исходное событие…") { model.exportMeasurementSource() } }
                             }.padding().frame(width: 380)
@@ -245,7 +276,7 @@ struct NativeContinuityBar: View {
                     if let analyzer = model.analyzer {
                         Text(analyzer.device + " · " + activity(analyzer.id, at: context.date)).accessibilityIdentifier("continuity.analyzer")
                     }
-                    if !model.isStandaloneRFExplorer || workspace.includesSession(model.selectedSessionID) {
+                    if model.allowsProjectControls(in: workspace) {
                         if let receiver = model.receiver {
                             Text("AR-DV1 · " + activity(receiver.id, at: context.date)).accessibilityIdentifier("continuity.receiver")
                         }

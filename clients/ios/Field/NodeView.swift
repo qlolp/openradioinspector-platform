@@ -17,7 +17,7 @@ struct NodeView: View {
         NavigationStack {
             Form {
                 if let profile = model.profile {
-                    Section("Сопряжённый узел") {
+                    Section("Сопряжённый узел · только чтение") {
                         Text(verbatim: profile.origin)
                         if !model.status.isEmpty { Text(model.status) }
                         Button(model.running ? "Отключиться" : "Подключиться") {
@@ -146,7 +146,12 @@ private struct RemoteSpectrum: View {
         List {
             if model.running, let reader = model.reader {
                 NavigationLink("История спектра") { SweepHistory(reader: reader, session: session, stream: stream) }
-                if let newest { SweepSections(sweep: newest) }
+                if let newest {
+                    if failure != nil {
+                        Label("Обновление не удалось. Показан предыдущий свип.", systemImage: "exclamationmark.triangle")
+                    }
+                    SweepSections(sweep: newest)
+                }
                 else if failure == nil { Text("Ожидание исходного спектра") }
             } else { Text("Ожидание подключения к узлу") }
             if let failure { Text(failure).foregroundStyle(.red) }
@@ -185,7 +190,7 @@ private struct SweepHistory: View {
                 } label: {
                     VStack(alignment: .leading) {
                         Text(verbatim: row.interval.startedAt)
-                        Text(verbatim: "\(row.peakFrequencyHz) Гц · \(row.peakLevel) \(row.levelUnit)").font(.caption)
+                        Text(verbatim: "Пик · \(MeasurementText.hertz(row.peakFrequencyHz)) · \(MeasurementText.level(row.peakLevel, unit: row.levelUnit))").font(.caption)
                     }
                 }
             }
@@ -282,8 +287,8 @@ private struct ReceiverHistory: View {
                     }.navigationTitle("Наблюдение").textSelection(.enabled)
                 } label: {
                     VStack(alignment: .leading) {
-                        Text(verbatim: String(observation.frequencyHz) + " Гц · " + observation.mode)
-                        Text(verbatim: (observation.level.map { String($0) } ?? "—") + " " + observation.levelUnit)
+                        Text(verbatim: MeasurementText.hertz(observation.frequencyHz) + " · " + observation.mode)
+                        Text(verbatim: MeasurementText.level(observation.level, unit: observation.levelUnit))
                         Text(verbatim: observation.interval.startedAt).font(.caption)
                     }
                 }

@@ -81,14 +81,6 @@ struct NativeSpectrumInspector: View {
 
     private var source: [PlatformSweep] { frozen ?? sweeps }
     private var holdingPresentation: Bool { frozen != nil || presentationPaused }
-    private func presentationStatus(receiving: Bool) -> String {
-        if frozen != nil { return "ИСТОРИЯ" }
-        if presentationPaused { return "ПАУЗА" }
-        if receiving { return "LIVE" }
-        if measurementsStale && !sweeps.isEmpty { return "ПОСЛЕДНИЕ ДАННЫЕ" }
-        if rfExplorer { return sweeps.isEmpty ? "ОЖИДАНИЕ ДАННЫХ" : "ПОСЛЕДНИЙ СВИП" }
-        return "ПРИЁМ ОСТАНОВЛЕН"
-    }
     private var window: ClosedRange<Date> {
         NativeTimeWindow.range(end: timeEnd ?? (source.isEmpty ? Date() : NativeSpectrumTimeline(source).end), seconds: seconds)
     }
@@ -174,7 +166,9 @@ struct NativeSpectrumInspector: View {
                 Spacer(minLength: 0)
                 TimelineView(.periodic(from: .now, by: 1)) { tick in
                     let receiving = receivingAt?(tick.date) ?? liveReceiving
-                    Text(presentationStatus(receiving: receiving)).foregroundStyle(!holdingPresentation && receiving ? Color.green : Color.orange)
+                    let status = NativeSpectrumStatus(history: frozen != nil, paused: presentationPaused,
+                                                      receiving: receiving, stale: measurementsStale, hasSamples: !sweeps.isEmpty)
+                    Text(status.rawValue).foregroundStyle(status == .receiving ? Color.green : Color.orange)
                 }
                     .accessibilityIdentifier("spectrum.context")
             }.controlSize(.small).font(.caption)
@@ -270,13 +264,12 @@ struct NativeSpectrumInspector: View {
                 Button("Загрузить окно") { if timeEnd == nil { timeEnd = window.upperBound }; frozen = source; loadHistory() }
                     .disabled(client == nil || archive.busy)
                 Button("Ещё") { loadHistory(next: true) }.disabled(archive.nextCursor == nil || archive.busy || historySweeps.count >= 128)
-                Button("LIVE") { resumeLive() }
-                    .tint(.green)
-                if let setPresentationPaused {
-                    Button(holdingPresentation ? "Продолжить показ" : "Пауза показа") {
-                        if holdingPresentation { resumeLive() }
-                        else { setPresentationPaused(true) }
-                    }
+                if holdingPresentation && (client != nil || setPresentationPaused != nil) {
+                    Button("К последним данным") { resumeLive() }
+                        .help("Выйти из истории и продолжить показ. Приём на приборе не запускается.")
+                } else if let setPresentationPaused {
+                    Button("Пауза показа") { setPresentationPaused(true) }
+                        .help("Остановить обновление графика. Приём и запись продолжаются, если они запущены.")
                 }
             }.font(.caption).controlSize(.small)
             if !archive.message.isEmpty {
@@ -606,10 +599,10 @@ struct NativeSpectrumCursorReadout: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 2) {
             if let sample {
-                Text("Курсор: \(sample.frequency) Гц · \(String(format: "%.1f", sample.level)) дБм · \(NativeSpectrumInspection.interval(sample.sweep))")
+                Text(verbatim: "Курсор · " + sample.readout)
             } else { Text(inGap ? "Курсор: в этом интервале нет загруженного свипа" : "Курсор: частота · уровень · UTC (интервал свипа)") }
             ForEach(Array(markers.enumerated()), id: \.offset) { index, marker in
-                Text("M\(index + 1): \(marker.frequency) Гц · \(String(format: "%.1f", marker.level)) дБм · \(NativeSpectrumInspection.interval(marker.sweep))")
+                Text(verbatim: "M\(index + 1) · " + marker.readout)
                     .foregroundStyle(.yellow)
             }
             if markers.count == 2 { Text(NativeSpectrumInspection.delta(markers[0], markers[1])).foregroundStyle(.yellow) }

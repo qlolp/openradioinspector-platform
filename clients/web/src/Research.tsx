@@ -42,16 +42,12 @@ export function Research({
   const leases = useRef(
     new Map<string, Map<string, { token: string; expires: number; returning?: boolean }>>(),
   );
-  const [leaseRevision, setLeaseRevision] = useState(0),
-    [now, setNow] = useState(Date.now());
+  const [, setLeaseRevision] = useState(0);
+  const now = Date.now();
   const ticket = useRef(0),
     controller = useRef<AbortController | undefined>(undefined),
     comparisonScope = useRef(new ResourceScope()),
     selectedSource = useRef<string | undefined>(undefined);
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
   useEffect(() => {
     leases.current.clear();
     setLeaseRevision((x) => x + 1);
@@ -94,7 +90,13 @@ export function Research({
   const remote = desk.guard?.manual.find((x) => x.role === role);
   const activeLease =
     !!lease && !expired && !lease.returning && !!remote && !remote.expired && !remote.returning;
-  void leaseRevision;
+  // Only a visible countdown needs ticks. Re-evaluate wall time on every
+  // render, including the first one after returning to Research.
+  useEffect(() => {
+    if (!active || !activeLease) return;
+    const timer = setInterval(() => setLeaseRevision((value) => value + 1), 1000);
+    return () => clearInterval(timer);
+  }, [active, activeLease]);
 
   function selectSource(source?: Sweep) {
     comparisonScope.current.dispose();

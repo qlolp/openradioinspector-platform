@@ -18,6 +18,8 @@ internal data class ReviewPage(val items: List<ReviewEntry>, val older: Boolean,
 internal data class SessionInfo(val profile: String, val started: String, val streamId: String,
     val receiver: Boolean = profile == "ardv1")
 
+internal data class ExportContents(val measurements: Long, val fixes: Long, val notes: Long, val gaps: Long)
+
 internal class SessionReview(private val file: File, private val sessionId: String, private val imported: SessionInfo?) {
     constructor(root: File, sessionId: String) : this(FieldArchive.database(File(root, "field"), sessionId), sessionId, null)
 
@@ -45,6 +47,29 @@ internal class SessionReview(private val file: File, private val sessionId: Stri
             SessionInfo(it.getString(0), it.getString(1), it.getString(2))
         }
     fun info(): SessionInfo = read { db, _ -> info(db) }
+
+    fun guardPage(index: Int): GuardPage? = if (imported != null) null
+        else read { db, _ -> GuardStore.page(db, index) }
+
+    // Count the whole finalized session, independent of the current map filter or page.
+    fun exportContents(): ExportContents = read { db, _ ->
+        check(imported == null)
+        db.rawQuery(
+            """
+            SELECT id, closed_at,
+                   (SELECT COUNT(*) FROM sweeps) + (SELECT COUNT(*) FROM observations),
+                   (SELECT COUNT(*) FROM events WHERE kind = 'gps'),
+                   (SELECT COUNT(*) FROM events WHERE kind = 'note'),
+                   (SELECT COUNT(*) FROM events WHERE kind = 'gap')
+            FROM sessions
+            """.trimIndent(), null
+        ).use { rows ->
+            check(rows.moveToFirst() && rows.getString(0) == sessionId && !rows.isNull(1))
+            val contents = ExportContents(rows.getLong(2), rows.getLong(3), rows.getLong(4), rows.getLong(5))
+            check(!rows.moveToNext())
+            contents
+        }
+    }
 
     private fun key(id: String) = if (imported == null) id else fieldIndexKey(id)
 

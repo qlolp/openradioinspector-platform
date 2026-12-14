@@ -1,18 +1,42 @@
-use crate::{transport::Connection, *};
+mod survey;
+use crate::{
+    transport::{Connection, TextWait},
+    *,
+};
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::HashSet;
+pub use survey::zs407_survey_window;
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub const RECEIVE_PROFILE: &str = "tinysa-ultra-zs405-receive-v1";
+pub(crate) const ZS407_MODEL: &str = "tinySA ULTRA+ ZS407";
+/// Explicit ZS407 RX only. Never used as a fallback for another device.
+pub const ZS407_RECEIVE_PROFILE: &str = "tinysa-ultra-plus-zs407-receive-v1";
 pub const CONTROL_PROFILE: &str = "tinysa-ultra-zs405-control-v1";
 pub const FIRMWARE: &str = "tinySA4_v1.4-235-gea71dfd";
+/// Stage of a receive-side deadline. Sweep ordinals are one-based.
+/// These diagnostics contain neither raw USB text nor a device identifier.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TinySaRxTimeout {
+    Write,
+    IdentityEcho,
+    IdentityReply,
+    Firmware,
+    DeviceId,
+    Setup,
+    Sweep { pass: u64, window: u64, total: u64 },
+}
+
 /// One independently owned serial connection. A failed or dropped exchange
 /// permanently taints it; recovering requires a newly opened transport.
 pub struct TinySa<T> {
     connection: Connection<T>,
     receive: ReceiveConfig,
-    // Only a validated logical grid may request the RX extension.
+    receive_profile: &'static str,
+    survey: Option<survey::Survey>,
+    rx_timeout: Option<TinySaRxTimeout>,
+    // Only the ZS405 grid may request its revision-specific RX extension.
     grid_mode: bool,
     needs_wide_identity: bool,
     ready: bool,
@@ -33,6 +57,24 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Self::with_grid(transport, receive, limits, false, false)
     }
 
+    pub fn new_zs407_receive(
+        transport: T,
+        receive: ReceiveConfig,
+        limits: IoLimits,
+    ) -> Result<Self> {
+        let mut adapter = Self::new(transport, receive, limits)?;
+        adapter.receive_profile = ZS407_RECEIVE_PROFILE;
+        Ok(adapter)
+    }
+    fn require_standard_profile(&self) -> Result<()> {
+        if self.receive_profile != RECEIVE_PROFILE {
+            return Err(InstrumentError::UnsupportedProfile(
+                self.receive_profile.into(),
+            ));
+        }
+        Ok(())
+    }
+
     pub fn new_for_grid(
         transport: T,
         receive: ReceiveConfig,
@@ -50,11 +92,25 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         wide: bool,
     ) -> Result<Self> {
         validate_receive(receive, if wide { 1_300_000_000 } else { 800_000_000 })?;
+        let mut adapter = Self::from_validated_window(transport, receive, limits)?;
+        adapter.grid_mode = grid_mode;
+        adapter.needs_wide_identity = wide;
+        Ok(adapter)
+    }
+
+    fn from_validated_window(
+        transport: T,
+        receive: ReceiveConfig,
+        limits: IoLimits,
+    ) -> Result<Self> {
         Ok(Self {
             connection: Connection::new(transport, limits)?,
             receive,
-            grid_mode,
-            needs_wide_identity: wide,
+            receive_profile: RECEIVE_PROFILE,
+            survey: None,
+            rx_timeout: None,
+            grid_mode: false,
+            needs_wide_identity: false,
             ready: false,
             device_mode: DeviceMode::Unknown,
             control_mode: ControlMode::Monitoring,
@@ -114,11 +170,37 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         self.invalidate_device_knowledge();
         Err(error)
     }
-    async fn ack(&mut self, command: &str) -> Result<()> {
-        let body = self
+    /// More detail for an InstrumentError::Timeout on this connection.
+    /// A deadline still taints the connection and never retries a command.
+    pub fn rx_timeout(&self) -> Option<TinySaRxTimeout> {
+        self.rx_timeout
+    }
+
+    async fn rx_text(&mut self, command: &str, stage: TinySaRxTimeout) -> Result<String> {
+        let sweep = matches!(stage, TinySaRxTimeout::Sweep { .. });
+        let deadline = if sweep {
+            self.connection.limits.scan_timeout
+        } else {
+            self.connection.limits.text_timeout
+        };
+        let leading = sweep || stage == TinySaRxTimeout::IdentityReply;
+        let mut waiting = TextWait::Write;
+        let result = self
             .connection
-            .text(command, self.connection.limits.text_timeout, false)
-            .await?;
+            .text_with_progress(command, deadline, leading, &mut waiting)
+            .await;
+        if matches!(result, Err(InstrumentError::Timeout)) {
+            self.rx_timeout = Some(match waiting {
+                TextWait::Write => TinySaRxTimeout::Write,
+                TextWait::IdentityEcho => TinySaRxTimeout::IdentityEcho,
+                TextWait::Reply => stage,
+            });
+        }
+        result
+    }
+
+    async fn ack(&mut self, command: &str) -> Result<()> {
+        let body = self.rx_text(command, TinySaRxTimeout::Setup).await?;
         if !body.is_empty() {
             return self.failed(InstrumentError::Rejected(format!("{command}: {body}")));
         }
@@ -137,7 +219,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             return Ok(());
         }
         let result = async {
-            self.verify_identity(RECEIVE_PROFILE).await?;
+            self.verify_identity(self.receive_profile).await?;
             for command in [
                 "output off".to_owned(),
                 "mode input".to_owned(),
@@ -151,6 +233,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             if self.grid_mode {
                 self.set_grid_path(self.receive.stop_hz > 800_000_000)
                     .await?;
+            } else if let Some(plan) = self.survey {
+                self.set_ultra_path(plan.ultra()).await?;
             }
             self.ready = true;
             Ok(())
@@ -166,12 +250,11 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         if self.identity_verified {
             return Ok(());
         }
-        let timeout = self.connection.limits.text_timeout;
-        let info = self.connection.text("info", timeout, true).await?;
-        let firmware = self.connection.text("version", timeout, false).await?;
-        let deviceid = self.connection.text("deviceid", timeout, false).await?;
+        let info = self.rx_text("info", TinySaRxTimeout::IdentityReply).await?;
+        let firmware = self.rx_text("version", TinySaRxTimeout::Firmware).await?;
+        let deviceid = self.rx_text("deviceid", TinySaRxTimeout::DeviceId).await?;
         self.identity = json!({"info":info,"firmware":firmware,"deviceid":deviceid});
-        if !matches_identity(&info, &firmware)
+        if !matches_profile(profile, &info, &firmware)
             || (self.needs_wide_identity && !exact_grid_revision(&firmware))
             || deviceid.trim().is_empty()
         {
@@ -183,6 +266,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
     /// Query-only inspection. Unlike Python's cold controller initialization,
     /// this never prepares the receive path or establishes hardware input mode.
     pub async fn inspect(&mut self) -> Result<TinySaInspection> {
+        self.require_standard_profile()?;
         self.connection.ensure()?;
         if self.commands.is_none() {
             let result = async {
@@ -213,6 +297,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         })
     }
     async fn capabilities(&mut self) -> Result<()> {
+        self.require_standard_profile()?;
         self.prepare().await?;
         if self.commands.is_none() {
             self.inspect().await?;
@@ -249,7 +334,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Ok(())
     }
     fn provenance(&self) -> Value {
-        json!({"adapter":"tinysa-serial","receive_profile":if self.commands.is_some(){CONTROL_PROFILE}else{RECEIVE_PROFILE},"device_identity":self.identity,
+        json!({"adapter":"tinysa-serial","receive_profile":if self.commands.is_some(){CONTROL_PROFILE}else{self.receive_profile},"device_identity":self.identity,
             "rbw_hz":self.settings["rbw_hz"],"rbw_requested_hz":self.settings["rbw_hz"],"rbw_applied_state":"unknown",
             "settings_source":self.source,"settings_readback":false,"sequence":self.sequence,"simulated":false,
             "generator_output":"unknown","generator_output_source":"command_acknowledged_no_physical_readback",
@@ -259,6 +344,7 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
     /// Switch only verified receive settings on the existing owned connection.
     /// Unknown/output/lab state is rejected before any reconfiguration I/O.
     pub async fn poll_band(&mut self, config: ReceiveConfig) -> Result<SpectrumSample> {
+        self.require_standard_profile()?;
         validate_receive(config, 800_000_000)?;
         self.poll_window(config, false).await
     }
@@ -291,6 +377,10 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
                 "ZS405 HW0.4.5.1 wide RX".into(),
             ));
         }
+        self.set_ultra_path(wide).await
+    }
+
+    async fn set_ultra_path(&mut self, wide: bool) -> Result<()> {
         self.ack(if wide { "ultra on" } else { "ultra off" })
             .await?;
         self.settings["ultra"] = json!(wide);
@@ -321,7 +411,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         self.settings["stop_hz"] = json!(config.stop_hz);
         self.settings["points"] = json!(config.points);
         self.settings["rbw_hz"] = json!(config.rbw_hz);
-        let mut sample = self.poll_spectrum_for(grid).await?;
+        let mut sample = self
+            .poll_spectrum_for(grid || self.survey.is_some())
+            .await?;
         if grid
             && sample
                 .frequencies_hz
@@ -344,6 +436,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Ok(sample)
     }
     pub async fn poll_spectrum(&mut self) -> Result<SpectrumSample> {
+        if let Some(plan) = self.survey {
+            return self.poll_survey(plan).await;
+        }
         self.poll_spectrum_for(false).await
     }
     async fn poll_spectrum_for(&mut self, exact_grid: bool) -> Result<SpectrumSample> {
@@ -382,14 +477,49 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             frequency_token(start),
             frequency_token(stop)
         );
-        let started_at = now();
-        let body = self
-            .connection
-            .text(&command, self.connection.limits.scan_timeout, true)
-            .await?;
-        let (frequencies_hz, levels) = match parse_scan(&body, points, exact_grid) {
-            Ok(value) => value,
-            Err(error) => return self.failed(error),
+        let total = self.survey.map_or(1, |plan| plan.windows);
+        let pass = self.sequence / total + 1;
+        let window = self.sequence % total + 1;
+        let stage = TinySaRxTimeout::Sweep {
+            pass,
+            window,
+            total,
+        };
+        let mut recovery = None;
+        let (started_at, frequencies_hz, levels) = loop {
+            let started_at = now();
+            // Only a complete text exchange ending in a valid prompt gets here.
+            // A transport error or an unparseable row still ends this connection.
+            let body = self.rx_text(&command, stage).await?;
+            let (hz, levels) = match parse_scan_rows(&body, exact_grid) {
+                Ok(value) => value,
+                Err(error) => return self.failed(error),
+            };
+            if hz.len() == points as usize {
+                break (started_at, hz, levels);
+            }
+            if recovery.is_none()
+                && self
+                    .survey
+                    .is_some_and(|plan| plan.is_short_window(self.receive, &hz))
+                && levels.iter().all(|value| (-400.0..=200.0).contains(value))
+            {
+                recovery = Some(json!({
+                    "reason": "short_scan", "received": hz.len(), "expected": points,
+                    "started_at": started_at, "ended_at": now(),
+                }));
+                continue;
+            }
+            let reason = if self.survey.is_some() {
+                let attempt = if recovery.is_some() { 2 } else { 1 };
+                format!(
+                    "scan point count differs from request (pass {pass}, window {window}/{total}, attempt {attempt}, received {}/{points})",
+                    hz.len()
+                )
+            } else {
+                "scan point count differs from request".into()
+            };
+            return self.failed(InstrumentError::Protocol(reason));
         };
         if frequencies_hz.first() != Some(&start) || frequencies_hz.last() != Some(&stop) {
             return self.failed(InstrumentError::Protocol(
@@ -402,6 +532,9 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             .unwrap_or("dBm")
             .to_owned();
         let mut settings = self.provenance();
+        if let Some(recovery) = recovery {
+            settings["scan_recovery"] = recovery;
+        }
         settings["artifact_kind"] = json!(if self.trace_processed
             || self.settings["calculation"] != "off"
             || unit != "dBm"
@@ -1187,10 +1320,36 @@ pub fn acknowledged_tinysa_receive(settings: &Value, frequencies_hz: &[u64]) -> 
         })
 }
 
+// A reply containing two model lines must not select either profile, even
+// when one of them would otherwise match the firmware.
+fn unique_tinysa_model(info: &str) -> Option<&str> {
+    let mut models = info
+        .lines()
+        .map(str::trim)
+        .filter(|line| line.to_ascii_uppercase().contains("ZS"));
+    let first = models.next()?;
+    models.next().is_none().then_some(first)
+}
+
+pub(crate) fn matches_profile(profile: &str, info: &str, firmware: &str) -> bool {
+    match profile {
+        ZS407_RECEIVE_PROFILE => {
+            unique_tinysa_model(info) == Some(ZS407_MODEL)
+                && matches!(
+                    firmware.lines().collect::<Vec<_>>().as_slice(),
+                    [
+                        "tinySA4_v1.4-217-gc5dd31f" | "tinySA4_v1.4-347-gb87432b",
+                        "HW Version:V0.5.4 max2871"
+                    ]
+                )
+        }
+        RECEIVE_PROFILE | CONTROL_PROFILE => matches_identity(info, firmware),
+        _ => false,
+    }
+}
 pub(crate) fn matches_identity(info: &str, firmware: &str) -> bool {
     let versions: Vec<&str> = firmware.trim().lines().collect();
-    info.lines()
-        .any(|line| line.trim().eq_ignore_ascii_case("tinySA Ultra ZS405"))
+    unique_tinysa_model(info).is_some_and(|line| line.eq_ignore_ascii_case("tinySA Ultra ZS405"))
         && (versions == [FIRMWARE] || versions == [FIRMWARE, "HW Version:V0.4.5.1"])
 }
 /// Exactly Python re.findall(r'[a-z][a-z0-9_]*', text), including a letter
@@ -1297,7 +1456,7 @@ fn exact_grid_frequency(token: &str) -> Option<u64> {
         .checked_mul(10u64.pow((scale - significant.len()) as u32))
         .filter(|hz| *hz > 0)
 }
-fn parse_scan(text: &str, points: u32, exact_grid: bool) -> Result<(Vec<u64>, Vec<f64>)> {
+fn parse_scan_rows(text: &str, exact_grid: bool) -> Result<(Vec<u64>, Vec<f64>)> {
     let mut hz = Vec::new();
     let mut levels = Vec::new();
     for line in text.lines().filter(|line| !line.trim().is_empty()) {
@@ -1327,11 +1486,6 @@ fn parse_scan(text: &str, points: u32, exact_grid: bool) -> Result<(Vec<u64>, Ve
         }
         hz.push(frequency);
         levels.push(level);
-    }
-    if hz.len() != points as usize {
-        return Err(InstrumentError::Protocol(
-            "scan point count differs from request".into(),
-        ));
     }
     Ok((hz, levels))
 }

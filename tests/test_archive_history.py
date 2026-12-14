@@ -1,5 +1,5 @@
 """Real schema-6/7 writes, UTC boundary selection and independently restored cold files."""
-from contextlib import closing, contextmanager, redirect_stdout
+from contextlib import closing, contextmanager, redirect_stderr, redirect_stdout
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import hashlib
@@ -327,6 +327,111 @@ class HistoryTests(unittest.TestCase):
         correction = history.close_days(self.catalog, second, self.volume, **options)
         self.assertEqual(([v["day"] for v in correction["sealed"]], correction["previously_covered"]), ([DAY], 1))
         self.assertEqual(len(history.find(self.catalog, node="duty")["records"]), 5)
+
+    def test_rotation_defaults_to_read_only_then_archives_before_the_utc_boundary(self):
+        bundle, manifest = fixture(self.folder)
+        original = {p: _digest(p) for p in (self.folder / "live.sqlite", bundle / "archive.sqlite")}
+        args = ["rotate-days", str(self.catalog), str(bundle), str(self.volume), "--node", "test-node"]
+
+        def invoke(*extra):
+            output = io.StringIO()
+            with patch.object(history, "datetime", wraps=datetime) as clock, redirect_stdout(output):
+                clock.now.return_value = datetime(2025, 3, 13, 16, 30, tzinfo=timezone.utc)
+                history.main([*args, *extra])
+                clock.now.assert_called_with(timezone.utc)
+            self.assertNotIn(str(self.folder), output.getvalue())
+            self.assertNotIn("Archive disk", output.getvalue())
+            self.assertNotIn("test-node", output.getvalue())
+            return json.loads(output.getvalue())
+
+        plan = invoke()
+        self.assertEqual(plan["mode"], "plan")
+        self.assertEqual(plan["until_exclusive"], "2025-02-11")
+        self.assertEqual(plan["selected_days"], [DAY])
+        self.assertEqual(plan["snapshot_sha256"], manifest["archive"]["sha256"])
+        self.assertEqual((plan["sealed"], plan["pending_days"]), ([], 1))
+        self.assertIsNone(plan["compression_saved_percent"])
+        self.assertFalse(self.catalog.exists())
+        self.assertEqual([p.name for p in (self.volume / history.STORE).iterdir()], ["volume.json"])
+        self.assertFalse(invoke("--keep-days", "31")["selected_days"])
+
+        result = invoke("--apply", "--expected-snapshot-sha256", plan["snapshot_sha256"])
+        self.assertEqual(result["mode"], "apply")
+        self.assertEqual((result["pending_days"], result["source_bytes_removed"]), (0, 0))
+        self.assertGreater(result["sqlite_bytes"], result["compressed_bytes"])
+        self.assertGreater(result["compression_saved_percent"], 0)
+        copy, = result["sealed"]
+        self.assertEqual(copy["day"], DAY)
+        packed = self.volume / history.STORE / copy["segment"] / history.OBJECT
+        self.assertEqual(packed.stat().st_size, result["compressed_bytes"])
+        restored = self.folder / "restored.sqlite"
+        history.restore(self.catalog, copy["segment"], self.volume, restored)
+        self.assertEqual(_digest(restored), copy["segment"])
+        self.assertEqual(restored.stat().st_size, result["sqlite_bytes"])
+        with closing(_readonly(restored)) as db:
+            self.assertEqual([row[0] for row in db.execute("SELECT id FROM sweeps")], [SWEEP])
+        repeat = invoke("--apply")
+        self.assertEqual((repeat["already_verified"], repeat["sealed"]), (1, []))
+        self.assertEqual({p: _digest(p) for p in original}, original)
+
+    def test_rotation_refuses_changed_snapshot_bad_budget_and_corrupt_cold_copy(self):
+        bundle, _ = fixture(self.folder)
+        def rotate(**options):
+            return history.rotate_days(self.catalog, bundle, self.volume, node="node", apply=True, **options)
+        for kwargs in ({"keep_days": 0}, {"keep_days": -1}, {"max_days": 32},
+                       {"max_snapshot_bytes": 1}, {"expected_snapshot_sha256": "0" * 64}):
+            with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
+                rotate(**kwargs)
+        self.assertFalse(self.catalog.exists())
+        result = rotate()
+        self.assertEqual(result["pending_days"], 1)
+        digest = result["sealed"][0]["segment"]
+        path = self.volume / history.STORE / digest / history.OBJECT
+        path.write_bytes(b"damaged")
+        with self.assertRaisesRegex(ValueError, "checksum"):
+            rotate()
+        self.assertEqual(path.read_bytes(), b"damaged")
+
+    def test_rotation_omits_draft_sessions_and_redacts_private_paths_on_failure(self):
+        fixture(self.folder)
+        db_path = self.folder / "live.sqlite"
+        with closing(sqlite3.connect(db_path)) as db, db:
+            db.execute("UPDATE sessions SET state='draft', started_at=NULL, ended_at=NULL")
+        bundle = self.folder / "draft"
+        create_backup(db_path, bundle)
+        result = history.rotate_days(self.catalog, bundle, self.volume, node="station", apply=True)
+        self.assertEqual((result["unclosed_days"], result["selected_days"]), (2, []))
+        self.assertFalse(self.catalog.exists())
+        errors = io.StringIO()
+        with self.assertRaises(SystemExit), redirect_stderr(errors):
+            history.main(["rotate-days", str(self.catalog), str(self.folder / "private-name"),
+                          str(self.volume), "--node", "station"])
+        self.assertIn("rotation stopped", errors.getvalue())
+        self.assertNotIn("private-name", errors.getvalue())
+        self.assertNotIn(str(self.folder), errors.getvalue())
+
+    def test_rotation_skips_provisional_days_and_reports_older_generations_separately(self):
+        bundle, _ = fixture(self.folder, stopped=False)
+        result = history.rotate_days(self.catalog, bundle, self.volume, node="node", apply=True)
+        self.assertEqual((result["unclosed_days"], result["sealed"]), (2, []))
+        self.assertFalse(self.catalog.exists())
+        with closing(SQLiteSessionStore(str(self.folder / "live.sqlite"))) as writer:
+            session = writer.get_session("session")
+            session.stop(parse_time("2025-02-11T01:00:00Z"))
+            writer.save_session(session)
+            closed = self.folder / "closed"
+            create_backup(writer.path, closed)
+            result = history.rotate_days(self.catalog, closed, self.volume, node="node", max_days=2, apply=True)
+            self.assertEqual([c["day"] for c in result["sealed"]], [DAY, "2025-02-11"])
+            self.assertEqual(result["sqlite_bytes"], sum(c["sqlite_bytes"] for c in result["sealed"]))
+            at = parse_time(DAY + "T23:15:00Z")
+            writer.record_sweep(Sweep("session", "spectrum", TimeInterval(at, at), (96000000,), (-45.5,), "dBm", id="late"))
+            later = self.folder / "later"
+            create_backup(writer.path, later)
+        plan = history.rotate_days(self.catalog, later, self.volume, node="node", max_days=2)
+        self.assertEqual((plan["selected_days"], plan["older_equal_counts"], plan["already_verified"]), ([DAY], 1, 0))
+        refresh = history.rotate_days(self.catalog, later, self.volume, node="node", max_days=2, refresh_known=True)
+        self.assertEqual(refresh["selected_days"], [DAY, "2025-02-11"])
 
     def test_managed_local_restore_checks_budget_ownership_and_durable_bytes(self):
         bundle, _ = fixture(self.folder)

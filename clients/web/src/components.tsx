@@ -1,11 +1,9 @@
-import { t, getLocale } from './i18n';
+import { t, localNumber } from './i18n';
 import { normalizeUTC } from './wire';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 export const hz = (value?: number | bigint | null) =>
-  value == null
-    ? '—'
-    : value.toLocaleString(getLocale() === 'ru' ? 'ru-RU' : 'en-US') + ' ' + t('Hz');
+  value == null ? '—' : localNumber(value) + ' ' + t('Hz');
 export function FrequencyCursor({
   hz: frequency,
   low,

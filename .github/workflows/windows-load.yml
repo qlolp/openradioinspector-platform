@@ -46,31 +46,34 @@ on:
         description: 'Run the original 1,800-second schedule with all PCM and three real browser clients'
         type: boolean
         default: false
+      diagnostic_only:
+        description: 'Choose reference for both platforms, or isolate a Windows operation for 60 seconds'
+        type: choice
+        options: [reference, backup, live-export, history]
+        default: reference
 
 permissions:
   contents: read
 
 jobs:
   reference:
+    name: ${{ matrix.platform }} / ${{ inputs.diagnostic_only || 'reference' }}
     # Matrix outputs are merged by key. Each native leg publishes only its own workload conclusion.
     outputs:
-      windows_x64: ${{ matrix.platform == 'windows-x64' && job.status == 'success' && steps.workload.outcome || '' }}
-      linux_arm64: ${{ matrix.platform == 'linux-arm64' && job.status == 'success' && steps.workload.outcome || '' }}
+      windows_x64: ${{ matrix.platform == 'windows-x64' && job.status == 'success' && steps.workload.outputs.reference == 'true' && steps.workload.outcome || '' }}
+      linux_arm64: ${{ matrix.platform == 'linux-arm64' && job.status == 'success' && steps.workload.outputs.reference == 'true' && steps.workload.outcome || '' }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-latest
-            platform: windows-x64
-          - runner: ubuntu-24.04-arm
-            platform: linux-arm64
-    runs-on: ${{ matrix.runner }}
+        platform: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.diagnostic_only && inputs.diagnostic_only != 'reference' && '["windows-x64"]' || '["windows-x64","linux-arm64"]') }}
+    runs-on: ${{ matrix.platform == 'windows-x64' && 'windows-latest' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 100
     env:
       CARGO_BUILD_JOBS: 2
       LIBSQLITE3_SYS_USE_PKG_CONFIG: '0'
       ORI_BUILD_SOURCE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
       FULL_RUN: ${{ inputs.full || false }}
+      REQUESTED_MODE: ${{ github.event_name == 'workflow_dispatch' && inputs.diagnostic_only || 'reference' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -99,7 +102,10 @@ jobs:
           if head != os.environ['ORI_BUILD_SOURCE_SHA'] or machine not in required:
               raise SystemExit('Requested release revision or native architecture mismatch')
           full = os.environ['FULL_RUN'].lower() == 'true'
-          receipt = dict(source_revision=head, architecture=machine, os=platform.platform(),
+          mode = os.environ['REQUESTED_MODE']
+          if mode != 'reference' and (mode not in ('backup', 'live-export', 'history') or full or os.name != 'nt'):
+              raise SystemExit('An isolated operation requires a short Windows diagnostic')
+          receipt = dict(diagnostic_only=None if mode == 'reference' else mode, source_revision=head, architecture=machine, os=platform.platform(),
                          smoke_seconds=None if full else 60, full_requested=full,
                          history_profile='paged-history', hardware_tested=False)
           (Path(os.environ['RUNNER_TEMP']) / 'reference-build.json').write_text(json.dumps(receipt) + '\n', encoding='utf-8')
@@ -119,7 +125,7 @@ jobs:
       - run: python tools/build_modern_web.py
       - run: python tools/build_modern_web.py --check
       - run: cargo +1.99.1 build --release --locked --features serial -p ori-core --example benchmark_background
-      - name: Run live export, verified cursor history and online backup during original acquisition
+      - name: Run the original concurrent workload or the requested Windows diagnostic
         id: workload
         shell: python
         run: |
@@ -138,12 +144,24 @@ jobs:
                        '--run-id', 'reference-' + os.environ['GITHUB_RUN_ID']]
           if not build['full_requested']:
               arguments.extend(['--smoke-seconds', '60'])
-          sys.exit(subprocess.call(arguments, env=environment))
+          if build['diagnostic_only']:
+              arguments.extend(['--diagnostic-only', build['diagnostic_only']])
+          subprocess.run(arguments, env=environment, check=True)
+          report = json.loads((root / 'reference' / 'report.json').read_text(encoding='utf-8'))
+          if build['diagnostic_only']:
+              if (report.get('diagnostic_only') != build['diagnostic_only'] or report.get('successful') is not False
+                      or report.get('run_status') != 'diagnostic_passed'):
+                  raise SystemExit('Diagnostic receipt mismatch')
+          else:
+              if report.get('successful') is not True or report.get('run_status') != 'passed' or 'diagnostic_only' in report:
+                  raise SystemExit('Reference receipt mismatch')
+              with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as output:
+                  print('reference=true', file=output)
       - name: Preserve synthetic timing and concurrency reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: ${{ matrix.platform }}-reference-${{ github.run_id }}-${{ github.run_attempt }}
+          name: ${{ matrix.platform }}-${{ env.REQUESTED_MODE }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: |
             ${{ runner.temp }}/reference-build.json
             ${{ runner.temp }}/reference/report.json

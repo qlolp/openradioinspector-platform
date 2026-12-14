@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import math
+import re
 import uuid
 from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import datetime, timezone
@@ -41,7 +42,13 @@ def parse_time(value: str, field_name: str = "время") -> datetime:
     if not isinstance(value, str) or not value.strip():
         raise ValueError(f"{field_name} должно быть ISO-строкой")
     try:
-        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        text = value.removesuffix("Z") + "+00:00" if value.endswith("Z") else value
+        # Python 3.10 accepts only three or six fractional digits. Pad the
+        # seconds field without changing the UTC offset or rounding the time.
+        if "." in text:
+            text = re.sub(r"(?<=:\d\d)\.(\d{1,5})(?=[+-]\d\d:\d\d$)",
+                          lambda m: "." + m[1].ljust(6, "0"), text)
+        parsed = datetime.fromisoformat(text)
     except ValueError as exc:
         raise ValueError(f"Некорректное {field_name}: {value}") from exc
     return ensure_utc(parsed, field_name)

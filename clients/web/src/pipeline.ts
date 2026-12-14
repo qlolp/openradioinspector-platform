@@ -15,6 +15,7 @@ export interface UnsupportedSweep {
   point_count: number;
   level_unit: string;
 }
+const MAX_DISPLAY_HZ = BigInt(Number.MAX_SAFE_INTEGER);
 type RenderSource = Omit<Sweep, 'frequencies_hz' | 'levels'> & {
   frequencies_hz: (number | bigint)[] | BigUint64Array;
   levels: number[] | Float64Array;
@@ -37,7 +38,8 @@ export function prepareSweep(
   )
     throw Error('Invalid sweep dimensions');
   let peak = 0,
-    outside: bigint | undefined;
+    outside: bigint | undefined,
+    previous: number | bigint = 0;
   for (let i = 0; i < levels.length; i++) {
     const frequency = hz[i];
     if (
@@ -45,11 +47,11 @@ export function prepareSweep(
       !(typeof frequency === 'bigint'
         ? frequency >= 0n
         : Number.isSafeInteger(frequency) && frequency >= 0) ||
-      (i > 0 && frequency < hz[i - 1])
+      frequency < previous
     )
       throw Error('Invalid sweep values');
-    if (typeof frequency === 'bigint' && frequency > BigInt(Number.MAX_SAFE_INTEGER))
-      outside ??= frequency;
+    previous = frequency;
+    if (typeof frequency === 'bigint' && frequency > MAX_DISPLAY_HZ) outside ??= frequency;
     if (levels[i] > levels[peak]) peak = i;
   }
   if (outside !== undefined)
@@ -64,23 +66,33 @@ export function prepareSweep(
         level_unit: sweep.level_unit,
       },
     };
-  let indices: number[];
-  if (hz.length <= limit) indices = Array.from({ length: hz.length }, (_, i) => i);
-  else {
-    const chosen = new Set([0, hz.length - 1, peak]),
-      buckets = limit - 3;
+  // Bucket winners are already strictly ordered. The bucket containing
+  // the first global maximum must select that same index (strict > ties).
+  // Avoid a Set, a sort and temporary boxed frequency/level arrays per frame.
+  const indices: number[] = [];
+  if (hz.length <= limit) {
+    for (let i = 0; i < hz.length; i++) indices.push(i);
+  } else {
+    indices.push(0);
+    const buckets = limit - 3;
+    if (!buckets && peak !== 0 && peak !== hz.length - 1) indices.push(peak);
     for (let b = 0; b < buckets; b++) {
       const first = Math.floor((b * hz.length) / buckets),
         end = Math.floor(((b + 1) * hz.length) / buckets);
       let best = first;
       for (let i = first + 1; i < end; i++) if (levels[i] > levels[best]) best = i;
-      chosen.add(best);
+      if (best !== 0 && best !== hz.length - 1) indices.push(best);
     }
-    indices = [...chosen].sort((a, b) => a - b);
+    indices.push(hz.length - 1);
   }
   // The full scan proved these Hz are exact safe integers before Number conversion.
-  const frequencies = indices.map((i) => Number(hz[i])),
-    selectedLevels = indices.map((i) => levels[i]);
+  const frequencies = typed ? new Float64Array(indices.length) : new Array<number>(indices.length),
+    selectedLevels = typed ? new Float64Array(indices.length) : new Array<number>(indices.length);
+  for (let i = 0; i < indices.length; i++) {
+    const index = indices[i];
+    frequencies[i] = Number(hz[index]);
+    selectedLevels[i] = levels[index];
+  }
   const rfExplorer = rfExplorerReadback(sweep.settings);
   return {
     sweep: {
@@ -90,8 +102,8 @@ export function prepareSweep(
       stream_id: sweep.stream_id,
       interval: { started_at: sweep.interval.started_at, ended_at: sweep.interval.ended_at },
       level_unit: sweep.level_unit,
-      frequencies_hz: typed ? new Float64Array(frequencies) : frequencies,
-      levels: typed ? new Float64Array(selectedLevels) : selectedLevels,
+      frequencies_hz: frequencies,
+      levels: selectedLevels,
       source_indices: typed ? new Uint32Array(indices) : indices,
       original_point_count:
         typeof sweep.original_point_count === 'number' &&

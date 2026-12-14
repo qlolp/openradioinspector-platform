@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
-import tomllib
 import urllib.request
 import zipfile
 
@@ -29,18 +28,25 @@ LINUX_NODE = {
 }
 
 
+def sha256_file(path):
+    """Hash large installers incrementally, including on Python 3.10."""
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def fetch_verified(url, path, checksum):
     if path.is_symlink():
         raise ValueError(f"{path.name} must not be a symlink")
     if path.is_file():
-        with path.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() == checksum:
-                return
+        if sha256_file(path) == checksum:
+            return
         path.unlink()
     with urllib.request.urlopen(url, timeout=90) as response, path.open("xb") as out:
         shutil.copyfileobj(response, out)
-    with path.open("rb") as stream:
-        actual = hashlib.file_digest(stream, "sha256").hexdigest()
+    actual = sha256_file(path)
     if actual != checksum:
         path.unlink(missing_ok=True)
         raise ValueError(f"{path.name} SHA-256 mismatch")
@@ -89,6 +95,10 @@ def prepare(target, scratch, env):
     if target == "ios":
         return
     host, checksum = DISTRIBUTIONS["linux-amd64" if target == "android" else target]
+    try:
+        import tomllib
+    except ModuleNotFoundError:  # Python 3.10, pinned in requirements/core.lock
+        import tomli as tomllib
     version = tomllib.loads((ROOT / "rust-toolchain.toml").read_text(encoding="utf-8"))["toolchain"]["channel"]
     installed_root = Path(env.get("RUSTUP_HOME") or Path.home() / ".rustup")
     installed_bin = installed_root / "toolchains" / f"{version}-{host}" / "bin"

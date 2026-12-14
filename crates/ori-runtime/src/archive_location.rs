@@ -257,7 +257,9 @@ fn validate_local_volume(_: &Path) -> Result<()> {
     Err(unsafe_state("unsupported archive volume"))
 }
 
-fn prepare_destination(path: &Path) -> Result<()> {
+/// Create or verify a private local archive directory without selecting it
+/// or migrating data. Existing permissions are never repaired in place.
+pub fn prepare_destination(path: &Path) -> Result<()> {
     validate_path(path)?;
     let parent = path
         .parent()

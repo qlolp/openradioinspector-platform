@@ -316,7 +316,8 @@ def inherited_pipe_scenario(self, *, changed_group):
             self.assertFalse(
                 running.is_alive(), "probe did not bound its owned cleanup"
             )
-            self.assertEqual(errors, [])
+            if errors:
+                raise errors[0]  # Keep the precise failing file operation in CI.
             self.assertFalse(results[0]["successful"])
             self.assertEqual(results[0]["error"], "command_deadline")
             self.assertNotIn("cleanup_error", results[0])
@@ -399,6 +400,49 @@ class ActualProbeOwnershipTests(unittest.TestCase):
 
 
 class ManagedProcessTests(unittest.TestCase):
+    def test_disposal_retries_only_transient_windows_locks_after_proven_close(self):
+        process = owned_process.ManagedProcess(["disposal-fixture"])
+        process._log.close()
+        real_remove = owned_process.shutil.rmtree
+        locked = PermissionError("file still in use")
+        locked.winerror = 32
+        denied = PermissionError("access denied")
+        denied.winerror = 5
+        try:
+            with patch.object(owned_process.shutil, "rmtree", side_effect=locked) as remove:
+                with self.assertRaises(owned_process.ManagedError):
+                    process.dispose()
+                remove.assert_not_called()
+            process.closed = True
+            with patch.object(owned_process.shutil, "rmtree", side_effect=denied) as remove:
+                with self.assertRaises(PermissionError):
+                    process.dispose()
+                remove.assert_called_once()
+            with patch.object(owned_process.shutil, "rmtree", side_effect=locked), patch.object(
+                owned_process.time, "sleep"
+            ) as sleep:
+                with self.assertRaises(PermissionError):
+                    process.dispose()
+                self.assertEqual(sleep.call_count, 6)
+            self.assertIn(process.directory, owned_process._retained)
+            attempts = []
+
+            def release(path):
+                attempts.append(path)
+                if len(attempts) == 1:
+                    raise locked
+                real_remove(path)
+
+            with patch.object(owned_process.shutil, "rmtree", side_effect=release):
+                process.dispose()
+            self.assertEqual(attempts, [process.directory, process.directory])
+            self.assertNotIn(process.directory, owned_process._retained)
+            self.assertFalse(process.directory.exists())
+        finally:
+            process.closed = True
+            process.dispose()
+
+
     def test_late_windows_job_observation_keeps_the_handle_for_recovery(self):
         for operation in ("wait", "finish", "stop"):
             with self.subTest(operation=operation):

@@ -493,3 +493,29 @@ it('releases an in-flight selection when the primary stream is a receiver', asyn
   expect(store.checkpoint()?.rows).toEqual([]);
   store.dispose();
 });
+
+it('timestamps the selected sweep once, at publication, independently of later events and ACKs', async () => {
+  const { store, deliver, parser } = fixture();
+  let publish!: FrameRequestCallback;
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => {
+    publish = callback;
+    return 1;
+  });
+  store.scope('s', 'a', 'r');
+  await store.start(0);
+  const first = deliver(event(1n, 'A'));
+  parser().complete();
+  expect(await first).toBe(1);
+  expect(store.getSnapshot().presentation.publicationFrame).toBeUndefined();
+  publish(32.5);
+  const receipt = store.getSnapshot().presentation;
+  expect(receipt.publicationFrame).toBe(32.5);
+  const unrelated = deliver(event(2n, 'other').replace('"stream_id":"a"', '"stream_id":"other"'));
+  parser().complete();
+  expect(await unrelated).toBe(2);
+  publish(51);
+  expect(store.getSnapshot().presentation).toBe(receipt);
+  expect(receipt.publicationFrame).toBe(32.5);
+  expect(store.checkpoint()).not.toHaveProperty('presentation');
+  store.dispose();
+});

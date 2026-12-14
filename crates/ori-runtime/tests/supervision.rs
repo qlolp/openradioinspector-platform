@@ -11,6 +11,50 @@ use std::{
     net::{SocketAddr, TcpListener},
     path::Path,
 };
+
+// A probe listener may be inherited by a sibling test's child until exec,
+// even with CLOEXEC. File claims exclude other allocators, but cannot close
+// that inherited descriptor. Keep libtest parallel, with one process per case
+// (including allocator probes), and never retry a failed bind or handover.
+fn in_case_process(name: &str, line: u32) -> bool {
+    const CHILD: &str = "ORI_SUPERVISION_TEST_CASE";
+    // A misspelled --exact filter can run zero tests and still exit zero.
+    // Require the child to reach this specific call site as well as pass.
+    let marker = format!("supervision-case-{name}-{line}");
+    if let Some(expected) = std::env::var_os(CHILD) {
+        assert!(
+            expected == std::ffi::OsStr::new(&marker),
+            "wrong isolated case for {name}"
+        );
+        eprintln!("{marker}");
+        return true;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", name, "--nocapture"])
+        .env(CHILD, &marker)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success()
+            && output
+                .stderr
+                .split(|b| *b == b'\n')
+                .any(|s| s == marker.as_bytes()),
+        "isolated {name} failed ({}) or did not run; capped stderr: {}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr[..output.stderr.len().min(4096)]),
+    );
+    false
+}
+
+macro_rules! isolate {
+    ($name:ident) => {
+        if !in_case_process(stringify!($name), line!()) {
+            return;
+        }
+    };
+}
+
 fn spec(data: &Path, mode: &str, address: SocketAddr) -> BackendSpec {
     BackendSpec {
         name: mode.into(),
@@ -35,6 +79,7 @@ fn address() -> SocketAddr {
 
 #[test]
 fn fixture_ports_do_not_reissue_released_addresses_or_use_client_ports() {
+    isolate!(fixture_ports_do_not_reissue_released_addresses_or_use_client_ports);
     let released = TcpListener::bind("127.0.0.1:0").unwrap();
     let a = released.local_addr().unwrap();
     let held = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -59,6 +104,7 @@ fn fixture_ports_do_not_reissue_released_addresses_or_use_client_ports() {
 
 #[test]
 fn independent_fixture_allocators_cannot_claim_the_same_temporarily_unbound_port() {
+    isolate!(independent_fixture_allocators_cannot_claim_the_same_temporarily_unbound_port);
     let first = TcpListener::bind("127.0.0.1:0").unwrap();
     let second = TcpListener::bind("127.0.0.1:0").unwrap();
     let a = first.local_addr().unwrap();
@@ -100,6 +146,13 @@ fn resources_released(data: &Path, ports: &[SocketAddr]) -> bool {
         .iter()
         .map(TcpListener::bind)
         .collect::<io::Result<Vec<_>>>()
+        .inspect_err(|e| {
+            eprintln!(
+                "listener release probe failed: {:?}, os error {:?}",
+                e.kind(),
+                e.raw_os_error()
+            )
+        })
         .is_ok()
 }
 
@@ -262,6 +315,7 @@ async fn final_cleanup(
 
 #[tokio::test]
 async fn failed_candidate_is_fully_stopped_before_rollback_preserves_latest_data() {
+    isolate!(failed_candidate_is_fully_stopped_before_rollback_preserves_latest_data);
     let temp = tempfile::tempdir().unwrap();
     let addr = address();
     let mut supervisor = Supervisor::new(temp.path()).unwrap();
@@ -288,6 +342,7 @@ async fn failed_candidate_is_fully_stopped_before_rollback_preserves_latest_data
 
 #[tokio::test]
 async fn armed_automatic_cutover_is_refused_explicit_ack_preserves_resume_intent() {
+    isolate!(armed_automatic_cutover_is_refused_explicit_ack_preserves_resume_intent);
     let temp = tempfile::tempdir().unwrap();
     let addr = address();
     let mut supervisor = Supervisor::new(temp.path()).unwrap();
@@ -337,6 +392,7 @@ async fn armed_automatic_cutover_is_refused_explicit_ack_preserves_resume_intent
 
 #[tokio::test]
 async fn occupied_legacy_port_and_foreign_writer_require_orderly_handover() {
+    isolate!(occupied_legacy_port_and_foreign_writer_require_orderly_handover);
     let temp = tempfile::tempdir().unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let mut supervisor = Supervisor::new(temp.path()).unwrap();
@@ -364,6 +420,7 @@ async fn occupied_legacy_port_and_foreign_writer_require_orderly_handover() {
 
 #[tokio::test]
 async fn readiness_requires_actual_writer_lease_and_failed_start_releases_owned_process() {
+    isolate!(readiness_requires_actual_writer_lease_and_failed_start_releases_owned_process);
     let temp = tempfile::tempdir().unwrap();
     let addr = address();
     let mut supervisor = Supervisor::new(temp.path()).unwrap();
@@ -407,6 +464,7 @@ async fn readiness_requires_actual_writer_lease_and_failed_start_releases_owned_
 
 #[tokio::test]
 async fn incomplete_startup_preflight_fails_and_does_not_leave_a_writer() {
+    isolate!(incomplete_startup_preflight_fails_and_does_not_leave_a_writer);
     let temp = tempfile::tempdir().unwrap();
     let addr = address();
     let mut supervisor = Supervisor::new(temp.path()).unwrap();
@@ -450,6 +508,7 @@ async fn incomplete_startup_preflight_fails_and_does_not_leave_a_writer() {
 
 #[tokio::test]
 async fn pre_python_exit_cannot_reuse_the_previous_failed_attempt_trace() {
+    isolate!(pre_python_exit_cannot_reuse_the_previous_failed_attempt_trace);
     let temp = tempfile::tempdir().unwrap();
     let addr = address();
     let mut supervisor = Supervisor::new(temp.path()).unwrap();
@@ -472,7 +531,10 @@ async fn pre_python_exit_cannot_reuse_the_previous_failed_attempt_trace() {
     assert!(
         negative.cleanup.is_none()
             && matches!(&negative.backend_running, Ok(false))
-            && negative.released
+            && negative.released,
+        "rejected start did not release its backend without repair; negative={} early={}",
+        negative.evidence(),
+        early.evidence()
     );
     let previous = negative.trace.as_ref().unwrap()["phases"]
         .as_array()
@@ -482,7 +544,10 @@ async fn pre_python_exit_cannot_reuse_the_previous_failed_attempt_trace() {
     assert!(
         early.cleanup.as_ref().is_some_and(Result::is_ok)
             && early.released_after_cleanup == Some(true)
-            && released
+            && released,
+        "backend resources remain owned (final release={released}); negative={} early={}",
+        negative.evidence(),
+        early.evidence()
     );
     assert_eq!(result_class(&early.result), "candidate_exited");
     let current = early.trace.as_ref().unwrap();
