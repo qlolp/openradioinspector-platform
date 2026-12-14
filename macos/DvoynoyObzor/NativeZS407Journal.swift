@@ -5,6 +5,7 @@ struct NativeZS407Journal: View {
     let client: PlatformClient
     let sessionID: String
     let streamID: String
+    var smart = false
 
     private struct Scope: Hashable {
         let server: ObjectIdentifier
@@ -12,22 +13,48 @@ struct NativeZS407Journal: View {
     }
 
     var body: some View {
-        JournalPanel(client: client, sessionID: sessionID, streamID: streamID)
+        JournalChoice(client: client, sessionID: sessionID, streamID: streamID, smart: smart)
             .id(Scope(server: ObjectIdentifier(client), session: PlatformExactID(sessionID),
                       stream: PlatformExactID(streamID)))
     }
 }
 
+private struct JournalChoice: View {
+    let client: PlatformClient
+    let sessionID, streamID: String
+    let smart: Bool
+    @State private var raw = false
+
+    var body: some View {
+        VStack {
+            if smart {
+                Picker("Журнал", selection: $raw) {
+                    Text("События и правила").tag(false)
+                    Text("Исходные превышения").tag(true)
+                }.labelsHidden().pickerStyle(.segmented).frame(maxWidth: 410).padding(.top)
+            }
+            JournalPanel(client: client, sessionID: sessionID, streamID: streamID, smart: smart && !raw)
+                .id(raw)
+        }
+    }
+}
+
 private struct JournalPanel: View {
     typealias Page = PlatformZS407JournalPage
+    private struct Selection: Identifiable {
+        let id = UUID()
+        let entry: Page.Entry
+        let priority: Bool
+    }
 
     let client: PlatformClient
     let sessionID: String
     let streamID: String
+    let smart: Bool
 
     @Environment(\.dismiss) private var dismiss
     @State private var page: Page?
-    @State private var original: Page.Entry?
+    @State private var original: Selection?
     @State private var through: Int64?
     @State private var request = UUID()
     @State private var loading = true
@@ -57,13 +84,45 @@ private struct JournalPanel: View {
                             ForEach(entry.payload.events.indices, id: \.self) { index in
                                 JournalChange(change: entry.payload.events[index])
                             }
+                            ForEach(entry.smartEvents.indices, id: \.self) { index in
+                                let event = entry.smartEvents[index]
+                                VStack(alignment: .leading, spacing: 4) {
+                                    if event.priorityScan, let time = entry.priorityEndedAt,
+                                       let window = entry.priorityWindow {
+                                        HStack {
+                                            Text("Приоритетная проверка · окно \(window) · \(time)")
+                                            Spacer()
+                                            Button("Исходный замер") {
+                                                original = Selection(entry: entry, priority: true)
+                                            }
+                                        }.font(.caption)
+                                    } else if !event.priorityScan {
+                                        HStack {
+                                            Text("Обзор · окно \(entry.payload.window) · \(entry.payload.endedAt)")
+                                            Spacer()
+                                            Button("Исходный замер") {
+                                                original = Selection(entry: entry, priority: false)
+                                            }
+                                        }.font(.caption)
+                                    }
+                                    Label(event.title, systemImage: event.icon).foregroundStyle(event.tint).bold()
+                                    if !event.rule.isEmpty { Text("«\(event.rule)»") }
+                                    Text("\(guardMHz(event.hz)) · \(event.comparison)").monospacedDigit()
+                                    Text("\(event.visitsLabel) · первый проход \(event.firstPass)")
+                                    Text(verbatim: event.source).font(.callout)
+                                    Text(verbatim: event.reason).foregroundStyle(.secondary).font(.caption)
+                                }.padding(.vertical, 4).textSelection(.enabled)
+                            }
                         } header: {
                             HStack {
-                                Text(verbatim: entry.payload.endedAt)
-                                Text("Проход \(entry.payload.pass) · Окно \(entry.payload.window)")
-                                Spacer()
-                                Button("Исходный свип") { original = entry }
-                                    .help(entry.payload.sweepId)
+                                Text("Проход \(entry.payload.pass)")
+                                if entry.smartEvents.isEmpty {
+                                    Text(verbatim: entry.payload.endedAt)
+                                    Text("Окно \(entry.payload.window)")
+                                    Spacer()
+                                    Button("Исходный свип") { original = Selection(entry: entry, priority: false) }
+                                        .help(entry.payload.sweepId)
+                                }
                             }
                         }
                     }
@@ -96,7 +155,7 @@ private struct JournalPanel: View {
         .task(id: request) {
             do {
                 let result = try await client.zs407GuardHistory(
-                    sessionID: sessionID, streamID: streamID, through: through)
+                    sessionID: sessionID, streamID: streamID, through: through, smartOnly: smart)
                 try Task.checkCancellation()
                 page = result
             } catch {
@@ -105,9 +164,9 @@ private struct JournalPanel: View {
             }
             loading = false
         }
-        .sheet(item: $original) { entry in
+        .sheet(item: $original) { selection in
             JournalOriginal(client: client, sessionID: sessionID, streamID: streamID,
-                            sweepID: entry.payload.sweepId)
+                            entry: selection.entry, priority: selection.priority)
         }
     }
 
@@ -150,27 +209,30 @@ private struct JournalChange: View {
 
 private struct JournalOriginal: View {
     let client: PlatformClient
-    let sessionID, streamID, sweepID: String
+    let sessionID, streamID: String
+    let entry: PlatformZS407JournalPage.Entry
+    let priority: Bool
+    private var sweepID: String { entry.payload.sweepId }
 
     @Environment(\.dismiss) private var dismiss
-    @State private var sweep: PlatformSweep?
+    @State private var measurement: NativeSmartEvidence?
     @State private var problem: String?
 
     var body: some View {
         VStack(alignment: .leading) {
             HStack {
-                Text("Исходный свип").font(.headline)
+                Text(priority ? "Приоритетная проверка" : "Исходный свип").font(.headline)
                 Spacer()
                 Button("Закрыть") { dismiss() }.keyboardShortcut(.cancelAction)
             }
             Text(sweepID).font(.caption).textSelection(.enabled)
-            if let sweep {
-                Text(verbatim: sweep.interval.endedAt)
-                List(sweep.frequenciesHz.indices, id: \.self) { index in
+            if let measurement {
+                Text("Окно \(measurement.index + 1) · \(measurement.endedAt)")
+                List(measurement.grid.indices, id: \.self) { index in
                     HStack {
-                        Text("\(sweep.frequenciesHz[index]) Гц")
+                        Text("\(measurement.grid[index]) Гц")
                         Spacer()
-                        Text(verbatim: "\(sweep.levels[index]) дБм")
+                        Text(verbatim: "\(measurement.levels[index]) дБм")
                     }.monospacedDigit().textSelection(.enabled)
                 }
             } else if let problem {
@@ -185,7 +247,11 @@ private struct JournalOriginal: View {
                 let source = try await client.archiveOriginalSweep(
                     sessionID: sessionID, streamID: streamID, sweepID: sweepID)
                 try Task.checkCancellation()
-                sweep = source
+                guard let evidence = NativeSmartEvidence.journal(source, entry: entry, priority: priority) else {
+                    problem = "Исходное измерение не совпало с записью журнала."
+                    return
+                }
+                measurement = evidence
             } catch {
                 if !Task.isCancelled { problem = error.localizedDescription }
             }

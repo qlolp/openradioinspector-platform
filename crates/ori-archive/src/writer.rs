@@ -347,7 +347,15 @@ pub(crate) fn apply(
                     .and_then(Value::as_str)
                     .unwrap_or(id);
                 let created = validate::utc(string(&value, "created_at"))?;
-                tx.execute("INSERT INTO monitoring_records(kind,id,project_id,created_at,payload) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload",params![kind,id,project,created,encode(&value)?])?;
+                // A frozen station reference belongs to a single completed training
+                // run. Concurrent attempts must never silently replace it.
+                if kind == "zs407-reference-v1" {
+                    if tx.execute("INSERT INTO monitoring_records(kind,id,project_id,created_at,payload) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO NOTHING",params![kind,id,project,created,encode(&value)?])? != 1 {
+                        return Err(ArchiveError::Conflict);
+                    }
+                } else {
+                    tx.execute("INSERT INTO monitoring_records(kind,id,project_id,created_at,payload) VALUES(?,?,?,?,?) ON CONFLICT(kind,id) DO UPDATE SET payload=excluded.payload",params![kind,id,project,created,encode(&value)?])?;
+                }
                 if kind == "project" {
                     for sid in value["session_ids"]
                         .as_array()

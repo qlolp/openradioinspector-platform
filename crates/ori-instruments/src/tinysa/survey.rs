@@ -12,6 +12,13 @@ const NARROW_RBW_HZ: u32 = 30_000;
 const FAST_RBW_HZ: u32 = 850_000;
 
 #[derive(Clone, Copy)]
+struct Priority {
+    target_hz: u64,
+    index: u64,
+    after_pass: u64,
+}
+
+#[derive(Clone, Copy)]
 pub(super) struct Survey {
     start_hz: u64,
     stop_hz: u64,
@@ -19,6 +26,7 @@ pub(super) struct Survey {
     rbw_hz: u32,
     points: u64,
     pub(super) windows: u64,
+    priority: Option<Priority>,
 }
 
 impl Survey {
@@ -56,6 +64,7 @@ impl Survey {
             rbw_hz,
             points,
             windows: points.div_ceil(WINDOW_POINTS),
+            priority: None,
         })
     }
 
@@ -132,12 +141,33 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
         Ok(adapter)
     }
 
-    pub(super) async fn poll_survey(&mut self, plan: Survey) -> Result<SpectrumSample> {
-        self.prepare().await?;
-        let index = self.sequence % plan.windows;
-        let pass = self.sequence / plan.windows + 1;
+    /// Take three extra same-grid looks at one overview window per full pass.
+    /// An extra look is always recorded alongside the following regular window.
+    pub fn with_survey_priority(
+        mut self,
+        priority_hz: Option<u64>,
+        after_pass: u64,
+    ) -> Result<Self> {
+        let Some(target_hz) = priority_hz else {
+            return Ok(self);
+        };
+        let invalid = || InstrumentError::InvalidRequest("invalid ZS407 priority survey".into());
+        let plan = self.survey.as_mut().ok_or_else(invalid)?;
+        if self.ready || self.sequence != 0 || after_pass == 0 || plan.step_hz != OVERVIEW_STEP_HZ {
+            return Err(invalid());
+        }
+        let index = crate::provenance::priority_index(target_hz).ok_or_else(invalid)?;
+        plan.priority = Some(Priority {
+            target_hz,
+            index,
+            after_pass,
+        });
+        Ok(self)
+    }
+
+    async fn checked_survey_window(&mut self, plan: Survey, index: u64) -> Result<SpectrumSample> {
         let config = plan.window(index);
-        let mut sample = self.poll_window(config, false).await?;
+        let sample = self.poll_window(config, false).await?;
         if sample
             .frequencies_hz
             .iter()
@@ -147,6 +177,49 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             return self.failed(InstrumentError::Protocol(
                 "scan frequencies differ from requested ZS407 survey window".into(),
             ));
+        }
+        Ok(sample)
+    }
+
+    pub(super) async fn poll_survey(&mut self, plan: Survey) -> Result<SpectrumSample> {
+        self.prepare().await?;
+        let index = self.sequence % plan.windows;
+        let pass = self.sequence / plan.windows + 1;
+        let mut extra = None;
+        if let Some(priority) = plan.priority
+            && pass > priority.after_pass
+            && crate::provenance::priority_due(index, priority.index)
+        {
+            // poll_window counts successful polls. Restore the overview cursor
+            // before the next await so a recheck never displaces a regular point.
+            let cursor = self.sequence;
+            let check = self.checked_survey_window(plan, priority.index).await?;
+            self.sequence = cursor;
+            if check.kind != SpectrumKind::RawSpectrum
+                || check.level_unit != "dBm"
+                || check.levels.iter().any(|v| !(-400.0..=200.0).contains(v))
+            {
+                return self.failed(InstrumentError::Protocol(
+                    "invalid ZS407 priority measurement".into(),
+                ));
+            }
+            // Select fields explicitly. In particular, raw identity may include
+            // private device information and must not enter nested metadata.
+            let mut evidence = json!({
+                "index":priority.index, "target_hz":priority.target_hz,
+                "after_pass":priority.after_pass,
+                "interval":check.interval, "level_unit":check.level_unit,
+                "frequencies_hz":check.frequencies_hz, "levels":check.levels,
+                "instrument_settings":check.settings["instrument_settings"],
+            });
+            if let Some(recovery) = check.settings.get("scan_recovery") {
+                evidence["scan_recovery"] = recovery.clone();
+            }
+            extra = Some(evidence);
+        }
+        let mut sample = self.checked_survey_window(plan, index).await?;
+        if let Some(extra) = extra {
+            sample.settings["priority_scan"] = extra;
         }
         sample.settings["scan_index"] = json!(index);
         sample.settings["scan_total"] = json!(plan.windows);

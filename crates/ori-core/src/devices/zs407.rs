@@ -4,8 +4,11 @@ use super::{
     DeviceError, DeviceResult, DeviceRole, DeviceStream, EventDraft, ReceiveConfig, Session,
     zs407_rx,
 };
+use ori_archive::{Archive, Mutation};
 use serde::Deserialize;
 use serde_json::{Value, json};
+mod policy;
+mod site;
 
 #[derive(Clone, Copy, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -25,6 +28,9 @@ impl Plan {
             return Ok(None);
         };
         let Some(raw) = s.get("zs407_survey") else {
+            if s.contains_key("zs407_monitor") {
+                return Err(DeviceError::Invalid("Нужен план обзора ZS407".into()));
+            }
             return Ok(None);
         };
         if !zs407_rx(stream)
@@ -36,6 +42,7 @@ impl Plan {
                     "adapter"
                         | "receive_profile"
                         | "zs407_survey"
+                        | "zs407_monitor"
                         | "period_s"
                         | "baud"
                         | "max_consecutive_errors"
@@ -46,12 +53,14 @@ impl Plan {
         }
         let plan: Self = serde_json::from_value(raw.clone())
             .map_err(|_| DeviceError::Invalid("Invalid zs407_survey fields".into()))?;
-        if !(4..=30).contains(&plan.learn) || !(3..=30).contains(&plan.margin_db) {
+        let extended = s.contains_key("zs407_monitor") && matches!(plan.learn, 90 | 170);
+        if (!(4..=30).contains(&plan.learn) && !extended) || !(3..=30).contains(&plan.margin_db) {
             return Err(DeviceError::Invalid(
                 "ZS407 requires 4–30 learning passes and 3–30 dB margin".into(),
             ));
         }
         plan.first()?;
+        site::Config::read(stream, plan)?;
         Ok(Some(plan))
     }
 
@@ -92,6 +101,7 @@ struct Pending {
     index: usize,
     state: String,
     count: u64,
+    site: Option<site::Next>,
 }
 pub(super) struct Guard {
     plan: Plan,
@@ -99,6 +109,7 @@ pub(super) struct Guard {
     committed: u64,
     count: u64,
     pending: Option<Pending>,
+    site: Option<site::Site>,
 }
 impl Guard {
     pub(super) fn new(plan: Plan) -> Self {
@@ -109,6 +120,28 @@ impl Guard {
             committed: 0,
             count: 0,
             pending: None,
+            site: None,
+        }
+    }
+    pub(super) async fn load(
+        plan: Plan,
+        stream: &DeviceStream,
+        archive: &Archive,
+    ) -> DeviceResult<Self> {
+        let mut guard = Self::new(plan);
+        if let Some(config) = site::Config::read(stream, plan)? {
+            guard.site = Some(site::Site::load(config, plan, archive, &mut guard.windows).await?);
+        }
+        Ok(guard)
+    }
+    pub(super) fn priority(&self) -> Option<u64> {
+        self.site.as_ref()?.config.priority_hz
+    }
+    pub(super) fn required(&self) -> u64 {
+        if self.site.as_ref().is_some_and(|s| s.config.reuse) {
+            3
+        } else {
+            self.plan.learn as u64
         }
     }
     pub(super) fn prepare(&mut self, raw: &Value, settings: &mut Value) -> DeviceResult<()> {
@@ -128,7 +161,12 @@ impl Guard {
         let index = index as usize;
         let learn = self.plan.learn;
         let margin = self.plan.margin_db;
-        let result = ori_monitoring::field_guard::step(
+        let step = if self.site.is_some() {
+            ori_monitoring::field_guard::site_step
+        } else {
+            ori_monitoring::field_guard::step
+        };
+        let result = step(
             self.windows[index].as_deref(),
             &raw.to_string(),
             learn,
@@ -137,9 +175,19 @@ impl Guard {
         .map_err(DeviceError::Worker)?;
         let mut report: Value = serde_json::from_str(&result)
             .map_err(|_| DeviceError::Worker("Invalid ZS407 guard report".into()))?;
-        let completed = ((self.committed + 1) / total).min(u64::from(learn));
-        let armed = completed >= u64::from(learn);
-        let events = report["events"].take();
+        let required = self.required();
+        let completed = ((self.committed + 1) / total).min(required);
+        let armed = completed >= required;
+        let site = self
+            .site
+            .as_ref()
+            .map(|s| s.next(self, raw, settings, &report, index))
+            .transpose()?;
+        let events = if armed {
+            report["events"].take()
+        } else {
+            json!([])
+        };
         let thresholds = if armed {
             report["thresholds_dbm"].take()
         } else {
@@ -154,26 +202,58 @@ impl Guard {
             index,
             state: report["state"].to_string(),
             count,
+            site,
         });
         Ok(())
     }
-    pub(super) fn event(&self, stream: &DeviceStream, sweep: &Value) -> Option<EventDraft> {
+    pub(super) fn mutations(&self, stream: &DeviceStream, sweep: &Value) -> Vec<Mutation> {
+        let mut changes = Vec::new();
+        for (key, kind) in [
+            ("field_guard", "zs407.guard"),
+            ("smart_guard", "zs407.smart"),
+        ] {
+            if let Some(event) = Self::event(stream, sweep, key, kind) {
+                changes.push(Mutation::Event(event));
+            }
+        }
+        if let Some(site) = self.site.as_ref()
+            && let Some(record) = site.reference(self, sweep)
+        {
+            changes.push(record);
+        }
+        changes
+    }
+    fn event(stream: &DeviceStream, sweep: &Value, key: &str, kind: &str) -> Option<EventDraft> {
         let settings = &sweep["settings"];
-        let events = settings["field_guard"]["events"].as_array()?;
+        let events = settings[key]["events"].as_array()?;
         if events.is_empty() {
             return None;
         }
+        let mut payload = json!({
+            "stream_id":stream.id,"sweep_id":sweep["id"],"ended_at":sweep["interval"]["ended_at"],
+            "pass":settings["scan_pass"],"window":settings["scan_index"].as_u64()?+1,"events":events
+        });
+        if key == "smart_guard" {
+            payload["site"] = settings[key]["site"].clone();
+            payload["phase"] = settings[key]["phase"].clone();
+            if events.iter().any(|event| event["priority_scan"] == true) {
+                payload["priority_window"] =
+                    json!(settings["priority_scan"]["index"].as_u64()? + 1);
+                payload["priority_ended_at"] =
+                    settings["priority_scan"]["interval"]["ended_at"].clone();
+            }
+        }
         Some(EventDraft::now(
-            "zs407.guard",
+            kind,
             Some(stream.session_id.clone()),
-            json!({
-                "stream_id":stream.id,"sweep_id":sweep["id"],"ended_at":sweep["interval"]["ended_at"],
-                "pass":settings["scan_pass"],"window":self.pending.as_ref()?.index+1,"events":events
-            }),
+            payload,
         ))
     }
     pub(super) fn commit(&mut self) {
         let pending = self.pending.take().expect("prepared ZS407 window");
+        if let (Some(s), Some(next)) = (&mut self.site, pending.site) {
+            s.commit(pending.index, next);
+        }
         self.windows[pending.index] = Some(pending.state);
         self.count = pending.count;
         self.committed += 1;

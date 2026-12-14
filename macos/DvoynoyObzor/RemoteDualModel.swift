@@ -225,6 +225,7 @@ final class RemoteDualModel {
     private let requireRuntimeOwner: Bool
     private(set) var verifiedRuntimeOwner: String?
     var connectionGeneration = 0
+    private(set) var wizardStartedAt: String?
     private var capacityRequestRevision = 0
     var client: PlatformClient?
     private var pollTask: Task<Void, Never>?
@@ -566,7 +567,8 @@ final class RemoteDualModel {
 
     /// A failed USB open may leave a running session without a worker. Match only
     /// wizard sessions on this node and never stop an existing receiver to retry.
-    func startWizardSurvey(port: String, plan: PlatformZS407Survey) async throws {
+    func startWizardSurvey(port: String, plan: PlatformZS407Survey, monitor: PlatformZS407Monitor? = nil) async throws {
+        try monitor?.validate(for: plan)
         guard !busy else { throw PlatformError.invalidCommand("Дождитесь завершения текущей операции.") }
         guard coreReachable, let client = operatorClient, client.baseURL.isLoopback,
               PlatformExactID.same(connectedServerURL, serverURL),
@@ -596,19 +598,28 @@ final class RemoteDualModel {
         }
         var available = try await client.listSessions()
         try checkConnection()
-        let name = "Охрана tinySA · мастер"
+        let name = "Охрана tinySA · мастер" + (monitor.map { " · " + $0.site } ?? "")
         let target: PlatformSession
-        if let existing = available.first(where: { item in
+        var retry = available.first(where: { item in
             guard item.name == name, !item.id.isEmpty, item.state == "draft" || item.state == "running",
                   item.metadata?["duty_plan"] == nil, item.metadata?["replay"]?.bool != true,
                   item.streams.count == 1, let stream = item.streams.first else { return false }
             return !stream.id.isEmpty && stream.matchesZS407(survey: plan) && stream.zs407Period == 0.05
+                && stream.zs407Monitor == monitor
                 && PlatformExactID.same(stream.port, port)
-        }) {
-            target = existing
+        })
+        // A stopped worker can leave its session running. Reopening it after a
+        // real visit would mix two independent pass counters and episode IDs.
+        if let item = retry, monitor != nil, let source = item.streams.first {
+            let previous = try await client.latestZS407Sweep(sessionID: item.id, streamID: source.id)
+            try checkConnection()
+            if previous != nil { retry = nil }
+        }
+        if let retry {
+            target = retry
         } else {
             target = try await client.createSerialSession(name: name, tinySAPort: port,
-                tinySAProfile: .zs407, zs407Survey: plan, beforePosting: checkConnection)
+                tinySAProfile: .zs407, zs407Survey: plan, zs407Monitor: monitor, beforePosting: checkConnection)
             try checkConnection()
             available.insert(target, at: 0)
         }
@@ -630,9 +641,10 @@ final class RemoteDualModel {
         // the live worker with its previous idle state.
         sessionRefreshRevision += 1
         workers = [worker]
+        wizardStartedAt = worker.startedAt
         recordCoreContact()
         showSerialForm = false
-        status = "Приём начат. Идёт обучение фона."
+        status = monitor?.reuse == true ? "Приём начат. Проверяем сохранённый фон." : "Приём начат. Идёт обучение фона."
     }
 
     @discardableResult
@@ -1060,11 +1072,12 @@ final class RemoteDualModel {
                   PlatformExactID.same(selectedSessionID, sessionID),
                   PlatformExactID.same(session?.id, sessionID), session?.streams.count == 1,
                   analyzer?.matchesZS407(survey: survey) == true, analyzer?.zs407Period == stream.zs407Period,
+                  analyzer?.zs407Monitor == stream.zs407Monitor,
                   PlatformExactID.same(analyzer?.id, stream.id),
                   PlatformExactID.same(analyzer?.port, stream.port) else { throw CancellationError() }
         }
         try checkSelection()
-        try await client.requireZS407Support(guardMode: survey != nil)
+        try await client.requireZS407Support(guardMode: survey != nil, monitor: stream.zs407Monitor != nil)
         try checkSelection()
         if session?.state != "running" {
             let started = try await client.startSession(sessionID)
@@ -1072,6 +1085,7 @@ final class RemoteDualModel {
             guard PlatformExactID.same(started.id, sessionID), started.state == "running",
                   started.streams.count == 1, let selected = started.streams.first,
                   selected.matchesZS407(survey: survey), selected.zs407Period == stream.zs407Period,
+                  selected.zs407Monitor == stream.zs407Monitor,
                   PlatformExactID.same(selected.id, stream.id),
                   PlatformExactID.same(selected.port, stream.port) else {
                 throw PlatformError.invalidResponse("Узел не подтвердил запуск выбранного сеанса ZS407.")
@@ -1187,6 +1201,7 @@ final class RemoteDualModel {
     }
 
     private func clearMeasurements(preservingReplay: Bool = false) {
+        wizardStartedAt = nil
         spectrumViewMemory.snapshot = nil
         consoleInvestigation.configure(nil)
         resetMeasurementHealth()

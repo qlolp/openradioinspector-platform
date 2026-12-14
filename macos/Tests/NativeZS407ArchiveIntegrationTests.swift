@@ -24,13 +24,14 @@ final class NativeZS407ArchiveIntegrationTests: XCTestCase {
               let plan = stream.zs407Survey else {
             return XCTFail("Expected a stopped ZS407 survey with a valid stream plan.")
         }
-        let scope = NativeZS407GuardFrame.Scope(sessionID: sessionID, streamID: streamID, plan: plan)
+        let scope = NativeZS407GuardFrame.Scope(sessionID: sessionID, streamID: streamID, plan: plan,
+                                                monitor: stream.zs407Monitor)
         guard let sweeps = try? await client.listSweeps(sessionID: sessionID, streamID: streamID),
               !sweeps.isEmpty else { return XCTFail("Could not read archived sweeps.") }
         let frames = sweeps.compactMap { NativeZS407GuardFrame($0, scope: scope, since: nil) }
         guard frames.count == sweeps.count,
               let armed = frames.filter(\.armed).max(by: { $0.time < $1.time }),
-              armed.completed == plan.learn,
+              armed.completed == (stream.zs407Monitor?.reuse == true ? 3 : plan.learn),
               armed.thresholds.count == armed.sweep.frequenciesHz.count,
               armed.thresholds.allSatisfy(\.isFinite) else {
             return XCTFail("Missing or invalid archived per-frequency thresholds.")
@@ -42,6 +43,63 @@ final class NativeZS407ArchiveIntegrationTests: XCTestCase {
               original.frequenciesHz == armed.sweep.frequenciesHz,
               original.levels == armed.sweep.levels else {
             return XCTFail("The original sweep does not reproduce the archived chart.")
+        }
+
+        if let monitor = stream.zs407Monitor {
+            guard frames.allSatisfy({ $0.smart?.site == monitor.site && $0.smart?.reuse == monitor.reuse }) else {
+                return XCTFail("The archived visit is not bound to the selected site.")
+            }
+            guard let latest = try? await client.zs407GuardHistory(
+                sessionID: sessionID, streamID: streamID, smartOnly: true) else {
+                return XCTFail("Could not read the site journal.")
+            }
+            let exhaustive = env["ORI_ZS407_ARCHIVE_VERIFY_ALL"] == "1"
+            var entries = Array(latest.entries.prefix(exhaustive ? latest.entries.count : 1))
+            var older = latest.olderThrough
+            while exhaustive, let upper = older {
+                guard let page = try? await client.zs407GuardHistory(
+                    sessionID: sessionID, streamID: streamID, through: upper, smartOnly: true),
+                      page.olderThrough.map({ $0 < upper }) ?? true else {
+                    return XCTFail("The site journal could not be paged in sequence.")
+                }
+                entries.append(contentsOf: page.entries)
+                older = page.olderThrough
+            }
+            var feed = NativeZS407GuardFeed()
+            var seen = Set<PlatformExactID>()
+            for entry in entries.reversed() {
+                guard let original = try? await client.archiveOriginalSweep(
+                    sessionID: sessionID, streamID: streamID, sweepID: entry.payload.sweepId),
+                      seen.insert(original.exactID).inserted,
+                      let group = NativeZS407GuardFrame(original, scope: scope, since: nil),
+                      let smart = group.smart, group.pass == entry.payload.pass,
+                      group.index + 1 == entry.payload.window,
+                      group.time == NativeSpectrumTimeline.date(entry.payload.endedAt),
+                      !smart.events.isEmpty, smart.events.count == entry.smartEvents.count else {
+                    return XCTFail("Smart journal entry lost its source.")
+                }
+                for priority in Set(smart.events.map(\.priorityScan)) {
+                    guard NativeSmartEvidence.journal(original, entry: entry, priority: priority) != nil else {
+                        return XCTFail("Journal detail could not restore the measured spectrum.")
+                    }
+                }
+                // Even if the archive were read at acquisition time, an old
+                // event cannot ring again when the view becomes live.
+                _ = feed.update([original], scope: scope, since: nil, live: false, now: group.time)
+                XCTAssertNil(feed.audible)
+                _ = feed.update([original], scope: scope, since: nil, live: true, now: group.time)
+                XCTAssertNil(feed.audible)
+                for (change, archived) in zip(smart.events, entry.smartEvents) {
+                    guard change.exactID == archived.exactID, change.kind == archived.kind,
+                          change.levelDbm == archived.levelDbm, change.hz == archived.hz,
+                          change.mask == archived.mask, change.sound == archived.sound else {
+                        return XCTFail("Smart journal differs from the original measurement.")
+                    }
+                }
+            }
+            if entries.isEmpty && older == nil {
+                XCTAssertTrue(frames.allSatisfy { $0.smart?.events.isEmpty == true })
+            }
         }
 
         // Inspect the newest matching group. A quiet run may have no changes,

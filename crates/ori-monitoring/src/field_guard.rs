@@ -290,6 +290,8 @@ struct Report {
     armed: bool,
     events: Vec<Event>,
     thresholds_dbm: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    quality: Option<Value>,
 }
 
 /// Apply one complete measurement of a single window. Save exactly the returned
@@ -301,10 +303,31 @@ pub fn step(
     learn: u32,
     margin_db: f64,
 ) -> Result<String, String> {
-    if !(4..=30).contains(&learn)
+    advance(previous, sweep, learn, margin_db, false)
+}
+
+/// The longer desktop presets are opt-in. Retain the original Android limits
+/// and serialized Field v1 state, including the device and settings signature.
+pub fn site_step(
+    previous: Option<&str>,
+    sweep: &str,
+    learn: u32,
+    margin_db: f64,
+) -> Result<String, String> {
+    advance(previous, sweep, learn, margin_db, true)
+}
+
+fn advance(
+    previous: Option<&str>,
+    sweep: &str,
+    learn: u32,
+    margin_db: f64,
+    site: bool,
+) -> Result<String, String> {
+    if !((4..=30).contains(&learn) || site && matches!(learn, 90 | 170))
         || !(3.0..=30.0).contains(&margin_db)
         || sweep.len() > MAX_BYTES
-        || previous.is_some_and(|s| s.len() > MAX_BYTES)
+        || previous.is_some_and(|s| s.len() > if site { 4 * MAX_BYTES } else { MAX_BYTES })
     {
         return Err("Проверьте число проходов, порог охраны и размер данных".into());
     }
@@ -333,10 +356,14 @@ pub fn step(
             bins: Vec::new(),
         }
     };
+    let mut quality = None;
     let events = if state.bins.is_empty() {
         state.training.push(frame.levels);
         if state.training.len() == learn {
             state.bins = freeze(&state.training, margin_db);
+            if site {
+                quality = Some(site_quality(&state.training, &mut state.bins, margin_db));
+            }
             state.training.clear();
         }
         vec![]
@@ -352,6 +379,73 @@ pub fn step(
         armed,
         events,
         thresholds_dbm,
+        quality,
     })
     .map_err(|e| e.to_string())
+}
+
+// Measure local prominence per visit. A single transient during training
+// should neither disqualify a reliable carrier nor create a new one.
+fn site_quality(rows: &[Vec<f64>], bins: &mut [Bin], margin: f64) -> Value {
+    let n = rows.len();
+    let mut unstable_bins = 0;
+    let mut occupancy = Vec::new();
+    let mut recurrent = Vec::new();
+    let mut spread = Vec::new();
+    let mut minima = Vec::new();
+    let mut maxima = Vec::new();
+    let width = bins.len();
+    for (i, bin) in bins.iter_mut().enumerate() {
+        let mut col = rows.iter().map(|r| r[i]).collect::<Vec<_>>();
+        let right = median(&mut col[n / 2..]);
+        let left = median(&mut col[..n / 2]);
+        let deviations = |part: &[f64], mid: f64| {
+            1.4826 * median(&mut part.iter().map(|v| (v - mid).abs()).collect::<Vec<_>>())
+        };
+        let scatter = deviations(&col, bin.center);
+        let local = deviations(&col[..n / 2], left).max(deviations(&col[n / 2..], right));
+        if (right - left).abs() > 6f64.max(3.0 * local) {
+            unstable_bins += 1;
+        }
+        let visits = rows
+            .iter()
+            .enumerate()
+            .filter(|(_, row)| {
+                let mut neighbors = (i.saturating_sub(8)..(i + 9).min(width))
+                    .filter(|&k| k != i)
+                    .map(|k| row[k])
+                    .collect::<Vec<_>>();
+                neighbors.len() >= 2 && row[i] >= median(&mut neighbors) + 8.
+            })
+            .map(|(index, _)| index)
+            .collect::<Vec<_>>();
+        let count = visits.len();
+        bin.fall = (count * 12 >= 11 * n && scatter <= 3.0).then_some(bin.center - margin.max(6.));
+        // Sparse, bounded history in passes, not seconds. A low occupancy
+        // peak must never qualify as a missing continuous carrier.
+        if count >= 3 && count * 12 < 11 * n {
+            let gaps = visits.windows(2).map(|v| v[1] - v[0]).collect::<Vec<_>>();
+            recurrent.push(json!({"index":i, "first":visits[0]+1, "gaps":gaps}));
+        }
+        col.sort_unstable_by(f64::total_cmp);
+        occupancy.push(count);
+        spread.push((scatter * 100.).round() / 100.);
+        minima.push(col[0]);
+        maxima.push(col[n - 1]);
+    }
+    let stable = bins.iter().map(|b| b.fall.is_some()).collect::<Vec<_>>();
+    let carriers = regions(&stable)
+        .map(|span| {
+            let mut peak = span.start;
+            for i in span {
+                if bins[i].center > bins[peak].center {
+                    peak = i;
+                }
+            }
+            json!({"index":peak,"hits":occupancy[peak]})
+        })
+        .collect::<Vec<_>>();
+    json!({"unstable":unstable_bins*4>=width, "shifted_bins":unstable_bins,
+           "reference_peaks":carriers,"recurrent":recurrent,
+           "visits":n,"prominent":occupancy,"spread_db":spread,"min_dbm":minima,"max_dbm":maxima})
 }

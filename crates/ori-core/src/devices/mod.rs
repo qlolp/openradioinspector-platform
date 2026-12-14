@@ -775,6 +775,11 @@ impl DeviceManager {
         let settings = stream.settings.clone().unwrap_or_default();
         let zs407_plan =
             zs407::Plan::for_session(&stream, &session, self.mode == crate::CoreMode::Live)?;
+        let survey_guard = if let Some(plan) = zs407_plan {
+            Some(zs407::Guard::load(plan, &stream, &self.archive).await?)
+        } else {
+            None
+        };
         let scan_plan = scan::Plan::read(&stream)?;
         let period = if scan_plan.as_ref().is_some_and(|p| p.uses_grid())
             && !settings.contains_key("period_s")
@@ -902,6 +907,10 @@ impl DeviceManager {
                             plan.ultra,
                             self.options.io_limits.clone(),
                         )?
+                        .with_survey_priority(
+                            survey_guard.as_ref().and_then(zs407::Guard::priority),
+                            survey_guard.as_ref().map_or(0, zs407::Guard::required),
+                        )?
                     } else if zs407_rx(&stream) {
                         TinySa::new_zs407_receive(
                             transport,
@@ -1003,7 +1012,7 @@ impl DeviceManager {
             },
             scope_points,
             cyclic_scan,
-            zs407_plan,
+            survey_guard: Mutex::new(survey_guard),
             scan_plan,
             scan_coverage: Mutex::new(scan::Coverage::default()),
             lifecycle: ticket.lifecycle.clone(),
@@ -1572,7 +1581,7 @@ struct Worker {
     max_errors: u64,
     scope_points: Option<usize>,
     cyclic_scan: Option<cyclic_scan::Scan>,
-    zs407_plan: Option<zs407::Plan>,
+    survey_guard: Mutex<Option<zs407::Guard>>,
     scan_plan: Option<scan::Plan>,
     scan_coverage: Mutex<scan::Coverage>,
     lifecycle: Arc<Lifecycle>,
@@ -2204,7 +2213,11 @@ impl Worker {
         self.control.refresh(self.native.as_ref());
         self.acquisition_ready();
         let _ = initialized.send(Ok(()));
-        let mut guard = self.zs407_plan.map(zs407::Guard::new);
+        let mut guard = self
+            .survey_guard
+            .lock()
+            .expect("survey guard poisoned")
+            .take();
         let mut scan_index = 0usize;
         let mut window_index = 0u32;
         'running: loop {
@@ -2291,16 +2304,10 @@ impl Worker {
                 Ok(mut measurement) => {
                     self.acquisition_commit_started();
                     let committed = if self.stream.role == DeviceRole::SpectrumAnalyzer {
-                        if let Some(event) = guard
-                            .as_ref()
-                            .and_then(|g| g.event(&self.stream, &measurement))
-                        {
-                            self.archive
-                                .apply(vec![
-                                    Mutation::Sweeps(vec![measurement]),
-                                    Mutation::Event(event),
-                                ])
-                                .await
+                        if let Some(g) = guard.as_ref() {
+                            let mut extra = g.mutations(&self.stream, &measurement);
+                            extra.insert(0, Mutation::Sweeps(vec![measurement]));
+                            self.archive.apply(extra).await
                         } else {
                             self.archive.append_sweeps(vec![measurement]).await
                         }
