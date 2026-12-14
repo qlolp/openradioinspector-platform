@@ -53,6 +53,56 @@ extension PlatformZS407SmartChange {
     }
 }
 
+extension PlatformZS407SmartChange.Detail {
+    var summary: String {
+        switch status {
+        case .peak:
+            guard let peakHz, let peakDbm else { return "Уточнение недоступно" }
+            return "Пик при повторе · \(guardMHz(peakHz)) · \(guardLevel(peakDbm)) дБм"
+        case .notSeen: return "При повторной проверке пик не виден"
+        case .ambiguous: return "При повторе не удалось выделить один пик"
+        case .unavailable: return "Повторный замер недоступен"
+        }
+    }
+
+    var spanDescription: String? {
+        guard status == .peak else { return nil }
+        guard let widthHz, let shape else { return "Оценить ширину пика не удалось" }
+        let form = switch shape {
+        case .compact: "Узкий пик"
+        case .band: "Полоса"
+        case .broad: "Широкая полоса"
+        }
+        return "\(form) · видимая ширина ≈ \(widthHz / 1_000) кГц"
+    }
+}
+
+/// Render the same supplementary evidence in the live card and saved journal.
+/// Never substitute its timestamp, frequency or dBm for the original sweep.
+struct NativeSmartDetail: View {
+    let detail: PlatformZS407SmartChange.Detail
+    let expanded: Bool
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Label(detail.summary, systemImage: "magnifyingglass").font(.callout)
+            if expanded {
+                if let span = detail.spanDescription { Text(span) }
+                if detail.status != .unavailable {
+                    let stamp = detail.endedAt.flatMap(NativeSpectrumTimeline.date)
+                        .map { " · \(NativeSpectrumTimeline.utc($0)) UTC" } ?? ""
+                    Text("Шаг \(detail.stepHz / 1_000) кГц\(stamp)").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .font(.caption)
+        .monospacedDigit()
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("zs407.smart.detail")
+    }
+}
+
 /// Keep the evidence of this transition fixed while the main window scans on.
 private struct SmartComparison: View {
     let alert: NativeSmartAlert
@@ -152,6 +202,7 @@ private struct SmartCard: View {
                 Text(event.visitsLabel).font(.caption)
             }.accessibilityElement(children: .combine)
             SmartComparison(alert: alert)
+            if let detail = event.detail { NativeSmartDetail(detail: detail, expanded: expanded) }
             Text(verbatim: event.source).fontWeight(.medium)
             if expanded {
                 Text(verbatim: event.reason).font(.callout)
@@ -262,6 +313,7 @@ private struct SmartOriginal: View {
             Text(verbatim: measurement.endedAt).textSelection(.enabled)
             Text("Окно \(measurement.index + 1) · \(guardMHz(alert.event.hz)) · \(alert.event.comparison)")
                 .font(.callout)
+            if let detail = alert.event.detail { NativeSmartDetail(detail: detail, expanded: true) }
             SmartComparison(alert: alert)
             List(measurement.grid.indices, id: \.self) { i in
                 HStack {

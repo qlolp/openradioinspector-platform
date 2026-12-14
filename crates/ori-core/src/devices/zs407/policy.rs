@@ -146,13 +146,7 @@ impl Policy {
                 continue;
             };
             let (source, hint) = hypothesis(hz[peak], 0, rbw, false);
-            let why = match (raised, immediate) {
-                (false, _) => "Две проверки подряд ниже лимита.",
-                (true, true) => "При первом достижении лимита действует немедленная тревога.",
-                (true, false) => {
-                    "В заданной полосе лимит достигнут минимум три раза за последние проверки."
-                }
-            };
+            let why = limit_reason(raised, immediate);
             // During training the only reference available is the absolute
             // site limit. Do not report the rule's span as a signal width.
             events.push(json!({
@@ -174,7 +168,21 @@ impl Policy {
     }
 }
 
+fn limit_reason(raised: bool, immediate: bool) -> &'static str {
+    match (raised, immediate) {
+        (false, _) => "Две проверки подряд ниже лимита.",
+        (true, true) => "При первом достижении лимита действует немедленная тревога.",
+        (true, false) => {
+            "В заданной полосе лимит достигнут минимум три раза за последние проверки."
+        }
+    }
+}
+
 fn annotate(event: &mut Value, rules: &[Rule], rbw: u32) {
+    describe(event, rules, rbw, None);
+}
+
+fn describe(event: &mut Value, rules: &[Rule], rbw: u32, detail: Option<&Value>) {
     if !event.is_object() {
         return;
     }
@@ -184,7 +192,7 @@ fn annotate(event: &mut Value, rules: &[Rule], rbw: u32) {
         .as_u64()
         .unwrap_or(peak)
         .saturating_sub(event["start_hz"].as_u64().unwrap_or(peak));
-    let confirmed = matches!(kind, "persistent" | "confirmed");
+    let confirmed = matches!(kind, "persistent" | "confirmed" | "changed");
     let (source, hint) = match kind {
         "reception" => (
             "Возможно изменение условий приёма".to_owned(),
@@ -194,8 +202,22 @@ fn annotate(event: &mut Value, rules: &[Rule], rbw: u32) {
             "Пик может быть скрыт шумом".to_owned(),
             "Рост местного фона мешает подтвердить исчезновение.",
         ),
-        _ => hypothesis(peak, width, rbw, confirmed),
+        _ => classify(
+            detail.and_then(|d| d["peak_hz"].as_u64()).unwrap_or(peak),
+            width,
+            rbw,
+            confirmed,
+            detail.and_then(|d| d["shape"].as_str()),
+        ),
     };
+    if kind == "rule" {
+        // An immediate rule fires on the very first hit. A regular limit
+        // must have at least three. Preserve that original decision.
+        let why = limit_reason(true, event["hits"] == 1);
+        event["source"] = json!(source);
+        event["reason"] = json!(format!("{why} {hint}"));
+        return;
+    }
     // Watch takes precedence, then the narrowest interval. Frequency matches
     // are context only; no rule here can hide a detector observation.
     let matched = rules
@@ -206,15 +228,27 @@ fn annotate(event: &mut Value, rules: &[Rule], rbw: u32) {
                 && kind != "reception"
         })
         .min_by_key(|r| (r.kind != RuleKind::Watch, r.stop_hz - r.start_hz));
+    let outside = if matched.is_some_and(|r| {
+        detail
+            .and_then(|d| d["peak_hz"].as_u64())
+            .is_some_and(|hz| !(r.start_hz..=r.stop_hz).contains(&hz))
+    }) {
+        " Уточнённый пик за её пределами."
+    } else {
+        ""
+    };
     let reason = match matched {
         Some(r) if r.kind == RuleKind::Watch => {
             if confirmed {
                 event["kind"] = json!("changed");
             }
-            format!("Совпадение с контролируемой полосой «{}». {hint}", r.name)
+            format!(
+                "Обзорная точка в контролируемой полосе «{}».{outside} {hint}",
+                r.name
+            )
         }
         Some(r) => format!(
-            "Пик в разрешённой полосе «{}». Источник не проверен. {hint}",
+            "Обзорная точка в разрешённой полосе «{}».{outside} Источник не проверен. {hint}",
             r.name
         ),
         None => hint.to_owned(),
@@ -224,7 +258,25 @@ fn annotate(event: &mut Value, rules: &[Rule], rbw: u32) {
     event["rule"] = json!(matched.map_or("", |r| r.name.as_str()));
 }
 
+/// Re-evaluate the band at the measured fine maximum. A detailed look
+/// describes the visible feature only, never a protocol or a rule match.
+pub(super) fn refine(event: &mut Value, detail: &Value, rules: &[Rule]) {
+    if detail["status"] == "peak" {
+        describe(event, rules, 850_000, Some(detail));
+    }
+}
+
 fn hypothesis(peak: u64, width: u64, rbw: u32, confirmed: bool) -> (String, &'static str) {
+    classify(peak, width, rbw, confirmed, None)
+}
+
+fn classify(
+    peak: u64,
+    width: u64,
+    rbw: u32,
+    confirmed: bool,
+    shape: Option<&str>,
+) -> (String, &'static str) {
     let plan = ori_guard::band_plan(peak, peak).unwrap_or(Value::Null);
     let bands = plan["items"].as_array().map_or(&[][..], Vec::as_slice);
     let has = |kind: &str| {
@@ -234,7 +286,35 @@ fn hypothesis(peak: u64, width: u64, rbw: u32, confirmed: bool) -> (String, &'st
                 .is_some_and(|kinds| kinds.iter().any(|k| k == kind))
         })
     };
+    if shape == Some("compact") && has("short_range") && !has("wifi") {
+        if has("broadcast") {
+            return (
+                "Возможно FM-вещание или беспроводное аудио".into(),
+                "На частоте уточнённого пика возможны оба применения. По ширине участка их не различить.",
+            );
+        }
+        if (433_050_000..=434_790_000).contains(&peak)
+            || (863_000_000..=870_000_000).contains(&peak)
+        {
+            return (
+                "Возможен датчик или телеметрия".into(),
+                "В полосе устройств малого радиуса действия выделился узкий пик. Возможны и другие источники.",
+            );
+        }
+    }
     if has("wifi") {
+        if shape == Some("compact") {
+            return (
+                "Узкий пик в общей полосе беспроводных сетей".into(),
+                "Отдельный пик может быть частью широкой передачи. Для вывода о Wi-Fi данных мало.",
+            );
+        }
+        if shape == Some("band") && has("bluetooth") {
+            return (
+                "Возможна передача малого радиуса действия".into(),
+                "В общей полосе 2,4 ГГц виден пик шириной менее 1 МГц. Различить Bluetooth, Zigbee и другие протоколы по нему нельзя.",
+            );
+        }
         if confirmed && (8_000_000..=45_000_000).contains(&width) && width >= 4 * u64::from(rbw) {
             return (
                 "Возможна сеть Wi-Fi".to_owned(),
@@ -427,6 +507,65 @@ mod tests {
         let mut after_gap = vec![trigger("a", HZ)];
         apply(5, &mut after_gap);
         assert_eq!(after_gap[0]["sound"], true);
+    }
+
+    #[test]
+    fn refined_peak_can_cross_a_rule_boundary_without_moving_the_alarm() {
+        let rules = [rule(RuleKind::Watch)];
+        let mut event = json!({"kind":"confirmed","hz":HZ,"start_hz":HZ-10_000_000,
+            "stop_hz":HZ+10_000_000,"sound":true,"hits":3,"level_dbm":-45});
+        annotate(&mut event, &rules, 850_000);
+        let before = event.clone();
+        refine(&mut event, &json!({"status":"not_seen"}), &rules);
+        assert_eq!(event, before);
+        refine(
+            &mut event,
+            &json!({"status":"peak","shape":"compact","peak_hz":HZ+60_000}),
+            &rules,
+        );
+        for key in [
+            "kind",
+            "hz",
+            "start_hz",
+            "stop_hz",
+            "sound",
+            "rule",
+            "hits",
+            "level_dbm",
+        ] {
+            assert_eq!(event[key], before[key]);
+        }
+        assert_eq!(event["kind"], "changed");
+        assert!(event["reason"].as_str().unwrap().contains("Тест"));
+        assert!(event["source"].as_str().unwrap().contains("Узкий"));
+        assert!(
+            event["reason"]
+                .as_str()
+                .unwrap()
+                .contains("за её пределами")
+        );
+        let mut allowed = json!({"kind":"new","hz":HZ});
+        refine(
+            &mut allowed,
+            &json!({"status":"peak","shape":"compact","peak_hz":HZ+60_000}),
+            &[rule(RuleKind::Allowed)],
+        );
+        assert!(
+            allowed["reason"]
+                .as_str()
+                .unwrap()
+                .contains("за её пределами")
+        );
+        assert!(
+            classify(868_900_000, 0, 850_000, false, Some("compact"))
+                .0
+                .contains("телеметрия")
+        );
+        assert!(
+            classify(1_575_000_000, 0, 850_000, false, Some("compact"))
+                .1
+                .contains("нельзя")
+        );
     }
 
     #[test]

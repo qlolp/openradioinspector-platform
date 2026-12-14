@@ -214,7 +214,7 @@ struct NativeZS407Wizard: View {
                            : "Сначала изучим обычный фон, затем включим охрану. Оставьте антенну на месте.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             option(.full, icon: "waveform.path.ecg", title: "Весь диапазон", band: "100 кГц – 6 ГГц",
-                   note: "Для поиска новых и пропавших сигналов.")
+                   note: "Ищем новые и пропавшие сигналы. Прибор сам перепроверит пики. Обзор может занять чуть дольше.")
             option(.fm, icon: "radio", title: "Быстрая проверка FM", band: "88–108 МГц",
                    note: "Для знакомства с программой.")
             placeFields

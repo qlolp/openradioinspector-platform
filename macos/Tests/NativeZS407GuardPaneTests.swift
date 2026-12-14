@@ -355,6 +355,55 @@ final class NativeZS407GuardPaneTests: XCTestCase {
                                    now: now.addingTimeInterval(15), wizardStartedAt: start))
     }
 
+    func testDetailLabelsAndIndependentMeasurement() throws {
+        func read(_ detail: [String: Any]) throws -> PlatformZS407SmartChange {
+            var fields = smartEvent()
+            fields["detail"] = detail
+            let raw = try JSONDecoder().decode(PlatformComparisonSetting.self,
+                                              from: JSONSerialization.data(withJSONObject: fields))
+            return try XCTUnwrap(PlatformZS407SmartChange(raw: raw))
+        }
+        var raw: [String: Any] = ["version": 1, "step_hz": 30_000, "status": "not_seen"]
+        let notSeen = try XCTUnwrap(read(raw).detail)
+        XCTAssertEqual(notSeen.status, .notSeen)
+        XCTAssertTrue(notSeen.summary.contains("не виден"))
+        XCTAssertNil(notSeen.spanDescription)
+        raw["status"] = "ambiguous"
+        XCTAssertEqual(try read(raw).detail?.status, .ambiguous)
+        raw["status"] = "unavailable"
+        XCTAssertEqual(try read(raw).detail?.status, .unavailable)
+        raw["status"] = "peak"
+        raw["peak_hz"] = 88_040_000
+        raw["peak_dbm"] = -52.25
+        let unresolved = try XCTUnwrap(read(raw).detail)
+        XCTAssertEqual(unresolved.peakHz, 88_040_000)
+        XCTAssertNil(unresolved.widthHz)
+        XCTAssertNil(unresolved.shape)
+        XCTAssertTrue(unresolved.summary.contains(guardMHz(88_040_000)))
+        for (width, label) in [(90_000, "compact"), (390_000, "band"), (1_230_000, "broad")] {
+            raw["shape"] = label
+            raw["width_hz"] = width
+            let detail = try XCTUnwrap(read(raw).detail)
+            XCTAssertEqual(detail.shape?.rawValue, label)
+            XCTAssertTrue(detail.spanDescription?.contains("≈ \(width / 1_000) кГц") == true)
+        }
+        let broken: [[String: Any]] = [
+            ["version": 2], ["step_hz": 0], ["status": "not_seen"], ["status": "future"],
+            ["shape": "future"], ["width_hz": 12.5], ["width_hz": 4_830_000], ["width_hz": 0],
+            ["peak_hz": 88_400_000], ["peak_hz": 88_040_000.5], ["peak_dbm": true],
+            ["ended_at": "2026-12-14"], ["ended_at": 0]
+        ]
+        for change in broken {
+            let original = try read(raw.merging(change) { _, other in other })
+            XCTAssertNil(original.detail, "\(change)")
+            XCTAssertEqual(original.hz, 88_100_000)
+            XCTAssertEqual(original.levelDbm, -59.5)
+            XCTAssertEqual(original.source, "Возможно FM")
+            XCTAssertEqual(original.priority, .info)
+            XCTAssertFalse(original.sound)
+        }
+    }
+
     func testPriorityVisitUsesOwnSpectrumAndTimestampEvenInMixedBatch() throws {
         let step = PlatformZS407Survey.fullRangeStepHz
         let plan = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: step, rbwHz: 850_000, ultra: true)
@@ -373,6 +422,10 @@ final class NativeZS407GuardPaneTests: XCTestCase {
             extra[key] = extraGrid[1]
         }
         extra["priority_scan"] = true
+        let fineStamp = "2026-12-13T12:00:24.326152Z"
+        normal["detail"] = ["version": 1, "status": "peak", "step_hz": 30_000, "peak_hz": grid[2] + 30_000,
+                            "peak_dbm": -51.25, "width_hz": 90_000, "shape": "compact",
+                            "ended_at": fineStamp] as [String: Any]
         var report = smartReport([extra, normal])
         report["reference_dbm"] = Array(repeating: -90, count: grid.count)
         var summary: [String: Any] = ["hz": extraGrid[1], "level_dbm": -41.5, "threshold_dbm": -80,
@@ -393,8 +446,19 @@ final class NativeZS407GuardPaneTests: XCTestCase {
         XCTAssertEqual(check.levels, levels)
         XCTAssertEqual(check.endedAt, stamp)
         XCTAssertEqual(check.reference.first, -95)
-        XCTAssertEqual(episodes.rows.last?.alert.evidence.grid.first, Int64(grid[0]))
-        XCTAssertEqual(episodes.rows.last?.alert.evidence.reference.first, -90)
+        let original = try XCTUnwrap(episodes.rows.last?.alert)
+        XCTAssertEqual(alarms.count, 1)
+        XCTAssertNil(alarms.first?.event.detail)
+        XCTAssertEqual(original.evidence.grid.first, Int64(grid[0]))
+        XCTAssertEqual(original.evidence.reference.first, -90)
+        XCTAssertEqual(original.evidence.endedAt, "2026-12-13T12:00:24Z")
+        XCTAssertEqual(original.event.hz, Int64(grid[2]))
+        XCTAssertEqual(original.event.levelDbm, -59.5)
+        let fine = try XCTUnwrap(original.event.detail)
+        XCTAssertEqual(fine.peakHz, Int64(grid[2] + 30_000))
+        XCTAssertEqual(fine.peakDbm, -51.25)
+        XCTAssertEqual(fine.endedAt, fineStamp)
+        XCTAssertEqual(fine.shape, .compact)
         XCTAssertNil(try frame(nil))
         var broken = scan
         broken["levels"] = Array(repeating: -59.5, count: extraGrid.count)

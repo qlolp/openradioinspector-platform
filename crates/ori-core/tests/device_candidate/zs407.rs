@@ -19,13 +19,18 @@ impl TransportFactory for Peer {
         Ok("owned-zs407-duplex".into())
     }
 
-    fn open<'a>(&'a self, _: &'a DeviceStream) -> DeviceFuture<'a, BoxTransport> {
+    fn open<'a>(&'a self, stream: &'a DeviceStream) -> DeviceFuture<'a, BoxTransport> {
+        let full = stream
+            .settings
+            .as_ref()
+            .is_some_and(|s| s["zs407_survey"]["ultra"] == true);
         Box::pin(async move {
             self.0.fetch_add(1, Ordering::AcqRel);
             let (host, device) = tokio::io::duplex(8192);
             tokio::spawn(async move {
                 let mut peer = BufReader::new(device);
                 let mut pass = 0;
+                let mut overview = Overview::default();
                 let mut command = Vec::new();
                 while let Ok(n) = peer.read_until(b'\r', &mut command).await {
                     if n == 0 {
@@ -38,8 +43,11 @@ impl TransportFactory for Peer {
                             "tinySA4_v1.4-217-gc5dd31f\r\nHW Version:V0.5.4 max2871\r\n".into()
                         }
                         "deviceid" => format!("{UNIT}\r\n"),
-                        "output off" | "mode input" | "lna off" | "attenuate auto" | "rbw 30"
-                        | "calc off" | "ultra off" => String::new(),
+                        "output off" | "mode input" | "lna off" | "attenuate auto" | "calc off" => {
+                            String::new()
+                        }
+                        _ if full => overview.reply(cmd),
+                        "rbw 30" | "ultra off" => String::new(),
                         "scan 88M 108M 201 3" => {
                             pass += 1;
                             let mut rows = String::new();
@@ -66,6 +74,91 @@ impl TransportFactory for Peer {
             });
             Ok(Box::new(host) as BoxTransport)
         })
+    }
+}
+
+// The desktop overview visits 35 windows per pass. The first new carrier
+// appears in the first window after four complete, quiet passes.
+const OVERVIEW_STEP: u64 = 599_990;
+const TARGET: u64 = 100_000 + 159 * OVERVIEW_STEP;
+const TRIGGER: u64 = 4 * 35 + 1;
+
+#[derive(Default)]
+struct Overview {
+    regular: u64,
+    rbw_khz: u32,
+    detailed: bool,
+}
+
+impl Overview {
+    fn reply(&mut self, cmd: &str) -> String {
+        match cmd {
+            "ultra on" => return String::new(),
+            "rbw 850" => {
+                assert!(self.regular == 0 || self.detailed);
+                self.rbw_khz = 850;
+                return String::new();
+            }
+            "rbw 30" => {
+                assert_eq!(self.regular, TRIGGER);
+                assert!(!self.detailed);
+                self.rbw_khz = 30;
+                return String::new();
+            }
+            _ => {}
+        }
+        let mut rows = String::new();
+        if self.rbw_khz == 30 {
+            let first = TARGET - 2_400_000;
+            assert!(!self.detailed);
+            assert_eq!(cmd, format!("scan {first} {} 161 3", TARGET + 2_400_000));
+            self.detailed = true;
+            for i in 0..161 {
+                // The fine peak differs from the overview in frequency and level.
+                let level = match i {
+                    82 => -53,
+                    80..=84 => -58,
+                    _ => -100,
+                };
+                write!(rows, "{} {level}\r\n", first + i * 30_000).unwrap();
+            }
+        } else {
+            assert_eq!(self.rbw_khz, 850);
+            let (window, _) = ori_instruments::zs407_survey_window(
+                100_000,
+                6_000_000_000,
+                OVERVIEW_STEP,
+                850_000,
+                true,
+                self.regular % 35,
+            )
+            .unwrap();
+            let token = |hz: u64| match hz {
+                6_000_000_000 => "6G".to_owned(),
+                _ if hz.is_multiple_of(1000) => format!("{}k", hz / 1000),
+                _ => hz.to_string(),
+            };
+            assert_eq!(
+                cmd,
+                format!(
+                    "scan {} {} {} 3",
+                    token(window.start_hz),
+                    token(window.stop_hz),
+                    window.points
+                )
+            );
+            self.regular += 1;
+            for i in 0..window.points {
+                let hz = window.start_hz + u64::from(i) * OVERVIEW_STEP;
+                let level = if self.regular == TRIGGER && hz == TARGET {
+                    -60
+                } else {
+                    -100
+                };
+                write!(rows, "{hz} {level}\r\n").unwrap();
+            }
+        }
+        rows
     }
 }
 
@@ -395,4 +488,132 @@ async fn site_invalid_target_grid_and_missing_reference_do_not_open_usb() {
     }
     assert_eq!(peer.0.load(Ordering::Acquire), 0);
     server.stop().await;
+}
+
+#[tokio::test]
+async fn adaptive_detail_links_one_fine_scan_to_the_original_event_and_resumes_overview() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::live(directory.path());
+    let peer = Arc::new(Peer::default());
+    config.devices.transport = Some(peer.clone());
+    let server = Server::start(config).await;
+    let mut source = monitored("detail", false);
+    source["settings"]["period_s"] = json!(0);
+    source["settings"]["zs407_monitor"]["rules"] = json!([]);
+    source["settings"]["zs407_survey"] = json!({
+        "start_hz":100_000,"stop_hz":6_000_000_000u64,"step_hz":OVERVIEW_STEP,
+        "rbw_hz":850_000,"ultra":true,"learn":4,"margin_db":15
+    });
+    let (status, response) = start(&server, "detail", source).await;
+    assert_eq!(status, 200, "{response}");
+    tokio::time::timeout(Duration::from_secs(20), async {
+        loop {
+            let (status, workers) = server
+                .request("GET", "/api/v1/sessions/detail/workers", None)
+                .await;
+            assert_eq!(status, 200);
+            let worker = &workers["data"][0];
+            assert_ne!(worker["state"], "error", "{worker}");
+            if worker["measurements"].as_u64().unwrap() > TRIGGER {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    })
+    .await
+    .expect("overview never resumed after the detail scan");
+    let (status, stopped) = server
+        .request(
+            "POST",
+            "/api/v1/sessions/detail/streams/detail/stop",
+            Some(&json!({})),
+        )
+        .await;
+    assert_eq!(status, 200, "{stopped}");
+    let (status, archive) = server
+        .request(
+            "GET",
+            "/api/v1/sessions/detail/sweeps?stream_id=detail&limit=200",
+            None,
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (status, history) = server
+        .request("GET", "/api/v1/events/history?limit=500", None)
+        .await;
+    assert_eq!(status, 200);
+    server.stop().await;
+    assert_eq!(peer.0.load(Ordering::Acquire), 1);
+    assert_redacted(&archive);
+    assert_redacted(&history);
+
+    let rows = archive["data"].as_array().unwrap();
+    assert!(rows.len() > TRIGGER as usize);
+    for (i, row) in rows.iter().enumerate() {
+        let settings = &row["settings"];
+        assert_eq!(settings["sequence"], i + 1);
+        assert_eq!(settings["scan_pass"], i / 35 + 1);
+        assert_eq!(settings["scan_index"], i % 35);
+        assert_eq!(settings["rbw_requested_hz"], 850_000);
+        assert_eq!(
+            settings.get("detail_scan").is_some(),
+            i + 1 == TRIGGER as usize
+        );
+        if i + 1 < TRIGGER as usize {
+            assert!(
+                settings["smart_guard"]["events"]
+                    .as_array()
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+    }
+    let original = &rows[TRIGGER as usize - 1];
+    let fine = &original["settings"]["detail_scan"];
+    let events = &original["settings"]["smart_guard"]["events"];
+    assert_eq!(events.as_array().unwrap().len(), 1);
+    let event = &events[0];
+    assert_eq!(event["kind"], "new");
+    assert_eq!(event["sound"], false);
+    assert_eq!(event["hz"], TARGET);
+    assert_eq!(event["level_dbm"].as_f64(), Some(-60.));
+    assert_eq!(original["frequencies_hz"][159], TARGET);
+    assert_eq!(original["levels"][159], event["level_dbm"]);
+    assert_eq!(fine["target_hz"], TARGET);
+    assert_eq!(fine["event_id"], event["id"]);
+    assert_eq!(fine["rbw_requested_hz"], 30_000);
+    assert_eq!(fine["step_hz"], 30_000);
+    assert_eq!(fine["level_unit"], "dBm");
+    assert_eq!(fine["frequencies_hz"].as_array().unwrap().len(), 161);
+    assert_eq!(fine["levels"].as_array().unwrap().len(), 161);
+    let detail = &event["detail"];
+    assert_eq!(detail["status"], "peak");
+    assert_eq!(detail["shape"], "compact");
+    assert_eq!(detail["width_hz"], 120_000);
+    assert_eq!(detail["peak_hz"], TARGET + 60_000);
+    assert_eq!(detail["peak_dbm"].as_f64(), Some(-53.));
+    assert_eq!(detail["peak_hz"], fine["frequencies_hz"][82]);
+    assert_eq!(detail["peak_dbm"], fine["levels"][82]);
+    assert_eq!(detail["step_hz"], fine["step_hz"]);
+    assert_eq!(detail["ended_at"], fine["interval"]["ended_at"]);
+    assert!(
+        fine["interval"]["started_at"].as_str().unwrap()
+            >= original["interval"]["ended_at"].as_str().unwrap()
+    );
+    assert!(
+        fine["interval"]["ended_at"].as_str().unwrap()
+            <= rows[TRIGGER as usize]["interval"]["started_at"]
+                .as_str()
+                .unwrap()
+    );
+
+    let journal = history["data"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["event_type"] == "zs407.smart")
+        .unwrap();
+    assert_eq!(journal["payload"]["sweep_id"], original["id"]);
+    assert_eq!(journal["payload"]["events"], *events);
+    assert!(journal["payload"].get("detail_scan").is_none());
 }
