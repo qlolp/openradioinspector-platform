@@ -31,6 +31,16 @@ All JSON columns are decoded through `parse_json_value(bytes, max_bytes)`, which
 
 Integer token `-0` is decoded as integer zero, matching Python and the shared contract codec. Explicit float `-0.0` retains its IEEE754 sign. This changes only decoded values; historical JSON column text is never rewritten.
 
+### Moving a duty archive between SQLite versions
+
+SQLite 3.45.1 and 3.54.1 can assign different Julian days to the same timestamp near a second boundary. For example, the former rounds `20:13:38.999850Z` into the next second. A v1 expression index written by one library can therefore fail the other library's integrity check. The private backup command correctly refuses such a copy.
+
+When either updated writer opens an archive it replaces the two v1 duty time indexes in the schema transaction. The v2 keys truncate the fractional part to milliseconds before invoking `julianday` and preserve any UTC offset. The range lookup uses the same bucket for the cutoff. The exact UTC predicate and ordering still use microseconds, with the ID as the final tie breaker. The original records, event payloads, archive version and query schema version stay unchanged. Allow time and disk space for the first index build on large archives.
+
+For a pre-update archive, keep the original and its WAL together. Use the original writer's verified backup or a complete stopped copy. Open the working copy with the updated writer before using another SQLite version for recovery. After a clean shutdown, verify integrity and foreign keys with both engines, then create, verify and restore a private backup into a fresh directory. For a schema 6 rollback, run `ori-core archive-materialize` on the migrated archive before restoring with an older program. A legacy writer may recreate v1 indexes. Reopen a copy with the updated writer before crossing versions again. Treat any remaining integrity error as a failed recovery.
+
+The regression tests use synthetic measurements and include legacy offsets, a one-microsecond cutoff, index selection and repeat opening. They do not qualify a hardware shift.
+
 ## Public integration surface
 
 Create `Archive::open(ArchiveConfig::new(path))` only after acquiring the runtime writer lease and before starting acquisition. It is a writable migration/open, **not a shadow/read-only entry point**. There is currently no public read-only `Archive` constructor; a shadow service must explicitly refuse these operations until a separate validated read-only facade is integrated. An in-process canonical-path guard prevents a second `Archive` writer, while the service's cross-process writer lease remains required.
