@@ -143,11 +143,16 @@ impl Archive {
                     let mut stmt = db.prepare(&format!(
                         "{select} WHERE e.sequence>? ORDER BY e.sequence LIMIT ?"
                     ))?;
-                    queries::collect(
-                        stmt.query(rusqlite::params![after as i64, limit as i64])?,
-                        rows::event,
-                        maximum,
-                    )
+                    let mut events = stmt.query(rusqlite::params![after as i64, limit as i64])?;
+                    if limit == 1 {
+                        // Inner::read charges the complete Vec, including both brackets.
+                        // Only longer pages need a running budget while collecting rows.
+                        return match events.next()? {
+                            Some(row) => Ok(vec![rows::event(row)?]),
+                            None => Ok(Vec::new()),
+                        };
+                    }
+                    queries::collect(events, rows::event, maximum)
                 })
                 .await
         }
