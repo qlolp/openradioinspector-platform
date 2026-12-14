@@ -1039,6 +1039,116 @@ fn invalid_receive_and_receiver_requests_are_rejected_before_io() {
     assert!(sent(&audit).is_empty());
 }
 
+// Synthetic text with the byte counts seen in the Windows qualification runs.
+// A matching length alone cannot establish whether the last fragment was lost.
+fn split_scan(points: u32, tail_delay: Duration) -> (ReceiveConfig, Step) {
+    let config = ReceiveConfig {
+        start_hz: 123_450_000,
+        stop_hz: 123_450_000 + u64::from(points - 1) * 10_000,
+        points,
+        rbw_hz: 10_000,
+    };
+    let command = format!("scan 123450k {}k {points} 3", config.stop_hz / 1000);
+    let echo = format!("{command}\r\n").into_bytes();
+    let mut body = Vec::new();
+    for i in 0..points {
+        let row = format!("{} -91 0", config.start_hz + u64::from(i) * 10_000);
+        body.extend_from_slice(format!("{row:<36}\r\n").as_bytes());
+    }
+    body.extend_from_slice(b"ch> ");
+    let full = match points {
+        106 => 4060,
+        111 => 4250,
+        112 => 4288,
+        _ => unreachable!(),
+    };
+    assert_eq!(echo.len() + body.len(), full);
+    let tail = body.split_off(body.len() - 128);
+    let step = Step {
+        command,
+        fragments: vec![
+            (Duration::ZERO, echo),
+            (Duration::from_millis(360), body),
+            (tail_delay, tail),
+        ],
+        eof: false,
+    };
+    (config, step)
+}
+
+#[tokio::test(start_paused = true)]
+async fn split_scan_accepts_complete_delayed_tail_inside_deadline() {
+    for points in [106, 111, 112] {
+        let (config, step) = split_scan(points, Duration::from_secs(28));
+        let mut steps = setup();
+        steps.push(step);
+        let (wire, audit) = Scripted::new(steps);
+        let mut adapter = TinySa::new(wire, config, IoLimits::default()).unwrap();
+        let result = adapter.poll_spectrum().await.unwrap();
+        assert_eq!(result.levels, vec![-91.0; points as usize]);
+        assert_eq!(
+            result.frequencies_hz,
+            (config.start_hz..=config.stop_hz)
+                .step_by(10_000)
+                .collect::<Vec<_>>()
+        );
+        assert!(!adapter.state().restart_required);
+        assert_drained(&audit);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn split_scan_rejects_late_tail_and_requires_reconnect() {
+    for points in [106, 111, 112] {
+        let (config, step) = split_scan(points, Duration::from_secs(91));
+        let mut steps = setup();
+        steps.push(step);
+        let (wire, audit) = Scripted::new(steps);
+        let mut adapter = TinySa::new(wire, config, IoLimits::default()).unwrap();
+        adapter.prepare().await.unwrap();
+        let before = tokio::time::Instant::now();
+        assert!(matches!(
+            adapter.poll_spectrum().await,
+            Err(InstrumentError::Timeout)
+        ));
+        assert!(before.elapsed() >= Duration::from_secs(90));
+        assert!(before.elapsed() < Duration::from_millis(90_360));
+        assert!(adapter.state().restart_required);
+        let commands = sent(&audit);
+        tokio::time::advance(Duration::from_secs(2)).await;
+        assert!(matches!(
+            adapter.poll_spectrum().await,
+            Err(InstrumentError::Tainted)
+        ));
+        assert_eq!(sent(&audit), commands);
+        assert_drained(&audit);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn split_scan_cancel_cannot_publish_partial_frame_or_reuse_connection() {
+    let (config, step) = split_scan(112, Duration::from_secs(29));
+    let mut steps = setup();
+    steps.push(step);
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = TinySa::new(wire, config, IoLimits::default()).unwrap();
+    adapter.prepare().await.unwrap();
+    let cancel = adapter.cancellation_handle();
+    let (result, ()) = tokio::join!(adapter.poll_spectrum(), async {
+        tokio::time::sleep(Duration::from_secs(28)).await;
+        cancel.cancel();
+    });
+    assert!(matches!(result, Err(InstrumentError::Cancelled)));
+    assert!(adapter.state().restart_required);
+    let commands = sent(&audit);
+    assert!(matches!(
+        adapter.poll_spectrum().await,
+        Err(InstrumentError::Tainted)
+    ));
+    assert_eq!(sent(&audit), commands);
+    assert_drained(&audit);
+}
+
 #[tokio::test(start_paused = true)]
 async fn prompt_fragments_and_silent_measurement_gap_are_not_terminators() {
     let mut steps = setup();
