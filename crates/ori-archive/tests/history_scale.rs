@@ -34,6 +34,21 @@ async fn indexed_history(count: i64) {
     query.after = first.next_cursor;
     let next = archive.sweep_summaries(query, count as u64).await.unwrap();
     assert_eq!(next.items[0]["id"], format!("source-{:07}", count - 33));
+    // Jump near the oldest records without enumerating every preceding page.
+    let mut deep = SweepQuery::session("history");
+    deep.limit = 10;
+    deep.after = Some(ori_archive::MeasurementCursor {
+        started_at: "2026-11-11T12:00:00.000003Z".into(),
+        id: "source-0000003".into(),
+    });
+    let last = archive.sweep_summaries(deep, count as u64).await.unwrap();
+    let ids: Vec<_> = last
+        .items
+        .iter()
+        .map(|row| row["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["source-0000002", "source-0000001", "source-0000000"]);
+    assert!(last.next_cursor.is_none());
     archive.close().await.unwrap();
 }
 #[tokio::test]

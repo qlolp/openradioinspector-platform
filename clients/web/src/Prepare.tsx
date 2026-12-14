@@ -1,6 +1,6 @@
 import { t } from './i18n';
 import { useRef, useState } from 'react';
-import { receiveSession } from './api';
+import { receiveSession, tinyDutyProfile } from './api';
 import { rfExplorerAdapter } from './rf-explorer';
 import type { Desk } from './useDesk';
 import type { Project, Session } from './types';
@@ -142,7 +142,11 @@ function PairedPrepare({ desk, close }: { desk: Desk; close: () => void }) {
                 {desk.sessions
                   .filter(
                     (s) =>
-                      s.streams.every((x) => x.settings?.adapter !== rfExplorerAdapter) &&
+                      s.streams.every(
+                        (x) =>
+                          x.settings?.adapter !== rfExplorerAdapter &&
+                          (x.role !== 'spectrum_analyzer' || tinyDutyProfile(x)),
+                      ) &&
                       s.streams.filter((x) => x.role === 'spectrum_analyzer').length === 1 &&
                       s.streams.filter((x) => x.role === 'receiver').length === 1,
                   )

@@ -6,6 +6,7 @@ use jni::{
     objects::{JObject, JString},
     strings::JNIString,
 };
+use ori_instruments::{InstrumentError, TinySaRxTimeout};
 use std::{
     collections::HashMap,
     io,
@@ -16,6 +17,25 @@ use std::{
     },
 };
 use tokio::runtime::{Builder, Runtime};
+
+fn timeout_message(stage: TinySaRxTimeout) -> String {
+    let detail = match stage {
+        TinySaRxTimeout::Write => "отправка команды".into(),
+        TinySaRxTimeout::IdentityEcho => "не получено эхо info от прибора".into(),
+        TinySaRxTimeout::IdentityReply => "получено эхо info, ответ не завершён".into(),
+        TinySaRxTimeout::Firmware => "чтение версии прошивки".into(),
+        TinySaRxTimeout::DeviceId => "проверка идентификатора".into(),
+        TinySaRxTimeout::Setup => "подтверждение настроек приёма".into(),
+        TinySaRxTimeout::Sweep {
+            pass,
+            window,
+            total,
+        } => format!("чтение спектра, проход {pass}, окно {window} из {total}"),
+    };
+    format!(
+        "tinySA — истекло время ожидания ({detail}). Дождитесь готовности прибора и переподключите USB."
+    )
+}
 
 struct Session {
     runtime: Runtime,
@@ -69,6 +89,15 @@ impl Session {
             Ok(value) => Ok(value.map(|v| v.to_string())),
             Err(e) => {
                 self.failed = true;
+                if matches!(e, InstrumentError::Timeout)
+                    && let Capture::Tiny(adapter) = &self.capture
+                    && let Some(stage) = adapter.rx_timeout()
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        timeout_message(stage),
+                    ));
+                }
                 Err(io::Error::other(e))
             }
         }
@@ -154,6 +183,33 @@ pub extern "system" fn Java_org_openradioinspector_field_NativeCapture_close<'a>
                 Ok(())
             })();
             report(env, result)
+        })
+        .resolve::<ThrowRuntimeExAndDefault>()
+}
+
+/// Evaluate an already received RX window. No handles, USB access or shared detector state.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_org_openradioinspector_field_NativeCapture_guardStep<'a>(
+    mut entry: EnvUnowned<'a>,
+    _this: JObject<'a>,
+    previous: JString<'a>,
+    sweep: JString<'a>,
+    learn: i32,
+    margin: i32,
+) -> JString<'a> {
+    entry
+        .with_env(|env| {
+            let previous = previous.try_to_string(env)?;
+            let sweep = sweep.try_to_string(env)?;
+            let result = ori_monitoring::field_guard::step(
+                (!previous.is_empty()).then_some(previous.as_str()),
+                &sweep,
+                learn.try_into().unwrap_or(0),
+                margin.into(),
+            )
+            .map_err(io::Error::other);
+            let json = report(env, result)?;
+            env.new_string(json)
         })
         .resolve::<ThrowRuntimeExAndDefault>()
 }

@@ -14,6 +14,22 @@ function initial(): Locale {
 let current = initial();
 const listeners = new Set<() => void>();
 export const getLocale = () => current;
+// Reuse formatting rules across frames, never retain measurements or their labels.
+const formatters = new Map<string, Intl.NumberFormat>();
+export function localNumber(value: number | bigint, precision?: number): string {
+  const locale = current === 'ru' ? 'ru-RU' : 'en-US';
+  const key = locale + '/' + (precision ?? 'default');
+  let formatter = formatters.get(key);
+  if (!formatter) {
+    formatter = new Intl.NumberFormat(
+      locale,
+      precision === undefined ? undefined : { maximumFractionDigits: precision },
+    );
+    if (precision === undefined || Number.isInteger(precision)) formatters.set(key, formatter);
+  }
+  return formatter.format(value);
+}
+
 export function setLocale(value: Locale): void {
   if (value !== 'ru' && value !== 'en') throw Error('Unsupported locale');
   if (current === value) return;
@@ -35,6 +51,8 @@ export const useLocale = () => useSyncExternalStore(subscribe, getLocale, () => 
 /** Explicit resources only. Unknown operator/server text passes through unchanged. */
 export function t(message: string, values: Record<string, unknown> = {}): string {
   const resources: Record<string, string> = current === 'ru' ? ru : en;
+  if (Object.hasOwn(resources, message) && !resources[message].includes('{'))
+    return resources[message];
   const translate = (text: string, depth = 0): string => {
     if (Object.hasOwn(resources, text)) return resources[text];
     if (depth < 8 && text.includes(' · '))

@@ -50,27 +50,43 @@ def load_json(data: bytes, maximum: int = MAX_RESPONSE_BYTES) -> Any:
     def constant(_value):
         raise ProtocolError("Nonfinite JSON constant")
 
-    def finite(token):
-        value=float(token)
-        if not math.isfinite(value):
-            raise ProtocolError("Nonfinite JSON number")
-        return value
+    def integer(token):
+        return -0.0 if token == "-0" else int(token)
 
-    def utf8(value,depth=0):
-        if depth>128:raise ProtocolError("JSON nesting budget exceeded")
-        if isinstance(value,str):value.encode("utf-8",errors="strict")
-        elif isinstance(value,dict):
-            for key,item in value.items():
-                key.encode("utf-8",errors="strict")
-                utf8(item,depth+1)
-        elif isinstance(value,list):
-            for item in value:utf8(item,depth+1)
+    def validate(value, depth=0):
+        if depth > 128:
+            raise ProtocolError("JSON nesting budget exceeded")
+        if isinstance(value, str):
+            value.encode("utf-8", errors="strict")
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                raise ProtocolError("Nonfinite JSON number")
+        elif isinstance(value, dict):
+            for key, item in value.items():
+                key.encode("utf-8", errors="strict")
+                validate(item, depth + 1)
+        elif isinstance(value, list):
+            # Validate every number in place. A spectrum has thousands of
+            # scalars with no possible UTF-8 or child nodes to walk.
+            if value and depth == 128:
+                raise ProtocolError("JSON nesting budget exceeded")
+            for item in value:
+                if type(item) is int:
+                    continue
+                if type(item) is float:
+                    if not math.isfinite(item):
+                        raise ProtocolError("Nonfinite JSON number")
+                else:
+                    validate(item, depth + 1)
 
     try:
-        value=json.loads(data.decode("utf-8", errors="strict"), object_pairs_hook=fields,
-                          parse_constant=constant,parse_float=finite,
-                          parse_int=lambda token:-0.0 if token=="-0" else int(token))
-        utf8(value)
+        # The built-in integer parser loses the sign of a bare -0. Fractional
+        # and exponent forms already use binary64. A string containing "-0"
+        # can only cause a conservative fallback to the custom parser.
+        signed_zero = re.search(rb'-0(?![.0-9Ee])', data)
+        value = json.loads(data.decode("utf-8", errors="strict"), object_pairs_hook=fields,
+                           parse_constant=constant, parse_int=integer if signed_zero else None)
+        validate(value)
         return value
     except (UnicodeError, json.JSONDecodeError, RecursionError) as error:
         raise ProtocolError("Invalid bounded UTF-8 JSON") from error

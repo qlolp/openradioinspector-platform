@@ -336,8 +336,16 @@ export class LiveStore {
   }
   private publish() {
     if (this.raf) return;
-    this.raf = requestAnimationFrame(() => {
+    this.raf = requestAnimationFrame((frame) => {
       this.raf = 0;
+      // Keep the timestamp on the local receipt. Receiver-only publications
+      // must neither refresh it nor change the identity of the last receipt.
+      if (
+        this.presentation !== this.snapshot.presentation &&
+        this.presentation.total > 0n &&
+        Number.isFinite(frame)
+      )
+        this.presentation = { ...this.presentation, publicationFrame: frame };
       this.snapshot = {
         rows: this.buffer.rows,
         presentation: this.presentation,

@@ -321,18 +321,37 @@ class ModernizationChecksTests(unittest.TestCase):
                 count_tests('vitest','',path)
 
     def test_python_helper_reports_discovery_and_rejects_skips_or_empty_suites(self):
-        helper = release.ROOT / 'tools/modernization/python_suite.py'
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            for source, expected in [('import unittest\nclass Good(unittest.TestCase):\n def test_ok(self): self.assertEqual(2+2,4)\n',0),
-                                     ('import unittest\nclass Bad(unittest.TestCase):\n @unittest.skip("not allowed")\n def test_skip(self): pass\n',1),('',1)]:
-                (root / 'test_case.py').write_text(source)
-                report = root / 'results.json'
-                completed = subprocess.run([sys.executable,str(helper),'--start-directory',str(root),'--report',str(report)],capture_output=True,text=True,timeout=15)
-                self.assertEqual(completed.returncode,expected,completed.stderr)
-                result=json.loads(report.read_text())
-                self.assertEqual(result['successful'],expected==0)
-                self.assertEqual(result['tests_run'],result['discovered_tests'])
+        from tools.modernization import python_suite
+
+        # The release runner already owns a subprocess and a diagnostic thread.
+        # Exercise the helper's real argument parser, discovery and report without
+        # a nested fork that can stall before subprocess.run's timeout begins.
+        cases = [
+            ("import unittest\nclass Good(unittest.TestCase):\n def test_ok(self): self.assertEqual(2+2,4)\n", 0, 1, 0),
+            ('import unittest\nclass Bad(unittest.TestCase):\n @unittest.skip("not allowed")\n def test_skip(self): pass\n', 1, 1, 1),
+            ("", 1, 0, 0),
+        ]
+        for index, (source, expected, count, skipped) in enumerate(cases):
+            with self.subTest(case=index), tempfile.TemporaryDirectory() as folder:
+                root = Path(folder)
+                name = f"test_ori_isolated_discovery_{index}"
+                self.assertNotIn(name, sys.modules)
+                (root / f"{name}.py").write_text(source, encoding="utf-8")
+                report = root / "results.json"
+                diagnostic = io.StringIO()
+                try:
+                    with patch.object(sys, "path", sys.path.copy()), redirect_stderr(diagnostic):
+                        code = python_suite.main(["--start-directory", str(root), "--report", str(report)])
+                finally:
+                    sys.modules.pop(name, None)
+                self.assertEqual(code, expected, diagnostic.getvalue())
+                result = json.loads(report.read_text(encoding="utf-8"))
+                self.assertEqual(result["successful"], expected == 0)
+                self.assertEqual(result["tests_run"], count)
+                self.assertEqual(result["discovered_tests"], count)
+                self.assertEqual(len(result["skipped"]), skipped)
+                self.assertEqual(result["errors"], 0)
+                self.assertEqual(result["failures"], 0)
 
 
 class ParallelismAndCacheTests(unittest.TestCase):
@@ -356,7 +375,12 @@ class ParallelismAndCacheTests(unittest.TestCase):
             for name in ('modern-rust-clippy', 'modern-rust-tests', 'modern-swift-contracts', 'modern-swift-protobuf'):
                 command = by_name[name]
                 self.assertEqual(command[command.index('-j') + 1], '4', name)
-            self.assertIn('--maxWorkers=4', by_name['modern-web-tests'])
+            command = by_name['modern-web-tests']
+            self.assertEqual([arg for arg in command if arg.startswith('--maxWorkers')], ['--maxWorkers=4'])
+            # npm appends those arguments to the package script. A second
+            # --maxWorkers there makes Vitest reject even matching values.
+            package = json.loads((release.ROOT / 'clients/web/package.json').read_text(encoding='utf-8'))
+            self.assertNotIn('--maxWorkers', package['scripts']['test'])
 
     def test_cache_directory_defaults_to_run_temporary_and_validates_provisioning(self):
         from tools.modernization import checks

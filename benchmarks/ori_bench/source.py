@@ -40,12 +40,35 @@ def session(config):
              'level_unit':'s_meter_count','settings':{'adapter':'synthetic-benchmark'}}]}
 
 
+# Each run has one fixed width. Retain only its immutable frequency grid
+# and one 128-sample level period, never a sweep, config or per-index entry.
+_LEVEL_PERIOD = tuple(-100.0 + j / 8 for j in range(128))
+
+
+@lru_cache(maxsize=1)
+def _sweep_grid(points):
+    if not 1 <= points <= 65_536:
+        raise ValueError('Invalid benchmark sweep width')
+    return tuple(100_000_001 + 1000 * j for j in range(points))
+
+
+def _sweep_levels(points, index):
+    phase = index % len(_LEVEL_PERIOD)
+    period = _LEVEL_PERIOD[phase:] + _LEVEL_PERIOD[:phase]
+    repeats, tail = divmod(points, len(period))
+    levels = list(period) * repeats
+    levels.extend(period[:tail])
+    # Edge samples replace the prefix without shifting the periodic tail.
+    levels[:len(EDGE_LEVELS)] = EDGE_LEVELS[:points]
+    return levels
+
+
 def sweep(config,index):
     start=start_us(config,'sweep',index)
     return {'id':identifier(config,'sweep',index),'session_id':config.session_id,'stream_id':config.spectrum_id,
         'interval':interval(start,start+70_000),
-        'frequencies_hz':[100_000_001+1000*j for j in range(config.points)],
-        'levels':[EDGE_LEVELS[j] if j<4 else -100.0+((index+j)%128)/8 for j in range(config.points)],
+        'frequencies_hz':list(_sweep_grid(config.points)),
+        'levels':_sweep_levels(config.points, index),
         'level_unit':'dBm','settings':{'adapter':'synthetic-benchmark','synthetic':True,
             'generator_output':False,'rbw_hz':10_000,'benchmark_index':index}}
 

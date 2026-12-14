@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { FrequencyCursor, hz } from './components';
-import { getLocale, t, useLocale } from './i18n';
+import { localNumber, t, useLocale } from './i18n';
 import { sameSpectrumContext, SpectrumRenderer, type DrawnSpectrum } from './spectrum-renderer';
 import {
   clampRange,
@@ -91,7 +91,8 @@ export function Spectrum({
         // A new archive/scope can reuse every visible identity. Explicitly cancel
         // the previous source barrier even when its IDs/grid/unit are identical.
         if (batch.reset) graph.update(undefined, undefined, range);
-        for (const row of batch.rows) graph.update(row, data.comparison, range);
+        for (const row of batch.rows)
+          graph.update(row, data.comparison, range, batch.publicationFrame);
         if (batch.rows.length) return;
       } else if (cursor.epoch) {
         sourceCursor.current = new LiveSourceCursor();
@@ -255,7 +256,6 @@ export function Spectrum({
       }),
     [locale, precision],
   );
-  const axis = (value: number) => axisFormat.format(value / 1e6);
   const label = displayedSweep
     ? t('Spectrum: peak {level} {unit} at {frequency} Hz', {
         level: displayedSweep.peak.level,
@@ -263,10 +263,34 @@ export function Spectrum({
         frequency: displayedSweep.peak.frequency_hz,
       })
     : t('Spectrum waiting for measurements');
-  const levelLabel = (value: number) =>
-    Math.abs(value) >= 1e7 || (value !== 0 && Math.abs(value) < 0.001)
-      ? value.toExponential(0)
-      : value.toLocaleString(getLocale(), { maximumFractionDigits: 1 });
+  // Labels belong to the bounds of the actual draw. A new source with the
+  // same viewport and scale does not require formatting ten ticks again.
+  const axes = useMemo(() => {
+    const axis = (value: number) => axisFormat.format(value / 1e6);
+    const levelLabel = (value: number) =>
+      Math.abs(value) >= 1e7 || (value !== 0 && Math.abs(value) < 0.001)
+        ? value.toExponential(0)
+        : localNumber(value, 1);
+    return (
+      <>
+        {' '}
+        <div className="spectrum-level-axis" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, i) => (
+            <span key={i} style={{ top: `${i * 25}%` }}>
+              {levelLabel((levels.high / 4) * (4 - i) + (levels.low / 4) * i)}
+            </span>
+          ))}
+        </div>
+        <div className="spectrum-frequency-axis" aria-hidden="true">
+          {Array.from({ length: 5 }, (_, i) => (
+            <span key={i} style={{ left: `${i * 25}%` }}>
+              {axis(range.low + ((range.high - range.low) * i) / 4)}
+            </span>
+          ))}
+        </div>
+      </>
+    );
+  }, [axisFormat, locale, range.low, range.high, levels.low, levels.high]);
   return (
     <div
       className="spectrum-chart"
@@ -310,20 +334,7 @@ export function Spectrum({
         <span className="spectrum-unit" aria-hidden="true">
           {displayedSweep?.level_unit}
         </span>
-        <div className="spectrum-level-axis" aria-hidden="true">
-          {Array.from({ length: 5 }, (_, i) => (
-            <span key={i} style={{ top: `${i * 25}%` }}>
-              {levelLabel((levels.high / 4) * (4 - i) + (levels.low / 4) * i)}
-            </span>
-          ))}
-        </div>
-        <div className="spectrum-frequency-axis" aria-hidden="true">
-          {Array.from({ length: 5 }, (_, i) => (
-            <span key={i} style={{ left: `${i * 25}%` }}>
-              {axis(range.low + ((range.high - range.low) * i) / 4)}
-            </span>
-          ))}
-        </div>
+        {axes}
         {!sweep && (
           <span className="spectrum-empty">{t('Waiting for committed spectrum data')}</span>
         )}

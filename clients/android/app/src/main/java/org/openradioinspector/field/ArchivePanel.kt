@@ -36,6 +36,7 @@ internal fun ArchivePanel(state: FieldState, export: (String) -> Unit) {
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Text(if (documentUri == null) "Сохранённые сеансы" else "Файл выезда", style = MaterialTheme.typography.titleMedium)
         OutlinedButton(onClick = { picker.launch(arrayOf("*/*")) }, modifier = Modifier.fillMaxWidth()) { Text("Открыть .orifield…") }
+        if (documentUri == null) state.exportStatus?.let { Text(it) }
         val uri = documentUri
         if (uri != null) {
             key(uri, revision) { OpenFieldDocument(uri) { documentUri = null } }
@@ -49,8 +50,44 @@ internal fun ArchivePanel(state: FieldState, export: (String) -> Unit) {
                 ArchiveDetail(reader) { export(selected) }
             }
         }
-        if (documentUri == null) Text(state.status, style = MaterialTheme.typography.bodySmall)
+        if (!state.running && documentUri == null) Text(state.status, style = MaterialTheme.typography.bodySmall)
     }
+}
+
+@Composable
+private fun ExportPreview(reader: SessionReview, dismiss: () -> Unit, confirm: () -> Unit) {
+    var contents by remember(reader) { mutableStateOf<ExportContents?>(null) }
+    var failed by remember(reader) { mutableStateOf(false) }
+    LaunchedEffect(reader) {
+        try {
+            contents = withContext(Dispatchers.IO) { reader.exportContents() }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            failed = true
+        }
+    }
+    AlertDialog(onDismissRequest = dismiss, title = { Text("Копия всего сеанса") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            val counts = contents
+            when {
+                failed -> Text("Не удалось проверить состав сеанса. Убедитесь, что запись завершена.",
+                    color = MaterialTheme.colorScheme.error)
+                counts == null -> Text("Проверяем состав файла…")
+                else -> {
+                    Text("Измерений ${counts.measurements} · Пропусков ${counts.gaps}")
+                    Text("Точек GPS ${counts.fixes} · Заметок ${counts.notes}")
+                    Text("В .orifield войдут также сведения о приборе, настройки, время и идентификаторы.")
+                    if (counts.fixes > 0) Text("Координаты могут раскрыть маршрут.", color = MaterialTheme.colorScheme.primary)
+                    if (counts.notes > 0) Text("Заметки войдут в файл целиком.", color = MaterialTheme.colorScheme.primary)
+                    Text("Файл не зашифрован. Для работы без сети выберите память телефона. " +
+                        "В Google Drive и других облачных папках проверьте, у кого есть доступ.")
+                }
+            }
+        }
+    }, dismissButton = { TextButton(onClick = dismiss) { Text("Отмена") } }, confirmButton = {
+        TextButton(onClick = confirm, enabled = contents != null) { Text("Выбрать папку…") }
+    })
 }
 
 @Composable
@@ -96,7 +133,17 @@ internal fun ArchiveDetail(reader: SessionReview, export: (() -> Unit)? = null) 
         }
     }
     info?.let { Text(listOf(profileName(it.profile), it.started).filter { part -> part.isNotEmpty() }.joinToString("  ·  "), style = MaterialTheme.typography.bodySmall) }
-    if (export != null) OutlinedButton(onClick = export, modifier = Modifier.fillMaxWidth()) { Text("Экспортировать .orifield…") }
+    GuardJournal(reader) { open(ReviewKind.DATA, source = it, observation = false) }
+    if (export != null) {
+        var preview by remember(reader) { mutableStateOf(false) }
+        OutlinedButton(onClick = { preview = true }, modifier = Modifier.fillMaxWidth()) {
+            Text("Экспортировать .orifield…")
+        }
+        if (preview) ExportPreview(reader, dismiss = { preview = false }, confirm = {
+            preview = false
+            export()
+        })
+    }
     Choice("Просмотр", kind.title, ReviewKind.values().map { it to it.title }, true) { open(it) }
     val current = page
     if (showingTrackSource) TextButton(onClick = { directSource = null }) { Text("К треку") }

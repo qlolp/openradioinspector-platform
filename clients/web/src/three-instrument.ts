@@ -1,4 +1,4 @@
-import { receiveSession } from './api';
+import { receiveSession, tinyDutyProfile } from './api';
 import { boardProfiles, rfExplorerSession } from './rf-explorer';
 import type { Interval, Observation, Session, Sweep } from './types';
 import { encodePathSegment, normalizeUTC } from './wire';
@@ -118,7 +118,11 @@ export function isDutySession(session: Session) {
     ['ardv1-serial', 'receiver', 's_meter_count'],
   ].every(([adapter, role, unit]) =>
     session.streams.some(
-      (s) => s.settings?.adapter === adapter && s.role === role && s.level_unit === unit,
+      (s) =>
+        s.settings?.adapter === adapter &&
+        s.role === role &&
+        s.level_unit === unit &&
+        (adapter !== 'tinysa-serial' || tinyDutyProfile(s)),
     ),
   );
 }

@@ -1,4 +1,4 @@
-import { getLocale, t } from './i18n';
+import { localNumber, t } from './i18n';
 import type { GuardStatus, Preflight, StorageReport, WorkerStatus } from './types';
 
 export function preparationReady(preflight?: Preflight): boolean {
@@ -6,9 +6,7 @@ export function preparationReady(preflight?: Preflight): boolean {
 }
 
 export function formatQuantity(value: number | bigint, digits = 1): string {
-  return typeof value === 'bigint'
-    ? value.toLocaleString(getLocale())
-    : value.toLocaleString(getLocale(), { maximumFractionDigits: digits });
+  return localNumber(value, typeof value === 'bigint' ? undefined : digits);
 }
 
 export function formatBytes(bytes?: number | bigint | null, exact = false): string {
@@ -81,13 +79,74 @@ export interface RecoveryNotice {
   error?: string;
 }
 
-export function recoveryNotices(guard?: GuardStatus, storage?: StorageReport): RecoveryNotice[] {
-  const result: RecoveryNotice[] = [];
+type InstrumentRole = 'analyzer' | 'receiver';
+
+function stationWorker(guard: GuardStatus, role: InstrumentRole) {
+  const project = guard.project;
+  const streamID = role === 'analyzer' ? project.analyzer_stream_id : project.receiver_stream_id;
+  if (!streamID) return undefined;
+  // Prefer current evidence when a legacy status without session_id is also present.
+  return (
+    guard.workers.find(
+      (entry) => entry.stream_id === streamID && entry.session_id === project.active_session_id,
+    ) ?? guard.workers.find((entry) => entry.stream_id === streamID && !entry.session_id)
+  );
+}
+
+function failedRole(guard: GuardStatus, role: InstrumentRole, worker?: WorkerStatus) {
+  return (
+    !!worker &&
+    !guard.manual.some((lease) => lease.role === role) &&
+    (worker.state === 'error' ||
+      worker.state === 'degraded' ||
+      (!worker.alive && (!!worker.last_error || (guard.active && !worker.stopping))))
+  );
+}
+
+export function stationReception(guard?: GuardStatus) {
+  const analyzerWorker = guard && stationWorker(guard, 'analyzer');
+  const receiverWorker = guard && stationWorker(guard, 'receiver');
+  const analyzerFailed = !!guard && failedRole(guard, 'analyzer', analyzerWorker);
+  const receiverFailed = !!guard && failedRole(guard, 'receiver', receiverWorker);
+  const primaryInterrupted =
+    guard?.project.primary_source_kind === 'ardv1' ? receiverFailed : analyzerFailed;
+  const workers = [analyzerWorker, receiverWorker];
+  const receiving = (worker?: WorkerStatus) =>
+    worker?.alive &&
+    !worker.stopping &&
+    (worker.state === 'running' || worker.state === 'connected');
+  const partial =
+    (analyzerFailed && !receiverFailed && receiving(receiverWorker)) ||
+    (receiverFailed && !analyzerFailed && receiving(analyzerWorker));
+  const receiveState = !guard
+    ? 'unknown'
+    : partial
+      ? 'partial'
+      : analyzerFailed || receiverFailed
+        ? 'interrupted'
+        : workers.some((worker) => worker?.stopping)
+          ? 'stopping'
+          : workers.some((worker) => worker?.alive && worker.state === 'running')
+            ? 'active'
+            : workers.some((worker) => worker?.alive)
+              ? 'connecting'
+              : 'idle';
+  return { analyzerWorker, receiverWorker, primaryInterrupted, receiveState };
+}
+
+export function archiveState(storage?: StorageReport) {
   if (
     storage?.ready === false ||
     storage?.capacity?.state === 'full' ||
     storage?.write_probe === false
   )
+    return 'not ready';
+  return storage?.ready === true ? 'ready' : 'unknown';
+}
+
+export function recoveryNotices(guard?: GuardStatus, storage?: StorageReport): RecoveryNotice[] {
+  const result: RecoveryNotice[] = [];
+  if (archiveState(storage) === 'not ready')
     result.push({
       kind: 'archive',
       title: 'Archive needs attention',
@@ -96,26 +155,18 @@ export function recoveryNotices(guard?: GuardStatus, storage?: StorageReport): R
     });
   if (!guard) return result;
   for (const role of ['analyzer', 'receiver'] as const) {
-    const worker = guard.workers.find(
-      (entry) =>
-        entry.stream_id ===
-        (role === 'analyzer' ? guard.project.analyzer_stream_id : guard.project.receiver_stream_id),
-    );
-    const held = guard.manual.some((lease) => lease.role === role);
-    if (
-      worker &&
-      !held &&
-      (worker.state === 'error' ||
-        worker.state === 'degraded' ||
-        (!worker.alive && (!!worker.last_error || guard.active)))
-    ) {
+    const worker = stationWorker(guard, role);
+    if (worker && failedRole(guard, role, worker)) {
       const serial = worker.adapter?.endsWith('-serial');
+      const restart = serial && !worker.alive && worker.current?.restart_required === true;
       result.push({
         kind: role,
         title: role === 'analyzer' ? 'Analyzer needs attention' : 'Receiver needs attention',
-        detail: serial
-          ? 'Check the USB cable, assigned serial port and exclusive access on the node. Restore the connection and recheck status.'
-          : 'Check the worker on the node and recheck status.',
+        detail: restart
+          ? 'Check USB and the serial port. Restart the affected stream after the connection is restored.'
+          : serial
+            ? 'Check the USB cable, assigned serial port and exclusive access on the node. Restore the connection and recheck status.'
+            : 'Check the worker on the node and recheck status.',
         error: worker.last_error,
       });
     }

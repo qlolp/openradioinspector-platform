@@ -31,6 +31,16 @@ All JSON columns are decoded through `parse_json_value(bytes, max_bytes)`, which
 
 Integer token `-0` is decoded as integer zero, matching Python and the shared contract codec. Explicit float `-0.0` retains its IEEE754 sign. This changes only decoded values; historical JSON column text is never rewritten.
 
+### Moving a duty archive between SQLite versions
+
+SQLite 3.45.1 and 3.54.1 can assign different Julian days to the same timestamp near a second boundary. For example, the former rounds `20:13:38.999850Z` into the next second. A v1 expression index written by one library can therefore fail the other library's integrity check. The private backup command correctly refuses such a copy.
+
+When either updated writer opens an archive it replaces the two v1 duty time indexes in the schema transaction. The v2 keys truncate the fractional part to milliseconds before invoking `julianday` and preserve any UTC offset. The range lookup uses the same bucket for the cutoff. The exact UTC predicate and ordering still use microseconds, with the ID as the final tie breaker. The original records, event payloads, archive version and query schema version stay unchanged. Allow time and disk space for the first index build on large archives.
+
+For a pre-update archive, keep the original and its WAL together. Use the original writer's verified backup or a complete stopped copy. Open the working copy with the updated writer before using another SQLite version for recovery. After a clean shutdown, verify integrity and foreign keys with both engines, then create, verify and restore a private backup into a fresh directory. For a schema 6 rollback, run `ori-core archive-materialize` on the migrated archive before restoring with an older program. A legacy writer may recreate v1 indexes. Reopen a copy with the updated writer before crossing versions again. Treat any remaining integrity error as a failed recovery.
+
+The regression tests use synthetic measurements and include legacy offsets, a one-microsecond cutoff, index selection and repeat opening. They do not qualify a hardware shift.
+
 ## Public integration surface
 
 Create `Archive::open(ArchiveConfig::new(path))` only after acquiring the runtime writer lease and before starting acquisition. It is a writable migration/open, **not a shadow/read-only entry point**. There is currently no public read-only `Archive` constructor; a shadow service must explicitly refuse these operations until a separate validated read-only facade is integrated. An in-process canonical-path guard prevents a second `Archive` writer, while the service's cross-process writer lease remains required.
@@ -50,6 +60,12 @@ Bounded reads include `get_session`, `list_sessions` (ascending UTC creation / e
 Defaults: writer channel 64 operations, retained writer bytes 32 MiB, individual batch 16 MiB, two independent read-only connections, reader channel 32, response 16 MiB, read SQL deadline 2 s, busy timeout 5 s and snapshot-copy timeout 30 s. Limits are configurable and validated; readers cannot exceed two. Queue count or bytes exhaustion returns explicit `QueueFull`, never silent drop. Byte reservations include in-flight transactions and retained ACKs until released. Admission streams its serialized estimate without a second JSON buffer; closed artifact payloads count binary bytes directly. These budgets bound queue payloads, not total process RSS, and callers must also bound HTTP/framing buffers.
 
 Each admitted batch starts its transaction immediately (zero batching wait, within the 25 ms maximum). Readers use separate WAL snapshots and progress-handler deadlines, never the writer's lock. Read replies also have incremental byte budgets. Artifact length is checked before loading its bytes; its SHA-256 is validated. Logical SQLite page count × page size is checked before and after measurement/artifact transactions. A full archive rejects the entire batch without deleting history; lifecycle/disarm metadata remains writable. `capacity()`, `status()`, `queue_status()` and checkpoint results expose actual state.
+
+For `events(after, 1)`, the reader checks the byte limit once on the complete
+JSON array, including both brackets even on an empty page. Larger page requests
+also keep a running limit while collecting rows. Each replay reads SQLite
+again and moves the decoded payload into the public event. Schema 7 still
+verifies the referenced source and its vector digest on every read.
 
 `backup(new_directory)` creates compatible private recovery format 1: sealed `archive.sqlite`, artifact hash ledger `artifacts.ndjson`, and a manifest published last with sizes, SHA-256, counts and event watermark. SQLite's backup API copies a consistent live WAL snapshot in small steps. The live read snapshot is released immediately after copying; hashing, checks and packaging use the sealed copy. Backup/export concurrency is one and consumes one read worker. Copy/I/O is throttled to a 20 MiB/s accounting budget. Files are flushed, and Unix permissions are private. Recovery, limited backup, restore and portable-export temporary directories request Unix mode `0700` at creation, before file I/O, independently of a permissive process umask. The snapshot-copy timeout bounds the live snapshot; later sealed-file verification can take longer.
 

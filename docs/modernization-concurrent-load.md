@@ -1,5 +1,7 @@
 # Concurrent background work on one replay Core
 
+The [private two-stand procedure](private-stand-stability.md) covers startup isolation, partial timing evidence, and two consecutive 1,800-second runs per native host.
+
 This trusted operator fixture composes the existing benchmark producer and
 three passive Chromium clients with one Core backup, one live raw NDJSON export
 and one real public History summary job. It adds no production HTTP route or
@@ -71,8 +73,9 @@ issues no SQL. Source size is bounded by the existing History policy.
 
 The live export streams the existing session `archive/export.ndjson` path with
 an 8 GiB total bound, 16 MiB frame bound and the original bulk socket timeout.
-It verifies every source ID, integer Hz, raw unit, UTC interval and f64 bits with
-the original producer's `measurement_hash`. It requires declared stable boundary
+It verifies every source ID, integer Hz, raw unit, UTC interval and f64 bits.
+Sweeps use the producer's exact `same_sweep` comparison and observations use
+`measurement_hash`. It requires declared stable boundary
 and count headers, rejects duplicate/missing/partial records, and records only
 counts, maximum frame size and the actual NDJSON SHA-256. Its midload snapshot
 does not claim all final planned inputs; the unchanged producer separately
@@ -102,6 +105,44 @@ new directory outside Git worktrees. The original managed adapter and descendant
 can be sampled, but Core-only RSS, Pi acceptance, physical RF/hardware operation,
 and physical backup-carrier independence are not inferred from that tree.
 
+## Locating slow presentations
+
+After the clients and producer stop, `phase_latency` in `report.json` joins
+each offered sweep to its original per-client draw markers. It counts missing
+pairs and raw delays above 250 ms. The p95 values use the producer's conservative
+histogram. Acknowledgement times cover accepted sweeps only. Aggregate render
+counts and p95 must match the producer or the breakdown is marked unmeasured.
+
+The offer instant selects a half-open interval before, during or after the
+midpoint work. `during_by_window` subdivides that interval by overlapping receipts.
+Backup uses UTC nanoseconds. Export and the cursor loop use monotonic timestamps.
+The loop includes gaps between pages. Earlier receipts can lack those timestamps,
+so `untimed_operations` lists operations omitted from the subdivision. These
+windows describe correlation. The original simultaneous-owner proof still
+determines whether all operations overlapped.
+
+To compare one operation at a time on Windows, run the following command once
+for each of `backup`, `live-export` and `history`. Use the same revision and a
+normal `reference` run for comparison.
+
+```sh
+gh workflow run windows-load.yml --ref main -f full=false -f diagnostic_only=backup
+```
+
+The equivalent local options are `--history-profile paged-history --smoke-seconds 60
+--diagnostic-only backup`. The original producer, three browsers, deadlines and
+render threshold remain active. History follows cursors for the second half
+of the run. A backup must still restore. A completed diagnostic records
+`run_status=diagnostic_passed`, leaves `successful=false`, uses a distinct
+artifact name and supplies no reference job output. Push and PR runs keep both
+platforms and the combined workload.
+
+The Rust summary query now seeks to the cursor timestamp in the session/time
+index before resolving ties using UTF-8 identifier bytes. On a synthetic
+100,000-row SQLite 3.53.1 fixture, a deep 11-row lookup went from approximately
+600,500 VM instructions to 600, with the same ordered IDs. This isolates SQL
+work. End-to-end Windows latency still requires a native run.
+
 ## Verification status
 
 Python source/AST and corruption/ownership-contract unit tests can be checked
@@ -109,7 +150,7 @@ without a Core build:
 
 ```sh
 python -m unittest benchmarks.tests.test_concurrent \
-  benchmarks.tests.test_endurance benchmarks.tests.test_benchmarks
+  benchmarks.tests.test_endurance benchmarks.tests.test_benchmarks benchmarks.tests.test_paged_history
 ```
 
 ### Linux reference with cursor-paged history, 24 November 2026
@@ -134,7 +175,7 @@ New synthetic offer ledgers store monotonic nanoseconds for dequeue, HTTP reques
 
 For the failed run above the original sweep events and all three client receipts locate two different delays. During seconds 655–675 the p95 from offer to creation of the event in the writer was 8.57 s, and from there to a verified producer ACK it was 0.50 s. In seconds 912–924 the corresponding values were 6.58 s and 0.52 s. The first slowdown started before the scheduled history/export/backup. There is no historical sample of host CPU pressure for these intervals.
 
-The producer now compares the complete frequency vectors, binary64 level bits and typed metadata in its hot path. The offline archive check still computes the original canonical hashes. PCM generation reuses the exact 65,536-sample period and retains each segment's original frame boundaries. WebUI skips a duplicate draw when a receiver update leaves the sweep, comparison and viewport identical. A new sweep, changed range, theme or graphics context still requests a draw with the original presentation barrier.
+The producer now compares the complete frequency vectors, binary64 level bits and typed metadata in its hot path. The post-run archive check uses the same per-source comparisons and hashes the full NDJSON byte stream. PCM generation reuses the exact 65,536-sample period and retains each segment's original frame boundaries. WebUI skips a duplicate draw when a receiver update leaves the sweep, comparison and viewport identical. A new sweep, changed range, theme or graphics context still requests a draw with the original presentation barrier.
 
 On Linux, `producer/report.json` includes `resources.linux_scheduling`. Match the monotonic start/end of its eight longest sampling gaps to the offer ledger. The guest-wide counters come from `/proc/stat`. The producer's cgroup v2 supplies cumulative CPU use, throttled time, throttled periods and configured quota when available. Counter resets and unreadable intervals supply no deltas. Total throttled time can exceed wall time across runnable threads. These diagnostics do not change the delivery or latency verdict.
 

@@ -176,10 +176,21 @@ def capture(node, folder, draft, timeout):
         save(folder / 'workers.json', readings)
         try:
             node.request(path + '/workers/stop', {'mode': 'graceful'})
-            until = time.monotonic() + 15
-            while any(r['alive'] for r in node.request(path + '/workers')):
-                if time.monotonic() >= until:
-                    save(folder / 'shutdown.json', {'graceful_timeout': True})
+            started = time.monotonic()
+            while True:
+                pending = [r for r in node.request(path + '/workers') if r['alive']]
+                if not pending:
+                    break
+                elapsed = time.monotonic() - started
+                if elapsed >= 15:
+                    save(folder / 'shutdown.json', {
+                        'graceful_timeout': True,
+                        'elapsed_ms': round(elapsed * 1000),
+                        'pending': [
+                            dict(device=r.get('device'), state=r.get('state'), stopping=r.get('stopping'),
+                                 measurements=r.get('measurements'), has_error=bool(r.get('last_error')))
+                            for r in pending],
+                    })
                     break
                 time.sleep(0.1)
         finally:
@@ -213,55 +224,81 @@ def run_lock(output):
         yield
 
 
-def close_interrupted(node, folder, draft):
+def stored_session(node, draft, *, allow_missing):
     path = '/sessions/' + draft['id']
     try:
-        state = node.request(path)['state']
+        stored = node.request(path)
     except RuntimeError as exc:
-        if 'returned 404:' in str(exc):
-            return
+        if allow_missing and str(exc).startswith(f'{path} returned 404:'):
+            return None
         raise
-    if state == 'running':
+    if stored['id'] != draft['id'] or stored['metadata'] != draft['metadata']:
+        raise ValueError('Session belongs to a different archive')
+    return stored
+
+
+def close_interrupted(node, folder, draft):
+    stored = stored_session(node, draft, allow_missing=True)
+    if stored is None:
+        return
+    path = '/sessions/' + draft['id']
+    if stored['state'] == 'running':
         node.request(path + '/stop', {})
     if not any((folder / name).exists() for name in ('originals.ndjson', 'recovered.ndjson')):
         node.export(path, draft['id'], folder / 'recovered.ndjson')
 
 
-def acquire(args, node, plan, ports):
-    manifest_path = args.output / 'run.json'
-    config = dict(schema=1, start_hz=args.start_hz, stop_hz=args.stop_hz, step_hz=STEP,
-                  windows=len(plan), receive_path=args.receive_path, ports=ports, rbw_hz=args.rbw_hz)
+def configuration(args, plan, ports):
     if args.timeout < 1:
         raise ValueError('Window timeout must be positive')
+    return dict(schema=1, start_hz=args.start_hz, stop_hz=args.stop_hz, step_hz=STEP,
+                windows=len(plan), receive_path=args.receive_path, ports=ports, rbw_hz=args.rbw_hz)
+
+
+def resume_manifest(args, node, plan, ports):
+    """Only local reads and GETs here. Do not stop workers or touch a profile yet."""
+    manifest = json.loads((args.output / 'run.json').read_bytes())
+    manifest.setdefault('rbw_hz', 10_000)
+    if any(manifest.get(k) != v for k, v in configuration(args, plan, ports).items()):
+        raise ValueError('Stored grid or receiver configuration differs from this request')
+    completed = manifest['captured_windows']
+    if type(completed) is not int or not 0 <= completed <= len(plan):
+        raise ValueError('Invalid number of committed windows')
+    for index in range(1, completed + 1):
+        folder = args.output / f'{index:04d}'
+        receipt = json.loads((folder / 'capture.json').read_bytes())
+        draft = json.loads((folder / 'session.json').read_bytes())
+        if (hashlib.sha256((folder / 'originals.ndjson').read_bytes()).hexdigest() != receipt['sha256']
+                or receipt['session_id'] != draft['id']):
+            raise ValueError(f'Archive digest mismatch in {folder}')
+    # The same URL can serve a different archive. Before the first commit,
+    # use the interrupted session, or require the very same core instance.
+    last = args.output / f'{max(1, completed):04d}' / 'session.json'
+    if completed or last.exists():
+        draft = json.loads(last.read_bytes())
+        # capture_remaining writes the draft before capture creates the session.
+        if stored_session(node, draft, allow_missing=completed == 0) is not None:
+            return manifest
+    if not manifest.get('runtime') or node.request('/health').get('runtime_instance_id') != manifest['runtime']:
+        raise ValueError('Cannot verify the original archive before the first window')
+    return manifest
+
+
+def acquire(args, node, plan, ports):
     if args.resume:
-        manifest = json.loads(manifest_path.read_bytes())
-        manifest.setdefault('rbw_hz', 10_000)
-        if any(manifest.get(k) != v for k, v in config.items()):
-            raise ValueError('Stored grid or receiver configuration differs from this request')
-        # Even the same URL may now serve a different archive. Bind retries
-        # to a committed session, including on older cores without a runtime ID.
-        completed = manifest['captured_windows']
-        if not 0 <= completed <= len(plan):
-            raise ValueError('Invalid number of committed windows')
-        if completed:
-            last = args.output / f'{completed:04d}' / 'session.json'
-            draft = json.loads(last.read_bytes())
-            stored = node.request('/sessions/' + draft['id'])
-            if stored['id'] != draft['id'] or stored['metadata'] != draft['metadata']:
-                raise ValueError('Resume belongs to a different archive')
+        manifest = resume_manifest(args, node, plan, ports)
     else:
-        manifest = dict(config, run_id=uuid4().hex, captured_windows=0,
+        manifest = dict(configuration(args, plan, ports), run_id=uuid4().hex, captured_windows=0,
                         runtime=node.request('/health').get('runtime_instance_id'))
-        save(manifest_path, manifest)
-    for i, (low, high) in enumerate(plan):
+        save(args.output / 'run.json', manifest)
+    capture_remaining(args, node, plan, ports, manifest)
+
+
+def capture_remaining(args, node, plan, ports, manifest):
+    manifest_path = args.output / 'run.json'
+    for i in range(manifest['captured_windows'], len(plan)):
+        low, high = plan[i]
         folder = args.output / f'{i+1:04d}'
-        if i < manifest['captured_windows']:
-            receipt = json.loads((folder / 'capture.json').read_bytes())
-            draft = json.loads((folder / 'session.json').read_bytes())
-            if (hashlib.sha256((folder / 'originals.ndjson').read_bytes()).hexdigest() != receipt['sha256']
-                    or receipt['session_id'] != draft['id']):
-                raise ValueError(f'Archive digest mismatch in {folder}')
-            continue
         if shutil.disk_usage(args.output).free < 1024 ** 3:
             raise OSError('Less than 1 GiB free for archive and recovery')
         for attempt in range(3):
@@ -322,15 +359,24 @@ def main():
     parser.add_argument('--stop-hz', type=int, default=HIGH)
     parser.add_argument('--rbw-hz', type=int, choices=(10_000, 30_000), default=10_000)
     parser.add_argument('--timeout', type=int, default=90)
-    parser.add_argument('--resume', action='store_true')
-    parser.add_argument('--restore-only', action='store_true', help='Recover the saved RF profile without acquiring')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--resume', action='store_true')
+    mode.add_argument('--restore-only', action='store_true', help='Recover the saved RF profile without acquiring')
     args = parser.parse_args()
     plan = windows(args.start_hz, args.stop_hz)
     node = Node(args.node)
     ports = [args.tiny_port, args.rf_port, args.ar_port]
-    args.output.mkdir(mode=0o700, parents=True, exist_ok=args.resume or args.restore_only)
+    if not (args.resume or args.restore_only):
+        args.output.mkdir(mode=0o700, parents=True)
     with run_lock(args.output), cancellation():
         from tools.receiver_grid_restore import guarded, restore
+        resume = resume_manifest(args, node, plan, ports) if args.resume else None
+        if resume and resume['captured_windows'] == len(plan):
+            profile = json.loads((args.output / 'rf-profile.json').read_bytes())
+            if (profile.get('restored') is True and profile.get('port') == args.rf_port
+                    and profile['before']['profile'] == profile['after']['profile']):
+                print('All windows already captured and RF profile restored', flush=True)
+                return
         if args.resume or args.restore_only:
             # Release interrupted sessions before opening the restore worker.
             for folder in args.output.glob('[0-9][0-9][0-9][0-9]'):
@@ -341,7 +387,10 @@ def main():
             restore(node, args.rf_port, args.output / 'rf-profile.json')
             return
         with guarded(node, args.rf_port, args.output) as args.rf_identity:
-            acquire(args, node, plan, ports)
+            if resume is not None:
+                capture_remaining(args, node, plan, ports, resume)
+            else:
+                acquire(args, node, plan, ports)
 
 
 if __name__ == '__main__':

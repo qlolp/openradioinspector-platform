@@ -13,7 +13,13 @@ import java.util.UUID
 
 internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kind).apply {
     when (kind) {
-        "rf_explorer_survey", "rf_explorer_sweep", "tinysa_rx", "ardv1_range" -> {
+        ZS407_SURVEY -> {
+            put("start_hz", startHz)
+            put("stop_hz", stopHz)
+            put("step_hz", stepHz)
+            put("ultra", ultra)
+        }
+        "rf_explorer_survey", "rf_explorer_sweep", "tinysa_rx", "tinysa_zs407_rx", "ardv1_range" -> {
             if (kind != "rf_explorer_sweep" || startHz != 0L || stopHz != 0L) {
                 put("start_hz", startHz)
                 put("stop_hz", stopHz)
@@ -29,7 +35,7 @@ internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kin
         put("settle_ms", settleMs)
     }
     if (profile == "tinysa") {
-        put("points", points)
+        if (kind != ZS407_SURVEY) put("points", points)
         put("rbw_hz", rbwHz)
     }
 }
@@ -37,6 +43,8 @@ internal fun FieldConfig.nativePlan(): JSONObject = JSONObject().put("kind", kin
 internal data class CommittedSample(
     val frequencies: List<Long>, val values: List<Double>, val unit: String,
     val progress: Long, val total: Long, val receiver: FieldSample?, val id: String, val endedAt: String,
+    val guard: GuardFrame? = null,
+    val recoveredWindows: Long = 0,
 )
 
 /** Accessed only from the service's ordered archive executor. */
@@ -46,6 +54,7 @@ internal class FieldArchive private constructor(
 ) : Closeable {
     private val gpsCoverage = GpsCoverage(SystemClock.elapsedRealtime())
     private var pass = 1L
+    private var recoveredWindows = 0L
     private var dataBytes = 0L
     private val recentFixes = ArrayDeque<Pair<FieldFix, Long>>()
 
@@ -95,6 +104,25 @@ internal class FieldArchive private constructor(
     }
 
     fun gap(reason: String) = appendEvent(envelope("gap").put("reason", reason))
+
+    private fun recoveryGap(
+        recovery: JSONObject, sweepId: String, retryStart: String, points: Int,
+        passNumber: Long, window: Long, total: Long,
+    ): JSONObject {
+        val received = recovery.opt("received")
+        require(recovery.optString("reason") == "short_scan" && recovery.opt("expected") == points &&
+            received is Int && received in 1 until points) { "Не совпадает число точек повторного измерения" }
+        val start = recovery.getString("started_at")
+        val end = recovery.getString("ended_at")
+        val ended = Instant.parse(end)
+        require(Instant.parse(start) <= ended && ended <= Instant.parse(retryStart)) {
+            "Неверный интервал неполного измерения"
+        }
+        return envelope("gap").put("sweep_id", sweepId).put("time_utc", start)
+            .put("started_at", start).put("ended_at", end)
+            .put("reason", "Проход $passNumber, окно $window из $total. " +
+                "Неполный свип, получено $received из $points точек. Повторное измерение успешно.")
+    }
 
     fun gpsTimeout(): Boolean {
         if (!gpsCoverage.check(SystemClock.elapsedRealtime())) return false
@@ -158,18 +186,39 @@ internal class FieldArchive private constructor(
         (survey ?: context).put("pass_id", "$streamId-$measuredPass")
         val unit = source.getString("level_unit")
         require(frequencies.isNotEmpty() && frequencies.size == values.size) { "Invalid native sample geometry" }
-        val rawMeasurement = source.toString()
-        val bytes = rawMeasurement.toByteArray().size + 64L // largest V1 measurement envelope, including LF
-        require(bytes <= FieldExporter.maxLine) { "Измерение превышает размер строки V1" }
-        admit(bytes)
-        db.insertOrThrow(if (receiver) "observations" else "sweeps", null, ContentValues().apply {
-            put("id", id)
-            put("fix_id", fixId)
-            put("json", rawMeasurement)
-        })
+        val guarding = config.guardLearn > 0
+        val recovery = if (config.kind == ZS407_SURVEY && context.has("scan_recovery")) {
+            require(guarding)
+            context.getJSONObject("scan_recovery")
+        } else null
+        if (guarding) db.beginTransaction()
+        val guard = try {
+            val frame = if (guarding) GuardStore.record(db, config, source, frequencies,
+                progress, total, measuredPass, id, utc) else null
+            // The failed attempt is a gap linked to the successful sweep, never a second guard step.
+            if (recovery != null) {
+                appendEvent(recoveryGap(recovery, id, interval.getString("started_at"), frequencies.size,
+                    measuredPass, progress, total))
+            }
+            val rawMeasurement = source.toString()
+            val bytes = rawMeasurement.toByteArray().size + 64L // largest V1 measurement envelope, including LF
+            require(bytes <= FieldExporter.maxLine) { "Измерение превышает размер строки V1" }
+            admit(bytes)
+            db.insertOrThrow(if (receiver) "observations" else "sweeps", null, ContentValues().apply {
+                put("id", id)
+                put("fix_id", fixId)
+                put("json", rawMeasurement)
+            })
+            if (guarding) db.setTransactionSuccessful()
+            frame
+        } finally {
+            if (guarding) db.endTransaction()
+        }
+        if (recovery != null) recoveredWindows++
         if (progress == total) pass = measuredPass + 1
         return CommittedSample(frequencies, values, unit, progress, total,
-            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null, id, utc)
+            if (receiver) FieldSample(frequencies.single(), values.single(), utc, id, fixId) else null,
+            id, utc, guard, recoveredWindows)
     }
 
     fun finish(interruption: String?) {
@@ -215,6 +264,8 @@ internal class FieldArchive private constructor(
             require(dataLimit in 0..DATA_LIMIT)
             val plan = config.nativePlan().put("baud", config.checkedBaud())
                 .put("gps", config.gps).put("continuous", config.continuous)
+            if (config.guardLearn > 0) plan.put("guard_learn", config.guardLearn)
+                .put("guard_margin_db", config.guardMarginDb)
             require(plan.toString().toByteArray().size + JSONObject.quote(device.label).toByteArray().size < 256 * 1024 - 4096) {
                 "Конфигурация превышает лимит манифеста V1"
             }
@@ -235,6 +286,7 @@ internal class FieldArchive private constructor(
                     }
                     db.execSQL("CREATE TABLE events(seq INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, json TEXT NOT NULL)")
                     db.execSQL("CREATE INDEX events_kind ON events(kind,seq)")
+                    if (config.guardLearn > 0) GuardStore.create(db)
                     db.insertOrThrow("sessions", null, ContentValues().apply {
                         put("id", id)
                         put("stream_id", streamId)

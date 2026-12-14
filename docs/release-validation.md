@@ -15,6 +15,7 @@ Pandoc собирает страницы конфиденциальности и
 
 ```sh
 python -m pip install --require-hashes -r requirements/core.lock
+python -m pip install --require-hashes --no-deps -r requirements/gitea-native-tools.lock
 python -m pip install --no-deps '.[serial,test]'
 python -m tests.run_release_checks --report-dir release-reports
 ```
@@ -79,6 +80,14 @@ Workflow в `.github/workflows/windows-core.yml` проверяет точный
 а не неявный результат объединения веток. Он использует закреплённые SHA
 официальных actions, read-only repository permissions и не сохраняет Git
 credentials. Матрица включает Linux, Windows и macOS.
+
+Для Python 3.10 на Windows и macOS матрица создаёт отдельное окружение
+CPython 3.10.22 через uv из `requirements/ci-uv.lock`. В старых сборках SQLite
+при `trusted_schema=OFF` не открываются архивы с индексами на `json_extract`.
+Во всех трёх заданиях Python 3.10 проверяем Tk и создание такого индекса
+до тестов. Защита чтения архива остаётся включённой. При сравнении отчётов
+поле `archive_schema` указывает версию базы. Для синтетического профиля
+по-прежнему обязательны 128 исходных свипов по 290 точек.
 
 На POSIX ожидается полный Python/Node/Tk набор без пропусков. На Windows
 допустимы только явно перечисленные тесты POSIX PTY и permission bits.

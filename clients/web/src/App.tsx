@@ -1,4 +1,5 @@
 import { t, useLocale } from './i18n';
+import { StationGuide } from './StationGuide';
 import { LocaleControls } from './LocaleControls';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
@@ -6,8 +7,9 @@ import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { Prepare } from './Prepare';
+import { Zs407Receive } from './Zs407Receive';
 import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
-import { eventGapText, preparationReady } from './station';
+import { eventGapText, preparationReady, stationReception } from './station';
 import { BaselineCounts, sourceNames } from './DutySetup';
 import {
   EventReceiverPanorama,
@@ -35,7 +37,7 @@ import { AlertBanner } from './AlertBanner';
 import { EventSidePanel } from './EventSidePanel';
 import { SettingsHub } from './SettingsHub';
 import { isUnauthorizedCandidate } from './signal-id';
-import { remember, save, useDesk, type Desk } from './useDesk';
+import { remember, save, useDeskController, useLiveDesk, type Desk } from './useDesk';
 import type { Connection } from './transport';
 import type { DisplaySweep, MonitoringEvent, Observation, Sweep } from './types';
 
@@ -357,29 +359,53 @@ function AllowedPanel({ desk }: { desk: Desk }) {
   );
 }
 
-export function App({
-  transport,
-  onConnectionSettings,
-  localWindows = false,
-  connectionLabel,
-  readOnly = false,
-}: {
+type AppProps = {
   transport: Connection;
   readOnly?: boolean;
   onConnectionSettings?: () => void;
   localWindows?: boolean;
   connectionLabel?: string;
-}) {
-  useLocale();
+};
+export function App(props: AppProps) {
+  const { transport, readOnly = false } = props;
   const [requestedWorkspace, setWorkspace] = useState(() =>
     readOnly ? 'rf-explorer' : remember('workspace', 'monitoring'),
   );
   const [rfSelection, setRfSelection] = useState(() => remember('rf-explorer-session', ''));
-  const desk = useDesk(
+  const controller = useDeskController(
     transport,
     requestedWorkspace === 'rf-explorer' ? rfSelection : undefined,
     readOnly,
   );
+  return (
+    <Workspace
+      {...props}
+      controller={controller}
+      requestedWorkspace={requestedWorkspace}
+      setWorkspace={setWorkspace}
+      setRfSelection={setRfSelection}
+    />
+  );
+}
+
+function Workspace({
+  transport,
+  onConnectionSettings,
+  localWindows = false,
+  connectionLabel,
+  readOnly = false,
+  controller,
+  requestedWorkspace,
+  setWorkspace,
+  setRfSelection,
+}: AppProps & {
+  controller: ReturnType<typeof useDeskController>;
+  requestedWorkspace: string;
+  setWorkspace: (value: string) => void;
+  setRfSelection: (value: string) => void;
+}) {
+  const locale = useLocale();
+  const desk = useLiveDesk(controller);
   const tripleAvailable =
     desk.capabilities?.features.three_source_duty === true &&
     desk.capabilities?.features.duty_evidence === true;
@@ -393,7 +419,7 @@ export function App({
   const availableRf = rfExplorerAvailable(desk.capabilities?.features);
   const [theme, setTheme] = useState(() => remember('theme', 'system'));
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [displayPaused, setDisplayPaused] = useState(false);
+  const [pausedPlot, setPausedPlot] = useState<{ scope: string; rows: DisplaySweep[] }>();
   const [soundEnabled, setSoundEnabled] = useState(() => remember('alert-sound', '1') !== '0');
   const [eventsCollapsed, setEventsCollapsed] = useState(false);
   const [unread, setUnread] = useState<Set<string>>(() => new Set());
@@ -417,15 +443,10 @@ export function App({
   const audio = useRef<HTMLAudioElement>(null),
     dialogGeneration = useRef(0),
     dialogAbort = useRef(new AbortController());
-  const pausedRows = useRef<DisplaySweep[]>([]);
   const p = desk.project;
   const receiverOnly = p?.primary_source_kind === 'ardv1',
     rfPrimary = p?.primary_source_kind === 'rf_explorer';
-  const analyzerWorker = desk.guard?.workers.find(
-    (worker) =>
-      worker.stream_id === p?.analyzer_stream_id &&
-      (!worker.session_id || worker.session_id === p?.active_session_id),
-  );
+  const { analyzerWorker, receiverWorker, primaryInterrupted } = stationReception(desk.guard);
   const rfSavedRows = useMemo(
     () =>
       rfPrimary
@@ -437,7 +458,7 @@ export function App({
         : undefined,
     [desk.live.rows, rfPrimary, p?.active_session_id, p?.primary_stream_id, p?.analyzer_stream_id],
   );
-  const scanBands = scanChoices(desk.live.rows, p);
+  const scanBands = useMemo(() => scanChoices(desk.live.rows, p), [desk.live.rows, p]);
   const selectedBand = scanBands.some((b) => b.key === scanBand)
     ? scanBand
     : (scanBands[0]?.key ?? '');
@@ -452,17 +473,34 @@ export function App({
       ? desk.live.rows.filter((row) => scanKey(row) === selectedBand)
       : desk.live.rows;
   }, [selectedBand, desk.live.rows, rfSavedRows, analyzerWorker]);
-  const displayRows = useMemo(() => {
-    if (!displayPaused) pausedRows.current = liveRows;
-    return displayPaused ? pausedRows.current : liveRows;
-  }, [displayPaused, liveRows]);
+  // Freeze the selected plot only. Never carry measurements to another project,
+  // instrument session, search or scan band when the operator switches context.
+  const plotScope = JSON.stringify([
+    desk.connectionVersion,
+    desk.projectId,
+    p?.active_session_id,
+    desk.rfActive,
+    desk.search?.session_id,
+    selectedBand,
+  ]);
+  const displayPaused = pausedPlot?.scope === plotScope;
+  const displayRows = displayPaused ? pausedPlot.rows : liveRows;
+  function setDisplayPaused(paused: boolean) {
+    setPausedPlot(paused ? { scope: plotScope, rows: liveRows } : undefined);
+  }
+  useEffect(() => {
+    setPausedPlot((previous) => (previous?.scope === plotScope ? previous : undefined));
+  }, [plotScope]);
   const planBand = p?.scan_plan?.config.bands.find(
     (band) => JSON.stringify([p.scan_plan!.id, band.id]) === selectedBand,
   );
-  const bandRange =
-    planBand?.step_hz === 10000
-      ? { low: Number(planBand.start_hz), high: Number(planBand.stop_hz) }
-      : undefined;
+  const bandRange = useMemo(
+    () =>
+      planBand?.step_hz === 10000
+        ? { low: Number(planBand.start_hz), high: Number(planBand.stop_hz) }
+        : undefined,
+    [planBand],
+  );
   const originalTable = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const table = originalTable.current;
@@ -491,33 +529,47 @@ export function App({
   const unavailable = desk.live.unsupported,
     latest = unavailable ? undefined : displayRows.at(-1),
     receiver = desk.live.observation;
-  const receiverWorker = desk.guard?.workers.find(
-    (worker) => worker.stream_id === p?.receiver_stream_id,
-  );
   const receiverSettings = receiverWorker?.current;
   const actualFrequency = receiverSettings?.observed_frequency_hz;
   const requestedFrequency = receiverSettings?.requested_frequency_hz;
   const coverageBand = coverageBands(analyzerWorker).find((band) => band.id === planBand?.id);
   const survey = rfPrimary ? latest?.rf_explorer?.survey : undefined;
-  const fullWaterfallRange = survey ? { low: survey.start_hz, high: survey.stop_hz } : bandRange;
-  const waterfallRange =
-    fullWaterfallRange ??
-    (latest && {
-      low: latest.frequencies_hz[0],
-      high: latest.frequencies_hz.at(-1)!,
-    });
-  const waterfall = (
-    <>
-      <div className="waterfall-title">
-        <h3>{t('Waterfall')}</h3>
-        {waterfallRange && (
-          <span>
-            {hz(waterfallRange.low)} – {hz(waterfallRange.high)}
-          </span>
-        )}
-      </div>
-      <Waterfall key={selectedBand} rows={displayRows} band={fullWaterfallRange} />
-    </>
+  // A receiver observation also advances the global sequence. Only a new
+  // display buffer, presentation receipt, range or locale affects these plots.
+  const fullWaterfallRange = useMemo(
+    () => (survey ? { low: survey.start_hz, high: survey.stop_hz } : bandRange),
+    [survey, bandRange],
+  );
+  const waterfall = useMemo(() => {
+    const waterfallRange =
+      fullWaterfallRange ??
+      (latest && {
+        low: latest.frequencies_hz[0],
+        high: latest.frequencies_hz.at(-1)!,
+      });
+    return (
+      <>
+        <div className="waterfall-title">
+          <h3>{t('Waterfall')}</h3>
+          {waterfallRange && (
+            <span>
+              {hz(waterfallRange.low)} – {hz(waterfallRange.high)}
+            </span>
+          )}
+        </div>
+        <Waterfall key={selectedBand} rows={displayRows} band={fullWaterfallRange} />
+      </>
+    );
+  }, [fullWaterfallRange, latest, displayRows, selectedBand, locale]);
+  const liveSpectrum = useMemo(
+    () => (
+      <Spectrum
+        sweep={latest}
+        liveSources={{ rows: displayRows, presentation }}
+        belowPlot={!bandRange && waterfall}
+      />
+    ),
+    [latest, displayRows, presentation, bandRange, waterfall],
   );
   const setScreen = (value: string) => {
     if (readOnly && !['rf-explorer', 'three-instrument'].includes(value)) return;
@@ -882,113 +934,406 @@ export function App({
           ['stop_failed', 'coverage_lost', 'sleep', 'sleep_gap', 'manual_hold'].includes(dutyStatus)
         ? t(dutyStatus)
         : titleCase(p?.state || t('unavailable'));
-  const header = (
-    <>
-      <a className="skip-link" href="#main">
-        {t('Skip to workspace')}
-      </a>
-      <header className="station-header">
-        <div className="topbar">
-          <a
-            className="brand"
-            href="/modern/"
-            aria-label={t('OpenRadioInspector home')}
-            onClick={(event) => {
-              if (transport.native) {
-                event.preventDefault();
-                setScreen('monitoring');
-              }
-            }}
-          >
-            <span className="brand-mark" aria-hidden="true">
-              ◈
-            </span>
-            <span>
-              {t('OPENRADIO')}
-              <span className="brand-light">{t('INSPECTOR')}</span>
-            </span>
-          </a>
-          <div className="topbar-right">
-            <LocaleControls />
-            <span className="node-pill">
-              <span className={'dot ' + (desk.health ? 'ok' : 'warn')} />
-              {connectionLabel && (
-                <span className="node-address" title={connectionLabel}>
-                  {connectionLabel}
-                </span>
-              )}
-              {desk.health ? t('Core online') : t('Connecting core')}
-            </span>
-            <label className="theme-select">
-              <span className="sr-only">{t('Theme')}</span>
-              <select value={theme} onChange={(e) => setTheme(e.target.value)}>
-                <option value="system">{t('System')}</option>
-                <option value="dark">{t('Dark')}</option>
-                <option value="light">{t('Light')}</option>
-              </select>
-            </label>
-            <button
-              className="text-button"
-              data-testid="open-settings"
-              aria-keyshortcuts="Control+, Meta+,"
-              onClick={() => setSettingsOpen(true)}
+  const header = useMemo(
+    () => (
+      <>
+        <a className="skip-link" href="#main">
+          {t('Skip to workspace')}
+        </a>
+        <header className="station-header">
+          <div className="topbar">
+            <a
+              className="brand"
+              href="/modern/"
+              aria-label={t('OpenRadioInspector home')}
+              onClick={(event) => {
+                if (transport.native) {
+                  event.preventDefault();
+                  setScreen('monitoring');
+                }
+              }}
             >
-              {t('Settings')}
-            </button>
-            {onConnectionSettings && (
-              <button className="text-button" onClick={onConnectionSettings}>
-                {t('Connection settings')}
-              </button>
-            )}
-            <a className="legacy-link" href="/" onClick={legacy}>
-              {t('Legacy UI ↗')}
+              <span className="brand-mark" aria-hidden="true">
+                ◈
+              </span>
+              <span>
+                {t('OPENRADIO')}
+                <span className="brand-light">{t('INSPECTOR')}</span>
+              </span>
             </a>
+            <div className="topbar-right">
+              <LocaleControls />
+              <span className="node-pill">
+                <span className={'dot ' + (desk.health ? 'ok' : 'warn')} />
+                {connectionLabel && (
+                  <span className="node-address" title={connectionLabel}>
+                    {connectionLabel}
+                  </span>
+                )}
+                {desk.health ? t('Core online') : t('Connecting core')}
+              </span>
+              <label className="theme-select">
+                <span className="sr-only">{t('Theme')}</span>
+                <select value={theme} onChange={(e) => setTheme(e.target.value)}>
+                  <option value="system">{t('System')}</option>
+                  <option value="dark">{t('Dark')}</option>
+                  <option value="light">{t('Light')}</option>
+                </select>
+              </label>
+              <button
+                className="text-button"
+                data-testid="open-settings"
+                aria-keyshortcuts="Control+, Meta+,"
+                onClick={() => setSettingsOpen(true)}
+              >
+                {t('Settings')}
+              </button>
+              {onConnectionSettings && (
+                <button className="text-button" onClick={onConnectionSettings}>
+                  {t('Connection settings')}
+                </button>
+              )}
+              <a className="legacy-link" href="/" onClick={legacy}>
+                {t('Legacy UI ↗')}
+              </a>
+            </div>
+          </div>
+          <div
+            className="workspace-bar"
+            title={desk.rfActive ? undefined : t('Local view · global guard state')}
+          >
+            <nav aria-label={t('Workspace')}>
+              {!readOnly && (
+                <>
+                  <button
+                    aria-keyshortcuts="Alt+M"
+                    aria-pressed={workspace === 'monitoring'}
+                    onClick={() => setScreen('monitoring')}
+                  >
+                    {t('Monitoring')}
+                  </button>
+                  <button
+                    aria-keyshortcuts="Alt+R"
+                    aria-pressed={workspace === 'research'}
+                    onClick={() => setScreen('research')}
+                  >
+                    {t('Research')}
+                  </button>
+                </>
+              )}
+              {tripleAvailable && (
+                <button
+                  aria-pressed={workspace === 'three-instrument'}
+                  onClick={() => setScreen('three-instrument')}
+                >
+                  {t('Three-instrument desk')}
+                </button>
+              )}
+              {availableRf && (
+                <button aria-pressed={desk.rfActive} onClick={() => setScreen('rf-explorer')}>
+                  RF Explorer
+                </button>
+              )}
+            </nav>
+            {!desk.rfActive && (
+              <span className="workspace-note">{t('Local view · global guard state')}</span>
+            )}
+            <span className="shortcut">{t('Alt M / Alt R')}</span>
+          </div>
+        </header>
+      </>
+    ),
+    [
+      controller,
+      locale,
+      workspace,
+      theme,
+      connectionLabel,
+      transport,
+      readOnly,
+      onConnectionSettings,
+    ],
+  );
+  // These panels read controller fields, not the high-rate spectrum stream.
+  // Reuse their elements across live publications without unmounting forms
+  // or blocking their own timers, state updates or outstanding API requests.
+  const researchPanels = useMemo(
+    () => (
+      <>
+        {' '}
+        <Recovery desk={desk} />
+        {!receiverOnly && (
+          <section hidden={workspace !== 'research'} aria-label={t('Research workspace')}>
+            <Research
+              active={workspace === 'research'}
+              pairedEvent={selectedEvent || ''}
+              setPairedEvent={setSelectedEvent}
+              desk={desk}
+              openOriginal={(id) => {
+                void openOriginal(id);
+              }}
+            />
+          </section>
+        )}
+      </>
+    ),
+    [controller, locale, workspace, selectedEvent],
+  );
+  const preparationPanels = useMemo(
+    () => (
+      <section hidden={workspace !== 'monitoring'} aria-label={t('Monitoring workspace')}>
+        <div className="preparation-grid" id="receive-preparation" tabIndex={-1}>
+          <PreparationPanel desk={desk} />
+          {!receiverOnly && !rfPrimary && <ScanPlan desk={desk} />}
+          <AllowedPanel desk={desk} />
+          <PrivateBackupStatus api={desk.api} />
+          <section className="panel">
+            <h2>{t('Diagnostics')}</h2>
+            <a href={transport.native ? './renderer-lab.html' : '/modern/renderer-lab.html'}>
+              {t('Renderer experiment')}
+            </a>
+          </section>
+        </div>
+      </section>
+    ),
+    [controller, locale, workspace, transport.native],
+  );
+  // Keep the observation stream out of the event list and the storage
+  // report. Their commands and status change with the controller.
+  const eventPanel = useMemo(
+    () =>
+      workspace === 'monitoring' && (
+        <EventSidePanel
+          desk={desk}
+          selected={selectedEvent}
+          event={event}
+          unread={unread}
+          collapsed={eventsCollapsed}
+          setCollapsed={setEventsCollapsed}
+          open={(item) => void openEvent(item)}
+          close={() => closeEvent()}
+          disposition={disposition}
+          setDisposition={setDisposition}
+          comment={comment}
+          setComment={setComment}
+          onReview={reviewEvent}
+          sourceLocation={sourceLocation}
+          eventSourceError={eventSourceError}
+          onOriginal={() => void eventOriginal()}
+          onPlayAudio={() => void playAudio()}
+          audioUrl={audioUrl}
+          audioError={audioError}
+          audioRef={audio}
+          transport={transport}
+          historyOverlayId={historyOverlayId}
+          setHistoryOverlayId={setHistoryOverlayId}
+          decodedVerified={
+            !!receiverSettings?.frequency_readback && receiverSettings.frequency_readback === true
+          }
+        />
+      ),
+    [
+      controller,
+      locale,
+      workspace,
+      selectedEvent,
+      event,
+      unread,
+      eventsCollapsed,
+      disposition,
+      comment,
+      sourceLocation,
+      eventSourceError,
+      audioUrl,
+      audioError,
+      transport,
+      historyOverlayId,
+    ],
+  );
+
+  const receiverPanel = useMemo(
+    () =>
+      (!p || !!p.receiver_stream_id) && (
+        <Panel
+          title={t('AR-DV1')}
+          eyebrow={t(receiverOnly ? 'PRIMARY INSTRUMENT' : 'INDEPENDENT RECEIVER')}
+          aside={
+            <span className={'badge ' + (receiverWorker?.alive ? 'good' : '')}>
+              {receiverWorker?.alive
+                ? t('Receiving')
+                : titleCase(receiverWorker?.state || 'unavailable')}
+            </span>
+          }
+        >
+          <small>{t('Last saved receiver frequency')}</small>
+          <div className="receiver-frequency mono">{hz(receiver?.frequency_hz)}</div>
+          {receiverSettings && (requestedFrequency != null || receiverSettings.frequency_source) ? (
+            <dl className="status-list receiver-readback">
+              <div>
+                <dt>{t('Requested target')}</dt>
+                <dd>
+                  {hz(
+                    typeof requestedFrequency === 'number' || typeof requestedFrequency === 'bigint'
+                      ? requestedFrequency
+                      : undefined,
+                  )}{' '}
+                  · {String(receiverSettings.requested_mode ?? '—')}
+                </dd>
+              </div>
+              <div>
+                <dt>{t('Receiver readback')}</dt>
+                <dd>
+                  {receiverSettings.frequency_readback === true &&
+                  (typeof actualFrequency === 'number' || typeof actualFrequency === 'bigint')
+                    ? hz(actualFrequency) + ' · ' + (receiverSettings.observed_mode ?? '—')
+                    : t('Unavailable')}
+                </dd>
+              </div>
+            </dl>
+          ) : null}
+          <div className="receiver-stats">
+            <div>
+              <small>{t('MODE')}</small>
+              <strong>{receiver?.mode || '—'}</strong>
+            </div>
+            <div>
+              <small>{t('RAW LEVEL')}</small>
+              <strong className="mono">
+                {receiver?.level ?? '—'}{' '}
+                <small>{receiver?.level_unit ? t(receiver.level_unit) : ''}</small>
+              </strong>
+            </div>
+            <div>
+              <small>{t('SQUELCH')}</small>
+              <strong>
+                {receiver?.squelch_open == null
+                  ? t('Unknown')
+                  : receiver.squelch_open
+                    ? t('Open')
+                    : t('Closed')}
+              </strong>
+            </div>
+            <div>
+              <small>{t('INVESTIGATION')}</small>
+              <strong>
+                {desk.guard
+                  ? t(desk.guard.receiver_busy ? 'In progress' : 'Idle')
+                  : t('Unavailable')}
+              </strong>
+            </div>
+          </div>
+          <p className="muted">
+            {t('S-meter counts retain their original unit. No dBm conversion is applied.')}
+          </p>
+          <div className="device-footer">
+            <span className="mono">
+              {receiverWorker?.measurements ?? '—'}
+              {' ' + t('observations')}
+            </span>
+            <span>{receiverWorker?.adapter || t('No active worker')}</span>
+          </div>
+          {receiverWorker?.last_error && <p className="error-text">{receiverWorker.last_error}</p>}
+          {receiverOnly && (
+            <ReceiverHold
+              key={JSON.stringify([desk.connectionVersion, p.id, p.active_session_id])}
+              desk={desk}
+            />
+          )}
+        </Panel>
+      ),
+    [controller, locale, receiver],
+  );
+  const stationPanel = useMemo(
+    () => <StationStatus desk={desk} analyzer={receiverOnly ? receiverWorker : analyzerWorker} />,
+    [controller, locale],
+  );
+  const projectPanel = useMemo(
+    () => (
+      <div className="station-context">
+        <div className="page-heading">
+          <div>
+            <h1 data-testid="workspace-heading">{t('Spectrum desk')}</h1>
+          </div>
+          <div className="actions">
+            <button
+              className="primary"
+              onClick={() => setWizard('new')}
+              disabled={desk.busy || !desk.connected}
+            >
+              {t('＋ Prepare project')}
+            </button>
+            {!readOnly && <Zs407Receive key={desk.connectionVersion} desk={desk} />}
           </div>
         </div>
-        <div
-          className="workspace-bar"
-          title={desk.rfActive ? undefined : t('Local view · global guard state')}
-        >
-          <nav aria-label={t('Workspace')}>
-            {!readOnly && (
-              <>
-                <button
-                  aria-keyshortcuts="Alt+M"
-                  aria-pressed={workspace === 'monitoring'}
-                  onClick={() => setScreen('monitoring')}
-                >
-                  {t('Monitoring')}
-                </button>
-                <button
-                  aria-keyshortcuts="Alt+R"
-                  aria-pressed={workspace === 'research'}
-                  onClick={() => setScreen('research')}
-                >
-                  {t('Research')}
-                </button>
-              </>
-            )}
-            {tripleAvailable && (
-              <button
-                aria-pressed={workspace === 'three-instrument'}
-                onClick={() => setScreen('three-instrument')}
-              >
-                {t('Three-instrument desk')}
-              </button>
-            )}
-            {availableRf && (
-              <button aria-pressed={desk.rfActive} onClick={() => setScreen('rf-explorer')}>
-                RF Explorer
-              </button>
-            )}
-          </nav>
-          {!desk.rfActive && (
-            <span className="workspace-note">{t('Local view · global guard state')}</span>
-          )}
-          <span className="shortcut">{t('Alt M / Alt R')}</span>
+        <div className="project-strip">
+          <label>
+            {t('Project')}
+            <select
+              aria-label={t('Project')}
+              id="station-project"
+              data-testid="project-select"
+              disabled={desk.busy}
+              value={desk.projectId}
+              onChange={(e) => desk.setProjectId(e.target.value)}
+            >
+              <option value="">{t('Choose a monitoring project')}</option>
+              {desk.projects.map((project) => (
+                <option key={project.id} value={project.id}>
+                  {project.name}
+                </option>
+              ))}
+            </select>
+          </label>
+          <div className="project-meta">
+            <strong>{p?.site || t('Select or prepare a project')}</strong>
+            <small>
+              {p?.active_session_id
+                ? t('Session') + ' ' + p.active_session_id
+                : t('Selection stays on this client')}
+            </small>
+          </div>
+          <div className="actions">
+            <button
+              className="icon-button"
+              aria-label={t('Previous projects')}
+              disabled={desk.busy || !desk.projectsHistory.length}
+              onClick={() => void desk.previousProjects()}
+            >
+              ←
+            </button>
+            <button
+              className="icon-button"
+              aria-label={t('Next projects')}
+              disabled={desk.busy || !desk.projectsCursor}
+              onClick={() => void desk.nextProjects()}
+            >
+              →
+            </button>
+          </div>
         </div>
-      </header>
-    </>
+      </div>
+    ),
+    [controller, locale, readOnly],
+  );
+  const alertBanner = useMemo(
+    () => (
+      <AlertBanner
+        events={desk.events}
+        soundEnabled={soundEnabled}
+        onOpen={(item) => {
+          setScreen('monitoring');
+          void openEvent(item);
+        }}
+        onAck={(ids) =>
+          setUnread((previous) => {
+            const next = new Set(previous);
+            for (const id of ids) next.delete(id);
+            return next;
+          })
+        }
+      />
+    ),
+    [controller, locale, soundEnabled, readOnly],
   );
   if (readOnly && !desk.rfActive && !(workspace === 'three-instrument' && tripleAvailable))
     return (
@@ -1040,102 +1385,22 @@ export function App({
     <div className="app-shell">
       {header}
       <main id="main">
-        <div className="station-context">
-          <div className="page-heading">
-            <div>
-              <h1 data-testid="workspace-heading">{t('Spectrum desk')}</h1>
-            </div>
-            <button
-              className="primary"
-              onClick={() => setWizard('new')}
-              disabled={desk.busy || !desk.connected}
-            >
-              {t('＋ Prepare project')}
-            </button>
-          </div>
-          <div className="project-strip">
-            <label>
-              {t('Project')}
-              <select
-                aria-label={t('Project')}
-                data-testid="project-select"
-                disabled={desk.busy}
-                value={desk.projectId}
-                onChange={(e) => desk.setProjectId(e.target.value)}
-              >
-                <option value="">{t('Choose a monitoring project')}</option>
-                {desk.projects.map((project) => (
-                  <option key={project.id} value={project.id}>
-                    {project.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <div className="project-meta">
-              <strong>{p?.site || t('Select or prepare a project')}</strong>
-              <small>
-                {p?.active_session_id
-                  ? t('Session') + ' ' + p.active_session_id
-                  : t('Selection stays on this client')}
-              </small>
-            </div>
-            <div className="actions">
-              <button
-                className="icon-button"
-                aria-label={t('Previous projects')}
-                disabled={desk.busy || !desk.projectsHistory.length}
-                onClick={() => void desk.previousProjects()}
-              >
-                ←
-              </button>
-              <button
-                className="icon-button"
-                aria-label={t('Next projects')}
-                disabled={desk.busy || !desk.projectsCursor}
-                onClick={() => void desk.nextProjects()}
-              >
-                →
-              </button>
-            </div>
-          </div>
-        </div>
-        <div className="station-indicators" aria-label={t('Station indicators')}>
-          <span className={'indicator ' + (desk.health ? 'ok' : 'warn')}>
-            {t('Core')}: {desk.health ? t('online') : t('connecting')}
-          </span>
-          <span
-            className={
-              'indicator ' + (analyzerWorker?.alive || receiverWorker?.alive ? 'ok' : 'warn')
-            }
-          >
-            {t('Receive')}:{' '}
-            {analyzerWorker?.alive || receiverWorker?.alive ? t('active') : t('idle')}
-          </span>
-          <span className={'indicator ' + (desk.storage ? 'ok' : 'warn')}>
-            {t('Archive')}: {desk.storage ? t('ready') : t('unknown')}
-          </span>
-          <span className={'indicator ' + (desk.guard?.active ? 'ok' : 'warn')}>
-            {t('Guard')}: {desk.guard?.active ? t('armed') : t('stopped')}
-          </span>
-          <span className={'indicator ' + (displayPaused ? 'warn' : latest ? 'ok' : 'warn')}>
-            {t('Display')}: {displayPaused ? t('paused') : latest ? t('live') : t('waiting')}
-          </span>
-        </div>
-        <AlertBanner
-          events={desk.events}
-          soundEnabled={soundEnabled}
-          onOpen={(item) => {
-            setScreen('monitoring');
-            void openEvent(item);
+        {projectPanel}
+        <StationGuide
+          desk={desk}
+          display={{
+            measurement: receiverOnly ? receiver : latest,
+            transport: desk.live.state,
+            paused: displayPaused,
           }}
-          onAck={(ids) =>
-            setUnread((previous) => {
-              const next = new Set(previous);
-              for (const id of ids) next.delete(id);
-              return next;
-            })
-          }
+          onNew={() => setWizard('new')}
+          onResume={() => setDisplayPaused(false)}
+          onChecks={() => {
+            setScreen('monitoring');
+            document.getElementById('receive-preparation')?.focus();
+          }}
         />
+        {alertBanner}
         <div className={'guard-strip ' + (desk.guard?.active ? 'guard-active' : '')}>
           <div className="guard-label">
             <span
@@ -1152,7 +1417,9 @@ export function App({
           <div className="coverage">
             <strong>
               {coverage === 'wide'
-                ? t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
+                ? primaryInterrupted
+                  ? t('Broad coverage interrupted')
+                  : t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
                 : coverage === 'narrow'
                   ? t('Narrow search · broad coverage paused')
                   : t('Coverage: {state}', { state: titleCase(coverage) })}
@@ -1174,7 +1441,7 @@ export function App({
             <button
               className="text-button"
               disabled={desk.busy}
-              onClick={() => setDisplayPaused((value) => !value)}
+              onClick={() => setDisplayPaused(!displayPaused)}
             >
               {displayPaused ? t('Resume display') : t('Pause display')}
             </button>
@@ -1200,6 +1467,7 @@ export function App({
                 !desk.preflight?.ready ||
                 !desk.preflight?.baseline_ready
               }
+              id="station-arm"
               onClick={() => void desk.command('arm')}
             >
               {t('Arm guard')}
@@ -1215,23 +1483,11 @@ export function App({
         </div>
         {!(rfFailure && desk.action.state === 'Error' && desk.action.text.includes(rfFailure)) &&
           actionStatus}
-        <Recovery desk={desk} />
-        {!receiverOnly && (
-          <section hidden={workspace !== 'research'} aria-label={t('Research workspace')}>
-            <Research
-              active={workspace === 'research'}
-              pairedEvent={selectedEvent || ''}
-              setPairedEvent={setSelectedEvent}
-              desk={desk}
-              openOriginal={(id) => {
-                void openOriginal(id);
-              }}
-            />
-          </section>
-        )}
+        {researchPanels}
         <div className="live-grid">
           {receiverOnly ? (
             <ReceiverPanorama
+              paused={displayPaused}
               key={JSON.stringify([
                 desk.connectionVersion,
                 p?.active_session_id,
@@ -1250,6 +1506,7 @@ export function App({
                 <SweepDisplayBadge
                   sweep={unavailable ?? latest}
                   worker={analyzerWorker}
+                  paused={displayPaused}
                   running={
                     !!desk.guard?.active || !!desk.search?.active || p?.state === 'collecting'
                   }
@@ -1274,7 +1531,7 @@ export function App({
                     session={p.active_session_id}
                     stream={p.primary_stream_id}
                     running={!!analyzerWorker?.alive}
-                    paused={false}
+                    paused={displayPaused}
                     bookmarks={desk.capabilities.features.frequency_bookmarks === true}
                     readOnly={readOnly}
                     hold={rfHold}
@@ -1376,11 +1633,7 @@ export function App({
                       )}
                     </>
                   )}
-                  <Spectrum
-                    sweep={latest}
-                    liveSources={{ rows: displayRows, presentation }}
-                    belowPlot={!bandRange && waterfall}
-                  />
+                  {liveSpectrum}
                 </>
               )}
               <div
@@ -1430,146 +1683,12 @@ export function App({
             </Panel>
           )}
           <div className="side-stack">
-            {workspace === 'monitoring' && (
-              <EventSidePanel
-                desk={desk}
-                selected={selectedEvent}
-                event={event}
-                unread={unread}
-                collapsed={eventsCollapsed}
-                setCollapsed={setEventsCollapsed}
-                open={(item) => void openEvent(item)}
-                close={() => closeEvent()}
-                disposition={disposition}
-                setDisposition={setDisposition}
-                comment={comment}
-                setComment={setComment}
-                onReview={reviewEvent}
-                sourceLocation={sourceLocation}
-                eventSourceError={eventSourceError}
-                onOriginal={() => void eventOriginal()}
-                onPlayAudio={() => void playAudio()}
-                audioUrl={audioUrl}
-                audioError={audioError}
-                audioRef={audio}
-                transport={transport}
-                historyOverlayId={historyOverlayId}
-                setHistoryOverlayId={setHistoryOverlayId}
-                decodedVerified={
-                  !!receiverSettings?.frequency_readback &&
-                  receiverSettings.frequency_readback === true
-                }
-              />
-            )}
-            {(!p || !!p.receiver_stream_id) && (
-              <Panel
-                title={t('AR-DV1')}
-                eyebrow={t(receiverOnly ? 'PRIMARY INSTRUMENT' : 'INDEPENDENT RECEIVER')}
-                aside={
-                  <span className={'badge ' + (receiverWorker?.alive ? 'good' : '')}>
-                    {receiverWorker?.alive
-                      ? t('Receiving')
-                      : titleCase(receiverWorker?.state || 'unavailable')}
-                  </span>
-                }
-              >
-                <small>{t('Last saved receiver frequency')}</small>
-                <div className="receiver-frequency mono">{hz(receiver?.frequency_hz)}</div>
-                {receiverSettings &&
-                (requestedFrequency != null || receiverSettings.frequency_source) ? (
-                  <dl className="status-list receiver-readback">
-                    <div>
-                      <dt>{t('Requested target')}</dt>
-                      <dd>
-                        {hz(
-                          typeof requestedFrequency === 'number' ||
-                            typeof requestedFrequency === 'bigint'
-                            ? requestedFrequency
-                            : undefined,
-                        )}{' '}
-                        · {String(receiverSettings.requested_mode ?? '—')}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>{t('Receiver readback')}</dt>
-                      <dd>
-                        {receiverSettings.frequency_readback === true &&
-                        (typeof actualFrequency === 'number' || typeof actualFrequency === 'bigint')
-                          ? hz(actualFrequency) + ' · ' + (receiverSettings.observed_mode ?? '—')
-                          : t('Unavailable')}
-                      </dd>
-                    </div>
-                  </dl>
-                ) : null}
-                <div className="receiver-stats">
-                  <div>
-                    <small>{t('MODE')}</small>
-                    <strong>{receiver?.mode || '—'}</strong>
-                  </div>
-                  <div>
-                    <small>{t('RAW LEVEL')}</small>
-                    <strong className="mono">
-                      {receiver?.level ?? '—'}{' '}
-                      <small>{receiver?.level_unit ? t(receiver.level_unit) : ''}</small>
-                    </strong>
-                  </div>
-                  <div>
-                    <small>{t('SQUELCH')}</small>
-                    <strong>
-                      {receiver?.squelch_open == null
-                        ? t('Unknown')
-                        : receiver.squelch_open
-                          ? t('Open')
-                          : t('Closed')}
-                    </strong>
-                  </div>
-                  <div>
-                    <small>{t('INVESTIGATION')}</small>
-                    <strong>
-                      {desk.guard
-                        ? t(desk.guard.receiver_busy ? 'In progress' : 'Idle')
-                        : t('Unavailable')}
-                    </strong>
-                  </div>
-                </div>
-                <p className="muted">
-                  {t('S-meter counts retain their original unit. No dBm conversion is applied.')}
-                </p>
-                <div className="device-footer">
-                  <span className="mono">
-                    {receiverWorker?.measurements ?? '—'}
-                    {' ' + t('observations')}
-                  </span>
-                  <span>{receiverWorker?.adapter || t('No active worker')}</span>
-                </div>
-                {receiverWorker?.last_error && (
-                  <p className="error-text">{receiverWorker.last_error}</p>
-                )}
-                {receiverOnly && (
-                  <ReceiverHold
-                    key={JSON.stringify([desk.connectionVersion, p.id, p.active_session_id])}
-                    desk={desk}
-                  />
-                )}
-              </Panel>
-            )}
-            <StationStatus desk={desk} analyzer={receiverOnly ? receiverWorker : analyzerWorker} />
+            {eventPanel}
+            {receiverPanel}
+            {stationPanel}
           </div>
         </div>
-        <section hidden={workspace !== 'monitoring'} aria-label={t('Monitoring workspace')}>
-          <div className="preparation-grid" id="receive-preparation" tabIndex={-1}>
-            <PreparationPanel desk={desk} />
-            {!receiverOnly && !rfPrimary && <ScanPlan desk={desk} />}
-            <AllowedPanel desk={desk} />
-            <PrivateBackupStatus api={desk.api} />
-            <section className="panel">
-              <h2>{t('Diagnostics')}</h2>
-              <a href={transport.native ? './renderer-lab.html' : '/modern/renderer-lab.html'}>
-                {t('Renderer experiment')}
-              </a>
-            </section>
-          </div>
-        </section>
+        {preparationPanels}
         <footer className="page-footer">
           <span>{t('OpenRadioInspector · v1 contract · receive only')}</span>
           <span>{t('UTC timestamps · integer Hz · original units')}</span>

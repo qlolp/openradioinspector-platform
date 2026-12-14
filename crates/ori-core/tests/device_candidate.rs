@@ -10,6 +10,8 @@ mod rf_explorer;
 #[cfg(unix)]
 #[path = "device_candidate/rf_explorer_analysis.rs"]
 mod rf_explorer_analysis;
+#[path = "device_candidate/zs407.rs"]
+mod zs407;
 
 struct Server {
     core: Arc<Core>,

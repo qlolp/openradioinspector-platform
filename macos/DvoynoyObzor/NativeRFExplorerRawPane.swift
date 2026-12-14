@@ -40,7 +40,8 @@ struct NativeRFExplorerRawPane: View {
                 let sourceIndex = PlatformExactID.same(request.sweepID, raw.id) ? request.point?.pointIndex ?? request.sourceIndex : nil
                 Text("Свип \(raw.id) · \(raw.interval.startedAt) — \(raw.interval.endedAt) UTC").textSelection(.enabled)
                 if let sourceIndex, raw.levels.indices.contains(sourceIndex) {
-                    Text("Индекс \(sourceIndex) · \(raw.frequenciesHz[sourceIndex]) Гц · \(raw.levels[sourceIndex].formatted()) дБм")
+                    Text(verbatim: "Индекс \(sourceIndex) · " + MeasurementText.hertz(raw.frequenciesHz[sourceIndex])
+                        + " · " + MeasurementText.level(raw.levels[sourceIndex], unit: raw.levelUnit))
                         .textSelection(.enabled).accessibilityIdentifier("rf-explorer.raw-point")
                 }
                 NativeSpectrumInspector(sweeps: [raw], scale: nil, threshold: nil, sessionID: session, streamID: stream,

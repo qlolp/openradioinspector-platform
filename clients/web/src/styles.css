@@ -2177,8 +2177,53 @@
   margin-top: 0.5rem;
 }
 /* Spectrum guard console: settings, alerts, event side panel */
+.station-modes {
+  display: inline-flex;
+  margin-inline-start: auto;
+}
+.station-modes button,
+.station-guide button {
+  padding: 4px 10px;
+  min-height: 30px;
+}
+.station-modes button:first-child {
+  border-start-end-radius: 0;
+  border-end-end-radius: 0;
+}
+.station-modes button:last-child {
+  border-start-start-radius: 0;
+  border-end-start-radius: 0;
+}
+.station-modes button[aria-pressed='true'] {
+  color: var(--bg);
+  background: var(--signal);
+  border-color: var(--signal);
+}
+.station-guide {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 16px;
+  padding: 8px 12px;
+  margin-bottom: 10px;
+  border-inline-start: 3px solid var(--signal);
+  border-radius: 4px;
+  background: var(--panel);
+  font-size: 14px;
+}
+.station-guide span {
+  flex: 1 1 22em;
+}
+@media (pointer: coarse) {
+  .station-modes button,
+  .station-guide button {
+    min-height: 44px;
+  }
+}
 .station-indicators {
   display: flex;
+  align-items: center;
   flex-wrap: wrap;
   gap: 8px 14px;
   margin: 0 0 10px;
@@ -2320,6 +2365,28 @@
   }
   .spectrum-panel .band-overview canvas {
     height: 56px;
+  }
+  /* Keep the waterfall in view with the station mode switch and an active
+     alert. The legend and collapsed inspector can wrap on narrower panels. */
+  .spectrum-panel .displayed-band {
+    margin-block: 4px;
+  }
+  .spectrum-panel .displayed-band select {
+    min-height: 32px;
+    padding-block: 4px;
+  }
+  .band-overview > small,
+  .band-overview > .panorama-inspector:not([open]) {
+    width: auto;
+  }
+  .band-overview > .panorama-inspector:not([open]) {
+    margin: 0;
+    border-top: 0;
+    padding-top: 0;
+  }
+  .band-overview > .panorama-inspector summary {
+    min-height: 24px;
+    color: var(--signal);
   }
   .station-indicators {
     gap: 4px 10px;

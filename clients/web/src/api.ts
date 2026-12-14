@@ -109,6 +109,16 @@ export function historyQuery(filters: HistoryFilters, cursor?: string): string {
   if (cursor) query.set('after', cursor);
   return '?' + query;
 }
+const ZS405_RECEIVE = 'tinysa-ultra-zs405-receive-v1';
+export const ZS407_RECEIVE = 'tinysa-ultra-plus-zs407-receive-v1';
+
+// Legacy ZS405 archives can omit the profile. A different explicit profile
+// must never inherit the ZS405 duty, paired or three-instrument workflows.
+export function tinyDutyProfile(stream: Stream) {
+  const profile = stream.settings?.receive_profile;
+  return profile === undefined || profile === ZS405_RECEIVE;
+}
+
 export type DutySource = 'tinysa' | 'rf_explorer' | 'ardv1';
 
 export interface ReceiveForm {
@@ -245,7 +255,7 @@ export function receiveSession(form: ReceiveForm) {
         points,
         rbw_hz: rbwHz,
         period_s: 1,
-        receive_profile: 'tinysa-ultra-zs405-receive-v1',
+        receive_profile: ZS405_RECEIVE,
       },
     });
   }

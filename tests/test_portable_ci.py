@@ -54,6 +54,19 @@ class PilotEvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'one release report'):
             pilot.proof(self.reports)
 
+    def test_live_archive_version_does_not_change_the_synthetic_workload(self):
+        before = pilot.proof(self.reports)
+        workload = self.baseline['workload']
+        for extra in ({'archive_schema': 6}, {'archive_schema': 7}):
+            self.write('baseline/baseline.json', dict(self.baseline, workload={**workload, **extra}))
+            self.assertEqual(pilot.proof(self.reports), before)
+        for change in ({'sweeps': 127}, {'bins': 289}, {'synthetic': 1}, {'other': 1},
+                       {'archive_schema': -1}, {'archive_schema': True}, {'archive_schema': '6'}):
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                modified = {**workload, 'archive_schema': 6, **change}
+                self.write('baseline/baseline.json', dict(self.baseline, workload=modified))
+                pilot.proof(self.reports)
+
     def test_compare_rejects_other_revisions_versions_jobs_and_check_contents(self):
         gh, az = self.receipt('github'), self.receipt('azure')
         az['run_id'], az['checks_elapsed_seconds'] = 34, 39.1

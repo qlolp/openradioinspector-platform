@@ -99,6 +99,24 @@ impl TransportFactory for NativeSerialFactory {
             // Pinned native open is nonblocking and excludes peers before any
             // termios/DTR change. No detached blocking task can open it later.
             let fence = ori_runtime::power::ContinuityFence::system()?;
+            #[cfg(windows)]
+            let stream = {
+                let expected = settings
+                    .get("restore_profile")
+                    .and_then(|profile| profile.get("usb_identity"))
+                    .or_else(|| settings.get("expected_usb_identity"))
+                    .and_then(serde_json::Value::as_str);
+                match (
+                    settings.get("adapter").and_then(serde_json::Value::as_str),
+                    expected,
+                ) {
+                    (Some(rf_explorer::ADAPTER), Some(usb)) => {
+                        ori_instruments::serial::open_bound(&options, usb).await?
+                    }
+                    _ => ori_instruments::serial::open(&options)?,
+                }
+            };
+            #[cfg(not(windows))]
             let stream = ori_instruments::serial::open(&options)?;
             Ok(
                 Box::new(ori_runtime::power::ContinuityTransport::new(stream, fence))

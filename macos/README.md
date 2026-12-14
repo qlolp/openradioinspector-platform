@@ -20,6 +20,18 @@ release tooling, tests, and CI. Implementation types remain internal; only the
 application type, its initializer, and scene body are public. Xcode still owns
 app identity, signing, Info.plist generation, and app bundle packaging.
 
+## Охрана спектра на Mac
+
+[Мастер запуска ZS407, выбор диапазона и журнал](../docs/field/macos-guard.md).
+
+Для инженерной сборки ZS407 на Mac добавьте в пакет `Contents/Helpers/ori-core`
+с поддержкой `serial` и задайте строку `ORIDevelopmentArchiveNamespace` с префиксом
+`ZS407`. При обновлении сохраните прежнее значение, чтобы открывался тот же
+локальный архив. Мастер появляется при каждом запуске. В других профилях,
+режиме автоматической приёмки и personal RC сохранён обычный запуск.
+
+Мастер с профилями мест требует `features.tinysa_zs407_monitor`. В комплект нужно положить ядро из той же версии исходников. Старые посещения доступны из архива без повторного обучения. [Схема событий и фон при повторном визите](../docs/api-v1.md#эталоны-места-и-события-zs407).
+
 ## First duty on a reception node
 
 From **Наблюдение**, choose **Первое дежурство…** or **Подготовить дежурство…**.

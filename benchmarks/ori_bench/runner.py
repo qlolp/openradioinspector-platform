@@ -148,8 +148,49 @@ def send(client,config,ledger,kind,index,histograms,dequeued_ns):
         ledger.producer_connect(key, client.connect_attempts)
 
 
+class _ProducerQueue(queue.Queue):
+    """Record the exact depth at successful put, before a woken worker can drain it."""
+    def __init__(self, capacity):
+        super().__init__(maxsize=capacity)
+        self.enqueued = self.depth_sum = self.peak = self.reached_capacity = self.rejections = 0
+        self.peak_ns = self.first_full_ns = self.first_rejection_ns = self.last_rejection_ns = None
+
+    def _put(self, item):
+        # Queue calls this hook under its mutex. Keep the critical section constant time.
+        super()._put(item)
+        depth = self._qsize()
+        self.depth_sum += depth
+        self.enqueued += 1
+        if depth > self.peak:
+            self.peak = depth
+            self.peak_ns = item[2]
+        if depth == self.maxsize:
+            self.reached_capacity += 1
+            if self.first_full_ns is None:
+                self.first_full_ns = item[2]
+
+    def put_nowait(self, item):
+        try:
+            super().put_nowait(item)
+        except queue.Full:
+            # Only the scheduler enqueues. Retain the timestamp of the rejected attempt.
+            self.rejections += 1
+            if self.first_rejection_ns is None:
+                self.first_rejection_ns = item[2]
+            self.last_rejection_ns = item[2]
+            raise
+
+    def report(self):
+        return dict(status='measured' if self.enqueued else 'unmeasured', capacity=self.maxsize,
+                    enqueued=self.enqueued, max_depth=self.peak, first_peak_ns=self.peak_ns,
+                    mean_depth_after_enqueue=self.depth_sum / self.enqueued if self.enqueued else None,
+                    reached_capacity=self.reached_capacity, first_full_ns=self.first_full_ns,
+                    rejections=self.rejections, first_rejection_ns=self.first_rejection_ns,
+                    last_rejection_ns=self.last_rejection_ns)
+
+
 def run_load(config,ledger,histograms):
-    pending=queue.Queue(maxsize=config.queue_capacity)
+    pending = ledger.producer_queue = _ProducerQueue(config.queue_capacity)
     finished=threading.Event();cancelled=threading.Event()
     def worker():
         client=Client(config, producer=True)
@@ -325,6 +366,7 @@ def run(config, *, before_production=None):
         complete=all_offered and all(counts[k]['verified']==planned[k] for k in planned)
         complete=complete and all(counts[k]['acknowledged']==planned[k] for k in planned)
         report['counts']=counts
+        report['producer_diagnostics'] = ledger.producer_diagnostics()
         report.setdefault('audio',ledger.audio_counts())
         report['gap_samples']=ledger.gap_samples()
         verification = dict(ndjson_complete=report['checks']['archive_integrity']['status'] == 'passed',

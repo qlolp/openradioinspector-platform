@@ -19,6 +19,7 @@ from .concurrent_proof import ExportProof, MAX_FRAME_BYTES, overlap, reference_c
 from .config import BenchmarkError
 from .endurance import candidate_identity
 from .endurance_node import OwnedCandidate, ROOT, digest, publish_stop, start_owned
+from .phase_latency import phase_latency
 from .runner import atomic_report, output_directory, run
 from .source import BASE, encode
 from tools.modernization.api_parity import load_json
@@ -144,7 +145,7 @@ class BackgroundWork:
         except Exception as error:
             details = error.details if isinstance(error, TransportFailure) else {}
             with self.lock:
-                self.raw.update(phase='failed', finished_monotonic_ns=time.monotonic_ns(),
+                self.raw.update(phase='failed', started_monotonic_ns=began, finished_monotonic_ns=time.monotonic_ns(),
                                 error=dict(code=getattr(error, 'code', 'export_failed'), message=str(error), **details))
         finally:
             self.first_record.set()
@@ -158,6 +159,9 @@ class BackgroundWork:
             self.report['errors'].append(dict(code=getattr(error, 'code', 'background_failed'), message=str(error), **details))
             self.cancel()
         finally:
+            # Controller exit can precede the backup/export owners by minutes.
+            # It is not evidence that all background work has stopped.
+            self.report['controller_finished_monotonic_ns'] = time.monotonic_ns()
             self.done.set()
 
     def _operations(self):
@@ -185,6 +189,9 @@ class BackgroundWork:
                            health_before=self.client.json('/api/v1/health'))
         deadline = time.monotonic() + self.config.bulk_timeout
         self.qos()
+        self._workload(deadline)
+
+    def _workload(self, deadline):
         self.node.request_backup()
         self.export_thread = threading.Thread(target=self._export, name='benchmark-live-export')
         self.export_thread.start()
@@ -342,11 +349,14 @@ def restore(node, output, timeout):
 
 
 def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
-                   run_id=None, smoke_seconds=None, observer_node='node', history_profile='research'):
+                   run_id=None, smoke_seconds=None, observer_node='node', history_profile='research', diagnostic_only=None):
     output = output_directory(output).resolve(strict=True)
     report = dict(report_version=1, successful=False, run_status='failed', errors=[],
                   hardware_tested=False, pi_acceptance_claimed=False, physical_carrier_independence='unmeasured')
-    node = work = None
+    node = work = produced = None
+    startup = diagnostic_only == 'startup'
+    if startup and smoke_seconds is None:
+        smoke_seconds = 150
     status = 1
     try:
         if not binary.is_absolute() or not binary.is_file() or not os.access(binary, os.X_OK):
@@ -358,12 +368,19 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
         paged = history_profile == 'paged-history'
         report.update(history_profile=history_profile, scientific_worker='not_requested' if paged else 'requested',
                       full_30_minute_reference=smoke_seconds is None, actual_30_minute_run_observed=False)
+        if diagnostic_only is not None:
+            report['diagnostic_only'] = diagnostic_only
+            if startup:
+                if not paged or smoke_seconds != 150:
+                    raise BenchmarkError('invalid_config', 'Startup requires paged-history and exactly 150 seconds')
+            elif diagnostic_only not in ('backup', 'live-export', 'history') or not paged or smoke_seconds != 60:
+                raise BenchmarkError('invalid_config', 'Isolation requires paged-history and a 60-second smoke run')
         if not paged and sys.platform == 'win32':
             raise BenchmarkError('history_worker_unavailable', 'Scientific worker containment is unavailable on Windows; paged-history requires an explicit selection')
         options = dict(observer_node=observer_node)
         if smoke_seconds is not None:
-            if not 1 <= smoke_seconds <= 60:
-                raise BenchmarkError('invalid_config', 'Explicit smoke duration must be1..60 seconds')
+            if not startup and not 1 <= smoke_seconds <= 60:
+                raise BenchmarkError('invalid_config', 'Explicit smoke duration must be 1..60 seconds')
             options.update(duration_seconds=smoke_seconds, audio_segment_seconds=min(10, smoke_seconds))
         initial = reference_config('http://127.0.0.1:1', output / 'producer',
                                    run_id or 'concurrent-' + uuid.uuid4().hex, **options)
@@ -390,32 +407,58 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
             full_30_minute_reference=smoke_seconds is None, actual_30_minute_run_observed=False)
         report['resource_scope'] = ('Current and lifetime peak working set of the original Windows Job Core member'
             if sys.platform == 'win32' else 'Original managed adapter and descendants; separate Core-only RSS acceptance is unmeasured')
-        if paged:
+        if startup:
+            # Keep the original producer, PCM, observer and post-run integrity
+            # checks. Do not even poll for a midpoint or create a controller.
+            report['background'] = dict(status='not_requested', reason='startup_diagnostic')
+            report['restore'] = dict(status='not_run', reason='diagnostic_without_backup')
+        elif paged:
             from .paged_history import PagedHistoryWork
-            work = PagedHistoryWork(config, node, config.duration_seconds / 2)
+            work = PagedHistoryWork(config, node, config.duration_seconds / 2, diagnostic_only=diagnostic_only)
         else:
             work = BackgroundWork(config, node, config.duration_seconds / 2)
-        work.start()
+        if work is not None:
+            work.start()
         produced, producer_status = run(config)
         report.update(producer_report='producer/report.json', producer_status=producer_status,
                       producer_complete_delivery=produced['checks']['complete_delivery'])
-        work.wait(produced)
+        if work is not None:
+            work.wait(produced)
         if sys.platform == 'win32':
             report['windows_core_memory'] = node.owner.core_memory(node.binary)
-        work.cancel()
+        if work is not None:
+            work.cancel()
         node.close()
-        work.join()
-        report['background'] = work.report
-        report['restore'] = restore(node, output, config.bulk_timeout)
-        if paged and work.report['status'] == 'passed':
-            work.check_production_overlap(output / 'producer' / 'offers.sqlite')
-        if not paged and digest(python) != node.python_sha256:
-            raise BenchmarkError('worker_changed', 'Trusted Python executable changed during the run')
-        report['successful'] = producer_status == 0 and work.report['status'] == 'passed'
+        passed = producer_status == 0
+        if work is not None:
+            work.join()
+            if diagnostic_only in ('live-export', 'history'):
+                report['restore'] = dict(status='not_run', reason='diagnostic_without_backup')
+            else:
+                report['restore'] = restore(node, output, config.bulk_timeout)
+            if paged and diagnostic_only is None and work.report['status'] == 'passed':
+                work.check_production_overlap(output / 'producer' / 'offers.sqlite')
+            if not paged and digest(python) != node.python_sha256:
+                raise BenchmarkError('worker_changed', 'Trusted Python executable changed during the run')
+            passed = passed and work.report['status'] == 'passed'
+        elif passed:
+            checks = produced['checks']
+            render = checks['render_latency']
+            audio = produced.get('audio', {})
+            expected = config.planned_counts()['sweep'] * config.observer_clients
+            required = ('complete_delivery', 'archive_integrity', 'offered_accounting', 'render_latency')
+            if (any(checks.get(name, {}).get('status') != 'passed' for name in required)
+                    or audio.get('all_offered_pcm_preserved') is not True
+                    or audio.get('verified_frames') != config.planned_audio_frames
+                    or render.get('clients') != 3 or render.get('expected_renders') != expected
+                    or render.get('observed_unique_renders') != expected):
+                raise BenchmarkError('startup_incomplete', 'Startup requires full delivery, verification and three draws per sweep')
+        report['successful'] = passed and diagnostic_only is None
         report['actual_30_minute_run_observed'] = report['successful'] and smoke_seconds is None \
             and produced['production']['production_elapsed_seconds'] >= 1800
-        report['run_status'] = 'passed' if report['successful'] else 'failed'
-        status = 0 if report['successful'] else 1
+        if passed:
+            report['run_status'] = 'passed' if diagnostic_only is None else 'diagnostic_passed'
+            status = 0
     except Exception as error:
         report['errors'].append(dict(code=getattr(error, 'code', 'fixture_failed'), message=str(error)))
     finally:
@@ -429,8 +472,15 @@ def run_concurrent(output, binary, python, *, cgroup=None, best_effort=False,
             report['owned_nodes'] = node.records
         if work is not None:
             collect_background(report, work)
+        # Collect terminal receipts first, including nonzero Core exits. A
+        # failed restore or close must not discard already verified draw pairs.
+        if produced is not None:
+            report['phase_latency'] = phase_latency(output / 'producer' / 'offers.sqlite', report['background'],
+                                                    produced.get('checks', {}).get('render_latency', {}))
+            if diagnostic_only is not None and report['phase_latency']['status'] != 'measured':
+                report['errors'].append(dict(code='diagnostic_unmeasured', message='Isolated timing evidence was unavailable'))
         if report['errors']:
-            report.update(successful=False, run_status='failed')
+            report.update(successful=False, run_status='failed', actual_30_minute_run_observed=False)
             status = 1
         atomic_report(output, report)
     return report, status
@@ -441,6 +491,8 @@ def main(argv=None):
     parser.add_argument('--output-dir', type=Path, required=True)
     parser.add_argument('--candidate', type=Path, required=True)
     parser.add_argument('--history-profile', choices=('research', 'paged-history'), default='research')
+    parser.add_argument('--diagnostic-only', choices=('backup', 'live-export', 'history', 'startup'),
+                        help='With paged-history, isolate one midpoint operation for 60 s or run startup for 150 s without background work')
     parser.add_argument('--analysis-python', type=Path)
     policy = parser.add_mutually_exclusive_group()
     policy.add_argument('--research-cgroup', type=Path)
@@ -451,7 +503,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     report, status = run_concurrent(args.output_dir, args.candidate, args.analysis_python,
         cgroup=args.research_cgroup, best_effort=args.research_best_effort, run_id=args.run_id,
-        smoke_seconds=args.smoke_seconds, observer_node=args.observer_node, history_profile=args.history_profile)
+        smoke_seconds=args.smoke_seconds, observer_node=args.observer_node, history_profile=args.history_profile,
+        diagnostic_only=args.diagnostic_only)
     print(encode(dict(report=str(args.output_dir.absolute() / 'report.json'),
                       run_status=report['run_status'], successful=report['successful'])).decode())
     return status

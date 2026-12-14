@@ -1,4 +1,4 @@
-use ori_instruments::{InstrumentError, ReceiverMode, ReceiverScope, Result};
+use ori_instruments::{InstrumentError, ReceiveConfig, ReceiverMode, ReceiverScope, Result};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -14,11 +14,14 @@ pub(crate) enum Plan {
         start_hz: Option<u64>,
         stop_hz: Option<u64>,
     },
-    TinysaRx {
+    TinysaRx(ReceiveConfig),
+    TinysaZs407Rx(ReceiveConfig),
+    TinysaZs407Survey {
         start_hz: u64,
         stop_hz: u64,
-        points: u32,
+        step_hz: u64,
         rbw_hz: u32,
+        ultra: bool,
     },
     Ardv1Single {
         #[serde(default = "tune_default")]

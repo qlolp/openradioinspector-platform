@@ -10,6 +10,7 @@ description = "Receive-only field capture over Android USB Host serial bridges"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+ori-monitoring = { path = "../ori-monitoring" }
 ori-instruments = { path = "../ori-instruments" }
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json = "=1.0.154"

@@ -183,6 +183,10 @@ async fn capability_requires_a_live_core_with_a_native_connector() {
         let server = Server::start(config).await;
         let (_, capabilities) = server.request("GET", "/api/v1/capabilities", None).await;
         assert_eq!(
+            capabilities["data"]["features"]["tinysa_zs407_receive"], expected,
+            "ZS407 mode={mode:?}, connector={connector}"
+        );
+        assert_eq!(
             capabilities["data"]["features"]["rf_explorer_3g_spectrum"]
                 .as_bool()
                 .unwrap_or(false),

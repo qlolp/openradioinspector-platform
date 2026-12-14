@@ -60,7 +60,7 @@ const readyAction: Action = {
   text: 'Receive-only workspace · core owns devices and archive',
 };
 
-export function useDesk(transport: Connection, rfSessionId?: string, readOnly = false) {
+export function useDeskController(transport: Connection, rfSessionId?: string, readOnly = false) {
   const restoredCheckpoint = useMemo(() => {
     const saved = checkpoints.get(transport);
     return saved?.readOnly === readOnly ? saved : undefined;
@@ -79,7 +79,6 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
     return { store, projectId: saved?.projectId, checkpointId: saved?.id };
   }, [transport, restoredCheckpoint]);
   const liveStore = restored.store;
-  const live = useSyncExternalStore(liveStore.subscribe, liveStore.getSnapshot);
   const [projects, setProjects] = useState<Project[]>([]),
     [sessions, setSessions] = useState<Session[]>([]);
   const [projectId, setProjectId] = useState(() => (readOnly ? '' : remember('project', '')));
@@ -717,7 +716,7 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
     );
   return {
     api,
-    live,
+    liveStore,
     followFrequency: liveStore.followFrequency,
     project,
     projectId,
@@ -754,5 +753,16 @@ export function useDesk(transport: Connection, rfSessionId?: string, readOnly = 
     projectsHistory,
     resync,
   };
+}
+// Subscribing below the controller keeps sweep publication independent of
+// project lifecycle, transport hooks, action handlers and their identities.
+export function useLiveDesk(controller: ReturnType<typeof useDeskController>) {
+  const { liveStore, ...controls } = controller;
+  const live = useSyncExternalStore(liveStore.subscribe, liveStore.getSnapshot);
+  return { ...controls, live };
+}
+
+export function useDesk(transport: Connection, rfSessionId?: string, readOnly = false) {
+  return useLiveDesk(useDeskController(transport, rfSessionId, readOnly));
 }
 export type Desk = ReturnType<typeof useDesk>;
