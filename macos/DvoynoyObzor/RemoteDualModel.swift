@@ -564,6 +564,77 @@ final class RemoteDualModel {
         }
     }
 
+    /// A failed USB open may leave a running session without a worker. Match only
+    /// wizard sessions on this node and never stop an existing receiver to retry.
+    func startWizardSurvey(port: String, plan: PlatformZS407Survey) async throws {
+        guard !busy else { throw PlatformError.invalidCommand("Дождитесь завершения текущей операции.") }
+        guard coreReachable, let client = operatorClient, client.baseURL.isLoopback,
+              PlatformExactID.same(connectedServerURL, serverURL),
+              (try? PlatformBaseURL(serverURL).root) == client.baseURL.root else {
+            throw PlatformError.invalidCommand("Подключитесь к локальному ядру на этом Mac.")
+        }
+        guard port.hasPrefix("/dev/cu."), port.count > 8, !port.dropFirst(5).contains("/"),
+              !port.contains("\0"), port == port.trimmingCharacters(in: .whitespacesAndNewlines) else {
+            throw PlatformError.invalidCommand("Выберите USB-порт tinySA на этом Mac.")
+        }
+
+        let initial = generation
+        var scope = initial
+        busy = true
+        errorText = nil
+        defer { if generation == scope, self.client === client { busy = false } }
+        let checkConnection: @MainActor @Sendable () throws -> Void = {
+            try Task.checkCancellation()
+            guard self.generation == initial, self.operatorClient === client,
+                  PlatformExactID.same(self.connectedServerURL, self.serverURL) else { throw CancellationError() }
+        }
+        try checkConnection()
+        let counts = try await client.workerCounts()
+        try checkConnection()
+        guard counts.alive == 0 else {
+            throw PlatformError.invalidCommand("Приём уже идёт. Откройте «Наблюдение» и завершите его перед новым запуском.")
+        }
+        var available = try await client.listSessions()
+        try checkConnection()
+        let name = "Охрана tinySA · мастер"
+        let target: PlatformSession
+        if let existing = available.first(where: { item in
+            guard item.name == name, !item.id.isEmpty, item.state == "draft" || item.state == "running",
+                  item.metadata?["duty_plan"] == nil, item.metadata?["replay"]?.bool != true,
+                  item.streams.count == 1, let stream = item.streams.first else { return false }
+            return !stream.id.isEmpty && stream.matchesZS407(survey: plan) && stream.zs407Period == 0.05
+                && PlatformExactID.same(stream.port, port)
+        }) {
+            target = existing
+        } else {
+            target = try await client.createSerialSession(name: name, tinySAPort: port,
+                tinySAProfile: .zs407, zs407Survey: plan, beforePosting: checkConnection)
+            try checkConnection()
+            available.insert(target, at: 0)
+        }
+        guard let stream = target.streams.first else {
+            throw PlatformError.invalidResponse("Ядро не подтвердило подключение ZS407.")
+        }
+
+        generation += 1
+        scope = generation
+        selectedSessionID = target.id
+        clearMeasurements()
+        sessions = available
+        session = target
+        let worker = try await startZS407(client, sessionID: target.id, stream: stream, scope: scope)
+        guard worker.state == "running", worker.stopping != true, worker.lastError == nil else {
+            throw PlatformError.invalidResponse(worker.lastError ?? "Ядро не подтвердило запуск приёма ZS407.")
+        }
+        // A refresh that started before the acknowledgement must not replace
+        // the live worker with its previous idle state.
+        sessionRefreshRevision += 1
+        workers = [worker]
+        recordCoreContact()
+        showSerialForm = false
+        status = "Приём начат. Идёт обучение фона."
+    }
+
     @discardableResult
     func connectRFExplorer(_ configuration: PlatformRFExplorerConfiguration) async -> Bool {
         guard let client, !busy, PlatformExactID.same(connectedServerURL, serverURL) else { return false }
@@ -984,6 +1055,7 @@ final class RemoteDualModel {
             throw PlatformError.invalidResponse("План охраны ZS407 повреждён. Создайте новый сеанс.")
         }
         func checkSelection() throws {
+            try Task.checkCancellation()
             guard generation == scope, operatorClient === client, PlatformExactID.same(connectedServerURL, serverURL),
                   PlatformExactID.same(selectedSessionID, sessionID),
                   PlatformExactID.same(session?.id, sessionID), session?.streams.count == 1,

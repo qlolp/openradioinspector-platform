@@ -345,11 +345,77 @@ struct NativeZS407GuardAlerts: View {
     }
 }
 
+/// Use the same validated window as the chart. A previous run or an unverified
+/// worker must never make the guided screen claim that the guard is active.
+enum NativeZS407GuidedStatus: Equatable {
+    case unconfirmed, waiting, delayed, failed, stopping, stopped
+    case learning(pass: Int, progress: Double), armed
+
+    @MainActor
+    init(worker: PlatformWorker?, verified: Bool, frame: NativeZS407GuardFrame?,
+         latest: PlatformExactID?, stale: Bool, learn: Int, now: Date) {
+        guard verified, let worker else { self = .unconfirmed; return }
+        if worker.alive && worker.stopping == true { self = .stopping; return }
+        if worker.lastError != nil || worker.state == "error" || worker.state == "degraded" ||
+            worker.current?.restartRequired == true || (worker.consecutiveErrors ?? 0) > 0 {
+            self = .failed
+            return
+        }
+        guard worker.alive else { self = .stopped; return }
+        guard worker.state == "running", worker.current?.closed != true,
+              let started = worker.startedAt.flatMap(NativeSpectrumTimeline.date) else {
+            self = .unconfirmed
+            return
+        }
+        let freshness = RemoteDualModel.measurementFreshnessInterval
+        guard let frame else {
+            self = (-1...freshness).contains(now.timeIntervalSince(started)) ? .waiting : .delayed
+            return
+        }
+        guard !stale, latest == frame.sweep.exactID, frame.time >= started,
+              (-1...freshness).contains(now.timeIntervalSince(frame.time)) else {
+            self = .delayed
+            return
+        }
+        if frame.armed {
+            self = .armed
+        } else {
+            let done = (frame.pass - 1) * frame.windows + frame.index + 1
+            self = .learning(pass: frame.pass, progress: Double(done) / Double(learn * frame.windows))
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .unconfirmed: "Проверяем связь с прибором"
+        case .waiting: "Ждём первого измерения"
+        case .delayed: "Нет свежих измерений"
+        case .failed: "Ошибка приёма"
+        case .stopping: "Завершаем приём"
+        case .stopped: "Приём остановлен"
+        case .learning: "Изучаем эфир"
+        case .armed: "Охрана активна"
+        }
+    }
+
+    var hint: String {
+        switch self {
+        case .waiting, .learning: "Оставьте антенну на месте. Когда фон будет записан, охрана включится автоматически."
+        case .armed: "Программа сообщит, если появится новый сигнал или пропадёт постоянный."
+        case .unconfirmed, .delayed: "Проверьте питание tinySA и USB-кабель. Пока нет подтверждения, на охрану полагаться нельзя."
+        case .failed: "Проверьте подключение tinySA. Для повторного запуска откройте «Мастер»."
+        case .stopping: "Дождитесь сохранения последнего измерения."
+        case .stopped: "Для нового измерения откройте «Мастер»."
+        }
+    }
+}
+
 struct NativeZS407GuardPane: View {
     let model: RemoteDualModel
     let stream: PlatformStream
     let survey: PlatformZS407Survey
     let display: NativeZS407GuardDisplay
+    var guided = false
     @State private var showJournal = false
     @State private var showSpectrum = false
     @AppStorage("native.zs407.guard.sound") private var sound = true
@@ -362,8 +428,12 @@ struct NativeZS407GuardPane: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            controls
-            ErrorLine(text: worker?.lastError ?? model.errorText).lineLimit(2)
+            if guided {
+                guidedControls
+            } else {
+                controls
+                ErrorLine(text: worker?.lastError ?? model.errorText).lineLimit(2)
+            }
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 14) {
                     chart.frame(minWidth: 520)
@@ -377,7 +447,7 @@ struct NativeZS407GuardPane: View {
                 }
             }
         }
-        .padding(12)
+        .padding(guided ? 22 : 12)
         .onChange(of: model.reviewedSweepRequest, initial: true) { _, _ in
             guard let sweep = model.reviewedSweep, PlatformExactID.same(sweep.streamId, stream.id),
                   PlatformExactID.same(sweep.sessionId, model.selectedSessionID) else { return }
@@ -395,6 +465,75 @@ struct NativeZS407GuardPane: View {
             }.padding().frame(minWidth: 850, minHeight: 560)
         }
         .accessibilityIdentifier("zs407.guard")
+    }
+
+    @ViewBuilder
+    private var guidedControls: some View {
+        HStack(spacing: 16) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("tinySA ULTRA+ ZS407").font(.headline)
+                Text("\(guardMHz(Int64(survey.startHz))) – \(guardMHz(Int64(survey.stopHz)))")
+                    .foregroundStyle(.secondary)
+            }
+            Spacer()
+            Toggle("Звук", isOn: $sound).toggleStyle(.switch)
+                .help("Подавать сигнал при появлении новых или исчезновении постоянных сигналов")
+                .accessibilityIdentifier("zs407.guard.sound")
+            if model.operatorClient != nil, worker?.alive == true {
+                Button("Остановить", systemImage: "stop.fill") { model.stopStream(stream) }
+                    .controlSize(.large)
+                    .disabled(!model.coreReachable || model.busy || worker?.stopping == true)
+                    .accessibilityIdentifier("zs407.guided.stop")
+            }
+        }
+        if let error = worker?.lastError ?? model.errorText {
+            DisclosureGroup("Подробности ошибки") {
+                ErrorLine(text: error)
+            }.foregroundStyle(.red)
+        }
+        Divider()
+    }
+
+    private var guidedChart: some View {
+        let frame = feed.frame
+        return VStack(alignment: .leading, spacing: 14) {
+            TimelineView(.periodic(from: .now, by: 1)) { context in
+                let phase = NativeZS407GuidedStatus(worker: worker, verified: model.workerStatusCurrent(at: context.date),
+                    frame: frame, latest: model.zs407Sweeps.last?.exactID, stale: model.measurementsStale,
+                    learn: survey.learn, now: context.date)
+                VStack(alignment: .leading, spacing: 8) {
+                    Group {
+                        if case let .learning(pass, progress) = phase {
+                            HStack {
+                                Text("Изучаем эфир · проход \(pass) из \(survey.learn)")
+                                Spacer()
+                                Text("\(Int(progress * 100)) %")
+                                    .monospacedDigit().foregroundStyle(.secondary)
+                            }
+                            ProgressView(value: progress)
+                                .accessibilityLabel("Обучение")
+                        } else if phase == .armed {
+                            Label(phase.title, systemImage: "checkmark.shield.fill").foregroundStyle(.green)
+                        } else if phase == .failed || phase == .delayed || phase == .unconfirmed {
+                            Label(phase.title, systemImage: "exclamationmark.triangle").foregroundStyle(.orange)
+                        } else {
+                            Text(phase.title)
+                        }
+                    }
+                    .font(.title2.weight(.semibold))
+                    Text(phase.hint)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }.accessibilityIdentifier("zs407.guided.status")
+            }
+            if let frame {
+                NativeZS407WindowChart(frame: frame)
+            } else {
+                Image(systemName: "waveform.path")
+                    .font(.system(size: 48)).foregroundStyle(.tertiary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity).accessibilityHidden(true)
+            }
+        }.frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
     }
 
     private var controls: some View {
@@ -416,7 +555,11 @@ struct NativeZS407GuardPane: View {
         }.controlSize(.small)
     }
 
-    private var chart: some View {
+    @ViewBuilder private var chart: some View {
+        if guided { guidedChart } else { detailedChart }
+    }
+
+    private var detailedChart: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("\(guardMHz(Int64(survey.startHz))) – \(guardMHz(Int64(survey.stopHz)))   ·   шаг \(FrequencyText.formatKHzRussian(fromHertz: Int64(survey.stepHz))) кГц   ·   RBW \(survey.rbwHz / 1000) кГц")
                 .font(.callout).monospacedDigit()
@@ -455,11 +598,11 @@ struct NativeZS407GuardPane: View {
             HStack {
                 Text("События · \(feed.frame?.count ?? 0)").font(.headline)
                 Spacer()
-                Button("Весь журнал…") { showJournal = true }
+                Button(guided ? "Журнал" : "Весь журнал…") { showJournal = true }
                     .controlSize(.small).disabled(model.client == nil)
             }
             if feed.rows.isEmpty {
-                Text("В последних окнах событий нет.").foregroundStyle(.secondary)
+                Text(guided ? "Здесь появятся изменения в эфире." : "В последних окнах событий нет.").foregroundStyle(.secondary)
             }
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 8) {
