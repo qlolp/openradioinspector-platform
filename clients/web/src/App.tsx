@@ -9,7 +9,7 @@ import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { Prepare } from './Prepare';
 import { Zs407Receive } from './Zs407Receive';
 import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
-import { eventGapText, preparationReady } from './station';
+import { eventGapText, preparationReady, stationReception } from './station';
 import { BaselineCounts, sourceNames } from './DutySetup';
 import {
   EventReceiverPanorama,
@@ -446,11 +446,7 @@ function Workspace({
   const p = desk.project;
   const receiverOnly = p?.primary_source_kind === 'ardv1',
     rfPrimary = p?.primary_source_kind === 'rf_explorer';
-  const analyzerWorker = desk.guard?.workers.find(
-    (worker) =>
-      worker.stream_id === p?.analyzer_stream_id &&
-      (!worker.session_id || worker.session_id === p?.active_session_id),
-  );
+  const { analyzerWorker, receiverWorker, primaryInterrupted } = stationReception(desk.guard);
   const rfSavedRows = useMemo(
     () =>
       rfPrimary
@@ -533,11 +529,6 @@ function Workspace({
   const unavailable = desk.live.unsupported,
     latest = unavailable ? undefined : displayRows.at(-1),
     receiver = desk.live.observation;
-  const receiverWorker = desk.guard?.workers.find(
-    (worker) =>
-      worker.stream_id === p?.receiver_stream_id &&
-      (!worker.session_id || worker.session_id === p?.active_session_id),
-  );
   const receiverSettings = receiverWorker?.current;
   const actualFrequency = receiverSettings?.observed_frequency_hz;
   const requestedFrequency = receiverSettings?.requested_frequency_hz;
@@ -1398,8 +1389,6 @@ function Workspace({
         <StationGuide
           desk={desk}
           display={{
-            analyzer: analyzerWorker,
-            receiver: receiverWorker,
             measurement: receiverOnly ? receiver : latest,
             transport: desk.live.state,
             paused: displayPaused,
@@ -1428,7 +1417,9 @@ function Workspace({
           <div className="coverage">
             <strong>
               {coverage === 'wide'
-                ? t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
+                ? primaryInterrupted
+                  ? t('Broad coverage interrupted')
+                  : t(rfPrimary ? 'Broad survey requested' : 'Broad coverage active')
                 : coverage === 'narrow'
                   ? t('Narrow search · broad coverage paused')
                   : t('Coverage: {state}', { state: titleCase(coverage) })}
