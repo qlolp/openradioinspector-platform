@@ -14,16 +14,16 @@ final class NativeZS407GuardPaneTests: XCTestCase {
                         thresholds: [Double]? = [-78, -80, -77], eventHz: Int = 88_100_000,
                         grid: [Int] = [88_000_000, 88_100_000, 88_200_000],
                         index: Int = 0, total: Int = 1, start: Int = 88_000_000, stop: Int = 88_200_000,
-                        step: Int = 100_000, rbw: Int = 30_000) throws -> PlatformSweep {
+                        step: Int = 100_000, rbw: Int = 30_000, trainingPass: Int = 1) throws -> PlatformSweep {
         var report: [String: Any] = ["version": 1, "learn": 12, "margin_db": 15,
-                                     "completed": thresholds == nil ? (index + 1 == total ? 1 : 0) : 12, "armed": thresholds != nil,
+                                     "completed": thresholds == nil ? (index + 1 == total ? trainingPass : trainingPass - 1) : 12, "armed": thresholds != nil,
                                      "count": kind == nil ? 0 : 1, "events": []]
         if let thresholds { report["thresholds_dbm"] = thresholds }
         if let kind {
             report["events"] = [["kind": kind, "hz": eventHz, "start_hz": 88_000_000, "stop_hz": 88_200_000,
                                   "level_dbm": -59.5, "threshold_dbm": -80, "reference_dbm": -95]] as [[String: Any]]
         }
-        let settings: [String: Any] = ["scan_index": index, "scan_total": total, "scan_pass": thresholds == nil ? 1 : 13,
+        let settings: [String: Any] = ["scan_index": index, "scan_total": total, "scan_pass": thresholds == nil ? trainingPass : 13,
                                        "rbw_requested_hz": rbw, "scan_start_hz": start, "scan_stop_hz": stop, "scan_step_hz": step,
                                        "receive_profile": profile, "adapter": "tinysa-serial", "simulated": false, "field_guard": report]
         let stamp = String(format: "2026-12-13T12:00:%02dZ", second)
@@ -141,6 +141,57 @@ final class NativeZS407GuardPaneTests: XCTestCase {
         XCTAssertFalse(display.update(run: nil, sweeps: latest, live: true, now: next))
         XCTAssertNil(display.feed.frame)
         XCTAssertTrue(display.feed.rows.isEmpty)
+    }
+
+    @MainActor
+    func testGuidedLearningCoversAllWindowsOfAllPasses() async throws {
+        let plan = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 117_000_000, stepHz: 100_000)
+        let context = NativeZS407GuardFrame.Scope(sessionID: "session", streamID: "stream", plan: plan)
+        let worker = try guidedWorker()
+        let now = try XCTUnwrap(NativeSpectrumTimeline.date("2026-12-13T12:00:32Z"))
+        for (pass, index, expected) in [(1, 0, 1), (1, 1, 2), (2, 0, 3), (12, 0, 23)] {
+            let grid = (index == 0 ? 0...145 : 146...290).map { 88_000_000 + $0 * 100_000 }
+            let sweep = try source(30, thresholds: nil, grid: grid, index: index, total: 2,
+                                   stop: 117_000_000, trainingPass: pass)
+            let frame = try XCTUnwrap(NativeZS407GuardFrame(sweep, scope: context, since: nil))
+            let phase = NativeZS407GuidedStatus(worker: worker, verified: true, frame: frame,
+                                               latest: sweep.exactID, stale: false, learn: plan.learn, now: now)
+            XCTAssertEqual(phase, .learning(pass: pass, progress: Double(expected) / 24))
+        }
+    }
+
+    @MainActor
+    func testGuidedMonitoringRequiresLiveFreshCurrentRun() async throws {
+        let frame = try XCTUnwrap(NativeZS407GuardFrame(source(30), scope: scope(), since: nil))
+        let now = frame.time.addingTimeInterval(2)
+        let worker = try guidedWorker()
+        func phase(_ selected: PlatformWorker?, verified: Bool = true, stale: Bool = false,
+                   latest: Bool = true, elapsed: Double = 0) -> NativeZS407GuidedStatus {
+            NativeZS407GuidedStatus(worker: selected, verified: verified, frame: frame,
+                                    latest: latest ? frame.sweep.exactID : nil, stale: stale,
+                                    learn: 12, now: now.addingTimeInterval(elapsed))
+        }
+        XCTAssertEqual(phase(worker), .armed)
+        XCTAssertEqual(phase(nil), .unconfirmed)
+        XCTAssertEqual(phase(worker, verified: false), .unconfirmed)
+        XCTAssertEqual(phase(worker, stale: true), .delayed)
+        XCTAssertEqual(phase(worker, latest: false), .delayed)
+        XCTAssertEqual(phase(worker, elapsed: 100), .delayed)
+        XCTAssertEqual(phase(try guidedWorker(start: 31)), .delayed)
+        XCTAssertEqual(phase(try guidedWorker(stopping: true)), .stopping)
+        XCTAssertEqual(phase(try guidedWorker(alive: false)), .stopped)
+        XCTAssertEqual(phase(try guidedWorker(state: "error", alive: false)), .failed)
+        XCTAssertEqual(NativeZS407GuidedStatus(worker: worker, verified: true, frame: nil, latest: nil,
+                                               stale: true, learn: 12, now: now), .waiting)
+    }
+
+    private func guidedWorker(state: String = "running", alive: Bool = true, stopping: Bool = false,
+                              start: Int = 10) throws -> PlatformWorker {
+        let json: [String: Any] = ["stream_id": "stream", "state": state, "alive": alive, "stopping": stopping,
+                                   "started_at": "2026-12-13T12:00:\(start)Z"]
+        let decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+        return try decoder.decode(PlatformWorker.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
     func testHistoryAccessibleButStaleFramesDoNotAlert() throws {

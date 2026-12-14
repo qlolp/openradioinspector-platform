@@ -3,6 +3,8 @@ import SpektrKomandy
 import AppKit
 
 struct ContentView: View {
+    @State private var route: NativeWizardRoute
+    private let supportsWizard: Bool
     @State private var model: RemoteDualModel
     @StateObject private var workspace: MonitoringWorkspaceModel
     @StateObject private var nodeConnection = NativeNodeConnectionModel()
@@ -20,6 +22,11 @@ struct ContentView: View {
     private var mode: NativeWorkspace { NativeWorkspace(rawValue: workspaceMode) ?? .monitoring }
 
     init() {
+        let initial = NativeWizardRoute.initial(
+            namespace: Bundle.main.infoDictionary?["ORIDevelopmentArchiveNamespace"] as? String,
+            isRC: NativeLocalService.isPersonalRC, acceptance: NativeAcceptanceTrace.shared != nil)
+        _route = State(initialValue: initial)
+        supportsWizard = initial == .setup
         let workspace = MonitoringWorkspaceModel()
         _workspace = StateObject(wrappedValue: workspace)
         let remote = RemoteDualModel(requireRuntimeOwner: NativeLocalService.isPersonalRC, onArchiveContextReset: { [weak workspace] watermark in
@@ -45,7 +52,56 @@ struct ContentView: View {
               session: model.selectedSessionID, stream: model.analyzer?.id ?? model.receiver?.id ?? "")
     }
 
-    var body: some View {
+    private var canOpenWizard: Bool {
+        !model.busy && !developmentCore.busy && !nodeConnection.isBusy &&
+            !model.workers.contains(where: { $0.alive }) &&
+            (!model.connected || developmentCore.endpoint == model.connectedServerURL)
+    }
+
+    private var wizardButton: some View {
+        Button("Мастер", systemImage: "wand.and.stars") { route = .setup }
+            .disabled(!canOpenWizard)
+            .help(canOpenWizard ? "Подключить tinySA и начать обучение" : "Сначала завершите приём или отключитесь от другого узла")
+            .accessibilityIdentifier("wizard.reopen")
+    }
+
+    private var simpleMonitor: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 14) {
+                Label("Наблюдение", systemImage: "waveform.path.ecg").font(.headline)
+                Spacer()
+                wizardButton
+                Button("Все функции", systemImage: "slider.horizontal.3") {
+                    navigation.destination.page = .observation
+                    route = .console
+                }.accessibilityIdentifier("wizard.console")
+            }.padding(.horizontal, 18).padding(.vertical, 12)
+            Divider()
+            NativeZS407GuardAlerts(model: model, display: zs407Display)
+            if let stream = model.analyzer, let plan = stream.zs407Survey, model.session?.streams.count == 1,
+               PlatformExactID.same(model.session?.id, model.selectedSessionID) {
+                NativeZS407GuardPane(model: model, stream: stream, survey: plan, display: zs407Display, guided: true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ContentUnavailableView("Приём недоступен", systemImage: "cable.connector",
+                    description: Text("Проверьте подключение tinySA и откройте мастер."))
+            }
+        }
+    }
+
+    @ViewBuilder private var content: some View {
+        switch route {
+        case .setup:
+            NativeZS407Wizard(model: model, core: developmentCore, connection: nodeConnection) { next, page in
+                navigation.destination.page = page
+                route = next
+            }
+        case .monitor: simpleMonitor
+        case .console: console
+        }
+    }
+
+    private var console: some View {
         VStack(spacing: 0) {
             if let evidence=NativeAcceptanceTrace.shared {
                 Text((evidence.profile.phase == "ui-test" ? "UI-автотест · синтетические данные · " : "Приёмочный тест · "+evidence.profile.phase+" · ")+evidence.profile.runID)
@@ -71,6 +127,7 @@ struct ContentView: View {
                 }.pickerStyle(.segmented).labelsHidden().frame(maxWidth: 430)
                     .accessibilityIdentifier("workbench.navigation")
                 Spacer(minLength: 0)
+                if supportsWizard { wizardButton }
                 Button("Настройки", systemImage: "gearshape") { navigation.destination.settings = .connection }
                     .accessibilityIdentifier("workbench.settings")
             }.fixedSize(horizontal: false, vertical: true)
@@ -132,8 +189,6 @@ struct ContentView: View {
             Divider()
             NativeContinuityBar(model: model, workspace: workspace)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
-        .frame(minWidth: 1000, minHeight: 700)
         .focusedSceneValue(\.nativeConsoleActions, NativeConsoleActions(
             observe: { navigation.destination.page = .observation },
             archive: { navigation.destination.page = .archive },
@@ -141,6 +196,12 @@ struct ContentView: View {
             settings: { navigation.destination.settings = .connection },
             prepare: presentPreparation))
         .background(NativeMonitoringLifecycle(model: model, workspace: workspace))
+    }
+
+    var body: some View {
+        content
+        .background(Color(nsColor: .windowBackgroundColor))
+        .frame(minWidth: route == .setup ? 780 : 1000, minHeight: route == .setup ? 590 : 700)
         .task {
             await NativeConsoleServiceWatch.run(enabled: NativeLocalService.isPersonalRC,
                                                inspect: { await localService.inspect() })
@@ -153,6 +214,7 @@ struct ContentView: View {
                 restoredNavigation = true
             }
             navigation.activate(context, legacyTab: legacyTab)
+            if route != .console { navigation.destination.settings = nil }
             if migrateMode { navigation.destination.research = legacyWorkspaceMode == NativeWorkspace.research.rawValue }
         }
         .onChange(of: navigation) { _, value in

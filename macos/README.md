@@ -22,7 +22,13 @@ app identity, signing, Info.plist generation, and app bundle packaging.
 
 ## Охрана спектра на Mac
 
-[Подключение tinySA ULTRA+ ZS407, выбор сетки, обучение и журнал](../docs/field/macos-guard.md).
+[Мастер запуска ZS407, выбор диапазона и журнал](../docs/field/macos-guard.md).
+
+Для инженерной сборки ZS407 на Mac добавьте в пакет `Contents/Helpers/ori-core`
+с поддержкой `serial` и задайте строку `ORIDevelopmentArchiveNamespace` с префиксом
+`ZS407`. При обновлении сохраните прежнее значение, чтобы открывался тот же
+локальный архив. Мастер появляется при каждом запуске. В других профилях,
+режиме автоматической приёмки и personal RC сохранён обычный запуск.
 
 ## First duty on a reception node
 
