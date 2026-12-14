@@ -1,15 +1,14 @@
 """Check a Debian receipt against retained benchmark reports and the original USB archive export."""
 
-from contextlib import closing
 import hashlib
 import math
-from pathlib import Path
 import sqlite3
 
 from benchmarks.ori_bench.client import LINE_LIMIT
 from benchmarks.ori_bench.paged_history import active
 from benchmarks.ori_bench.scan_rate import MODEL, timestamp
 from tools.modernization.api_parity import load_json
+from .bench_ledger import completed_ledger
 from .macos_rc_package import digest, read_json
 from .release_artifacts import require, sha
 
@@ -59,29 +58,22 @@ def native_host(report):
 
 
 def ledger_counts(path, workload, offered, bracket):
-    require(
-        path.is_file() and not path.is_symlink() and not Path(str(path) + "-wal").exists(),
-        "completed private offer ledger required",
-    )
-    with closing(sqlite3.connect(path.resolve().as_uri() + "?mode=ro&immutable=1", uri=True)) as db:
-        require(
-            db.execute("PRAGMA application_id").fetchone() == (0x4F524942,)
-            and db.execute("PRAGMA user_version").fetchone() == (1,),
-            "unknown producer ledger",
-        )
+    with completed_ledger(path) as db:
         rows = db.execute(
             """
             SELECT kind, COUNT(*), SUM(status='accepted' AND verified=1),
                    SUM(frames), SUM(frames * (listed=1)), MIN(offered_ns), MAX(offered_ns),
-                   SUM(id != ? || '-' || kind || '-' || printf('%09d', idx))
+                   COUNT(DISTINCT idx), MIN(idx), MAX(idx),
+                   SUM(typeof(idx) != 'integer' OR id IS NOT (? || '-' || kind || '-' || printf('%09d', idx)))
             FROM offers GROUP BY kind
         """,
             (workload["run_id"],),
         ).fetchall()
     require({r[0] for r in rows} == {"sweep", "observation", "audio"}, "missing source kind in producer ledger")
-    for kind, count, verified, frames, listed, first, last, foreign in rows:
+    for kind, count, verified, frames, listed, first, last, unique, low, high, foreign in rows:
         require(
-            count == verified == workload["planned_counts"][kind] and foreign == 0,
+            count == unique == verified == workload["planned_counts"][kind]
+            and (low, high, foreign) == (0, count - 1, 0),
             "offer ledger includes a foreign, missing or unverified " + kind,
         )
         if kind == "audio":
