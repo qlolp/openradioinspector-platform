@@ -34,6 +34,104 @@ pub struct TinySaProvenanceContext {
     pub revision: u64,
 }
 
+const OVERVIEW_START: u64 = 100_000;
+const OVERVIEW_STOP: u64 = 6_000_000_000;
+const OVERVIEW_STEP: u64 = (OVERVIEW_STOP - OVERVIEW_START) / 10_000;
+
+fn overview_window(index: u64) -> Option<crate::ReceiveConfig> {
+    crate::zs407_survey_window(
+        OVERVIEW_START,
+        OVERVIEW_STOP,
+        OVERVIEW_STEP,
+        850_000,
+        true,
+        index,
+    )
+    .ok()
+    .map(|(window, _)| window)
+}
+
+/// The nearest real grid point owns the request, including inter-window gaps.
+pub(crate) fn priority_index(target: u64) -> Option<u64> {
+    if !(OVERVIEW_START..=OVERVIEW_STOP).contains(&target) {
+        return None;
+    }
+    let bin = (target - OVERVIEW_START + OVERVIEW_STEP / 2) / OVERVIEW_STEP;
+    let hz = OVERVIEW_START + bin * OVERVIEW_STEP;
+    (0..35).find(|&i| overview_window(i).is_some_and(|w| (w.start_hz..=w.stop_hz).contains(&hz)))
+}
+
+pub(crate) fn priority_due(index: u64, target_index: u64) -> bool {
+    matches!((index + 35 - target_index) % 35, 9 | 18 | 27)
+}
+
+fn checked_recovery(
+    recovery: &Value,
+    points: u32,
+    before: chrono::DateTime<chrono::Utc>,
+) -> Option<crate::OperationInterval> {
+    let interval: crate::OperationInterval = serde_json::from_value(recovery.clone()).ok()?;
+    if recovery.as_object()?.len() != 5
+        || recovery["reason"] != "short_scan"
+        || recovery["expected"].as_u64()? != u64::from(points)
+        || !(1..u64::from(points)).contains(&recovery["received"].as_u64()?)
+        || !recovery["started_at"].as_str()?.ends_with('Z')
+        || !recovery["ended_at"].as_str()?.ends_with('Z')
+        || interval.started_at > interval.ended_at
+        || interval.ended_at > before
+    {
+        return None;
+    }
+    Some(interval)
+}
+
+fn checked_priority(
+    scan: &Value,
+    index: u64,
+    pass: u64,
+    before: chrono::DateTime<chrono::Utc>,
+) -> Option<()> {
+    let target = priority_index(scan["target_hz"].as_u64()?)?;
+    let w = overview_window(target)?;
+    let interval: crate::OperationInterval =
+        serde_json::from_value(scan["interval"].clone()).ok()?;
+    let freq = scan["frequencies_hz"].as_array()?;
+    let levels = scan["levels"].as_array()?;
+    let recovery = scan.get("scan_recovery");
+    if scan.as_object()?.len() != 8 + usize::from(recovery.is_some())
+        || scan["index"].as_u64()? != target
+        || !priority_due(index, target)
+        || !(1..pass).contains(&scan["after_pass"].as_u64()?)
+        || scan["level_unit"] != "dBm"
+        || scan["interval"].as_object()?.len() != 2
+        || !scan["interval"]["started_at"].as_str()?.ends_with('Z')
+        || !scan["interval"]["ended_at"].as_str()?.ends_with('Z')
+        || interval.started_at > interval.ended_at
+        || interval.ended_at > before
+        || freq.len() != w.points as usize
+        || levels.len() != freq.len()
+        || freq
+            .iter()
+            .enumerate()
+            .any(|(i, f)| f.as_u64() != Some(w.start_hz + i as u64 * OVERVIEW_STEP))
+        || levels
+            .iter()
+            .any(|l| l.as_f64().is_none_or(|v| !(-400.0..=200.0).contains(&v)))
+        || scan["instrument_settings"]
+            != json!({
+                "start_hz":w.start_hz,"stop_hz":w.stop_hz,"points":w.points,
+                "rbw_hz":w.rbw_hz,"ultra":true,"lna":false,
+                "attenuation_db":"auto","calculation":"off"
+            })
+    {
+        return None;
+    }
+    if let Some(recovery) = recovery {
+        checked_recovery(recovery, w.points, interval.started_at)?;
+    }
+    Some(())
+}
+
 /// Validate the survey metadata against the same window planner as the driver.
 /// Only these explicitly checked fields may cross the archive boundary.
 fn survey_settings(sample: &SpectrumSample) -> Option<Map<String, Value>> {
@@ -85,20 +183,17 @@ fn survey_settings(sample: &SpectrumSample) -> Option<Map<String, Value>> {
     ] {
         fields.insert(key.into(), s[key].clone());
     }
+    let mut before = sample.interval.started_at;
     if let Some(recovery) = s.get("scan_recovery") {
-        let interval: crate::OperationInterval = serde_json::from_value(recovery.clone()).ok()?;
-        if recovery.as_object()?.len() != 5
-            || recovery["reason"] != "short_scan"
-            || recovery["expected"].as_u64()? != u64::from(window.points)
-            || !(1..u64::from(window.points)).contains(&recovery["received"].as_u64()?)
-            || !recovery["started_at"].as_str()?.ends_with('Z')
-            || !recovery["ended_at"].as_str()?.ends_with('Z')
-            || interval.started_at > interval.ended_at
-            || interval.ended_at > sample.interval.started_at
-        {
+        before = checked_recovery(recovery, window.points, before)?.started_at;
+        fields.insert("scan_recovery".into(), recovery.clone());
+    }
+    if let Some(priority) = s.get("priority_scan") {
+        if step != OVERVIEW_STEP || total != 35 {
             return None;
         }
-        fields.insert("scan_recovery".into(), recovery.clone());
+        checked_priority(priority, index, s["scan_pass"].as_u64()?, before)?;
+        fields.insert("priority_scan".into(), priority.clone());
     }
     Some(fields)
 }

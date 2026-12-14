@@ -519,10 +519,10 @@ final class PlatformAPITests: XCTestCase {
         }
     }
 
-    private func guardClient(_ inspect: @escaping (inout [String: Any]) throws -> Void) throws -> PlatformClient {
+    private func guardClient(monitor: Bool = false, _ inspect: @escaping (inout [String: Any]) throws -> Void) throws -> PlatformClient {
         try client { request in
             if request.url!.path.hasSuffix("/capabilities") {
-                let features = #"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true,"tinysa_zs407_guard":true}}"#
+                let features = #"{"features":{"tinysa_zs407_receive":true,"explicit_serial_adapters":true,"tinysa_zs407_guard":true,"tinysa_zs407_monitor":\#(monitor)}}"#
                 return (self.response(request.url!), self.envelope(features))
             }
             XCTAssertTrue(request.url!.path.hasSuffix("/sessions"))
@@ -539,6 +539,68 @@ final class PlatformAPITests: XCTestCase {
             let data = try JSONSerialization.data(withJSONObject: session)
             return (self.response(request.url!), self.envelope(String(decoding: data, as: UTF8.self)))
         }
+    }
+
+    func testZS407MonitorRoundTripAndRejectionOfChangedPolicy() async throws {
+        let plan = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000,
+            stepHz: PlatformZS407Survey.fullRangeStepHz, rbwHz: 850_000, ultra: true, learn: 170)
+        let reference = UUID().uuidString.lowercased()
+        let monitor = PlatformZS407Monitor(site: "Офис", reference: reference, reuse: true,
+            rules: [.init(name: "Общая полоса", kind: .limit, startHz: 2_400_000_000,
+                          stopHz: 2_480_000_000, limitDbm: -58.5)], priorityHz: 2_442_000_000)
+        let api = try guardClient(monitor: true) { settings in
+            let raw = try XCTUnwrap(settings["zs407_monitor"] as? [String: Any])
+            XCTAssertEqual(raw["site"] as? String, "Офис")
+            XCTAssertEqual(raw["reuse"] as? Bool, true)
+            XCTAssertEqual(raw["priority_hz"] as? Int, 2_442_000_000)
+            XCTAssertEqual(raw["reference"] as? String, reference)
+            let rule = try XCTUnwrap((raw["rules"] as? [[String: Any]])?.first)
+            XCTAssertEqual(rule["kind"] as? String, "limit")
+            XCTAssertEqual(rule["limit_dbm"] as? Double, -58.5)
+            XCTAssertEqual(rule["start_hz"] as? Int, 2_400_000_000)
+        }
+        let session = try await api.createSerialSession(name: "Guard", tinySAPort: "COM1", tinySAProfile: .zs407,
+                                                        zs407Survey: plan, zs407Monitor: monitor)
+        XCTAssertEqual(session.streams.first?.zs407Monitor, monitor)
+        XCTAssertEqual(session.streams.first?.zs407Survey?.learn, 170)
+        let tampered = try guardClient(monitor: true) { settings in
+            var raw = try XCTUnwrap(settings["zs407_monitor"] as? [String: Any])
+            raw["rules"] = []
+            settings["zs407_monitor"] = raw
+        }
+        await XCTAssertThrowsPlatformError(try await tampered.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Survey: plan, zs407Monitor: monitor))
+        let old = try guardClient { _ in XCTFail("No POST for unsupported or incompatible monitor") }
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Survey: plan, zs407Monitor: monitor))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Survey: plan))
+        await XCTAssertThrowsPlatformError(try await old.createSerialSession(name: "Test", tinySAPort: "COM1",
+            tinySAProfile: .zs407, zs407Monitor: monitor))
+    }
+
+    func testZS407MonitorBoundsAndGrid() throws {
+        let plan = try PlatformZS407Survey(startHz: 88_000_000, stopHz: 108_000_000, stepHz: 100_000, learn: 90)
+        func check(_ start: Int = 88_000_000, _ stop: Int = 108_000_000, limit: Double = -60,
+                   site: String = "A", count: Int = 1, priority: Int? = nil) throws {
+            let rule = PlatformZS407Monitor.Rule(name: "B", kind: .immediate, startHz: start, stopHz: stop, limitDbm: limit)
+            try PlatformZS407Monitor(site: site, reference: UUID().uuidString.lowercased(), reuse: false,
+                rules: Array(repeating: rule, count: count), priorityHz: priority).validate(for: plan)
+        }
+        XCTAssertNoThrow(try check(88_000_001, 88_100_000, limit: -160, count: 32))
+        XCTAssertNoThrow(try check(108_000_000, 108_000_000, limit: 0, site: String(repeating: "Ж", count: 64)))
+        XCTAssertThrowsError(try check(88_000_001, 88_099_999))
+        XCTAssertThrowsError(try check(Int.min, Int.max))
+        XCTAssertThrowsError(try check(98_000_000, 97_000_000))
+        XCTAssertThrowsError(try check(limit: .nan))
+        XCTAssertThrowsError(try check(limit: -161))
+        XCTAssertThrowsError(try check(count: 33))
+        XCTAssertThrowsError(try check(site: String(repeating: "Ж", count: 65)))
+        XCTAssertThrowsError(try check(site: " "))
+        XCTAssertThrowsError(try check(priority: 98_000_000))
+        let large = try PlatformZS407Survey(startHz: 100_000, stopHz: 6_000_000_000, stepHz: 100_000, ultra: true)
+        XCTAssertThrowsError(try PlatformZS407Monitor(site: "A", reference: UUID().uuidString.lowercased(), reuse: false,
+                                                    rules: []).validate(for: large))
     }
 
     func testZS407SurveyRoundTripKeepsOnlyOneNestedPlan() async throws {

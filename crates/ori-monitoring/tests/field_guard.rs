@@ -1,6 +1,60 @@
 //! Synthetic windows only. No Android device or serial port is required.
+use ori_monitoring::field_guard::site_step;
 use ori_monitoring::field_guard::step;
+
+#[test]
+fn longer_site_training_preserves_legacy_limits_and_marks_large_background_shifts() {
+    for n in [12, 30, 90, 170] {
+        let mut previous = None;
+        for pass in 0..n {
+            let mut values = vec![if pass < n / 2 { -100.25 } else { -88.25 }; 15];
+            values[5] = if pass == 1 { -100.25 } else { -52.5 };
+            let raw = frame(&values).to_string();
+            if n > 30 {
+                assert!(step(None, &raw, n, 15.).is_err());
+            }
+            let reply = site_step(previous.as_deref(), &raw, n, 15.).unwrap();
+            let report: Value = serde_json::from_str(&reply).unwrap();
+            assert_eq!(report["armed"], pass + 1 == n);
+            if pass + 1 == n {
+                assert_eq!(report["quality"]["unstable"], true);
+                assert_eq!(report["quality"]["prominent"][5], n - 1);
+                assert_eq!(report["state"]["bins"][5]["fall"], -67.5);
+                assert!(report["state"]["training"].as_array().unwrap().is_empty());
+            }
+            previous = Some(report["state"].to_string());
+        }
+    }
+}
 use serde_json::{Value, json};
+
+#[test]
+fn stable_neighbors_share_one_control_and_intermittent_peaks_keep_visit_gaps() {
+    let mut state = None;
+    for pass in 1..=12 {
+        let mut values = vec![-98.; 20];
+        values[1] = -60.;
+        values[2] = -55.;
+        if matches!(pass, 1 | 5 | 7 | 11) {
+            values[15] = -49.;
+        }
+        let raw = frame(&values).to_string();
+        let reply = site_step(state.as_deref(), &raw, 12, 15.).unwrap();
+        let report: Value = serde_json::from_str(&reply).unwrap();
+        if pass == 12 {
+            assert_eq!(
+                report["quality"]["reference_peaks"],
+                json!([{"index":2,"hits":12}])
+            );
+            assert_eq!(
+                report["quality"]["recurrent"],
+                json!([{"index":15,"first":1,"gaps":[4,2,4]}])
+            );
+            assert!(report["state"]["bins"][15]["fall"].is_null());
+        }
+        state = Some(report["state"].to_string());
+    }
+}
 
 fn frame(levels: &[f64]) -> Value {
     let frequencies = (0..levels.len())

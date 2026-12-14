@@ -10,6 +10,15 @@ struct NativeZS407Wizard: View {
     let finish: (NativeWizardRoute, NativeConsolePage) -> Void
 
     @State private var selection = NativeWizardSelection()
+    @State private var profile = NativeWizardProfile()
+    @State private var visits: [NativeWizardVisit] = []
+    @State private var selectedSite = ""
+    @State private var drafts: [NativeWizardSelection.Range: [String: NativeWizardProfile]] = [:]
+    @State private var previousSites: [NativeWizardSelection.Range: String] = [:]
+    @State private var loadedPlaces = false
+    @State private var editingRules = false
+    @State private var checkedID: String?
+    @State private var phase: String?
     @State private var job: Job?
     @State private var problem: String?
 
@@ -28,6 +37,28 @@ struct NativeZS407Wizard: View {
     private var busy: Bool { job != nil }
     private var selected: Bool { selection.port != nil }
     private var accent: Color { .accentColor }
+    private var sites: [String] { Set(visits.map { $0.monitor.site }).sorted() }
+    private var candidates: [NativeWizardVisit] {
+        visits.filter { !$0.monitor.reuse && $0.monitor.site == selectedSite }
+    }
+    private var prior: NativeWizardVisit? { candidates.first { $0.id == profile.referenceID } }
+    private var reusing: Bool { !profile.referenceID.isEmpty }
+    private var canReuse: Bool {
+        !reusing || (prior != nil && checkedID == profile.referenceID && phase != nil)
+    }
+    private var passes: Int { prior?.plan.learn ?? profile.learn }
+
+    private func parameters() throws -> PlatformZS407Monitor {
+        let name = profile.site.trimmingCharacters(in: .whitespacesAndNewlines)
+        if selectedSite.isEmpty, sites.contains(name) {
+            throw PlatformError.invalidCommand("Это место уже есть в списке. Выберите его, чтобы загрузить правила.")
+        }
+        return try profile.monitor(plan: selection.range.grid(learn: passes), prior: prior)
+    }
+
+    private var validationIssue: String? {
+        do { _ = try parameters(); return nil } catch { return error.localizedDescription }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -78,6 +109,7 @@ struct NativeZS407Wizard: View {
             }
         }
         .task(id: job) { if let job { await perform(job) } }
+        .task(id: reviewing ? profile.referenceID : "") { await checkReference() }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("wizard")
     }
@@ -178,28 +210,157 @@ struct NativeZS407Wizard: View {
     private var rangeStep: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Что будем наблюдать?").font(.system(size: 26, weight: .bold))
-            Text("Сначала программа изучит обычный фон, затем сама включит охрану. Пока идёт обучение, оставьте антенну на месте.")
+            Text(reusing ? "Оставьте прежнюю антенну в том же положении. Проверим, что изменилось с прошлого визита."
+                           : "Сначала изучим обычный фон, затем включим охрану. Оставьте антенну на месте.")
                 .font(.system(size: 15)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             option(.full, icon: "waveform.path.ecg", title: "Весь диапазон", band: "100 кГц – 6 ГГц",
-                   note: "Для поиска новых сигналов. Обучение займёт около 4 минут.")
+                   note: "Для поиска новых и пропавших сигналов.")
             option(.fm, icon: "radio", title: "Быстрая проверка FM", band: "88–108 МГц",
-                   note: "Для знакомства с программой. Обучение займёт около 30 секунд.")
+                   note: "Для знакомства с программой.")
+            placeFields
             if selection.range == .full {
                 Toggle("Разрешаю включить режим Ultra на tinySA", isOn: $selection.ultra)
                     .accessibilityIdentifier("wizard.ultra")
                 Text("Ultra нужен для верхних частот. На графике возможны зеркальные пики.")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-            } else {
-                Text("В этом режиме программа проверяет только диапазон FM.").foregroundStyle(.secondary)
+            }
+            if let validationIssue {
+                Label(validationIssue, systemImage: "exclamationmark.circle")
+                    .foregroundStyle(.orange).fixedSize(horizontal: false, vertical: true)
             }
         }.disabled(busy)
+    }
+
+    private var placeFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                if sites.isEmpty { Text("Место") }
+                else {
+                    Picker("Место", selection: Binding(get: { selectedSite }, set: { next in
+                        guard selectedSite != next else { return }
+                        rememberDraft()
+                        chooseSite(next)
+                    })) {
+                        ForEach(sites, id: \.self) { Text($0).tag($0) }
+                        Divider()
+                        Text("Новое место…").tag("")
+                    }.accessibilityIdentifier("wizard.site")
+                }
+                if selectedSite.isEmpty {
+                    TextField("Например, Офис", text: $profile.site)
+                        .accessibilityLabel("Название места").accessibilityIdentifier("wizard.site.name")
+                }
+                if !reusing {
+                    Picker("Обучение", selection: $profile.learn) {
+                        ForEach(selection.range.durations, id: \.passes) { duration in
+                            Text("\(duration.label) · \(duration.passes) обх.").tag(duration.passes)
+                        }
+                    }.frame(width: 232).accessibilityIdentifier("wizard.duration")
+                }
+            }
+            if !candidates.isEmpty {
+                Picker("Фон", selection: $profile.referenceID) {
+                    Text("Изучить заново · прежние версии сохранятся").tag("")
+                    ForEach(candidates) { visit in
+                        Text("\(visit.date.formatted(date: .abbreviated, time: .standard)) · \(visit.plan.learn) проходов")
+                            .tag(visit.id)
+                    }
+                }.accessibilityIdentifier("wizard.reference")
+                if reusing {
+                    if checkedID != profile.referenceID {
+                        Text("Проверяем предыдущий сеанс…").foregroundStyle(.secondary)
+                    } else if phase == "partial" {
+                        Text("Фон сохранён частично. Некоторые участки могут остаться без охраны.").foregroundStyle(.orange)
+                    } else if !canReuse {
+                        Text("Завершённое обучение не найдено. Выберите другой сеанс или изучите фон заново.")
+                            .foregroundStyle(.orange)
+                    } else {
+                        Text("Проверка по сохранённому фону · 3 обхода").foregroundStyle(.secondary)
+                    }
+                }
+            }
+            DisclosureGroup(isExpanded: $editingRules) {
+                ruleFields
+            } label: {
+                Text("Правила для места · \(profile.rules.count)" +
+                     (selection.range == .full ? (profile.priority.isEmpty ? "    Приоритетная частота" : "    Приоритет \(profile.priority) МГц") : ""))
+            }
+            .accessibilityIdentifier("wizard.rules")
+        }.textFieldStyle(.roundedBorder)
+    }
+
+    private var ruleFields: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text("Правила сохраняются для этого места и диапазона при запуске. Ограничения уровня действуют и во время обучения.")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            ForEach($profile.rules) { $rule in
+                NativeWizardRuleEditor(rule: $rule) {
+                    let id = rule.id
+                    profile.rules.removeAll { $0.id == id }
+                }
+            }
+            Button("Добавить правило", systemImage: "plus") {
+                profile.rules.append(NativeWizardRule())
+            }.disabled(profile.rules.count >= 32).accessibilityIdentifier("wizard.rule.add")
+            if selection.range == .full {
+                HStack {
+                    Text("Чаще проверять участок около")
+                    TextField("Необязательно", text: $profile.priority)
+                        .frame(maxWidth: 145).accessibilityLabel("Приоритетная частота, МГц")
+                        .accessibilityIdentifier("wizard.priority")
+                    Text("МГц")
+                }
+                Text("Дополнительные проверки увеличат время общего обхода.").font(.callout).foregroundStyle(.secondary)
+            }
+        }.padding(.top, 8)
+    }
+
+    private func rememberDraft() {
+        drafts[selection.range, default: [:]][selectedSite] = profile
+        previousSites[selection.range] = selectedSite
+    }
+
+    private func chooseSite(_ site: String) {
+        selectedSite = site
+        if let draft = drafts[selection.range]?[site] { profile = draft }
+        else {
+            profile = NativeWizardProfile(latest: visits.first { $0.monitor.site == site })
+            if site.isEmpty, !visits.isEmpty { profile.site = "" }
+        }
+        checkedID = nil
+        phase = nil
+        problem = nil
+    }
+
+    private func loadPlaces(_ sessions: [PlatformSession]) {
+        visits = sessions.compactMap { NativeWizardVisit($0, range: selection.range) }.sorted { $0.date > $1.date }
+        chooseSite(previousSites[selection.range] ?? visits.first?.monitor.site ?? "")
+        loadedPlaces = true
+    }
+
+    private func checkReference() async {
+        checkedID = nil
+        phase = nil
+        guard reviewing, let prior else { return }
+        guard let client = model.operatorClient, client.baseURL.isLoopback,
+              core.ownsProcess, core.endpoint == model.connectedServerURL else {
+            checkedID = prior.id
+            return
+        }
+        let frame = try? await client.latestZS407Sweep(sessionID: prior.id, streamID: prior.streamID)
+        guard !Task.isCancelled, model.operatorClient === client, profile.referenceID == prior.id else { return }
+        phase = prior.phase(frame)
+        checkedID = prior.id
     }
 
     private func option(_ range: NativeWizardSelection.Range, icon: String, title: String,
                         band: String, note: String) -> some View {
         let checked = selection.range == range
         return Button {
+            guard !checked else { return }
+            rememberDraft()
             selection.choose(range)
+            loadPlaces(model.sessions)
             problem = nil
         } label: {
             HStack(spacing: 14) {
@@ -239,11 +400,11 @@ struct NativeZS407Wizard: View {
             Button {
                 job = reviewing ? .start : .prepare
             } label: {
-                Text(reviewing ? "Начать обучение" : "Далее").frame(minWidth: 118)
+                Text(reviewing ? (reusing ? "Проверить фон" : "Начать обучение") : "Далее").frame(minWidth: 118)
             }
             .keyboardShortcut(.defaultAction)
             .controlSize(.large).buttonStyle(.borderedProminent)
-            .disabled(reviewing ? !selection.canStart : !selected)
+            .disabled(reviewing ? (!selection.canStart || !canReuse || validationIssue != nil) : !selected)
             .accessibilityIdentifier(reviewing ? "wizard.start" : "wizard.next")
         }.disabled(busy)
     }
@@ -274,11 +435,14 @@ struct NativeZS407Wizard: View {
                 return
             }
             if action == .prepare {
-                try await model.operatorClient?.requireZS407Support(guardMode: true)
+                try await model.operatorClient?.requireZS407Support(guardMode: true, monitor: true)
                 try Task.checkCancellation()
+                if !loadedPlaces { loadPlaces(model.sessions) }
                 selection.review()
             } else {
-                try await model.startWizardSurvey(port: port.path, plan: selection.plan())
+                guard canReuse else { return }
+                try await model.startWizardSurvey(port: port.path, plan: selection.plan(learn: passes),
+                                                  monitor: parameters())
                 try Task.checkCancellation()
                 finish(.monitor, .observation)
             }
@@ -290,5 +454,43 @@ struct NativeZS407Wizard: View {
                 problem = "Не удалось начать приём. Проверьте, что подключён ZS407 и порт свободен. " + error.localizedDescription
             } else { problem = error.localizedDescription }
         }
+    }
+}
+
+private struct NativeWizardRuleEditor: View {
+    @Binding var rule: NativeWizardRule
+    let remove: () -> Void
+    private typealias Kind = PlatformZS407Monitor.Rule.Kind
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                TextField("Название правила", text: $rule.name).accessibilityLabel("Название правила")
+                Picker("Действие", selection: $rule.kind) {
+                    Text("Знакомый сигнал").tag(Kind.allowed)
+                    Text("Следить за изменениями").tag(Kind.watch)
+                    Text("Лимит · 3 из 4").tag(Kind.limit)
+                    Text("Лимит · сразу").tag(Kind.immediate)
+                }.labelsHidden().frame(width: 220)
+                Button("Убрать правило", systemImage: "minus.circle", action: remove)
+                    .labelStyle(.iconOnly).help("Убрать из следующего сеанса")
+            }
+            HStack {
+                Text("От")
+                TextField("МГц", text: $rule.start).accessibilityLabel("Начало, МГц")
+                Text("до")
+                TextField("МГц", text: $rule.stop).accessibilityLabel("Конец, МГц")
+                Text("МГц")
+                if rule.kind == .immediate || rule.kind == .limit {
+                    Text("Лимит")
+                    TextField("−60", text: $rule.limit).frame(width: 70).accessibilityLabel("Лимит, дБм")
+                    Text("дБм")
+                }
+            }
+            if rule.kind == .allowed {
+                Text("Совпадение частоты не отключает предупреждения.").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+        .padding(10).background(.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 10))
     }
 }

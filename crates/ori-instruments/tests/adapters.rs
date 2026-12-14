@@ -3175,3 +3175,143 @@ fn zs407_fast_rbw_overview_spans_both_endpoints_in_exactly_35_windows() {
         assert!(zs407_survey_window(a, b, spacing, rbw, ultra, 0).is_err());
     }
 }
+
+fn priority_adapter(wire: Scripted) -> TinySa<Scripted> {
+    TinySa::new_zs407_survey(
+        wire,
+        100_000,
+        6_000_000_000,
+        599_990,
+        850_000,
+        true,
+        IoLimits::default(),
+    )
+    .unwrap()
+}
+
+fn priority_scan_step(index: u64, level: i32) -> Step {
+    use std::fmt::Write;
+    let token = |hz: u64| match hz {
+        100_000 => "100k".to_owned(),
+        6_000_000_000 => "6G".to_owned(),
+        _ if hz.is_multiple_of(1000) => format!("{}k", hz / 1000),
+        _ => hz.to_string(),
+    };
+    let (w, _) =
+        zs407_survey_window(100_000, 6_000_000_000, 599_990, 850_000, true, index).unwrap();
+    let command = format!(
+        "scan {} {} {} 3",
+        token(w.start_hz),
+        token(w.stop_hz),
+        w.points
+    );
+    let mut body = String::new();
+    for i in 0..w.points {
+        let hz = w.start_hz + u64::from(i) * 599_990;
+        write!(body, "{hz} {level}\r\n").unwrap();
+    }
+    Step::text(&command, &body)
+}
+
+fn priority_first_pass() -> Vec<Step> {
+    let mut steps = zs407_steps();
+    *steps.iter_mut().find(|s| s.command == "rbw 10").unwrap() = Step::ack("rbw 850");
+    steps.push(Step::ack("ultra on"));
+    steps.extend((0..35).map(|i| priority_scan_step(i, -80)));
+    steps
+}
+
+#[tokio::test]
+async fn zs407_priority_rechecks_do_not_displace_regular_windows_or_leak_identity() {
+    use serde_json::json;
+    let mut steps = priority_first_pass();
+    for i in 0..35 {
+        if matches!(i, 8 | 17 | 26) {
+            let extra = priority_scan_step(34, -50);
+            if i == 8 {
+                steps.push(Step::text(&extra.command, "6G -59\r\n"));
+            }
+            steps.push(extra);
+        }
+        steps.push(priority_scan_step(i, -90));
+    }
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = priority_adapter(wire)
+        .with_survey_priority(Some(6_000_000_000), 1)
+        .unwrap();
+    for i in 0..70 {
+        let sample = adapter.poll_spectrum().await.unwrap();
+        let state = adapter.state();
+        let projected = legacy_monitoring_settings(&sample, &state, None).unwrap();
+        assert_eq!(projected["sequence"], i + 1);
+        assert_eq!(projected["scan_pass"], i / 35 + 1);
+        assert_eq!(projected["scan_index"], i % 35);
+        assert_eq!(sample.levels[0], if i < 35 { -80.0 } else { -90.0 });
+        if !matches!(i, 43 | 52 | 61) {
+            assert!(projected.get("priority_scan").is_none());
+            continue;
+        }
+        let extra = &projected["priority_scan"];
+        assert_eq!(extra["index"], 34);
+        assert_eq!(extra["frequencies_hz"][284], 6_000_000_000u64);
+        assert_eq!(extra["levels"][284], -50.0);
+        assert_eq!(extra.get("scan_recovery").is_some(), i == 43);
+        assert!(projected.get("scan_recovery").is_none());
+        assert!(!projected.to_string().contains("synthetic-only"));
+        for (field, bad) in [
+            ("target_hz", json!(100_000)),
+            ("index", json!(u64::MAX)),
+            ("after_pass", json!(2)),
+            ("frequencies_hz", json!([1, 2])),
+            ("levels", json!([1, 2])),
+            ("level_unit", json!("V")),
+            ("device_identity", json!({})),
+            ("instrument_settings", json!({})),
+            ("interval", json!({})),
+            ("scan_recovery", json!(null)),
+        ] {
+            let mut forged = sample.clone();
+            forged.settings["priority_scan"][field] = bad;
+            assert!(
+                legacy_monitoring_settings(&forged, &state, None).is_err(),
+                "{field}"
+            );
+        }
+    }
+    assert_drained(&audit);
+}
+
+#[tokio::test]
+async fn zs407_priority_fails_closed_on_invalid_input() {
+    for (hz, after) in [(99_999, 1), (6_000_000_001, 1), (100_000, 0)] {
+        let (wire, audit) = Scripted::new(vec![]);
+        assert!(
+            priority_adapter(wire)
+                .with_survey_priority(Some(hz), after)
+                .is_err()
+        );
+        assert_drained(&audit);
+    }
+    let (wire, audit) = Scripted::new(vec![]);
+    assert!(
+        zs407_timeout_survey(wire)
+            .with_survey_priority(Some(100_000_000), 1)
+            .is_err()
+    );
+    assert_drained(&audit);
+    let mut steps = priority_first_pass();
+    // At offset 9 this extra response is out of range. The normal window
+    // must never be requested or returned as if the extra check succeeded.
+    steps.extend((0..9).map(|i| priority_scan_step(i, -90)));
+    steps.push(priority_scan_step(0, -401));
+    let (wire, audit) = Scripted::new(steps);
+    let mut adapter = priority_adapter(wire)
+        .with_survey_priority(Some(100_000), 1)
+        .unwrap();
+    for _ in 0..44 {
+        adapter.poll_spectrum().await.unwrap();
+    }
+    assert!(adapter.poll_spectrum().await.is_err());
+    assert!(adapter.state().restart_required);
+    assert_drained(&audit);
+}

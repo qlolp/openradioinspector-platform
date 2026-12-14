@@ -242,3 +242,157 @@ async fn ambiguous_guard_settings_fail_before_open() {
     }
     server.stop().await;
 }
+
+fn monitored(id: &str, reuse: bool) -> Value {
+    let mut source = stream(id);
+    source["settings"]["zs407_monitor"] = json!({
+        "version":1,"reference":"11111111-2222-4333-8444-555555555555",
+        "reuse":reuse,"site":"Test room",
+        "rules":[{"name":"Ceiling","kind":"immediate","start_hz":99_900_000,"stop_hz":100_100_000,"limit_dbm":-60.}]
+    });
+    source
+}
+
+#[tokio::test]
+async fn site_guard_reopens_frozen_reference_after_restart_and_keeps_evidence_private() {
+    let directory = tempfile::tempdir().unwrap();
+    let peer = Arc::new(Peer::default());
+    for (id, reuse) in [("learn", false), ("revisit", true)] {
+        let mut config = CoreConfig::live(directory.path());
+        config.devices.transport = Some(peer.clone());
+        let server = Server::start(config).await;
+        if reuse {
+            let mut mismatch = monitored("other", true);
+            mismatch["settings"]["zs407_monitor"]["site"] = json!("Not the same room");
+            assert_eq!(start(&server, "other", mismatch).await.0, 400);
+            assert_eq!(
+                start(&server, "replace", monitored("replace", false))
+                    .await
+                    .0,
+                400
+            );
+            assert_eq!(peer.0.load(Ordering::Acquire), 1);
+        }
+        let (status, _) = start(&server, id, monitored(id, reuse)).await;
+        assert_eq!(status, 200);
+        let history = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let (status, page) = server
+                    .request("GET", "/api/v1/events/history?limit=200", None)
+                    .await;
+                assert_eq!(status, 200);
+                if page["data"].as_array().unwrap().iter().any(|e| {
+                    e["session_id"] == id
+                        && e["event_type"] == "zs407.smart"
+                        && e["payload"]["pass"] == 12
+                }) {
+                    break page;
+                }
+                tokio::time::sleep(Duration::from_millis(45)).await;
+            }
+        })
+        .await
+        .expect("missing two-visit return in smart history");
+        let (status, archive) = server
+            .request(
+                "GET",
+                &format!("/api/v1/sessions/{id}/sweeps?stream_id={id}&limit=100"),
+                None,
+            )
+            .await;
+        assert_eq!(status, 200);
+        assert_redacted(&archive);
+        assert_redacted(&history);
+        server.stop().await;
+        let mut found = Vec::new();
+        let mut journal = 0;
+        let mut rows = archive["data"].as_array().unwrap().clone();
+        rows.sort_by_key(|row| row["settings"]["sequence"].as_u64());
+        for row in rows.iter().take(12) {
+            let s = &row["settings"];
+            let g = &s["smart_guard"];
+            let pass = s["scan_pass"].as_u64().unwrap();
+            let goal = if reuse { 3 } else { 4 };
+            assert_eq!(g["site"], "Test room");
+            assert_eq!(g["required"], goal);
+            assert_eq!(g["completed"], goal.min(pass));
+            assert_eq!(
+                g["phase"],
+                if pass >= goal {
+                    "armed"
+                } else if reuse {
+                    "checking"
+                } else {
+                    "learning"
+                }
+            );
+            assert_eq!(
+                g["reference_dbm"].as_array().unwrap().len(),
+                if pass >= goal || reuse { 201 } else { 0 }
+            );
+            assert!(g.get("state").is_none());
+            let events = g["events"].as_array().unwrap();
+            if !events.is_empty() {
+                journal += 1;
+                assert!(
+                    history["data"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .any(|e| e["event_type"] == "zs407.smart"
+                            && e["payload"]["sweep_id"] == row["id"]
+                            && e["payload"]["events"] == g["events"])
+                );
+            }
+            for event in events {
+                found.push((
+                    pass,
+                    event["kind"].as_str().unwrap(),
+                    event["sound"].as_bool().unwrap(),
+                ));
+            }
+        }
+        assert!(journal >= 6);
+        for expected in [
+            (1, "rule", true),
+            (5, "new", false),
+            (6, "repeat", false),
+            (7, "persistent", true),
+            (10, "gone", true),
+            (12, "returned", false),
+        ] {
+            assert!(found.contains(&expected), "{expected:?}: {found:?}");
+        }
+        assert_eq!(found.iter().filter(|e| e.1 == "rule").count(), 2);
+    }
+}
+
+#[tokio::test]
+async fn site_invalid_target_grid_and_missing_reference_do_not_open_usb() {
+    let directory = tempfile::tempdir().unwrap();
+    let mut config = CoreConfig::live(directory.path());
+    let peer = Arc::new(Peer::default());
+    config.devices.transport = Some(peer.clone());
+    let server = Server::start(config).await;
+    for (i, bad) in [
+        json!({"priority_hz":90_000_000}),
+        json!({"reference":"invalid"}),
+        json!({"reuse":true}),
+        json!({"version":2}),
+        json!({"rules":[{"name":"No sampled points",
+        "kind":"immediate","start_hz":88_001_000,"stop_hz":88_012_000,"limit_dbm":-60.}]}),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let id = format!("invalid{i}");
+        let mut source = monitored(&id, false);
+        source["settings"]["zs407_monitor"]
+            .as_object_mut()
+            .unwrap()
+            .extend(bad.as_object().unwrap().clone());
+        assert_eq!(start(&server, &id, source).await.0, 400);
+    }
+    assert_eq!(peer.0.load(Ordering::Acquire), 0);
+    server.stop().await;
+}
