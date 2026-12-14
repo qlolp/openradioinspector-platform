@@ -176,10 +176,21 @@ def capture(node, folder, draft, timeout):
         save(folder / 'workers.json', readings)
         try:
             node.request(path + '/workers/stop', {'mode': 'graceful'})
-            until = time.monotonic() + 15
-            while any(r['alive'] for r in node.request(path + '/workers')):
-                if time.monotonic() >= until:
-                    save(folder / 'shutdown.json', {'graceful_timeout': True})
+            started = time.monotonic()
+            while True:
+                pending = [r for r in node.request(path + '/workers') if r['alive']]
+                if not pending:
+                    break
+                elapsed = time.monotonic() - started
+                if elapsed >= 15:
+                    save(folder / 'shutdown.json', {
+                        'graceful_timeout': True,
+                        'elapsed_ms': round(elapsed * 1000),
+                        'pending': [
+                            dict(device=r.get('device'), state=r.get('state'), stopping=r.get('stopping'),
+                                 measurements=r.get('measurements'), has_error=bool(r.get('last_error')))
+                            for r in pending],
+                    })
                     break
                 time.sleep(0.1)
         finally:
