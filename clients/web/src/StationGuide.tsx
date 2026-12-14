@@ -1,18 +1,16 @@
 import { useState } from 'react';
 import { useMeasurementTime } from './components';
 import { t } from './i18n';
-import { failedRfWorker, rfDisplayLabel } from './RfRecording';
-import { archiveState, preparationReady } from './station';
+import { rfDisplayLabel } from './RfRecording';
+import { archiveState, preparationReady, stationReception } from './station';
 import { remember, save, type Desk } from './useDesk';
-import type { Observation, Sweep, WorkerStatus } from './types';
+import type { Observation, Sweep } from './types';
 
 type Snapshot = Pick<
   Desk,
   'connected' | 'health' | 'guard' | 'storage' | 'projectId' | 'preflight' | 'search'
 >;
 type Display = {
-  analyzer?: WorkerStatus;
-  receiver?: WorkerStatus;
   measurement?: Pick<Sweep | Observation, 'id' | 'interval' | 'session_id' | 'stream_id'>;
   transport: string;
   paused: boolean;
@@ -26,25 +24,20 @@ export function stationSnapshot(desk: Snapshot, display: Display, now: number) {
     online && desk.projectId && desk.guard?.project.id === desk.projectId ? desk.guard : undefined;
   const project = guard?.project;
   const archive = archiveState(guard ? desk.storage : undefined);
-  const workers = [display.analyzer, display.receiver];
-  const receive = !guard
-    ? 'unknown'
-    : workers.some(failedRfWorker)
-      ? 'interrupted'
-      : workers.some((w) => w?.stopping)
-        ? 'stopping'
-        : workers.some((w) => w?.alive && w.state === 'running')
-          ? 'active'
-          : workers.some((w) => w?.alive)
-            ? 'connecting'
-            : 'idle';
+  const {
+    analyzerWorker,
+    receiverWorker,
+    primaryInterrupted,
+    receiveState: receive,
+  } = stationReception(guard);
   const duty = project?.duty;
   const waiting = duty?.enabled && duty.status === 'waiting';
   const guarding = !guard ? 'unknown' : guard.active ? 'armed' : waiting ? 'scheduled' : 'stopped';
-  const worker = project?.primary_source_kind === 'ardv1' ? display.receiver : display.analyzer;
+  const worker = project?.primary_source_kind === 'ardv1' ? receiverWorker : analyzerWorker;
   const row = display.measurement;
   const current =
     !!guard &&
+    !primaryInterrupted &&
     !!row &&
     row.session_id === project?.active_session_id &&
     row.stream_id === worker?.stream_id &&
@@ -63,7 +56,7 @@ export function stationSnapshot(desk: Snapshot, display: Display, now: number) {
     if (!desk.projectId) return 'project';
     if (!guard) return 'loading';
     if (archive === 'not ready') return 'storage';
-    if (receive === 'interrupted' || guard.error) return 'interrupted';
+    if (receive === 'interrupted' || receive === 'partial' || guard.error) return 'interrupted';
     if (display.paused) return 'paused';
     if (waiting) return 'scheduled';
     if (guard.active) return 'monitor';
