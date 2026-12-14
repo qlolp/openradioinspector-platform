@@ -86,6 +86,56 @@ class ResumeTests(unittest.TestCase):
         self.node.request.side_effect = lambda path: dict(id='other', metadata={})
         self.rejected('different archive')
 
+    def missing_first_session(self, runtime):
+        self.manifest.update(captured_windows=0, runtime='original')
+        (self.root / '0001/capture.json').unlink()
+        (self.root / '0001/originals.ndjson').unlink()
+
+        def request(path):
+            if path == '/health':
+                return {'runtime_instance_id': runtime}
+            if path == '/sessions/grid-1':
+                raise RuntimeError(f'{path} returned 404: missing')
+            return dict(id='grid-2', metadata={'receive_only': True}, state='stopped')
+        self.node.request.side_effect = request
+
+    def test_resume_draft_before_first_session_created(self):
+        self.missing_first_session('original')
+
+        def simulate(node, folder, draft, timeout):
+            (folder / 'originals.ndjson').write_bytes(b'new')
+        self.capture.side_effect = simulate
+        with patch('tools.receiver_grid.time.sleep'):
+            self.invoke()
+        self.assertEqual([c.args[0] for c in self.node.request.call_args_list[:2]],
+                         ['/sessions/grid-1', '/health'])
+        self.guard.assert_called_once()
+        self.assertEqual(self.capture.call_count, 2)
+        self.node.export.assert_not_called()
+        self.assertEqual(json.loads((self.root / 'run.json').read_bytes())['captured_windows'], 2)
+
+    def test_uncreated_first_session_requires_same_runtime(self):
+        self.missing_first_session('different')
+        self.rejected('Cannot verify')
+
+    def test_committed_session_missing_cannot_use_runtime(self):
+        self.manifest['runtime'] = 'original'
+        self.node.request.side_effect = RuntimeError('/sessions/grid-1 returned 404: missing')
+        with self.assertRaisesRegex(RuntimeError, 'returned 404'):
+            self.invoke()
+        self.node.request.assert_called_once_with('/sessions/grid-1')
+        self.guard.assert_not_called()
+        self.capture.assert_not_called()
+
+    def test_server_error_is_not_a_missing_draft(self):
+        self.missing_first_session('original')
+        self.node.request.side_effect = RuntimeError('/sessions/grid-1 returned 503: upstream returned 404: missing')
+        with self.assertRaisesRegex(RuntimeError, 'returned 503'):
+            self.invoke()
+        self.node.request.assert_called_once_with('/sessions/grid-1')
+        self.guard.assert_not_called()
+        self.capture.assert_not_called()
+
     def test_complete_with_pending_restore_still_runs_guard(self):
         self.receipt(2)
         self.manifest['captured_windows'] = 2
