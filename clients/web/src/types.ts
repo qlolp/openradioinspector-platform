@@ -210,10 +210,10 @@ export interface Preflight {
     windows?: number;
     ready_windows?: number;
     passes?: number;
-    minimum_passes?: number;
-    sweeps?: number;
+    minimum_passes: number;
+    sweeps: number;
     elapsed_seconds: number;
-    minimum_sweeps?: number;
+    minimum_sweeps: number;
     minimum_seconds: number;
     ready: boolean;
   };
@@ -304,4 +304,11 @@ export interface Capabilities {
   features: Record<string, unknown>;
   session_storage?: string;
   persistent_sessions?: boolean;
+  candidate?: {
+    mode?: string;
+    hardware_validation?: string;
+    unsupported_features?: string[];
+    release_accepted?: boolean;
+    compatibility_complete?: boolean;
+  };
 }
