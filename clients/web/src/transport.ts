@@ -26,7 +26,7 @@ export interface Connection extends Transport {
   ): Promise<() => void>;
   audio(path: string, signal?: AbortSignal): Promise<Blob>;
   openLegacy(): Promise<void>;
-  openOperatorGuide(): Promise<void>;
+  openOperatorGuide?(): Promise<void>;
 }
 
 export const OPERATOR_GUIDE_HREF = '/operator-guide/index.html#first-duty';
