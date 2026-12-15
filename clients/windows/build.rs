@@ -29,6 +29,7 @@ fn main() {
             "stop_events",
             "ack_event",
             "open_legacy",
+            "open_operator_guide",
         ]),
     ))
     .expect("Windows application configuration must be valid");

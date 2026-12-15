@@ -15,6 +15,7 @@
     "allow-start-events",
     "allow-stop-events",
     "allow-ack-event",
-    "allow-open-legacy"
+    "allow-open-legacy",
+    "allow-open-operator-guide"
   ]
 }
