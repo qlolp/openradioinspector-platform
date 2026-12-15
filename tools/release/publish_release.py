@@ -12,10 +12,51 @@ import subprocess
 import tempfile
 
 from . import release_acceptance as gate, repository_settings as policy
+from .check_public_tree import violations
 from .publication_receipt import record_publication
 from .macos_rc_package import digest, read_json, write_json
 from .release_artifacts import (ARTIFACTS, LINUX_AMD64, LINUX_CI, LINUX_RELEASE_TAG, STABLE_PLATFORMS,
                                 check_manifest, checksum_list, keys, platform_tag, require, sha, verify_sums, write_sums)
+
+
+PROVENANCE_REGISTRIES = (
+    Path(__file__).with_name('blocked-blobs.txt'),
+    Path(__file__).with_name('deferred-source-blobs.txt'),
+)
+
+
+def blocked_blob_ids(registries=PROVENANCE_REGISTRIES):
+    """Read the same registries as check_public_tree, rejecting ambiguous input."""
+    blocked = set()
+    for registry in registries:
+        try:
+            lines = Path(registry).read_text(encoding='ascii').splitlines()
+        except (OSError, UnicodeError) as exc:
+            raise ValueError(f'provenance registry is unavailable: {registry}') from exc
+        for line in lines:
+            oid = line.strip()
+            if not oid:
+                continue
+            if not re.fullmatch(r'[0-9a-f]{40}', oid):
+                raise ValueError(f'invalid provenance registry entry in {registry}')
+            blocked.add(oid)
+    return blocked
+
+
+def ensure_promote_provenance(repository, revision, *, blocked=None):
+    """Fail closed unless the release tree and its reachable history are clean."""
+    if not isinstance(revision, str) or not sha(revision, 40):
+        raise ValueError('promote provenance requires a full release revision')
+    blocked = blocked_blob_ids() if blocked is None else blocked
+    try:
+        tree = violations(repository, blocked, revision=revision)
+        history = violations(repository, blocked, history_from=revision)
+    except (OSError, subprocess.CalledProcessError, ValueError) as exc:
+        raise ValueError('promote provenance check could not be completed') from exc
+    require(
+        not tree and not history,
+        'promote blocked: forbidden or deferred assets remain reachable from the release revision',
+    )
 
 
 BUILDER = 'signed-candidates.yml'
@@ -416,6 +457,7 @@ def collect_dispatch_file(folder, name, variable, limit):
 
 
 def promote(repo, platform, numbers, run_id, candidate, root):
+    ensure_promote_provenance(Path('.'), repo.revision)
     out = root / 'publish'
     out.mkdir()
     rows = {}
