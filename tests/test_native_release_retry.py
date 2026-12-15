@@ -110,7 +110,8 @@ class NativeDraftRetryTests(unittest.TestCase):
     def run_promotion(self, receipt_bytes=None):
         encoded = base64.b64encode(self.receipt if receipt_bytes is None else receipt_bytes).decode()
         with tempfile.TemporaryDirectory(dir=self.root) as working, patch.dict(os.environ,
-                 GITHUB_RUN_ID='123', ORI_RECEIPT_B64=encoded, ORI_SIGNATURE_B64=''):
+                 GITHUB_RUN_ID='123', ORI_RECEIPT_B64=encoded, ORI_SIGNATURE_B64=''), \
+                patch.object(publish, 'ensure_promote_provenance'):
             publish.promote(self.repo, PLATFORM, {PLATFORM: 2}, 42, self.candidate, Path(working))
 
     def interrupt(self, uploaded_count):
