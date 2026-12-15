@@ -22,6 +22,19 @@ struct NativeLocalServicePane: View {
                     disconnect()
                     Task { await service.stop() }
                 }.disabled(service.busy || service.phase == .inactive)
+                Button("Офлайн-руководство") {
+                    let guide = Bundle.main.bundleURL
+                        .appendingPathComponent("Contents/Resources/operator-guide/index.html")
+                    if var components = URLComponents(url: guide, resolvingAgainstBaseURL: false) {
+                        components.fragment = "first-duty"
+                        if let url = components.url {
+                            NSWorkspace.shared.open(url)
+                            return
+                        }
+                    }
+                    NSWorkspace.shared.open(guide)
+                }
+                .help("Открыть установленное руководство с разделом «Первое дежурство».")
             }
             Text(service.message).font(.callout).foregroundStyle(service.phase == .failed ? Color.red : Color.secondary)
             HStack {
