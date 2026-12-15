@@ -157,7 +157,7 @@ class PublicReleaseOrderTests(unittest.TestCase):
 
 class TrustedPublicationTests(unittest.TestCase):
     def test_only_matching_successful_protected_dispatch_and_immutable_inventory_qualify(self):
-        url = "qlolp/openradioinspector-app"
+        url = storefront.policy.REPOSITORY
         run = dict(id=123, run_attempt=2, path=".github/workflows/promote-release.yml", head_sha=REV,
                    head_branch="release/0.4.0", head_repository={"full_name":url}, status="completed",
                    conclusion="success", event="workflow_dispatch")

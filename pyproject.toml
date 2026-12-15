@@ -70,9 +70,9 @@ radioinspector-archive-history = "radioinspector.archive_history:main"
 radioinspector-task-scheduler = "radioinspector.task_scheduler:main"
 
 [project.urls]
-Homepage = "https://github.com/qlolp/openradioinspector-app"
-Documentation = "https://github.com/qlolp/openradioinspector-app/tree/main/docs"
-Issues = "https://github.com/qlolp/openradioinspector-app/issues"
+Homepage = "https://github.com/qlolp/openradioinspector-platform"
+Documentation = "https://github.com/qlolp/openradioinspector-platform/tree/main/docs"
+Issues = "https://github.com/qlolp/openradioinspector-platform/issues"
 
 [tool.setuptools.packages.find]
 include = ["radioinspector*"]

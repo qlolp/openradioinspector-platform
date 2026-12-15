@@ -7,7 +7,7 @@ import subprocess
 import sys
 from urllib.parse import quote
 
-REPOSITORY = "qlolp/openradioinspector-app"
+REPOSITORY = "qlolp/openradioinspector-platform"
 STOREFRONT = "qlolp/openradioinspector-releases"
 STOREFRONT_BRANCH_RULE = "OpenRadioInspector storefront main"
 BRANCHES = ("main", "release/0.4.0")
