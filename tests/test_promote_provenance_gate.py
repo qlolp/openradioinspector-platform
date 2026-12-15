@@ -29,7 +29,7 @@ class GitProvenanceTests(unittest.TestCase):
     def commit(self, message, content="clean"):
         (self.repo / "sample.txt").write_text(content, encoding="utf-8")
         self.git("add", "sample.txt")
-        self.git("commit", "-qm", message)
+        self.git("commit", "--allow-empty", "-qm", message)
         return self.git("rev-parse", "HEAD")
 
     def test_clean_release_tree_and_history_pass(self):
