@@ -4,9 +4,11 @@ use axum::{
     http::{StatusCode, header},
     response::Response,
 };
+#[path = "operator_guide.rs"]
+mod operator_guide;
 include!(concat!(env!("OUT_DIR"), "/assets.rs"));
 pub(crate) fn contains(path: &str) -> bool {
-    find(path).is_some()
+    operator_guide::contains(path) || find(path).is_some()
 }
 pub(crate) fn modern_available() -> bool {
     ASSETS
@@ -28,6 +30,9 @@ fn find(path: &str) -> Option<(&'static str, &'static [u8])> {
         .map(|(_, mime, bytes)| (*mime, *bytes))
 }
 pub(crate) fn response(path: &str) -> Option<Response> {
+    if operator_guide::contains(path) {
+        return operator_guide::response(operator_guide::discover(None).as_deref(), path);
+    }
     if matches!(path, "/modern" | "/modern/") && !modern_available() {
         return Some(
             Response::builder()
