@@ -309,7 +309,8 @@ class PublicationTests(unittest.TestCase):
             numbers = {platform: 1 for platform in candidates}
 
             def invoke(platform):
-                with tempfile.TemporaryDirectory(dir=root) as outputs, patch.dict(os.environ, signed.get(platform, {})):
+                with tempfile.TemporaryDirectory(dir=root) as outputs, patch.dict(os.environ, signed.get(platform, {})), \
+                        patch.object(publish, 'ensure_promote_provenance'):
                     publish.promote(repo, platform, numbers, 42, candidates.get(platform), Path(outputs))
 
             with patch.dict(os.environ, {'ORI_WITNESS_' + platform.upper().replace('-', '_'): public_key for platform in candidates}):
