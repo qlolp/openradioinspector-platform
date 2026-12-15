@@ -26,7 +26,10 @@ export interface Connection extends Transport {
   ): Promise<() => void>;
   audio(path: string, signal?: AbortSignal): Promise<Blob>;
   openLegacy(): Promise<void>;
+  openOperatorGuide(): Promise<void>;
 }
+
+export const OPERATOR_GUIDE_HREF = '/operator-guide/index.html#first-duty';
 
 async function limitedResponse(
   response: Response,
@@ -85,6 +88,9 @@ export const browserConnection: Connection = {
   },
   async openLegacy() {
     location.assign('/');
+  },
+  async openOperatorGuide() {
+    window.open(OPERATOR_GUIDE_HREF, '_blank', 'noopener,noreferrer');
   },
   async request(path, body, signal) {
     const controller = new AbortController();
@@ -145,6 +151,9 @@ export async function connection(): Promise<Connection> {
     },
     async openLegacy() {
       await invoke('open_legacy');
+    },
+    async openOperatorGuide() {
+      await invoke('open_operator_guide');
     },
     async chooseLocalArchiveDirectory() {
       return invoke<string | null>('choose_local_archive_directory');
