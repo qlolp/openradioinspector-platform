@@ -14,11 +14,12 @@
 Следующие изменения не выполняются простым merge этого документа и требуют отдельной проверки владельца.
 
 1. В шести workflow заменить разрешённый репозиторий на `qlolp/openradioinspector-platform`: `signed-candidates.yml`, `review-release-evidence.yml`, `promote-release.yml`, `android-field-bundle.yml`, `android-field-release.yml`, `storefront-release.yml`. В последнем также заменить allowlist GitHub App с `repositories: openradioinspector-app` на `repositories: openradioinspector-platform`.
-2. Проверить и при необходимости заново применить `python3 tools/release/repository_settings.py --repo qlolp/openradioinspector-platform --reviewer "$REVIEWER" --apply`. Отдельно убедиться, что `main` и `release/0.4.0` защищены, обязательные проверки актуальны, запланированные теги неизменяемы, а девять release environments имеют правильные branch allowlists и reviewers.
-3. Выдать GitHub App доступ к `openradioinspector-platform`, не полагаясь на прежнее разрешение только для `openradioinspector-app`. Секреты в код или журнал не копировать.
-4. Обновить внешние OIDC subjects. Например, субъект Windows signing должен иметь вид `repo:qlolp/openradioinspector-platform:environment:release-build-windows`. Пространство SSH-подписи приёмки — `github.com/qlolp/openradioinspector-platform/0.4.0-acceptance/<платформа>`.
-5. Проверить, что новые attestation создаются и проверяются с identity `openradioinspector-platform`; старые аттестации остаются доказательствами только своих исходных репозиториев и ревизий.
-6. Перед удалением старых репозиториев получить отдельное разрешение владельца, полный приватный архив всех refs и метаданных, успешное тестовое восстановление и подтверждение, что новый контур больше не зависит от старых имён.
+2. Отдельно обновить `field-pages.yml`: условие запуска и `FIELD_PAGES_APPROVED_SHA` должны относиться к защищённой `main` нового репозитория. Проверить `azure-pipelines.yml`: GitHub URI и допустимый Azure repository ID должны соответствовать новой площадке, а не прежнему `openradioinspector-app`.
+3. Проверить и при необходимости заново применить `python3 tools/release/repository_settings.py --repo qlolp/openradioinspector-platform --reviewer "$REVIEWER" --apply`. Отдельно убедиться, что `main` и `release/0.4.0` защищены, обязательные проверки актуальны, запланированные теги неизменяемы, а девять release environments имеют правильные branch allowlists и reviewers.
+4. Выдать GitHub App доступ к `openradioinspector-platform`, не полагаясь на прежнее разрешение только для `openradioinspector-app`. Секреты в код или журнал не копировать.
+5. Обновить внешние OIDC subjects. Например, субъект Windows signing должен иметь вид `repo:qlolp/openradioinspector-platform:environment:release-build-windows`. Пространство SSH-подписи приёмки — `github.com/qlolp/openradioinspector-platform/0.4.0-acceptance/<платформа>`.
+6. Проверить, что новые attestation создаются и проверяются с identity `openradioinspector-platform`; старые аттестации остаются доказательствами только своих исходных репозиториев и ревизий.
+7. Перед удалением старых репозиториев получить отдельное разрешение владельца, полный приватный архив всех refs и метаданных, успешное тестовое восстановление и подтверждение, что новый контур больше не зависит от старых имён.
 
 ## Проверка
 
