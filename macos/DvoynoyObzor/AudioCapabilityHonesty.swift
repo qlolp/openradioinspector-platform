@@ -1,12 +1,8 @@
 import Foundation
 import SpektrKomandy
 
-func audioFeatureEnabled(_ capabilities: MonitoringValue, _ name: String) -> Bool {
-    capabilities["features"][name].bool == true
-}
-
 func honestAudioConfigurationBody(
-    capabilities: MonitoringValue,
+    decodeCapabilities: NativeDecodeCapabilities,
     receiverMode: String,
     audioEnabled: Bool,
     chosenDevice: MonitoringValue?,
@@ -17,7 +13,7 @@ func honestAudioConfigurationBody(
     guard canConfigure else { return nil }
     // Without an advertised analog-audio capability, preserve the existing
     // capture configuration by omitting the audio key entirely.
-    guard audioFeatureEnabled(capabilities, "analog_audio_inputs") else {
+    guard decodeCapabilities.analogAudioInputs else {
         return ["receiver_mode": .string(receiverMode)]
     }
     if audioEnabled {
@@ -36,10 +32,10 @@ func honestAudioConfigurationBody(
 
 extension MonitoringWorkspaceModel {
     var analogAudioInputsAvailable: Bool {
-        audioFeatureEnabled(capabilities, "analog_audio_inputs")
+        decodeCapabilities.analogAudioInputs
     }
     var remoteAudioStreamAvailable: Bool {
-        audioFeatureEnabled(capabilities, "remote_audio_stream")
+        decodeCapabilities.remoteAudioStream
     }
     var eventAudioActionsAvailable: Bool {
         audioEvidenceAvailable || remoteAudioStreamAvailable
@@ -54,7 +50,7 @@ extension MonitoringWorkspaceModel {
     var canSaveConfigurationHonest: Bool {
         guard canConfigure else { return false }
         return honestAudioConfigurationBody(
-            capabilities: capabilities,
+            decodeCapabilities: decodeCapabilities,
             receiverMode: receiverMode,
             audioEnabled: audioEnabled,
             chosenDevice: chosenDevice,
@@ -65,7 +61,7 @@ extension MonitoringWorkspaceModel {
     }
     var configurationBodyHonest: [String: MonitoringValue]? {
         honestAudioConfigurationBody(
-            capabilities: capabilities,
+            decodeCapabilities: decodeCapabilities,
             receiverMode: receiverMode,
             audioEnabled: audioEnabled,
             chosenDevice: chosenDevice,
