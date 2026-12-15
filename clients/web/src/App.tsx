@@ -38,6 +38,7 @@ import { EventSidePanel } from './EventSidePanel';
 import { SettingsHub } from './SettingsHub';
 import { isUnauthorizedCandidate } from './signal-id';
 import { remember, save, useDeskController, useLiveDesk, type Desk } from './useDesk';
+import { analogAudioInputsAvailable } from './capabilities-honesty';
 import type { Connection } from './transport';
 import type { DisplaySweep, MonitoringEvent, Observation, Sweep } from './types';
 
@@ -204,7 +205,17 @@ function PreparationPanel({ desk }: { desk: Desk }) {
           {t('Confirm baseline')}
         </button>
       </form>
-      {(!desk.project || !!desk.project.receiver_stream_id) && (
+      {(!desk.project || !!desk.project.receiver_stream_id) && !analogAudioInputsAvailable(desk.capabilities) && (
+        <details>
+          <summary>{t('AR-DV1 analog audio input')}</summary>
+          <p className="muted" data-testid="analog-audio-unavailable">
+            {t(
+              'Analog audio capture is unavailable on this node (RC1/host capture not advertised). IQ over USB and unverified digital demodulation are also unavailable.',
+            )}
+          </p>
+        </details>
+      )}
+      {(!desk.project || !!desk.project.receiver_stream_id) && analogAudioInputsAvailable(desk.capabilities) && (
         <details>
           <summary>{t('AR-DV1 analog audio input')}</summary>
           <p className="muted">
