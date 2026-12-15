@@ -75,9 +75,10 @@ class RegistryAndPromotionBoundaryTests(unittest.TestCase):
             malformed.write_text("not-a-git-blob-id\n", encoding="ascii")
             with self.assertRaisesRegex(ValueError, "invalid provenance registry entry"):
                 publish.blocked_blob_ids([malformed])
-            with patch.object(publish, "violations") as scan:
-                with self.assertRaises(ValueError):
-                    publish.ensure_promote_provenance(root, REV, blocked=None)
+            with patch.object(publish, "blocked_blob_ids", side_effect=ValueError("registry failed")), \
+                    patch.object(publish, "violations") as scan:
+                with self.assertRaisesRegex(ValueError, "registry failed"):
+                    publish.ensure_promote_provenance(root, REV)
                 scan.assert_not_called()
 
     def test_gate_precedes_output_tags_drafts_and_uploads(self):
