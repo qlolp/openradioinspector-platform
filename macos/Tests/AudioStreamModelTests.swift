@@ -18,7 +18,13 @@ final class AudioStreamModelTests: XCTestCase {
         static var handler: ((Stub) -> Void)?
         override class func canInit(with request: URLRequest) -> Bool { true }
         override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
-        override func startLoading() { Self.handler?(self) }
+        override func startLoading() {
+            if let handler = Self.handler {
+                handler(self)
+            } else {
+                respond(["features": ["remote_audio_stream": true]])
+            }
+        }
         override func stopLoading() {}
         func respond(_ object: Any, status: Int = 200) {
             let payload: [String: Any] = status == 200
@@ -53,6 +59,7 @@ final class AudioStreamModelTests: XCTestCase {
             timeoutNanoseconds: 60_000_000_000,
             call: { _, action, session, stream in try await deferred.call(action, session, stream) })
         model.configure(client: client, scope: scope)
+        try await waitFor { model.available }
         model.perform("sample")
         XCTAssertTrue(model.pending)
         model.perform("status")
@@ -75,6 +82,7 @@ final class AudioStreamModelTests: XCTestCase {
             timeoutNanoseconds: 60_000_000_000,
             call: { _, action, session, stream in try await deferred.call(action, session, stream) })
         model.configure(client: client, scope: scope)
+        try await waitFor { model.available }
         model.perform("status")
         try await waitFor { deferred.continuations.count >= 1 }
         deferred.release(.status(try statusValue(session: "other")))
@@ -95,6 +103,7 @@ final class AudioStreamModelTests: XCTestCase {
             timeoutNanoseconds: 60_000_000_000,
             call: { _, action, session, stream in try await deferred.call(action, session, stream) })
         model.configure(client: client, scope: scope)
+        try await waitFor { model.available }
         model.perform("status")
         try await waitFor { deferred.continuations.count >= 1 }
         deferred.release(.status(try statusValue()))
@@ -104,6 +113,22 @@ final class AudioStreamModelTests: XCTestCase {
         XCTAssertNil(model.status)
         XCTAssertNil(model.sample)
         XCTAssertNil(model.infoText, "A new context cannot retain an old audio receipt")
+        try await waitFor { model.available }
         XCTAssertEqual(model.canCall, true)
+    }
+
+    @MainActor func testMissingRemoteAudioCapabilityFailsClosed() async throws {
+        Stub.handler = { stub in stub.respond(["features": [:]]) }
+        let deferred = Deferred()
+        let client = try api()
+        let model = AudioStreamModel(
+            timeoutNanoseconds: 60_000_000_000,
+            call: { _, action, session, stream in try await deferred.call(action, session, stream) })
+        model.configure(client: client, scope: scope)
+        try await Task.sleep(nanoseconds: 20_000_000)
+        XCTAssertFalse(model.available)
+        XCTAssertFalse(model.canCall)
+        model.perform("sample")
+        XCTAssertTrue(deferred.calls.isEmpty)
     }
 }
