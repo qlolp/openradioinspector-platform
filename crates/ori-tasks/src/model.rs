@@ -116,7 +116,7 @@ impl ControlTask {
             "created_at":null,"prepared_at":null,"real_started_at":null,"real_stopped_at":null,"break_at":null,"break_reason":"","created_by_operator":"","prepared_by_operator":"",
             "device_names":[],"device_ids":[],"observers":[],"extra_info":"","result_code":"","result_text":"","process_position":"","mobility":"","next_times":[],"attachments":[],"protocol_file":"","sleep_interval_s":0.0});
         let mut value = defaults;
-        for (key, default) in value.as_object_mut().unwrap() {
+        for (key, default) in value.as_object_mut().ok_or_else(TaskError::book_invalid)? {
             if let Some(existing) = input.get(key) {
                 *default = existing.clone();
             }
@@ -142,7 +142,7 @@ impl ControlTask {
         value["next_times"] = json!(
             moments
                 .as_array()
-                .unwrap()
+                .ok_or_else(TaskError::book_invalid)?
                 .iter()
                 .map(|v| time::stored_moment(v, false))
                 .collect::<TaskResult<Vec<_>>>()?
@@ -153,7 +153,14 @@ impl ControlTask {
         let profiles=value["profiles"].as_array().ok_or_else(TaskError::book_invalid)?.iter().map(|profile|{
             let profile=profile.as_object().ok_or_else(TaskError::book_invalid)?;
             let mut canonical=json!({"points":7,"dynamic_threshold_db":30.0,"action":"control_bandwidth","bandwidth_hz":0.0,"signal_bandwidth_hz":0.0,"span_hz":0.0,"screen_fill":1.0,"measurement_limit":0,"phonogram_limit":0});
-            for (key,default)in canonical.as_object_mut().unwrap() {if let Some(value)=profile.get(key){*default=value.clone();}}
+            for (key, default) in canonical
+                .as_object_mut()
+                .ok_or_else(TaskError::book_invalid)?
+            {
+                if let Some(value) = profile.get(key) {
+                    *default = value.clone();
+                }
+            }
             Ok(canonical)
         }).collect::<TaskResult<Vec<_>>>()?;
         value["profiles"] = json!(profiles);
@@ -258,7 +265,7 @@ impl ControlTask {
     }
     pub(crate) fn public(&self) -> TaskResult<Value> {
         let mut value = self.0.clone();
-        let object = value.as_object_mut().unwrap();
+        let object = value.as_object_mut().ok_or_else(TaskError::book_invalid)?;
         object.shift_remove("task_file");
         object.shift_remove("panorama_file");
         if !value["start_at"].is_null() {
@@ -380,7 +387,7 @@ impl ReferenceBook {
             .entry(kind)
             .or_insert_with(|| json!([]))
             .as_array_mut()
-            .unwrap();
+            .expect("ori-tasks reference book category must be an array");
         let item = TaskReference {
             reference_id: items.len() + 1,
             name,
@@ -398,10 +405,13 @@ impl ReferenceBook {
             .and_then(Value::as_array)
             .into_iter()
             .flatten()
-            .map(|v| TaskReference {
-                reference_id: v["reference_id"].as_u64().unwrap() as usize,
-                name: v["name"].clone(),
-                code: v["code"].clone(),
+            .filter_map(|v| {
+                let reference_id = usize::try_from(v.get("reference_id")?.as_u64()?).ok()?;
+                Some(TaskReference {
+                    reference_id,
+                    name: v["name"].clone(),
+                    code: v["code"].clone(),
+                })
             })
             .collect()
     }
