@@ -1,0 +1,19 @@
+{
+  "name": "OpenRadioInspector",
+  "short_name": "RadioInspector",
+  "description": "Unified RF spectrum monitoring, waterfall, guard, and signal dossier workstation",
+  "start_url": "/modern/",
+  "scope": "/modern/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b1118",
+  "theme_color": "#111820",
+  "icons": [
+    {
+      "src": "/modern/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

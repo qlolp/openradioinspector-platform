@@ -493,7 +493,9 @@ pub fn build_journal_envelope(
             let neg_pos = -(position as isize);
             let key = (idle, neg_pos);
             if largest_raw.len() < MAX_LARGEST_BREAKS
-                || key > (largest_raw.last().unwrap().0, largest_raw.last().unwrap().1)
+                || largest_raw
+                    .last()
+                    .is_some_and(|last| key > (last.0, last.1))
             {
                 largest_raw.push((idle, neg_pos, position));
                 largest_raw.sort_by_key(|a| std::cmp::Reverse((a.0, a.1)));

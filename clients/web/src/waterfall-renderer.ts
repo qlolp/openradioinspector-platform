@@ -140,7 +140,7 @@ export class WaterfallRenderer {
     return [low, high];
   }
   private presentCanvas() {
-    if (this.offscreen === this.fallback.canvas) return;
+    if (!this.fallback || !this.offscreen || this.offscreen === this.fallback.canvas) return;
     const sx = this.viewLowNorm * this.width;
     const sw = Math.max(1, (this.viewHighNorm - this.viewLowNorm) * this.width);
     if (typeof this.fallback.clearRect === 'function') {
@@ -262,7 +262,7 @@ export class WaterfallRenderer {
       this.count = Math.min(this.height, this.count + 1);
       this.last = sweep.id;
     }
-    if (strip) {
+    if (strip && targetCtx) {
       if (!reset) targetCtx.drawImage(targetCtx.canvas, 0, stripHeight);
       targetCtx.putImageData(new ImageData(strip, this.width, stripHeight), 0, 0);
       this.presentCanvas();

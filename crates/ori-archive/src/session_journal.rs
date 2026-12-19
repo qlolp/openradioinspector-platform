@@ -58,43 +58,67 @@ fn damaged_event(sequence: i64) -> String {
 }
 
 fn validate_grid(raw_grid: &str) -> Option<usize> {
-    let parsed: Value = serde_json::from_str(raw_grid).ok()?;
-    let arr = parsed.as_array()?;
-    if arr.is_empty() || arr.len() > MAX_COMPARISON_POINTS {
-        return None;
-    }
-    let mut prev: i64 = -1;
-    for item in arr {
-        let hz = item.as_i64()?;
-        if !(0..=MAX_FREQUENCY_HZ).contains(&hz) || (prev >= 0 && hz < prev) {
-            return None;
+    struct GridVisitor;
+    impl<'de> serde::de::Visitor<'de> for GridVisitor {
+        type Value = usize;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("monotonic integer Hz frequency array")
         }
-        prev = hz;
+        fn visit_seq<A>(self, mut seq: A) -> std::result::Result<usize, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut count = 0_usize;
+            let mut prev: i64 = -1;
+            while let Some(hz) = seq.next_element::<i64>()? {
+                count += 1;
+                if count > MAX_COMPARISON_POINTS
+                    || !(0..=MAX_FREQUENCY_HZ).contains(&hz)
+                    || (prev >= 0 && hz < prev)
+                {
+                    return Err(serde::de::Error::custom("invalid frequency grid"));
+                }
+                prev = hz;
+            }
+            if count == 0 {
+                return Err(serde::de::Error::custom("empty frequency grid"));
+            }
+            Ok(count)
+        }
     }
-    Some(arr.len())
+    let mut de = serde_json::Deserializer::from_str(raw_grid);
+    use serde::Deserializer as _;
+    let len = de.deserialize_seq(GridVisitor).ok()?;
+    de.end().ok()?;
+    Some(len)
 }
 
 fn validate_levels(raw_levels: &str, expected_len: usize) -> bool {
-    let Ok(parsed) = serde_json::from_str::<Value>(raw_levels) else {
-        return false;
-    };
-    let Some(arr) = parsed.as_array() else {
-        return false;
-    };
-    if arr.len() != expected_len {
-        return false;
-    }
-    let mut sum = 0.0_f64;
-    for item in arr {
-        let Some(v) = item.as_f64() else {
-            return false;
-        };
-        if !v.is_finite() {
-            return false;
+    struct LevelsVisitor(usize);
+    impl<'de> serde::de::Visitor<'de> for LevelsVisitor {
+        type Value = bool;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("finite f64 level array")
         }
-        sum += v;
+        fn visit_seq<A>(self, mut seq: A) -> std::result::Result<bool, A::Error>
+        where
+            A: serde::de::SeqAccess<'de>,
+        {
+            let mut count = 0_usize;
+            let mut sum = 0.0_f64;
+            while let Some(v) = seq.next_element::<f64>()? {
+                count += 1;
+                if count > self.0 || !v.is_finite() {
+                    return Err(serde::de::Error::custom("invalid level"));
+                }
+                sum += v;
+            }
+            Ok(count == self.0 && sum.is_finite())
+        }
     }
-    sum.is_finite()
+    let mut de = serde_json::Deserializer::from_str(raw_levels);
+    use serde::Deserializer as _;
+    matches!(de.deserialize_seq(LevelsVisitor(expected_len)), Ok(true)) && de.end().is_ok()
 }
 
 fn validate_settings(raw_settings: &str) -> bool {

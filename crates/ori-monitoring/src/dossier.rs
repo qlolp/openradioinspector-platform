@@ -532,9 +532,9 @@ impl DossierBuilder {
                 let mut end_row = first;
                 let mut peak_row = first;
                 let mut widest_row = first;
-                let mut min_lv = first.level.unwrap();
+                let mut min_lv = first.level.expect("exceedance run row must have level");
                 for &row in run {
-                    let lv = row.level.unwrap();
+                    let lv = row.level.expect("exceedance run row must have level");
                     all_levels.push(lv);
                     if lv < min_lv {
                         min_lv = lv;
@@ -542,10 +542,12 @@ impl DossierBuilder {
                     if row.ended_us > end_row.ended_us {
                         end_row = row;
                     }
-                    if lv > peak_row.level.unwrap() {
+                    if lv > peak_row.level.expect("peak row must have level") {
                         peak_row = row;
                     }
-                    if row.width.unwrap().bins > widest_row.width.unwrap().bins {
+                    if row.width.expect("exceedance run row must have width").bins
+                        > widest_row.width.expect("widest row must have width").bins
+                    {
                         widest_row = row;
                     }
                 }
@@ -557,14 +559,14 @@ impl DossierBuilder {
                     *single_sweep += 1;
                 }
                 starts.push(first.started_us);
-                let peak_lv = peak_row.level.unwrap();
+                let peak_lv = peak_row.level.expect("peak row must have level");
                 if overall_peak
                     .as_ref()
                     .is_none_or(|(best, _)| peak_lv > *best)
                 {
                     *overall_peak = Some((peak_lv, peak_row.id.clone()));
                 }
-                let w = widest_row.width.unwrap();
+                let w = widest_row.width.expect("widest row must have width");
                 let entry = DossierEpisodeEntry {
                     from: first.started_str.clone(),
                     until: end_row.ended_str.clone(),
@@ -671,7 +673,8 @@ impl DossierBuilder {
                     min_lv = lv;
                 }
             }
-            let (max_lv, max_id) = overall_peak.unwrap();
+            let (max_lv, max_id) =
+                overall_peak.expect("non-empty exceeding levels must have overall peak");
             Some(DossierLevels {
                 exceeding_sweeps: all_levels.len(),
                 min: min_lv,
@@ -741,15 +744,14 @@ fn build_schedule(starts: &[i64]) -> Option<DossierSchedule> {
     if starts.len() < 2 {
         return None;
     }
-    let intervals: Vec<i64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
-    let min_us = *intervals.iter().min().unwrap();
-    let max_us = *intervals.iter().max().unwrap();
-    let mut sorted = intervals.clone();
+    let mut sorted: Vec<i64> = starts.windows(2).map(|w| w[1] - w[0]).collect();
     sorted.sort_unstable();
+    let min_us = *sorted.first()?;
+    let max_us = *sorted.last()?;
     let n = sorted.len();
     let (median_seconds, irregular) = if n % 2 == 1 {
         let middle = sorted[n / 2];
-        let irr = intervals
+        let irr = sorted
             .iter()
             .filter(|&&v| {
                 100 * i128::from(v - middle).abs()
@@ -759,14 +761,14 @@ fn build_schedule(starts: &[i64]) -> Option<DossierSchedule> {
         ((middle as f64) / 1_000_000.0, irr)
     } else {
         let middle = ((sorted[n / 2 - 1] as f64) + (sorted[n / 2] as f64)) / 2.0;
-        let irr = intervals
+        let irr = sorted
             .iter()
             .filter(|&&v| 100.0 * ((v as f64) - middle).abs() > (TOLERANCE_PERCENT as f64) * middle)
             .count();
         (middle / 1_000_000.0, irr)
     };
     Some(DossierSchedule {
-        intervals: intervals.len(),
+        intervals: n,
         min_seconds: (min_us as f64) / 1_000_000.0,
         median_seconds,
         max_seconds: (max_us as f64) / 1_000_000.0,

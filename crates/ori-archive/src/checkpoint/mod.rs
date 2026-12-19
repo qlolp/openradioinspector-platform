@@ -25,7 +25,8 @@ mod vfs;
 const AUTO_FRAMES: i32 = 1000;
 const RETRY: Duration = Duration::from_secs(1);
 const MAX_CATCH_UP_PASSES: u8 = 6;
-type Request = oneshot::Sender<Result<Value>>;
+type Reply = oneshot::Sender<Result<Value>>;
+type Request = (bool, Reply);
 
 #[derive(Clone, Copy)]
 struct CatchUp {
@@ -129,7 +130,13 @@ impl Control {
         }
         self.wake();
     }
-    pub fn enqueue(&self, reply: Request) {
+    pub fn enqueue(&self, reply: Reply) {
+        self.enqueue_mode(false, reply);
+    }
+    pub fn enqueue_truncate(&self, reply: Reply) {
+        self.enqueue_mode(true, reply);
+    }
+    fn enqueue_mode(&self, truncate: bool, reply: Reply) {
         if self.failed() {
             let _ = reply.send(Err(ArchiveError::WorkerStopped));
             return;
@@ -138,14 +145,14 @@ impl Control {
             let _ = reply.send(Err(ArchiveError::Closed));
             return;
         }
-        match self.requests.try_send(reply) {
+        match self.requests.try_send((truncate, reply)) {
             Ok(()) => self.wake(),
-            Err(mpsc::TrySendError::Full(reply)) => {
+            Err(mpsc::TrySendError::Full((_, reply))) => {
                 let _ = reply.send(Err(ArchiveError::QueueFull {
                     queue: "checkpoint",
                 }));
             }
-            Err(mpsc::TrySendError::Disconnected(reply)) => {
+            Err(mpsc::TrySendError::Disconnected((_, reply))) => {
                 let _ = reply.send(Err(ArchiveError::WorkerStopped));
             }
         }
@@ -179,7 +186,7 @@ impl Owner {
                     active.take();
                 }
                 // Refuse every outstanding observer even if the worker panicked.
-                while let Ok(reply) = requests.try_recv() {
+                while let Ok((_, reply)) = requests.try_recv() {
                     let _ = reply.send(Err(if owned.failed() {
                         ArchiveError::WorkerStopped
                     } else {
@@ -228,7 +235,9 @@ fn run(
     let mut completed = None;
     let mut catch_up = None;
     while !control.stopping.load(Ordering::Acquire) {
-        let reply = requests.try_recv().ok();
+        let incoming = requests.try_recv().ok();
+        let truncate = incoming.as_ref().is_some_and(|(t, _)| *t);
+        let reply = incoming.map(|(_, r)| r);
         let generation = control.commits.load(Ordering::Acquire);
         let frames = control.frames.load(Ordering::Acquire);
         if reply.is_none()
@@ -265,7 +274,7 @@ fn run(
                     permit.cancel();
                     Err(ArchiveError::Closed)
                 } else {
-                    passive(path, permit, control.stopping.clone())
+                    checkpoint_pass(path, permit, control.stopping.clone(), truncate)
                 };
                 if let Ok(mut active) = control.active.lock() {
                     active.take();
@@ -328,22 +337,51 @@ fn run(
     }
 }
 
-fn passive(
+fn checkpoint_pass(
     path: &Path,
     permit: Arc<dyn CheckpointIoPermit>,
     stopping: Arc<AtomicBool>,
+    truncate: bool,
 ) -> Result<Value> {
     let vfs = vfs::Vfs::new(permit, stopping)?;
     let result = match vfs.connect(path) {
         Ok(connection) => {
-            let value = connection
-                .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
-                    Ok(json!({
-                        "busy": row.get::<_, i64>(0)?, "wal_frames": row.get::<_, i64>(1)?,
-                        "checkpointed_frames": row.get::<_, i64>(2)?
-                    }))
-                })
-                .map_err(ArchiveError::from);
+            let _ = connection.busy_timeout(Duration::ZERO);
+            let value = if truncate {
+                match connection.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| {
+                    Ok((
+                        row.get::<_, i64>(0)?,
+                        row.get::<_, i64>(1)?,
+                        row.get::<_, i64>(2)?,
+                    ))
+                }) {
+                    Ok((0, wal_frames, checkpointed_frames)) => Ok(json!({
+                        "mode": "TRUNCATE",
+                        "busy": 0,
+                        "wal_frames": wal_frames,
+                        "checkpointed_frames": checkpointed_frames
+                    })),
+                    _ => connection
+                        .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                            Ok(json!({
+                                "mode": "PASSIVE",
+                                "busy": row.get::<_, i64>(0)?,
+                                "wal_frames": row.get::<_, i64>(1)?,
+                                "checkpointed_frames": row.get::<_, i64>(2)?
+                            }))
+                        })
+                        .map_err(ArchiveError::from),
+                }
+            } else {
+                connection
+                    .query_row("PRAGMA wal_checkpoint(PASSIVE)", [], |row| {
+                        Ok(json!({
+                            "busy": row.get::<_, i64>(0)?, "wal_frames": row.get::<_, i64>(1)?,
+                            "checkpointed_frames": row.get::<_, i64>(2)?
+                        }))
+                    })
+                    .map_err(ArchiveError::from)
+            };
             match connection.close() {
                 Ok(()) => value,
                 Err((connection, error)) => {

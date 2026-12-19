@@ -579,7 +579,16 @@ function Workspace({
         />
       </>
     );
-  }, [fullWaterfallRange, latest, displayRows, selectedBand, locale, bandRange, spectrumView, spectrumHoverHz]);
+  }, [
+    fullWaterfallRange,
+    latest,
+    displayRows,
+    selectedBand,
+    locale,
+    bandRange,
+    spectrumView,
+    spectrumHoverHz,
+  ]);
   const liveSpectrum = useMemo(
     () => (
       <Spectrum
@@ -587,9 +596,7 @@ function Workspace({
         liveSources={{ rows: displayRows, presentation }}
         events={desk.events}
         onOpenEvent={(item) => void openEvent(item)}
-        onInspectFrequency={(frequencyHz, finding) =>
-          setInspectedDossier({ frequencyHz, finding })
-        }
+        onInspectFrequency={(frequencyHz, finding) => setInspectedDossier({ frequencyHz, finding })}
         belowPlot={!bandRange && waterfall}
         onViewChange={bandRange ? undefined : setSpectrumView}
       />

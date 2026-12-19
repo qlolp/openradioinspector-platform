@@ -7,6 +7,7 @@ import { historyQuery, ResourceScope, type HistoryFilters } from './api';
 import { Spectrum, Waterfall } from './charts';
 import { CandidateDossierPanel } from './CandidateDossierPanel';
 import { FieldStrengthPanel } from './FieldStrength';
+import { SessionAnalyticsPanel, StorageOptimizerCard } from './SessionAnalyticsPanel';
 import type { SignalActivitySummary } from './signal-stats';
 import { Panel, hz, titleCase, utc } from './components';
 import { prepareSweep, type UnsupportedSweep } from './pipeline';
@@ -43,7 +44,8 @@ export function Research({
     if (!selected) return [];
     const compatible: DisplaySweep[] = [];
     for (const item of items) {
-      if (item.stream_id !== selected.stream_id || item.level_unit !== selected.level_unit) continue;
+      if (item.stream_id !== selected.stream_id || item.level_unit !== selected.level_unit)
+        continue;
       const prepared = prepareSweep(item);
       if (prepared.sweep) compatible.push(prepared.sweep);
     }
@@ -333,10 +335,15 @@ export function Research({
               comparison={comparison}
               historyRows={selectedRows}
               events={desk.events}
-              onInspectFrequency={(frequencyHz, finding) =>
-                setInspected({ frequencyHz, finding })
-              }
-              renderBelowPlot={({ range, changes, showChanges, hoverHz, onViewChange, onHoverHz }) => (
+              onInspectFrequency={(frequencyHz, finding) => setInspected({ frequencyHz, finding })}
+              renderBelowPlot={({
+                range,
+                changes,
+                showChanges,
+                hoverHz,
+                onViewChange,
+                onHoverHz,
+              }) => (
                 <Waterfall
                   rows={selectedRows}
                   viewRange={range}
@@ -640,6 +647,12 @@ export function Research({
             ))}
           </ol>
         </Panel>
+        <SessionAnalyticsPanel
+          api={desk.api}
+          sessionId={selected?.session_id}
+          streamId={selected?.stream_id}
+        />
+        <StorageOptimizerCard api={desk.api} />
       </div>
     </div>
   );

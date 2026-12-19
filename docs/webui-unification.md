@@ -19,8 +19,17 @@ OpenRadioInspector переходит на модель **«Единое Rust-я
 | **Raspberry Pi 5 / Debian Linux** | Браузер / киоск Chromium (`http://127.0.0.1:8770/modern/`) | Вшит в бинарник `ori-core` (`tools/build_modern_web.py`) | `systemd`-служба `ori-core` |
 | **Windows 11 x64** | Нативное приложение Tauri v2 (`clients/windows`) | Тот же пакет `clients/web` | Встроенный `ori-supervisor.exe` + `ori-core.exe` |
 | **macOS arm64** | Нативное приложение `OpenRadioInspector.app` (`clients/macos-webui`, системный `WKWebView`) | Вшит в локальный `ori-core` (`/modern/`) | Встроенный `Contents/Helpers/ori-core` с `--stdin-lifeline` (гарантированное освобождение USB-портов при выходе) или подключение к уже запущенному узлу |
+| **Смартфоны и полевые планшеты (iOS / Android)** | Устанавливаемое офлайн-готовое **PWA** (`/modern/manifest.webmanifest`, `display: standalone`, `viewport-fit=cover`) + существующие OTG/офлайн-транспорты (`.orifield` в `clients/android` и `clients/ios`) | Вшит в полевой узел `ori-core` (Raspberry Pi 5 / ноутбук по Wi-Fi / Tailscale / LAN) | Удалённое подключение к полевому узлу `ori-core` по защищённому `/api/v1/*` |
 
 ## Перенесённые и усиленные возможности единого WebUI
+
+- **Мультиплатформенное и мобильное сенсорное управление (`pinch-to-zoom` и PWA)**:
+  - двухпальцевый мультитач `pinch-to-zoom` с одновременным панорамированием относительно середины жеста (`computePinchRange` в `clients/web/src/spectrum-view.ts`) на графике спектра и на водопаде, с подавлением ложного одиночного нажатия при отрыве пальцев;
+  - адаптивная мобильная раскладка (`<= 760 px`): нижняя навигационная панель с учётом `env(safe-area-inset-bottom)`, укрупнённые зоны касания (`>= 42 px`), горизонтальная прокрутка ленты находок и вкладок настроек, `touch-action: none` на холстах спектра/водопада;
+  - разделение JS-бандла (`manualChunks`: `react-vendor`, `i18n-catalogs`, `spectrum-engine`) — все чанки `< 450 КБ` для быстрой загрузки по полевому радиоканалу.
+- **Управление хранилищем сигналов и аналитика сеансов (`clients/web/src/SessionAnalyticsPanel.tsx`)**:
+  - карточка **«Хранилище и база данных»** (доступна в **Настройки → Хранилище и база данных** и на вкладке **Исследование**): телеметрия `GET /api/v1/archive/storage-telemetry`, расчёт коэффициента бинарного сжатия `SignalVault` и кнопка **«Оптимизировать WAL и освободить диск»** (`POST /api/v1/archive/optimize`);
+  - интерактивный **Журнал непрерывности сеанса** (`POST /api/v1/sessions/{id}/session-journal`) и **Заключение за период наблюдения** (`POST /api/v1/sessions/{id}/period-conclusion`) с SHA-256 квитанциями и экспортом JSON.
 
 - **Водопад приборного класса** (`clients/web/src/waterfall-renderer.ts`, `charts.tsx`):
   - мгновенный GPU-зум/панорамирование синхронно со спектром + автоматическая перепроекция текстуры `1024 px` из исходных бинов при остановке зума (без пикселизации на `10×–100×` увеличении);

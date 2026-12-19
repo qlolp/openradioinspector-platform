@@ -4,6 +4,7 @@ import { t } from './i18n';
 import { coverageBands } from './scan-plan';
 import { remember, save, type Desk } from './useDesk';
 import { ShiftJournal, SiteProfileCard, WalkthroughTemplate } from './SiteSecurity';
+import { StorageOptimizerCard } from './SessionAnalyticsPanel';
 
 type Section =
   | 'connection'
@@ -14,7 +15,8 @@ type Section =
   | 'notifications'
   | 'audio'
   | 'display'
-  | 'site';
+  | 'site'
+  | 'storage';
 
 import { DecodeCapabilitiesCard, WifiInventoryHelper } from './WifiInventoryHelper';
 
@@ -75,6 +77,7 @@ export function SettingsHub({
     { id: 'notifications', label: t('Notifications / Duty') },
     { id: 'audio', label: t('Audio') },
     { id: 'site', label: t('Site profile') },
+    { id: 'storage', label: t('Storage & database') },
   ];
 
   return (
@@ -283,6 +286,7 @@ export function SettingsHub({
               />
             </>
           )}
+          {section === 'storage' && <StorageOptimizerCard api={desk.api} autoLoad />}
           <div className="actions">
             <button type="button" onClick={close}>
               {t('Close settings')}

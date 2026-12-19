@@ -35,7 +35,9 @@ mod session_queries;
 mod snapshot_export;
 mod storage_sample;
 mod validate;
+pub mod vector_codec;
 pub use storage_sample::{ProjectStorageSample, StreamStorageWindow, SweepStorageSample};
+pub use vector_codec::{CompactionEstimate, VaultExportReport};
 mod writer;
 pub use backup::{
     BackupCancellation, BackupIoBudget, BackupOptions, backup_stopped_archive,
@@ -168,6 +170,66 @@ impl Archive {
         let synchronous = self.inner.writer_synchronous;
         let readers = self.inner.config.readers;
         self.inner.read(move|db|Ok(json!({"sqlite_version":rusqlite::version(),"schema_version":db.query_row("PRAGMA user_version",[],|r|r.get::<_,i64>(0))?,"monitoring_schema_version":db.query_row("SELECT version FROM monitoring_schema",[],|r|r.get::<_,i64>(0))?,"precision_schema_version":db.query_row("SELECT version FROM ori_archive_schema",[],|r|r.get::<_,i64>(0))?,"journal_mode":db.query_row("PRAGMA journal_mode",[],|r|r.get::<_,String>(0))?,"synchronous":synchronous,"readers":readers,"queue":queue}))).await
+    }
+    pub async fn storage_telemetry(&self) -> Result<Value> {
+        let wal_path = {
+            let mut s = self.inner.config.path.as_os_str().to_os_string();
+            s.push("-wal");
+            std::path::PathBuf::from(s)
+        };
+        let wal_bytes = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        let maximum = self.inner.config.max_database_bytes;
+        self.inner
+            .read(move |db| {
+                let db_bytes = schema::database_bytes(db)?;
+                let estimate = vector_codec::estimate_compaction_tx(db, 512)?;
+                let sweeps_total: i64 =
+                    db.query_row("SELECT COUNT(*) FROM sweeps", [], |r| r.get(0))?;
+                let events_total: i64 =
+                    db.query_row("SELECT COUNT(*) FROM events", [], |r| r.get(0))?;
+                Ok(json!({
+                    "database_bytes": db_bytes,
+                    "wal_bytes": wal_bytes,
+                    "total_disk_bytes": db_bytes.saturating_add(wal_bytes),
+                    "max_database_bytes": maximum,
+                    "sweeps_total": sweeps_total,
+                    "events_total": events_total,
+                    "compaction_estimate": estimate,
+                }))
+            })
+            .await
+    }
+    pub async fn optimize_storage(&self) -> Result<Value> {
+        let wal_path = {
+            let mut s = self.inner.config.path.as_os_str().to_os_string();
+            s.push("-wal");
+            std::path::PathBuf::from(s)
+        };
+        let wal_before = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        let checkpoint = self.inner.checkpoint_truncate().await?;
+        let wal_after = std::fs::metadata(&wal_path).map(|m| m.len()).unwrap_or(0);
+        let mut telemetry = self.storage_telemetry().await?;
+        if let Some(obj) = telemetry.as_object_mut() {
+            obj.insert("wal_bytes_before".into(), json!(wal_before));
+            obj.insert("wal_bytes_after".into(), json!(wal_after));
+            obj.insert(
+                "reclaimed_wal_bytes".into(),
+                json!(wal_before.saturating_sub(wal_after)),
+            );
+            obj.insert("checkpoint".into(), checkpoint);
+        }
+        Ok(telemetry)
+    }
+    pub async fn pack_session_vault(
+        &self,
+        session_id: &str,
+        destination: &std::path::Path,
+    ) -> Result<VaultExportReport> {
+        let sid = session_id.to_owned();
+        let dst = destination.to_path_buf();
+        self.inner
+            .read(move |db| vector_codec::pack_session_vault_tx(db, &sid, &dst))
+            .await
     }
     pub async fn close(&self) -> Result<()> {
         self.inner.close().await

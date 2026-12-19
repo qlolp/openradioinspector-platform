@@ -233,7 +233,7 @@ impl Frame<'_> {
                 let i = states
                     .iter()
                     .position(|s| matches!(s, Condition::Missing))
-                    .unwrap();
+                    .expect("missing condition checked before index lookup");
                 let p = controls[i].0;
                 let mut event = self.event("reception", p, self.pass, p.peak, 1);
                 event["affected"] = json!(down);
