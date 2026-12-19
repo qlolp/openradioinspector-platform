@@ -47,39 +47,31 @@ fn damaged_sweep(sweep_id: &str) -> String {
 }
 
 fn parse_grid(raw_grid: &str) -> Option<Vec<i64>> {
-    let parsed: Value = serde_json::from_str(raw_grid).ok()?;
-    let arr = parsed.as_array()?;
-    if arr.is_empty() || arr.len() > MAX_COMPARISON_POINTS {
+    let grid: Vec<i64> = serde_json::from_str(raw_grid).ok()?;
+    if grid.is_empty() || grid.len() > MAX_COMPARISON_POINTS {
         return None;
     }
-    let mut grid = Vec::with_capacity(arr.len());
     let mut prev: i64 = -1;
-    for item in arr {
-        let hz = item.as_i64()?;
+    for &hz in &grid {
         if !(0..=MAX_FREQUENCY_HZ).contains(&hz) || (prev >= 0 && hz < prev) {
             return None;
         }
         prev = hz;
-        grid.push(hz);
     }
     Some(grid)
 }
 
 fn parse_levels(raw_levels: &str, expected_len: usize) -> Option<Vec<f64>> {
-    let parsed: Value = serde_json::from_str(raw_levels).ok()?;
-    let arr = parsed.as_array()?;
-    if arr.len() != expected_len {
+    let levels: Vec<f64> = serde_json::from_str(raw_levels).ok()?;
+    if levels.len() != expected_len {
         return None;
     }
-    let mut levels = Vec::with_capacity(expected_len);
     let mut sum = 0.0_f64;
-    for item in arr {
-        let v = item.as_f64()?;
+    for &v in &levels {
         if !v.is_finite() {
             return None;
         }
         sum += v;
-        levels.push(v);
     }
     if !sum.is_finite() {
         return None;
@@ -255,6 +247,8 @@ where
 
     let mut cached_freq_json = String::new();
     let mut cached_grid: Vec<i64> = Vec::new();
+    let mut cached_settings_json = String::new();
+    let mut cached_settings: Option<Value> = None;
 
     for chunk in keys.chunks(CHUNK) {
         let placeholders = std::iter::repeat_n("?", chunk.len())
@@ -319,8 +313,17 @@ where
             let Some(levels) = parse_levels(levels_json, cached_grid.len()) else {
                 return Ok(Err(damaged_sweep(sweep_id)));
             };
-            let Some(settings) = parse_settings(settings_json) else {
-                return Ok(Err(damaged_sweep(sweep_id)));
+            let settings_ref = if let Some(ref st) = cached_settings
+                && *settings_json == cached_settings_json
+            {
+                st
+            } else {
+                let Some(parsed_st) = parse_settings(settings_json) else {
+                    return Ok(Err(damaged_sweep(sweep_id)));
+                };
+                cached_settings_json.clone_from(settings_json);
+                cached_settings = Some(parsed_st);
+                cached_settings.as_ref().expect("just cached settings")
             };
             let digest = sweep_row_digest(&[
                 sweep_id,
@@ -343,7 +346,7 @@ where
                 ended_at: &ended_str,
                 frequencies_hz: &cached_grid,
                 levels: &levels,
-                settings: &settings,
+                settings: settings_ref,
                 sha256: digest,
             }) {
                 return Ok(Err(err));

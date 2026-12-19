@@ -945,14 +945,14 @@ impl Detector {
                 sweep,
                 excess,
                 eligible[0],
-                *eligible.last().unwrap(),
+                *eligible.last().expect("eligible bins checked non-empty"),
                 peak,
                 RegionKind::BroadbandChange,
             )];
         } else if regions.len() > 32 {
             let count = regions.len();
             let first = regions[0].first_bin;
-            let last = regions.last().unwrap().last_bin;
+            let last = regions.last().expect("regions checked non-empty").last_bin;
             let peak = first_peak(
                 regions.iter().map(|r| {
                     b.frequencies_hz

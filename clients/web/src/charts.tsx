@@ -9,7 +9,7 @@ import {
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { DisplaySweep } from './types';
-import { panRange, zoomRange, type FrequencyRange } from './spectrum-view';
+import { computePinchRange, panRange, zoomRange, type FrequencyRange } from './spectrum-view';
 import { nearestSample, type SignalChange } from './signal-changes';
 import { WaterfallRenderer } from './waterfall-renderer';
 
@@ -78,6 +78,15 @@ export function Waterfall({
     height: number;
     range: FrequencyRange;
   } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{
+    startDist: number;
+    startMid: number;
+    startRange: FrequencyRange;
+    left: number;
+    width: number;
+  } | null>(null);
+  const wasMultiTouch = useRef(false);
   const [mode, setMode] = useState('Starting renderer');
   const [hoverRowAge, setHoverRowAge] = useState<number | null>(null);
 
@@ -123,7 +132,10 @@ export function Waterfall({
       if (!fb || !av || !cb) return;
       event.preventDefault();
       const rect = el.getBoundingClientRect();
-      const anchor = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
+      const anchor = Math.max(
+        0,
+        Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)),
+      );
       const delta =
         event.deltaY * (event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? rect.height : 1);
       cb(zoomRange(av, fb, Math.exp(Math.max(-2, Math.min(2, delta * 0.0015))), anchor));
@@ -133,22 +145,61 @@ export function Waterfall({
   }, [Boolean(onViewChange)]);
 
   const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || (!onViewChange && !onSelectCell) || !activeView || !fullBand) return;
+    if (
+      (event.button !== 0 && event.pointerType !== 'touch') ||
+      (!onViewChange && !onSelectCell) ||
+      !activeView ||
+      !fullBand
+    )
+      return;
     const rect = event.currentTarget.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (event.currentTarget.setPointerCapture) {
+      try {
+        event.currentTarget.setPointerCapture(event.pointerId);
+      } catch {
+        // Ignore synthetic JSDOM events without active pointer registration.
+      }
+    }
+    if (pointers.current.size >= 2 && onViewChange) {
+      wasMultiTouch.current = true;
+      dragging.current = null;
+      const [p1, p2] = [...pointers.current.values()];
+      pinch.current = {
+        startDist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+        startMid: ((p1.x + p2.x) / 2 - rect.left) / width,
+        startRange: activeView,
+        left: rect.left,
+        width,
+      };
+      return;
+    }
+    wasMultiTouch.current = false;
     dragging.current = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       moved: false,
-      width: Math.max(1, rect.width),
+      width,
       height: Math.max(1, rect.height),
       range: activeView,
     };
-    event.currentTarget.setPointerCapture(event.pointerId);
   };
   const pointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const { fullBand: fb, activeView: av, onViewChange: cb, onHoverHz: hoverCb } = stateRef.current;
+    if (pointers.current.has(event.pointerId)) {
+      pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (pointers.current.size >= 2 && pinch.current && fb && cb) {
+      const [p1, p2] = [...pointers.current.values()];
+      const p = pinch.current;
+      const currentDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const currentMid = ((p1.x + p2.x) / 2 - p.left) / p.width;
+      cb(computePinchRange(p.startRange, fb, p.startDist, currentDist, p.startMid, currentMid));
+      return;
+    }
     if (dragging.current && dragging.current.id === event.pointerId) {
       const d = dragging.current;
       const dx = event.clientX - d.x;
@@ -166,12 +217,27 @@ export function Waterfall({
     }
   };
   const pointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size < 2) pinch.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (wasMultiTouch.current) {
+      if (pointers.current.size === 0) {
+        wasMultiTouch.current = false;
+        dragging.current = null;
+      }
+      return;
+    }
     const d = dragging.current;
     if (d?.id === event.pointerId) {
       if (!d.moved && event.type === 'pointerup' && stateRef.current.onSelectCell && activeView) {
         const rect = event.currentTarget.getBoundingClientRect();
         const fx = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
-        const fy = Math.max(0, Math.min(0.9999, (event.clientY - rect.top) / Math.max(1, rect.height)));
+        const fy = Math.max(
+          0,
+          Math.min(0.9999, (event.clientY - rect.top) / Math.max(1, rect.height)),
+        );
         const age = Math.floor(fy * WATERFALL_ROWS);
         const targetRow =
           age >= 0 && age < rowsRef.current.length
@@ -184,9 +250,6 @@ export function Waterfall({
         }
       }
       dragging.current = null;
-      if (event.currentTarget.hasPointerCapture(event.pointerId)) {
-        event.currentTarget.releasePointerCapture(event.pointerId);
-      }
     }
   };
   const pointerLeave = () => {
@@ -242,7 +305,9 @@ export function Waterfall({
     return {
       row,
       sample,
-      leftPct: ((sample.frequency_hz - activeView.low) / Math.max(1, activeView.high - activeView.low)) * 100,
+      leftPct:
+        ((sample.frequency_hz - activeView.low) / Math.max(1, activeView.high - activeView.low)) *
+        100,
       topPct: Math.min(88, Math.max(6, (hoverRowAge / WATERFALL_ROWS) * 100)),
       rel: relativeSeconds(row.interval.ended_at, newest.interval.ended_at),
       timeText: shortUtcTime(row.interval.ended_at),
@@ -258,7 +323,9 @@ export function Waterfall({
         aria-label={t('Waterfall, {count} committed rows, newest at top', { count: rows.length })}
         title={
           onViewChange
-            ? t('Waterfall: drag to pan, scroll wheel to zoom, click any flash to inspect signal dossier')
+            ? t(
+                'Waterfall: drag to pan, scroll wheel to zoom, click any flash to inspect signal dossier',
+              )
             : t('Waterfall: newest measurements at the top')
         }
         onPointerDown={pointerDown}
@@ -300,15 +367,18 @@ export function Waterfall({
           </div>
         )}
         {activeView && cursorHz != null && <FrequencyCursor hz={cursorHz} {...activeView} />}
-        {activeView && hoverHz != null && hoverHz >= activeView.low && hoverHz <= activeView.high && (
-          <span
-            className="hover-cursor"
-            aria-hidden="true"
-            style={{
-              left: `${((hoverHz - activeView.low) / Math.max(1, activeView.high - activeView.low)) * 100}%`,
-            }}
-          />
-        )}
+        {activeView &&
+          hoverHz != null &&
+          hoverHz >= activeView.low &&
+          hoverHz <= activeView.high && (
+            <span
+              className="hover-cursor"
+              aria-hidden="true"
+              style={{
+                left: `${((hoverHz - activeView.low) / Math.max(1, activeView.high - activeView.low)) * 100}%`,
+              }}
+            />
+          )}
         {hoveredCell && (
           <div
             className={

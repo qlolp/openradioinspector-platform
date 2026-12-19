@@ -53,6 +53,39 @@ export function panRange(
     ? clampRange({ low: view.low + delta, high: view.high + delta }, full)
     : { ...view };
 }
+/**
+ * Two-finger multi-touch pinch-zoom + simultaneous midpoint pan.
+ * Preserves the frequency initially located under `startMidFraction` at `currentMidFraction`.
+ */
+export function computePinchRange(
+  startView: FrequencyRange,
+  full: FrequencyRange,
+  startDistancePx: number,
+  currentDistancePx: number,
+  startMidFraction: number,
+  currentMidFraction: number,
+): FrequencyRange {
+  if (
+    !Number.isFinite(startDistancePx) ||
+    !Number.isFinite(currentDistancePx) ||
+    startDistancePx <= 0 ||
+    currentDistancePx <= 0
+  ) {
+    return { ...startView };
+  }
+  const fullSpan = full.high - full.low;
+  const startSpan = startView.high - startView.low;
+  if (fullSpan <= 0 || startSpan <= 0) return { ...full };
+  const safeStartDist = Math.max(12, startDistancePx);
+  const safeCurrentDist = Math.max(12, currentDistancePx);
+  const scale = safeStartDist / safeCurrentDist;
+  const nextSpan = Math.min(fullSpan, Math.max(Math.min(1, fullSpan), startSpan * scale));
+  const m0 = Math.min(1, Math.max(0, startMidFraction));
+  const m1 = Math.min(1, Math.max(0, currentMidFraction));
+  const anchorHz = startView.low + m0 * startSpan;
+  const nextLow = anchorHz - m1 * nextSpan;
+  return clampRange({ low: nextLow, high: nextLow + nextSpan }, full);
+}
 const DBM_LOW = -130,
   DBM_HIGH = 10,
   TRACE_LIMIT = 4096;

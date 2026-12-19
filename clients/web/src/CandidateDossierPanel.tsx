@@ -57,10 +57,7 @@ export function CandidateDossierPanel({
   onSelectSweepId?: (sweepId: string) => void;
   onClose: () => void;
 }) {
-  const gridSample = useMemo(
-    () => nearestSample(sweep, frequencyHz),
-    [sweep, frequencyHz],
-  );
+  const gridSample = useMemo(() => nearestSample(sweep, frequencyHz), [sweep, frequencyHz]);
   const resolvedHz = gridSample?.frequency_hz ?? frequencyHz;
   const isDbm = (sweep?.level_unit ?? 'dBm') === 'dBm';
   const defaultThreshold = useMemo(() => estimateNoiseThreshold(sweep), [sweep?.id]);
@@ -124,7 +121,10 @@ export function CandidateDossierPanel({
     if (!dossier?.episodes.list.length) return null;
     let best = dossier.episodes.list[0].width;
     for (const ep of dossier.episodes.list) {
-      if (ep.width.max_hz - ep.width.min_hz > best.max_hz - best.min_hz || ep.width.bins > best.bins) {
+      if (
+        ep.width.max_hz - ep.width.min_hz > best.max_hz - best.min_hz ||
+        ep.width.bins > best.bins
+      ) {
         best = ep.width;
       }
     }
@@ -133,7 +133,7 @@ export function CandidateDossierPanel({
 
   const occupancyPct = dossier
     ? Math.round(dossier.episodes.share * 1000) / 10
-    : bufferFinding?.occupancy_pct ?? 0;
+    : (bufferFinding?.occupancy_pct ?? 0);
 
   const downloadDossier = () => {
     if (!result) return;
@@ -264,7 +264,8 @@ export function CandidateDossierPanel({
             <div>
               <dt>{t('Episodes & duration')}</dt>
               <dd className="mono">
-                {dossier.episodes.count} {t('ep.')} · {localNumber(dossier.episodes.total_seconds, 1)}s{' '}
+                {dossier.episodes.count} {t('ep.')} ·{' '}
+                {localNumber(dossier.episodes.total_seconds, 1)}s{' '}
                 {dossier.episodes.single_sweep > 0 &&
                   `(${dossier.episodes.single_sweep} ${t('single-sweep')})`}
               </dd>

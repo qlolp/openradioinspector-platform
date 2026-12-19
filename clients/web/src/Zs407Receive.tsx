@@ -129,9 +129,7 @@ function ReceiveDialog({
           site: mon.site,
           reference: mon.reference,
           bandText:
-            surv?.start_hz && surv?.stop_hz
-              ? `${hz(surv.start_hz)}–${hz(surv.stop_hz)}`
-              : s.name,
+            surv?.start_hz && surv?.stop_hz ? `${hz(surv.start_hz)}–${hz(surv.stop_hz)}` : s.name,
         });
       }
     }
@@ -158,8 +156,7 @@ function ReceiveDialog({
     await desk.run(
       wizardMode === 'guard' ? 'Start ZS407 Guard' : 'Start ZS407 reception',
       async () => {
-        const request =
-          wizardMode === 'guard' ? zs407GuardSession(guardForm) : zs407Session(form);
+        const request = wizardMode === 'guard' ? zs407GuardSession(guardForm) : zs407Session(form);
         try {
           const saved = await desk.api.post<Session>('/sessions', request);
           const source = request.streams[0],
@@ -577,7 +574,9 @@ function ReceiveDialog({
                           <select
                             value={guardForm.reference}
                             onChange={(e) => {
-                              const picked = priorSiteVisits.find((v) => v.reference === e.target.value);
+                              const picked = priorSiteVisits.find(
+                                (v) => v.reference === e.target.value,
+                              );
                               setGuardForm({
                                 ...guardForm,
                                 reference: e.target.value,
@@ -626,7 +625,9 @@ function ReceiveDialog({
                             type="number"
                             step="0.01"
                             value={ruleDraft.startMhz}
-                            onChange={(e) => setRuleDraft({ ...ruleDraft, startMhz: e.target.value })}
+                            onChange={(e) =>
+                              setRuleDraft({ ...ruleDraft, startMhz: e.target.value })
+                            }
                           />
                         </label>
                         <label>
@@ -635,7 +636,9 @@ function ReceiveDialog({
                             type="number"
                             step="0.01"
                             value={ruleDraft.stopMhz}
-                            onChange={(e) => setRuleDraft({ ...ruleDraft, stopMhz: e.target.value })}
+                            onChange={(e) =>
+                              setRuleDraft({ ...ruleDraft, stopMhz: e.target.value })
+                            }
                           />
                         </label>
                         <label>
@@ -645,7 +648,9 @@ function ReceiveDialog({
                             min={-160}
                             max={0}
                             value={ruleDraft.limitDbm}
-                            onChange={(e) => setRuleDraft({ ...ruleDraft, limitDbm: e.target.value })}
+                            onChange={(e) =>
+                              setRuleDraft({ ...ruleDraft, limitDbm: e.target.value })
+                            }
                           />
                         </label>
                       </div>
@@ -656,7 +661,8 @@ function ReceiveDialog({
                         <ul>
                           {guardForm.rules.map((r, idx) => (
                             <li key={`${r.name}-${idx}`} className="mono">
-                              {r.name} ({r.kind}): {hz(r.start_hz)}–{hz(r.stop_hz)} @ {r.limit_dbm} dBm{' '}
+                              {r.name} ({r.kind}): {hz(r.start_hz)}–{hz(r.stop_hz)} @ {r.limit_dbm}{' '}
+                              dBm{' '}
                               <button
                                 type="button"
                                 onClick={() =>
@@ -718,9 +724,7 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
   const statuses = useArchiveRead<WorkerStatus[]>(desk.api, path + '/workers', poll);
   const data = useArchiveRead<Sweep[]>(
     desk.api,
-    path +
-      '/sweeps?' +
-      new URLSearchParams({ stream_id: stream.id, limit: isGuard ? '24' : '1' }),
+    path + '/sweeps?' + new URLSearchParams({ stream_id: stream.id, limit: isGuard ? '24' : '1' }),
     poll,
   );
   const [viewRange, setViewRange] = useState<FrequencyRange | undefined>(undefined);
@@ -763,8 +767,7 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
     [isGuard, source, session],
   );
   const survey = stream.settings.zs407_survey as
-    | { start_hz?: number; stop_hz?: number }
-    | undefined;
+    { start_hz?: number; stop_hz?: number } | undefined;
   const lowHz = Number(survey?.start_hz ?? stream.settings.start_hz);
   const highHz = Number(survey?.stop_hz ?? stream.settings.stop_hz);
 
