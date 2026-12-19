@@ -20,7 +20,7 @@ pub(crate) async fn run(context: &Context) -> SessionResult<Value> {
         }
         let minimum = context.policy["minimum_listening_seconds"]
             .as_f64()
-            .unwrap();
+            .expect("ori-automation policy.minimum_listening_seconds must be numeric");
         if minimum > 0.0 {
             let origin = job["listening_started_at"]
                 .as_str()
@@ -34,8 +34,13 @@ pub(crate) async fn run(context: &Context) -> SessionResult<Value> {
                 continue;
             }
         }
-        let id = job["id"].as_str().unwrap();
-        let required = context.policy["minimum_observations"].as_u64().unwrap() as usize;
+        let id = job["id"]
+            .as_str()
+            .expect("ori-automation job id must be string");
+        let required = context.policy["minimum_observations"]
+            .as_u64()
+            .expect("ori-automation policy.minimum_observations must be integer")
+            as usize;
         let evidence = context
             .sessions
             .matching_observation_ids(&context.entry.id, id, Some(required))
@@ -44,12 +49,16 @@ pub(crate) async fn run(context: &Context) -> SessionResult<Value> {
             continue;
         }
         if let Err(error) = context.check.revalidate() {
-            let mut state = context.entry.state.lock().unwrap();
+            let mut state = context
+                .entry
+                .state
+                .lock()
+                .expect("ori-automation mutex poisoned");
             state.runtime["last_result"] = json!("policy_changed");
             state.runtime["skipped_investigations"] = json!(
                 state.runtime["skipped_investigations"]
                     .as_u64()
-                    .unwrap()
+                    .expect("ori-automation runtime.skipped_investigations must be integer")
                     .saturating_add(1)
             );
             return Err(error);
@@ -72,7 +81,7 @@ pub(crate) async fn run(context: &Context) -> SessionResult<Value> {
                 state.runtime["skipped_investigations"] = json!(
                     state.runtime["skipped_investigations"]
                         .as_u64()
-                        .unwrap()
+                        .expect("ori-automation runtime.skipped_investigations must be integer")
                         .saturating_add(1)
                 );
                 return Ok(Value::Null);

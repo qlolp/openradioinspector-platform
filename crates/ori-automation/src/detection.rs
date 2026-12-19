@@ -102,7 +102,9 @@ pub(crate) async fn run(context: &Context, session: &Value) -> SessionResult<Val
             .detect(
                 DetectionRequest {
                     sweep: sweep.clone(),
-                    threshold_dbm: context.policy["threshold_dbm"].as_f64().unwrap(),
+                    threshold_dbm: context.policy["threshold_dbm"]
+                        .as_f64()
+                        .expect("ori-automation policy.threshold_dbm must be numeric"),
                     maximum,
                 },
                 context.check.clone(),
@@ -145,7 +147,9 @@ pub(crate) async fn run(context: &Context, session: &Value) -> SessionResult<Val
                     frequency: region.center_frequency_hz,
                     bandwidth: region.bandwidth_hz,
                     expires: (context.monotonic)()
-                        + context.policy["cooldown_seconds"].as_f64().unwrap(),
+                        + context.policy["cooldown_seconds"]
+                            .as_f64()
+                            .expect("ori-automation policy.cooldown_seconds must be numeric"),
                 });
             }
             context.publish("automatic_detection.candidate_created",json!({"candidate_id":value["id"],"sweep_id":sweep["id"],"source_stream_id":stream,

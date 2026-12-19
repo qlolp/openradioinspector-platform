@@ -59,7 +59,9 @@ pub(crate) async fn run(context: &Context) -> SessionResult<Value> {
         })
         .filter_map(|job| job["target_stream_id"].as_str())
         .collect::<HashSet<_>>();
-    let minimum = context.policy["minimum_priority"].as_u64().unwrap();
+    let minimum = context.policy["minimum_priority"]
+        .as_u64()
+        .expect("ori-automation policy.minimum_priority must be integer");
     let receiver = context.policy["receiver_stream_id"].as_str();
     let selected = jobs.iter().find(|job| {
         job["state"] == "queued"
@@ -72,7 +74,9 @@ pub(crate) async fn run(context: &Context) -> SessionResult<Value> {
         return Ok(Value::Null);
     };
     context.check.revalidate()?;
-    let id = selected["id"].as_str().unwrap();
+    let id = selected["id"]
+        .as_str()
+        .expect("ori-automation selected job id must be string");
     {
         let mut state = context.current_state()?;
         state.runtime["last_investigation_id"] = json!(id);
@@ -130,18 +134,23 @@ async fn failure(context: &Context, message: &str) -> SessionResult<()> {
         state.runtime["last_error"] = json!(message);
         let count = state.runtime["consecutive_failures"]
             .as_u64()
-            .unwrap()
+            .expect("ori-automation runtime.consecutive_failures must be integer")
             .saturating_add(1);
         state.runtime["consecutive_failures"] = json!(count);
         state.runtime["failed_dispatches"] = json!(
             state.runtime["failed_dispatches"]
                 .as_u64()
-                .unwrap()
+                .expect("ori-automation runtime.failed_dispatches must be integer")
                 .saturating_add(1)
         );
-        state.next =
-            (context.monotonic)() + context.policy["retry_delay_seconds"].as_f64().unwrap();
-        let disabled = count >= context.policy["max_consecutive_failures"].as_u64().unwrap();
+        state.next = (context.monotonic)()
+            + context.policy["retry_delay_seconds"]
+                .as_f64()
+                .expect("ori-automation policy.retry_delay_seconds must be numeric");
+        let disabled = count
+            >= context.policy["max_consecutive_failures"]
+                .as_u64()
+                .expect("ori-automation policy.max_consecutive_failures must be integer");
         if disabled {
             state.policy["enabled"] = json!(false);
             state.runtime["last_result"] = json!("circuit_breaker");
