@@ -10,8 +10,10 @@ interface WaterfallUniforms {
   viewHigh: WebGLUniformLocation | null;
 }
 
-// A fixed ring texture receives only new rows. The renderer never uploads the whole history per frame.
-// Horizontal zoom/pan runs purely on GPU UV uniforms (or cropped drawImage in Canvas fallback).
+// A fixed ring texture receives incremental rows during live streaming.
+// Fast pan/zoom updates GPU UV uniforms at zero upload cost, while settled zoom
+// reprojects the ring texture directly from source points across the zoomed band
+// so narrow peaks stay crisp at 10x-100x magnification.
 export class WaterfallRenderer {
   private gl: WebGL2RenderingContext | null;
   private texture: WebGLTexture | null = null;
@@ -34,6 +36,7 @@ export class WaterfallRenderer {
   private viewLowNorm = 0;
   private viewHighNorm = 1;
   private dataBand?: FrequencyRange;
+  private bakedBand?: FrequencyRange;
   constructor(
     private canvas: HTMLCanvasElement,
     fallbackCanvas: HTMLCanvasElement,
@@ -64,6 +67,7 @@ export class WaterfallRenderer {
       this.offscreenCtx = this.fallback;
     }
     this.dataBand = band;
+    this.bakedBand = band;
     this.initialize();
   }
   initialize() {
@@ -124,8 +128,11 @@ export class WaterfallRenderer {
       this.report('Canvas fallback');
     }
   }
+  private activeRasterBand(): FrequencyRange | undefined {
+    return this.bakedBand ?? this.band ?? this.dataBand;
+  }
   private computeNormalizedView(view?: FrequencyRange): [number, number] {
-    const base = this.band ?? this.dataBand;
+    const base = this.activeRasterBand();
     if (!view || !base || base.high <= base.low) return [0, 1];
     const span = base.high - base.low;
     const low = Math.max(0, Math.min(1, (view.low - base.low) / span));
@@ -168,6 +175,32 @@ export class WaterfallRenderer {
       this.presentCanvas();
     }
   }
+  /**
+   * Re-rasterizes retained rows directly from source bins into the full 1024-texel width
+   * whenever the settled viewport zooms in or pans outside the previously baked window.
+   */
+  reproject(rows: DisplaySweep[], view?: FrequencyRange) {
+    if (!rows.length) return;
+    const full = this.band ?? this.dataBand;
+    const target = view && view.high > view.low ? view : full;
+    if (!target || target.high <= target.low) return;
+    const current = this.bakedBand;
+    if (current) {
+      const currentSpan = Math.max(1, current.high - current.low);
+      const targetSpan = Math.max(1, target.high - target.low);
+      const ratio = currentSpan / targetSpan;
+      const inside = target.low >= current.low - 1 && target.high <= current.high + 1;
+      if (inside && ratio >= 0.98 && ratio <= 1.25) {
+        this.setView(target);
+        return;
+      }
+    }
+    this.bakedBand = { low: target.low, high: target.high };
+    this.last = '';
+    this.row = 0;
+    this.count = 0;
+    this.update(rows, target);
+  }
   lost(rows: DisplaySweep[]) {
     this.report('Canvas fallback · graphics context lost');
     this.last = '';
@@ -185,6 +218,9 @@ export class WaterfallRenderer {
         high: newest.frequencies_hz.at(-1)!,
       };
     }
+    if (!this.bakedBand) {
+      this.bakedBand = this.band ?? this.dataBand;
+    }
     if (view !== undefined) {
       const [low, high] = this.computeNormalizedView(view);
       this.viewLowNorm = low;
@@ -201,11 +237,12 @@ export class WaterfallRenderer {
     const gl = this.gl && this.program && !this.gl.isContextLost() ? this.gl : null;
     const targetCtx = this.offscreenCtx;
     const stripHeight = reset ? this.height : pending.length;
+    const rasterBand = this.activeRasterBand();
     let strip =
       !gl && stripHeight > 1 ? new Uint8ClampedArray(this.width * stripHeight * 4) : undefined;
     for (let index = 0; index < pending.length; index++) {
       const sweep = pending[index],
-        pixels = waterfallPixels(sweep, this.width, this.band);
+        pixels = waterfallPixels(sweep, this.width, rasterBand);
       if (gl) {
         gl.bindTexture(gl.TEXTURE_2D, this.texture);
         gl.texSubImage2D(
@@ -240,8 +277,11 @@ export class WaterfallRenderer {
     return this.last;
   }
   dispose() {
-    this.gl?.deleteTexture(this.texture);
-    this.gl?.deleteProgram(this.program);
-    this.gl?.deleteVertexArray(this.vertexArray);
+    const gl = this.gl;
+    if (!gl) return;
+    if (this.texture) gl.deleteTexture(this.texture);
+    if (this.program) gl.deleteProgram(this.program);
+    if (this.vertexArray) gl.deleteVertexArray(this.vertexArray);
+    this.texture = this.program = this.vertexArray = null;
   }
 }
