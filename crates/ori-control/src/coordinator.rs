@@ -205,7 +205,11 @@ impl Coordinator {
         });
         let coordinator = Self { inner };
         let maintenance = coordinator.clone();
-        *coordinator.inner.maintenance.lock().unwrap() = Some(tokio::spawn(async move {
+        *coordinator
+            .inner
+            .maintenance
+            .lock()
+            .expect("ori-control mutex poisoned") = Some(tokio::spawn(async move {
             maintenance.maintain_leases().await;
         }));
         Ok(coordinator)
@@ -228,7 +232,13 @@ impl Coordinator {
         if self.inner.closed.load(Ordering::SeqCst) {
             return Err(ControlError::Closed);
         }
-        if self.inner.sticky.lock().unwrap().is_some() {
+        if self
+            .inner
+            .sticky
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .is_some()
+        {
             return Err(ControlError::Persistence(
                 "control persistence is unavailable".into(),
             ));
@@ -249,7 +259,7 @@ impl Coordinator {
             .inner
             .joined
             .lock()
-            .unwrap()
+            .expect("ori-control mutex poisoned")
             .contains(&owner_key(&owner))
         {
             return Err(ControlError::Unavailable("original_owned_worker_closed"));
@@ -262,7 +272,7 @@ impl Coordinator {
             .as_ref()
             .map(|id| (snapshot.target.clone(), request.client_digest, id.clone()));
         let (job, context, key, renew, off) = {
-            let mut state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock().expect("ori-control mutex poisoned");
             if let Some(key) = &key
                 && let Some((digest, id)) = state.ledger.get(key)
             {
@@ -309,7 +319,12 @@ impl Coordinator {
                 if same
                     && request.kind == OperationKind::OutputOff
                     && old.request.kind == OperationKind::OutputOff
-                    && !old.view.lock().unwrap().state.terminal()
+                    && !old
+                        .view
+                        .lock()
+                        .expect("ori-control mutex poisoned")
+                        .state
+                        .terminal()
                 {
                     return Ok(view(old, false, false));
                 }
@@ -418,7 +433,7 @@ impl Coordinator {
             };
             let lease = lease_at_admission(&context, &owner, request.lease_id.as_deref());
             let lease_liveness = {
-                let lease = context.lease.lock().unwrap();
+                let lease = context.lease.lock().expect("ori-control mutex poisoned");
                 (lease.digest.is_some() && lease.expires > Instant::now()).then_some(lease.epoch)
             };
             let job = Arc::new(Job {
@@ -476,7 +491,7 @@ impl Coordinator {
             return Err(error);
         }
         let submitted = {
-            let mut state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock().expect("ori-control mutex poisoned");
             if job.request.tracked()
                 && let Some(key) = key
             {
@@ -500,7 +515,7 @@ impl Coordinator {
             self.inner
                 .joined
                 .lock()
-                .unwrap()
+                .expect("ori-control mutex poisoned")
                 .retain(|key| referenced.contains(key));
             if !renew {
                 if off {
@@ -521,7 +536,7 @@ impl Coordinator {
                 runner.run_job(work.clone()).await;
                 runner.release_slot(&work);
             });
-            *job.handle.lock().unwrap() = Some(handle);
+            *job.handle.lock().expect("ori-control mutex poisoned") = Some(handle);
         }
         Ok(submitted)
     }
@@ -546,14 +561,14 @@ impl Coordinator {
                 .inner
                 .joined
                 .lock()
-                .unwrap()
+                .expect("ori-control mutex poisoned")
                 .contains(&owner_key(&job.owner));
         let mut value = view(&job, true, reveal);
         value["context_current"] = json!(current);
         Ok(value)
     }
     pub fn list(&self, target: &Target) -> Result<Vec<Value>> {
-        let state = self.inner.state.lock().unwrap();
+        let state = self.inner.state.lock().expect("ori-control mutex poisoned");
         Ok(state
             .order
             .iter()
@@ -570,7 +585,7 @@ impl Coordinator {
             .inner
             .state
             .lock()
-            .unwrap()
+            .expect("ori-control mutex poisoned")
             .contexts
             .get(target)
             .cloned();
@@ -584,7 +599,13 @@ impl Coordinator {
                 overlay_lease(&mut status, &ctx);
             }
         }
-        if self.inner.sticky.lock().unwrap().is_some() {
+        if self
+            .inner
+            .sticky
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .is_some()
+        {
             status["control_error"] =
                 json!("operation persistence failed; control is closed to new work");
         }
@@ -618,7 +639,13 @@ impl Coordinator {
     }
     pub async fn cancel(&self, target: &Target, id: &str) -> Result<Value> {
         let job = self.job(target, id)?;
-        if job.view.lock().unwrap().state.terminal() {
+        if job
+            .view
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .state
+            .terminal()
+        {
             return self.get(target, id, None);
         }
         job.cancel.cancel();
@@ -632,10 +659,22 @@ impl Coordinator {
                 let notified = job.finished.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                if job.view.lock().unwrap().state.terminal() {
+                if job
+                    .view
+                    .lock()
+                    .expect("ori-control mutex poisoned")
+                    .state
+                    .terminal()
+                {
                     return Ok(());
                 }
-                if self.inner.sticky.lock().unwrap().is_some() {
+                if self
+                    .inner
+                    .sticky
+                    .lock()
+                    .expect("ori-control mutex poisoned")
+                    .is_some()
+                {
                     return Err(ControlError::Persistence(
                         "cancellation result was not committed".into(),
                     ));
@@ -665,7 +704,7 @@ impl Coordinator {
             }
         };
         let (jobs, contexts) = {
-            let state = self.inner.state.lock().unwrap();
+            let state = self.inner.state.lock().expect("ori-control mutex poisoned");
             (
                 state.jobs.values().cloned().collect::<Vec<_>>(),
                 state.contexts.values().cloned().collect::<Vec<_>>(),
@@ -696,30 +735,48 @@ impl Coordinator {
                 .await;
         }
         for job in jobs {
-            let handle = job.handle.lock().unwrap().take();
+            let handle = job
+                .handle
+                .lock()
+                .expect("ori-control mutex poisoned")
+                .take();
             if let Some(mut handle) = handle {
                 match tokio::time::timeout_at(deadline, &mut handle).await {
                     Ok(Ok(())) => {}
                     Ok(Err(_)) => self.latch("owned control task failed"),
                     Err(_) => {
-                        *job.handle.lock().unwrap() = Some(handle);
+                        *job.handle.lock().expect("ori-control mutex poisoned") = Some(handle);
                         self.latch("owned control task remains active");
                     }
                 }
             }
         }
-        let maintenance = self.inner.maintenance.lock().unwrap().take();
+        let maintenance = self
+            .inner
+            .maintenance
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .take();
         if let Some(mut handle) = maintenance {
             match tokio::time::timeout_at(deadline, &mut handle).await {
                 Ok(Ok(())) => {}
                 Ok(Err(_)) => self.latch("lease maintenance task failed"),
                 Err(_) => {
-                    *self.inner.maintenance.lock().unwrap() = Some(handle);
+                    *self
+                        .inner
+                        .maintenance
+                        .lock()
+                        .expect("ori-control mutex poisoned") = Some(handle);
                     self.latch("lease maintenance remains active");
                 }
             }
         }
-        if let Some(error) = *self.inner.sticky.lock().unwrap() {
+        if let Some(error) = *self
+            .inner
+            .sticky
+            .lock()
+            .expect("ori-control mutex poisoned")
+        {
             return Err(ControlError::Persistence(error.into()));
         }
         Ok(())
@@ -728,7 +785,7 @@ impl Coordinator {
         self.inner
             .state
             .lock()
-            .unwrap()
+            .expect("ori-control mutex poisoned")
             .jobs
             .get(id)
             .filter(|j| &j.target == target)
@@ -736,7 +793,11 @@ impl Coordinator {
             .ok_or(ControlError::NotFound)
     }
     fn latch(&self, error: &'static str) {
-        self.inner.sticky.lock().unwrap().get_or_insert(error);
+        self.inner
+            .sticky
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .get_or_insert(error);
     }
     async fn stop_owned(
         &self,
@@ -748,7 +809,13 @@ impl Coordinator {
         let result = tokio::time::timeout_at(deadline, async {
             let _cancel = context.cancellation.lock().await;
             let key = owner_key(owner);
-            if self.inner.joined.lock().unwrap().contains(&key) {
+            if self
+                .inner
+                .joined
+                .lock()
+                .expect("ori-control mutex poisoned")
+                .contains(&key)
+            {
                 return Ok(());
             }
             // Trusted cleanup uses original ownership identity; it never obtains
@@ -767,7 +834,11 @@ impl Coordinator {
                 ));
             }
             clear(context);
-            self.inner.joined.lock().unwrap().insert(key);
+            self.inner
+                .joined
+                .lock()
+                .expect("ori-control mutex poisoned")
+                .insert(key);
             Ok(())
         })
         .await;
@@ -821,7 +892,7 @@ impl Coordinator {
                 .await;
             return;
         }
-        job.view.lock().unwrap().state = OperationState::Running;
+        job.view.lock().expect("ori-control mutex poisoned").state = OperationState::Running;
         let result = self.execute_job(&job).await;
         if self.finish(&job, result).await.is_err() {
             let _ = self
@@ -852,7 +923,13 @@ impl Coordinator {
         {
             return Err(ControlError::Unavailable("selected_audio_input"));
         }
-        let lab = job.context.status.lock().unwrap().get("mode") == Some(&json!("lab"));
+        let lab = job
+            .context
+            .status
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .get("mode")
+            == Some(&json!("lab"));
         let lease_required = needs_lease(&operation, lab);
         if lease_required && job.lease.is_none() {
             // Report an absent original lab permission only while the original
@@ -871,7 +948,11 @@ impl Coordinator {
                 Operation::LeaseAcquire { .. } | Operation::OutputOff
             )
         {
-            let lease = job.context.lease.lock().unwrap();
+            let lease = job
+                .context
+                .lease
+                .lock()
+                .expect("ori-control mutex poisoned");
             if lease.digest.is_some() && lease.expires > Instant::now() {
                 return Err(ControlError::Denied);
             }
@@ -879,7 +960,12 @@ impl Coordinator {
         let check = combined_check(job, lease_required);
         check().map_err(|_| ControlError::Denied)?;
         if matches!(operation, Operation::LeaseRenew) {
-            let mut result = job.context.status.lock().unwrap().clone();
+            let mut result = job
+                .context
+                .status
+                .lock()
+                .expect("ori-control mutex poisoned")
+                .clone();
             overlay_lease(&mut result, &job.context);
             return Ok(crate::result::Prepared {
                 status: result.clone(),
@@ -889,7 +975,11 @@ impl Coordinator {
             });
         }
         if matches!(operation, Operation::LeaseAcquire { .. }) {
-            let lease = job.context.lease.lock().unwrap();
+            let lease = job
+                .context
+                .lease
+                .lock()
+                .expect("ori-control mutex poisoned");
             if lease.digest.is_some() && lease.expires > Instant::now() {
                 return Err(ControlError::Conflict(
                     "instrument already has an active lab lease",
@@ -1052,7 +1142,7 @@ impl Coordinator {
         let reserved = job
             .retained
             .lock()
-            .unwrap()
+            .expect("ori-control mutex poisoned")
             .as_ref()
             .map_or(0, OwnedSemaphorePermit::num_permits);
         if actual > reserved {
@@ -1085,14 +1175,18 @@ impl Coordinator {
         }
         if let Some(mut current) = status {
             if let Some(digest) = pending_lease {
-                let mut lease = job.context.lease.lock().unwrap();
+                let mut lease = job
+                    .context
+                    .lease
+                    .lock()
+                    .expect("ori-control mutex poisoned");
                 if !job.cancel.is_cancelled()
                     && job.owner.revalidate().is_ok()
                     && !self
                         .inner
                         .joined
                         .lock()
-                        .unwrap()
+                        .expect("ori-control mutex poisoned")
                         .contains(&owner_key(&job.owner))
                 {
                     lease.epoch = lease.epoch.wrapping_add(1);
@@ -1112,13 +1206,21 @@ impl Coordinator {
                 clear(&job.context);
             }
             if renew {
-                let mut lease = job.context.lease.lock().unwrap();
+                let mut lease = job
+                    .context
+                    .lease
+                    .lock()
+                    .expect("ori-control mutex poisoned");
                 if lease_matches(job, &lease) {
                     lease.expires = Instant::now() + Duration::from_secs(30);
                 }
             }
             overlay_lease(&mut current, &job.context);
-            let mut published = job.context.status.lock().unwrap();
+            let mut published = job
+                .context
+                .status
+                .lock()
+                .expect("ori-control mutex poisoned");
             // Normal work and the reserved off lane can commit in either
             // order. This context belongs to one immutable connection/worker;
             // a late historical result must not regress its heartbeat cache.
@@ -1130,11 +1232,16 @@ impl Coordinator {
                 *published = current;
             }
         }
-        if let Some(permit) = job.retained.lock().unwrap().as_mut() {
+        if let Some(permit) = job
+            .retained
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .as_mut()
+        {
             let surplus = permit.num_permits().saturating_sub(actual);
             drop(permit.split(surplus));
         }
-        let mut view = job.view.lock().unwrap();
+        let mut view = job.view.lock().expect("ori-control mutex poisoned");
         view.state = state;
         view.result = output;
         view.error = error;
@@ -1187,14 +1294,14 @@ impl Coordinator {
                 .inner
                 .state
                 .lock()
-                .unwrap()
+                .expect("ori-control mutex poisoned")
                 .contexts
                 .iter()
                 .map(|(t, c)| (t.clone(), c.clone()))
                 .collect();
             for (target, context) in contexts {
                 let expired = {
-                    let mut lease = context.lease.lock().unwrap();
+                    let mut lease = context.lease.lock().expect("ori-control mutex poisoned");
                     if lease.digest.is_none() {
                         None
                     } else {
@@ -1227,7 +1334,7 @@ impl Coordinator {
                     .inner
                     .state
                     .lock()
-                    .unwrap()
+                    .expect("ori-control mutex poisoned")
                     .jobs
                     .values()
                     .filter(|job| {
@@ -1313,7 +1420,11 @@ impl Coordinator {
                 let snapshot = CachedInstrument {
                     target,
                     family: InstrumentFamily::TinySa,
-                    status: context.status.lock().unwrap().clone(),
+                    status: context
+                        .status
+                        .lock()
+                        .expect("ori-control mutex poisoned")
+                        .clone(),
                     control_revision: 0,
                     owner: Some(owner.clone()),
                     supported_operations: context.supported.clone(),
@@ -1344,10 +1455,17 @@ impl Coordinator {
 fn evict_one(state: &mut State) -> bool {
     let index = state.order.iter().position(|id| {
         let job = &state.jobs[id];
-        job.view.lock().unwrap().state.terminal() && !job.active.load(Ordering::SeqCst)
+        job.view
+            .lock()
+            .expect("ori-control mutex poisoned")
+            .state
+            .terminal()
+            && !job.active.load(Ordering::SeqCst)
     });
     if let Some(index) = index {
-        let id = state.order.remove(index).unwrap();
+        let Some(id) = state.order.remove(index) else {
+            return false;
+        };
         state.jobs.remove(&id);
         true
     } else {
@@ -1367,11 +1485,18 @@ fn evict_kind(state: &mut State, kind: OperationKind) -> bool {
     let index = state.order.iter().position(|id| {
         let job = &state.jobs[id];
         job.request.kind == kind
-            && job.view.lock().unwrap().state.terminal()
+            && job
+                .view
+                .lock()
+                .expect("ori-control mutex poisoned")
+                .state
+                .terminal()
             && !job.active.load(Ordering::SeqCst)
     });
     if let Some(index) = index {
-        let id = state.order.remove(index).unwrap();
+        let Some(id) = state.order.remove(index) else {
+            return false;
+        };
         state.jobs.remove(&id);
         true
     } else {
@@ -1386,7 +1511,7 @@ fn owner_key(owner: &OwnerReceipt) -> (Target, String, String) {
     )
 }
 fn view(job: &Job, result: bool, reveal: bool) -> Value {
-    let data = job.view.lock().unwrap();
+    let data = job.view.lock().expect("ori-control mutex poisoned");
     let mut value = json!({"operation_id":job.id,"session_id":job.target.session_id,"stream_id":job.target.stream_id,"operation":job.request.kind,"state":data.state,"error":data.error,"created_at":job.created_at});
     if result {
         let mut output = data.result.clone().unwrap_or(Value::Null);
@@ -1418,7 +1543,7 @@ fn lease_at_admission(
 ) -> Option<LeaseAdmission> {
     let token = token?;
     let digest: [u8; 32] = Sha256::digest(token.as_bytes()).into();
-    let lease = context.lease.lock().unwrap();
+    let lease = context.lease.lock().expect("ori-control mutex poisoned");
     let original = lease.owner.as_ref()?;
     if original.worker_instance() != owner.worker_instance()
         || original.connection_id() != owner.connection_id()
@@ -1470,7 +1595,7 @@ fn combined_check(job: &Job, requires_lease: bool) -> ExecutionCheck {
             return Err(InstrumentError::PolicyDenied);
         }
         if requires_lease || liveness.is_some() {
-            let current = ctx.lease.lock().unwrap();
+            let current = ctx.lease.lock().expect("ori-control mutex poisoned");
             let live = current.expires > Instant::now()
                 && current.digest.is_some()
                 && current
@@ -1555,7 +1680,7 @@ fn changes_preview(kind: OperationKind) -> bool {
     )
 }
 fn overlay_lease(status: &mut Value, context: &Context) {
-    let lease = context.lease.lock().unwrap();
+    let lease = context.lease.lock().expect("ori-control mutex poisoned");
     let active = lease.digest.is_some()
         && lease.expires > Instant::now()
         && lease
@@ -1575,7 +1700,7 @@ fn overlay_lease(status: &mut Value, context: &Context) {
     };
 }
 fn clear(context: &Context) {
-    let mut lease = context.lease.lock().unwrap();
+    let mut lease = context.lease.lock().expect("ori-control mutex poisoned");
     lease.epoch = lease.epoch.wrapping_add(1);
     lease.digest = None;
     lease.owner = None;
