@@ -655,6 +655,9 @@ async fn get(
         ] => crate::cold_history::read(&core, id, action, &query).await?,
         ["api", "v1", "archive", "capacity"] => core.archive()?.capacity().await?,
         ["api", "v1", "archive", "status"] => core.archive()?.status().await?,
+        ["api", "v1", "archive", "storage-telemetry"] => {
+            core.archive()?.storage_telemetry().await?
+        }
         ["api", "v1", "workers", "counts"] => {
             if !query.is_empty() {
                 return Err(ApiError::invalid("Worker counts accepts no parameters"));
@@ -1303,6 +1306,10 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
         ["api", "v1", "sessions", id, "archive-baseline"] => Ok(envelope(
             StatusCode::OK,
             crate::archive_baseline::read(core, id, payload).await?,
+        )),
+        ["api", "v1", "archive", "optimize"] => Ok(envelope(
+            StatusCode::OK,
+            core.archive()?.optimize_storage().await?,
         )),
         ["api", "v1", "archive", "location"] => Err(ApiError::new(
             StatusCode::METHOD_NOT_ALLOWED,

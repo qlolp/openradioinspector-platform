@@ -527,11 +527,15 @@ impl ActiveObservationRun {
                 baseline_dbm: self.baseline_levels[offset],
                 exceeding: self.counts[offset],
                 samples: self.sweeps,
-                increase_db: self.rises[offset].unwrap(),
-                level_dbm: self.levels[offset].unwrap(),
+                increase_db: self.rises[offset].expect("exceeding bin must record rise"),
+                level_dbm: self.levels[offset].expect("exceeding bin must record level"),
                 sweep_id: self.sweep_ids[offset].clone(),
-                first_at: self.first_at[offset].clone().unwrap(),
-                last_at: self.last_at[offset].clone().unwrap(),
+                first_at: self.first_at[offset]
+                    .clone()
+                    .expect("exceeding bin must record first_at"),
+                last_at: self.last_at[offset]
+                    .clone()
+                    .expect("exceeding bin must record last_at"),
             })
             .collect();
         BaselineRun {
@@ -751,9 +755,13 @@ impl BaselineBuilder {
         let Some((session_id, stream_id)) = self.obs_owner else {
             return Err(NO_SWEEPS.to_owned());
         };
-        let (obs_started_us, obs_started_at) = self.obs_first_started.unwrap();
+        let (obs_started_us, obs_started_at) = self
+            .obs_first_started
+            .expect("non-empty observation sweeps must have start time");
         let (obs_ended_us, obs_ended_at) = self.obs_max_ended;
-        let (base_started_us, base_started_at) = self.base_first_started.unwrap();
+        let (base_started_us, base_started_at) = self
+            .base_first_started
+            .expect("non-empty baseline sweeps must have start time");
         let (base_ended_us, base_ended_at) = self.base_max_ended;
 
         let obs_duration_seconds = ((obs_ended_us - obs_started_us) as f64) / 1_000_000.0;

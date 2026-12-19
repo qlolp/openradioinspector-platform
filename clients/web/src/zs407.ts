@@ -37,7 +37,13 @@ export interface Zs407GuardStatus {
   pass: number | null;
   windowIndex: number | null;
   windowTotal: number | null;
-  recentEvents: { id: string; kind: string; frequencyHz?: number; levelDbm?: number; rule?: string }[];
+  recentEvents: {
+    id: string;
+    kind: string;
+    frequencyHz?: number;
+    levelDbm?: number;
+    rule?: string;
+  }[];
 }
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
@@ -110,7 +116,11 @@ export function zs407GuardSession(form: Zs407GuardForm) {
     throw Error('Choose a supported ZS407 RBW.');
   }
   const extendedLearn = form.siteEnabled && (form.learn === 90 || form.learn === 170);
-  if ((!extendedLearn && (form.learn < 4 || form.learn > 30)) || form.marginDb < 3 || form.marginDb > 30) {
+  if (
+    (!extendedLearn && (form.learn < 4 || form.learn > 30)) ||
+    form.marginDb < 3 ||
+    form.marginDb > 30
+  ) {
     throw Error('ZS407 Guard requires 4–30 learning passes and 3–30 dB margin.');
   }
 
@@ -209,12 +219,9 @@ export function isZs407GuardSession(session: Session): boolean {
 export function extractZs407GuardStatus(sweep?: Sweep, session?: Session): Zs407GuardStatus | null {
   const st = sweep?.settings as Record<string, unknown> | undefined;
   const sessSettings = session?.streams[0]?.settings as Record<string, unknown> | undefined;
-  const survey = (st?.zs407_survey ?? sessSettings?.zs407_survey) as
-    | { learn?: number }
-    | undefined;
+  const survey = (st?.zs407_survey ?? sessSettings?.zs407_survey) as { learn?: number } | undefined;
   const monitorCfg = (st?.zs407_monitor ?? sessSettings?.zs407_monitor) as
-    | { reuse?: boolean }
-    | undefined;
+    { reuse?: boolean } | undefined;
   const smart = st?.smart_guard as
     | {
         phase?: string;
@@ -235,7 +242,7 @@ export function extractZs407GuardStatus(sweep?: Sweep, session?: Session): Zs407
   if (!survey && !fg && !smart) return null;
 
   const reuse = Boolean(smart?.reuse ?? monitorCfg?.reuse);
-  const required = Number(smart?.required ?? (reuse ? 3 : fg?.learn ?? survey?.learn ?? 4));
+  const required = Number(smart?.required ?? (reuse ? 3 : (fg?.learn ?? survey?.learn ?? 4)));
   const completed = Number(smart?.completed ?? fg?.completed ?? 0);
   const armed = smart?.phase === 'armed' || Boolean(fg?.armed) || completed >= required;
   const phase: Zs407GuardStatus['phase'] = armed ? 'armed' : reuse ? 'checking' : 'learning';

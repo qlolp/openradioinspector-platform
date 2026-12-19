@@ -113,7 +113,15 @@ describe('ZS407 Guard Wizard model & status parser', () => {
           completed: 4,
           required: 4,
           reuse: false,
-          events: [{ id: 'e1', kind: 'rule', rule: 'FM Limit', frequency_hz: 101_900_000, level_dbm: -48.5 }],
+          events: [
+            {
+              id: 'e1',
+              kind: 'rule',
+              rule: 'FM Limit',
+              frequency_hz: 101_900_000,
+              level_dbm: -48.5,
+            },
+          ],
         },
       },
     };

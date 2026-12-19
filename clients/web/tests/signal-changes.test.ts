@@ -3,7 +3,12 @@ import { decimate } from '../src/pipeline';
 import { detectSignalChanges, nearestSample } from '../src/signal-changes';
 import type { Comparison, DisplaySweep } from '../src/types';
 
-function makeSweep(id: string, levels: number[], unit = 'dBm', startHz = 100_000_000): DisplaySweep {
+function makeSweep(
+  id: string,
+  levels: number[],
+  unit = 'dBm',
+  startHz = 100_000_000,
+): DisplaySweep {
   return decimate({
     id,
     session_id: 's',

@@ -10,7 +10,27 @@ export default defineConfig({
     proxy: { '/api': { target: 'http://127.0.0.1:18771', changeOrigin: false, ws: true } },
   },
   build: {
-    rollupOptions: { input: ['index.html', 'renderer-lab.html'] },
+    rollupOptions: {
+      input: ['index.html', 'renderer-lab.html'],
+      output: {
+        manualChunks(id) {
+          if (id.includes('node_modules/react') || id.includes('node_modules/scheduler')) {
+            return 'react-vendor';
+          }
+          if (id.includes('/src/locales/')) {
+            return 'i18n-catalogs';
+          }
+          if (
+            id.includes('/src/spectrum-renderer') ||
+            id.includes('/src/waterfall-renderer') ||
+            id.includes('/src/spectrum-view') ||
+            id.includes('/src/signal-stats')
+          ) {
+            return 'spectrum-engine';
+          }
+        },
+      },
+    },
     target: 'es2022',
     sourcemap: false,
   },

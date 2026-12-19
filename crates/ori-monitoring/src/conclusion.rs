@@ -334,7 +334,10 @@ pub fn build_conclusion(
             ended_at: window.items[last_idx].ended_at.clone(),
             duration_seconds,
             min_hz: window.frequencies_hz[0],
-            max_hz: *window.frequencies_hz.last().unwrap(),
+            max_hz: *window
+                .frequencies_hz
+                .last()
+                .expect("validated non-empty frequency grid"),
             points,
             level_unit: window.level_unit.clone(),
             sweeps: window.items.len(),

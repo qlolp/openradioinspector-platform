@@ -34,6 +34,7 @@ enum WriterCommand {
         reply: oneshot::Sender<Result<CommittedBatch>>,
     },
     Checkpoint {
+        truncate: bool,
         reply: oneshot::Sender<Result<serde_json::Value>>,
     },
     Outbox {
@@ -250,10 +251,14 @@ impl Inner {
                             drop(reservation);
                             let _ = reply.send(outcome);
                         }
-                        WriterCommand::Checkpoint { reply } => {
+                        WriterCommand::Checkpoint { truncate, reply } => {
                             // Preserve the existing writer-ordered barrier, but
                             // never perform checkpoint I/O on this executor.
-                            writer_checkpoint.enqueue(reply);
+                            if truncate {
+                                writer_checkpoint.enqueue_truncate(reply);
+                            } else {
+                                writer_checkpoint.enqueue(reply);
+                            }
                         }
                         WriterCommand::CaptureLifecycle {
                             id,
@@ -661,6 +666,12 @@ impl Inner {
         }
     }
     pub async fn checkpoint(&self) -> Result<serde_json::Value> {
+        self.checkpoint_mode(false).await
+    }
+    pub async fn checkpoint_truncate(&self) -> Result<serde_json::Value> {
+        self.checkpoint_mode(true).await
+    }
+    async fn checkpoint_mode(&self, truncate: bool) -> Result<serde_json::Value> {
         if self.closing.load(Ordering::Acquire) {
             return Err(ArchiveError::Closed);
         }
@@ -673,7 +684,7 @@ impl Inner {
             sender
                 .as_ref()
                 .ok_or(ArchiveError::Closed)?
-                .try_send(WriterCommand::Checkpoint { reply })
+                .try_send(WriterCommand::Checkpoint { truncate, reply })
                 .map_err(|_| ArchiveError::QueueFull { queue: "writer" })?;
         }
         receipt.await.map_err(|_| ArchiveError::WorkerStopped)?

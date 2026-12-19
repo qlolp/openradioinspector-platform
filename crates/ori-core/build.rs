@@ -41,6 +41,7 @@ fn mime(name: &str) -> Option<&'static str> {
         Some("png") => Some("image/png"),
         Some("woff2") => Some("font/woff2"),
         Some("ico") => Some("image/x-icon"),
+        Some("webmanifest") => Some("application/manifest+json; charset=utf-8"),
         _ => None,
     }
 }

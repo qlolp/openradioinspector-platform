@@ -14,21 +14,15 @@ import { getLocale, localNumber, t, useLocale } from './i18n';
 import { sameSpectrumContext, SpectrumRenderer, type DrawnSpectrum } from './spectrum-renderer';
 import {
   clampRange,
+  computePinchRange,
   panRange,
   sourceLevels,
   sourceRange,
   zoomRange,
   type FrequencyRange,
 } from './spectrum-view';
-import {
-  detectSignalChanges,
-  nearestSample,
-  type SignalChange,
-} from './signal-changes';
-import {
-  computeOccupancyTrack,
-  type SignalActivitySummary,
-} from './signal-stats';
+import { detectSignalChanges, nearestSample, type SignalChange } from './signal-changes';
+import { computeOccupancyTrack, type SignalActivitySummary } from './signal-stats';
 import type { Comparison, DisplaySweep, MonitoringEvent } from './types';
 import { LiveSourceCursor, type LiveSources } from './live-presentation';
 
@@ -97,10 +91,27 @@ export function Spectrum({
       }
     | undefined
   >(undefined);
-  const minimapDrag = useRef<{ id: number; startX: number; width: number; range: FrequencyRange } | null>(
-    null,
-  );
-  if (changed) dragging.current = undefined;
+  const minimapDrag = useRef<{
+    id: number;
+    startX: number;
+    width: number;
+    range: FrequencyRange;
+  } | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{
+    startDist: number;
+    startMid: number;
+    startRange: FrequencyRange;
+    left: number;
+    width: number;
+  } | null>(null);
+  const wasMultiTouch = useRef(false);
+  if (changed) {
+    dragging.current = undefined;
+    pointers.current.clear();
+    pinch.current = null;
+    wasMultiTouch.current = false;
+  }
   const drawn =
     display &&
     display.presentationEpoch === liveSources?.presentation.epoch &&
@@ -224,7 +235,9 @@ export function Spectrum({
     const fullSpan = data.full.high - data.full.low;
     const currentSpan = data.range.high - data.range.low;
     const targetSpan = Math.min(currentSpan, Math.max(fullSpan / 8, Math.min(fullSpan, 500_000)));
-    change(clampRange({ low: targetHz - targetSpan / 2, high: targetHz + targetSpan / 2 }, data.full));
+    change(
+      clampRange({ low: targetHz - targetSpan / 2, high: targetHz + targetSpan / 2 }, data.full),
+    );
   };
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!current.current.sweep) return;
@@ -252,21 +265,65 @@ export function Spectrum({
     setHoverHz(activeRange.low + fraction * (activeRange.high - activeRange.low));
   };
   const down = (event: PointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !current.current.sweep) return;
+    if ((event.button !== 0 && event.pointerType !== 'touch') || !current.current.sweep) return;
     const element = event.currentTarget;
+    const rect = element.getBoundingClientRect();
+    const width = Math.max(1, rect.width - 60);
+    const left = rect.left + 48;
+    pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (element.setPointerCapture) {
+      try {
+        element.setPointerCapture(event.pointerId);
+      } catch {
+        // Synthetic JSDOM pointer events may not register active pointer IDs.
+      }
+    }
+    element.focus({ preventScroll: true });
+    if (pointers.current.size >= 2) {
+      wasMultiTouch.current = true;
+      dragging.current = undefined;
+      const [p1, p2] = [...pointers.current.values()];
+      pinch.current = {
+        startDist: Math.hypot(p2.x - p1.x, p2.y - p1.y),
+        startMid: ((p1.x + p2.x) / 2 - left) / width,
+        startRange: current.current.range,
+        left,
+        width,
+      };
+      return;
+    }
+    wasMultiTouch.current = false;
     dragging.current = {
       id: event.pointerId,
       x: event.clientX,
       y: event.clientY,
       moved: false,
       drawn: displayedSweep,
-      width: Math.max(1, element.getBoundingClientRect().width - 60),
+      width,
       range: current.current.range,
     };
-    element.setPointerCapture(event.pointerId);
-    element.focus({ preventScroll: true });
   };
   const move = (event: PointerEvent<HTMLDivElement>) => {
+    if (pointers.current.has(event.pointerId)) {
+      pointers.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    if (pointers.current.size >= 2 && pinch.current) {
+      const [p1, p2] = [...pointers.current.values()];
+      const p = pinch.current;
+      const currentDist = Math.hypot(p2.x - p1.x, p2.y - p1.y);
+      const currentMid = ((p1.x + p2.x) / 2 - p.left) / p.width;
+      change(
+        computePinchRange(
+          p.startRange,
+          current.current.full,
+          p.startDist,
+          currentDist,
+          p.startMid,
+          currentMid,
+        ),
+      );
+      return;
+    }
     const drag = dragging.current;
     if (drag && drag.id === event.pointerId) {
       if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) drag.moved = true;
@@ -281,6 +338,18 @@ export function Spectrum({
     updateHoverFromPointer(event.currentTarget, event.clientX);
   };
   const up = (event: PointerEvent<HTMLDivElement>) => {
+    pointers.current.delete(event.pointerId);
+    if (pointers.current.size < 2) pinch.current = null;
+    if (event.currentTarget.hasPointerCapture?.(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+    if (wasMultiTouch.current) {
+      if (pointers.current.size === 0) {
+        wasMultiTouch.current = false;
+        dragging.current = undefined;
+      }
+      return;
+    }
     const drag = dragging.current;
     if (drag?.id !== event.pointerId) return;
     if (
@@ -302,8 +371,6 @@ export function Spectrum({
       }
     }
     dragging.current = undefined;
-    if (event.currentTarget.hasPointerCapture(event.pointerId))
-      event.currentTarget.releasePointerCapture(event.pointerId);
   };
   const minimapDown = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !current.current.sweep) return;
@@ -361,7 +428,9 @@ export function Spectrum({
   }, [events, range.low, range.high]);
   const visibleChanges =
     showChanges && signalChanges.changes.length > 0
-      ? signalChanges.changes.filter((c) => c.frequency_hz >= range.low && c.frequency_hz <= range.high)
+      ? signalChanges.changes.filter(
+          (c) => c.frequency_hz >= range.low && c.frequency_hz <= range.high,
+        )
       : [];
   const hoverSample = useMemo(
     () => (hoverHz != null ? nearestSample(displayedSweep ?? sweep, hoverHz) : undefined),
@@ -370,13 +439,17 @@ export function Spectrum({
   const hoverFinding = useMemo(() => {
     if (!hoverSample || !occupancy.findings.length) return undefined;
     return occupancy.findings.find(
-      (f) => Math.abs(f.frequency_hz - hoverSample.frequency_hz) <= Math.max(f.bandwidth_hz, (range.high - range.low) / 80),
+      (f) =>
+        Math.abs(f.frequency_hz - hoverSample.frequency_hz) <=
+        Math.max(f.bandwidth_hz, (range.high - range.low) / 80),
     );
   }, [hoverSample, occupancy.findings, range.high, range.low]);
   const hoverChange = useMemo(() => {
     if (!hoverSample || !signalChanges.changes.length) return undefined;
     const tol = Math.max(1, (range.high - range.low) / 80);
-    return signalChanges.changes.find((c) => Math.abs(c.frequency_hz - hoverSample.frequency_hz) <= tol);
+    return signalChanges.changes.find(
+      (c) => Math.abs(c.frequency_hz - hoverSample.frequency_hz) <= tol,
+    );
   }, [hoverSample, signalChanges.changes, range.high, range.low]);
   const hoverComparison = useMemo(() => {
     const comp = drawn?.comparison ?? comparison;
@@ -568,7 +641,8 @@ export function Spectrum({
               )}
               {hoverFinding && (
                 <span className="mono muted">
-                  {t('Presence')}: {hoverFinding.occupancy_pct}% · BW {hz(hoverFinding.bandwidth_hz)}
+                  {t('Presence')}: {hoverFinding.occupancy_pct}% · BW{' '}
+                  {hz(hoverFinding.bandwidth_hz)}
                   {hoverFinding.median_period_s != null
                     ? ` · Δt~${localNumber(hoverFinding.median_period_s, 1)}s`
                     : ''}
@@ -577,7 +651,9 @@ export function Spectrum({
               {hoverChange && (
                 <span
                   className={
-                    hoverChange.kind === 'new' ? 'tooltip-badge badge-new' : 'tooltip-badge badge-missing'
+                    hoverChange.kind === 'new'
+                      ? 'tooltip-badge badge-new'
+                      : 'tooltip-badge badge-missing'
                   }
                 >
                   {hoverChange.kind === 'new' ? t('New signal') : t('Missing signal')}
@@ -761,9 +837,7 @@ export function Spectrum({
           </div>
           {occupancy.findings.length > 0 && (
             <div className="occupancy-findings-bar" aria-label={t('Active signal findings')}>
-              <span className="muted">
-                {t('Occupancy ({n} sw.)', { n: occupancy.sweeps })}:
-              </span>
+              <span className="muted">{t('Occupancy ({n} sw.)', { n: occupancy.sweeps })}:</span>
               {occupancy.findings.slice(0, 6).map((f) => (
                 <button
                   key={`occ-${f.frequency_hz}`}

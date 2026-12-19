@@ -2,12 +2,7 @@ import type { FrequencyRange } from './spectrum-view';
 import type { DisplaySweep } from './types';
 
 export type SignalPatternKind =
-  | 'continuous'
-  | 'periodic'
-  | 'quasi_periodic'
-  | 'bursty'
-  | 'transient'
-  | 'below_threshold';
+  'continuous' | 'periodic' | 'quasi_periodic' | 'bursty' | 'transient' | 'below_threshold';
 
 export interface SignalActivitySummary {
   frequency_hz: number;
@@ -188,7 +183,13 @@ export function computeOccupancyTrack(
 ): OccupancyTrack {
   const newest = rows?.at(-1);
   if (!rows || rows.length < 2 || !newest || view.high <= view.low || binCount < 4) {
-    return { bins: [], threshold: -90, unit: newest?.level_unit ?? 'dBm', sweeps: rows?.length ?? 0, findings: [] };
+    return {
+      bins: [],
+      threshold: -90,
+      unit: newest?.level_unit ?? 'dBm',
+      sweeps: rows?.length ?? 0,
+      findings: [],
+    };
   }
   const unit = newest.level_unit;
   const inverted = unit === 's_meter_count';
@@ -201,7 +202,13 @@ export function computeOccupancyTrack(
       r.frequencies_hz.at(-1) === newest.frequencies_hz.at(-1),
   );
   if (compatible.length < 2) {
-    return { bins: [], threshold: estimateNoiseThreshold(newest), unit, sweeps: compatible.length, findings: [] };
+    return {
+      bins: [],
+      threshold: estimateNoiseThreshold(newest),
+      unit,
+      sweeps: compatible.length,
+      findings: [],
+    };
   }
   const recent = compatible.slice(-64);
   const threshold = estimateNoiseThreshold(newest);
@@ -284,7 +291,10 @@ export function computeOccupancyTrack(
       }
     }
     const endIdx = i;
-    const widthHz = Math.max(Math.round(stepHz), freqs[endIdx] - freqs[startIdx] + Math.round(stepHz));
+    const widthHz = Math.max(
+      Math.round(stepHz),
+      freqs[endIdx] - freqs[startIdx] + Math.round(stepHz),
+    );
 
     // Trace episodes on bestIdx across recent sweeps
     let episodes = 0;
