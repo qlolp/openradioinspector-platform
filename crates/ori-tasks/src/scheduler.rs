@@ -169,16 +169,34 @@ impl TaskScheduler {
         let thread_shared = shared.clone();
         let handle=thread::Builder::new().name("ori-task-scheduler".into()).spawn(move||{
             let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||actor.run()));
-            if result.is_err(){*thread_shared.close_result.lock().unwrap()=Some(CloseResult{attempt:thread_shared.close_attempt.load(Ordering::Acquire),result:Err(TaskError::new(503,"task_scheduler_failed","Поток scheduler аварийно завершился; успешная остановка не подтверждена"))});thread_shared.close_notify.notify_waiters();}
+            if result.is_err() {
+                *thread_shared
+                    .close_result
+                    .lock()
+                    .expect("ori-tasks mutex poisoned") = Some(CloseResult {
+                    attempt: thread_shared.close_attempt.load(Ordering::Acquire),
+                    result: Err(TaskError::new(
+                        503,
+                        "task_scheduler_failed",
+                        "Поток scheduler аварийно завершился; успешная остановка не подтверждена",
+                    )),
+                });
+                thread_shared.close_notify.notify_waiters();
+            }
             thread_shared.exited.store(true,Ordering::Release);thread_shared.exit_notify.notify_waiters();
             // A later closer may have a newer attempt than the final result.
             thread_shared.close_notify.notify_waiters();
         }).map_err(|_|TaskError::new(503,"task_scheduler_unavailable","Не удалось запустить поток scheduler"))?;
-        *shared.join.lock().unwrap() = Some(handle);
+        *shared.join.lock().expect("ori-tasks mutex poisoned") = Some(handle);
         Ok(Arc::new(Self { shared }))
     }
     pub async fn status(&self) -> TaskResult<Value> {
-        Ok(self.shared.snapshot.lock().unwrap().clone())
+        Ok(self
+            .shared
+            .snapshot
+            .lock()
+            .expect("ori-tasks mutex poisoned")
+            .clone())
     }
     pub async fn list_tasks(&self) -> TaskResult<Value> {
         self.request(Work::List, 1).await
@@ -215,7 +233,7 @@ impl TaskScheduler {
     async fn request(&self, work: Work, bytes: usize) -> TaskResult<Value> {
         let (reply, receiver) = oneshot::channel();
         {
-            let mut queue = self.shared.queue.lock().unwrap();
+            let mut queue = self.shared.queue.lock().expect("ori-tasks mutex poisoned");
             if self.shared.closing.load(Ordering::Acquire)
                 || self.shared.exited.load(Ordering::Acquire)
             {
@@ -257,7 +275,7 @@ impl TaskScheduler {
     }
     pub async fn close(&self) -> TaskResult<()> {
         let attempt = {
-            let _queue = self.shared.queue.lock().unwrap();
+            let _queue = self.shared.queue.lock().expect("ori-tasks mutex poisoned");
             self.shared.closing.store(true, Ordering::Release);
             let attempt = self.shared.close_attempt.fetch_add(1, Ordering::AcqRel) + 1;
             self.shared.wake.notify_one();
@@ -269,7 +287,12 @@ impl TaskScheduler {
                 let notified = self.shared.close_notify.notified();
                 tokio::pin!(notified);
                 notified.as_mut().enable();
-                let result = self.shared.close_result.lock().unwrap().clone();
+                let result = self
+                    .shared
+                    .close_result
+                    .lock()
+                    .expect("ori-tasks mutex poisoned")
+                    .clone();
                 if let Some(result) = result
                     && (result.attempt >= attempt || self.shared.exited.load(Ordering::Acquire))
                 {
@@ -287,7 +310,13 @@ impl TaskScheduler {
                 }
                 notified.await;
             }
-            if let Some(error) = self.shared.join_error.lock().unwrap().clone() {
+            if let Some(error) = self
+                .shared
+                .join_error
+                .lock()
+                .expect("ori-tasks mutex poisoned")
+                .clone()
+            {
                 return Err(error);
             }
             Ok(())
@@ -305,7 +334,7 @@ impl TaskScheduler {
 }
 impl Drop for TaskScheduler {
     fn drop(&mut self) {
-        let _queue = self.shared.queue.lock().unwrap();
+        let _queue = self.shared.queue.lock().expect("ori-tasks mutex poisoned");
         if !self.shared.exited.load(Ordering::Acquire) {
             self.shared.closing.store(true, Ordering::Release);
             self.shared.close_attempt.fetch_add(1, Ordering::AcqRel);
@@ -331,7 +360,12 @@ fn ensure_joiner(shared: Arc<Shared>) {
         }
         let joining = shared.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            if let Some(handle) = joining.join.lock().unwrap().take() {
+            if let Some(handle) = joining
+                .join
+                .lock()
+                .expect("ori-tasks mutex poisoned")
+                .take()
+            {
                 handle.join().map_err(|_| {
                     TaskError::new(
                         503,
@@ -352,7 +386,7 @@ fn ensure_joiner(shared: Arc<Shared>) {
                 "Не удалось дождаться потока scheduler",
             )),
         };
-        *shared.join_error.lock().unwrap() = error;
+        *shared.join_error.lock().expect("ori-tasks mutex poisoned") = error;
         shared.joined.store(true, Ordering::Release);
         shared.join_notify.notify_waiters();
     });
@@ -423,7 +457,11 @@ impl Actor {
         "tasks":{"total":self.book.tasks.len(),"running":self.book.tasks.iter().filter(|v|v.is(RUNNING)).count(),"completed":self.book.tasks.iter().filter(|v|v.is(COMPLETED)).count()}})
     }
     fn publish(&self) {
-        *self.shared.snapshot.lock().unwrap() = self.status();
+        *self
+            .shared
+            .snapshot
+            .lock()
+            .expect("ori-tasks mutex poisoned") = self.status();
     }
     fn interrupted(&self) -> bool {
         self.shared.closing.load(Ordering::Acquire)
@@ -437,7 +475,11 @@ impl Actor {
                 if attempt > last_close {
                     last_close = attempt;
                     let outcome = self.finish_close();
-                    *self.shared.close_result.lock().unwrap() = Some(CloseResult {
+                    *self
+                        .shared
+                        .close_result
+                        .lock()
+                        .expect("ori-tasks mutex poisoned") = Some(CloseResult {
                         attempt,
                         result: outcome.clone(),
                     });
@@ -449,7 +491,7 @@ impl Actor {
                 }
             }
             let shared = self.shared.clone();
-            let mut queue = shared.queue.lock().unwrap();
+            let mut queue = shared.queue.lock().expect("ori-tasks mutex poisoned");
             if let Some(command) = queue.commands.pop_front() {
                 queue.bytes -= command.bytes;
                 drop(queue);
@@ -491,15 +533,20 @@ impl Actor {
                             queue,
                             self.next_tick.saturating_duration_since(Instant::now()),
                         )
-                        .unwrap(),
+                        .expect("ori-tasks queue mutex poisoned"),
                 );
             } else {
-                drop(shared.wake.wait(queue).unwrap());
+                drop(
+                    shared
+                        .wake
+                        .wait(queue)
+                        .expect("ori-tasks queue mutex poisoned"),
+                );
             }
         }
     }
     fn reject_pending(&self) {
-        let mut queue = self.shared.queue.lock().unwrap();
+        let mut queue = self.shared.queue.lock().expect("ori-tasks mutex poisoned");
         for command in queue.commands.drain(..) {
             let _ = command.reply.send(Err(TaskError::closed()));
         }
