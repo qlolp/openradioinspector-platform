@@ -73,13 +73,15 @@ fn integer(value: &Value, name: &str, min: u64, max: u64) -> SessionResult<Value
         .as_number()
         .filter(|number| !number.is_f64())
         .ok_or_else(|| SessionError::invalid(format!("{name} должно быть целым числом")))?;
-    let result = number.as_u64();
-    if result.is_none_or(|result| result < min || result > max) {
+    let Some(result) = number
+        .as_u64()
+        .filter(|result| *result >= min && *result <= max)
+    else {
         return Err(SessionError::invalid(format!(
             "{name} должно быть в диапазоне {min}…{max}"
         )));
-    }
-    Ok(json!(result.unwrap()))
+    };
+    Ok(json!(result))
 }
 pub(crate) fn patch(kind: PolicyKind, payload: Value, session: &Value) -> SessionResult<Value> {
     let fields = payload

@@ -83,8 +83,13 @@ impl Entry {
         };
         runtime
             .as_object_mut()
-            .unwrap()
-            .extend(extra.as_object().unwrap().clone());
+            .expect("ori-automation runtime must be a JSON object")
+            .extend(
+                extra
+                    .as_object()
+                    .expect("ori-automation runtime extra must be a JSON object")
+                    .clone(),
+            );
         Arc::new(Self {
             id,
             kind,
@@ -102,7 +107,7 @@ impl Entry {
         })
     }
     pub fn status(&self, started: bool) -> Value {
-        let state = self.state.lock().unwrap();
+        let state = self.state.lock().expect("ori-automation mutex poisoned");
         let mut value = json!({"policy":state.policy,"runtime":state.runtime,"scheduler_alive":started,"policy_persistent":false,"restart_requires_opt_in":true});
         if self.kind == PolicyKind::Detection {
             value["processes_existing_archive"] = json!(false);
@@ -152,7 +157,11 @@ impl Context {
     /// Policy swaps take this same state lock before changing the epoch, so a
     /// delayed task cannot roll a re-enabled detector's checkpoint backwards.
     pub fn current_state(&self) -> SessionResult<MutexGuard<'_, State>> {
-        let state = self.entry.state.lock().unwrap();
+        let state = self
+            .entry
+            .state
+            .lock()
+            .expect("ori-automation mutex poisoned");
         self.check.revalidate()?;
         Ok(state)
     }
