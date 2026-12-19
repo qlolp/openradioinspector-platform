@@ -145,6 +145,14 @@ pub(crate) fn provenance(
         .unwrap_or("unknown");
     json!({"profile":ori_instruments::CONTROL_PROFILE,"revision":revision,"settings":status.get("settings").cloned().unwrap_or_else(||json!({})),"connection_id":connection,"segment_id":format!("{connection}:{revision}"),"device_mode":status.get("device_mode").cloned().unwrap_or_else(||json!("unknown")),"device_mode_readback":false,"settings_source":status.get("settings_source").cloned().unwrap_or_else(||json!("unknown")),"settings_readback":false,"settings_complete":false,"hardware_validation":"not_run","occurred_at":time(Utc::now()),"started_at":time(interval.started_at),"ended_at":time(interval.ended_at),"timing_source":timing})
 }
+fn read_u16_le(bytes: &[u8], offset: usize) -> Option<u16> {
+    let slice: [u8; 2] = bytes.get(offset..offset + 2)?.try_into().ok()?;
+    Some(u16::from_le_bytes(slice))
+}
+fn read_u32_le(bytes: &[u8], offset: usize) -> Option<u32> {
+    let slice: [u8; 4] = bytes.get(offset..offset + 4)?.try_into().ok()?;
+    Some(u32::from_le_bytes(slice))
+}
 /// Validate a closed, mono PCM16 WAV produced by Core without changing bytes.
 pub fn validate_wav(bytes: &[u8], rate: u32) -> Result<()> {
     let invalid = || ControlError::Invalid("complete mono PCM16 WAV required");
@@ -152,7 +160,7 @@ pub fn validate_wav(bytes: &[u8], rate: u32) -> Result<()> {
         || bytes.len() > MAX_BLOB_BYTES
         || &bytes[..4] != b"RIFF"
         || &bytes[8..12] != b"WAVE"
-        || u32::from_le_bytes(bytes[4..8].try_into().unwrap()) as usize + 8 != bytes.len()
+        || read_u32_le(bytes, 4).ok_or_else(invalid)? as usize + 8 != bytes.len()
     {
         return Err(invalid());
     }
@@ -163,7 +171,7 @@ pub fn validate_wav(bytes: &[u8], rate: u32) -> Result<()> {
         if at + 8 > bytes.len() {
             return Err(invalid());
         }
-        let len = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        let len = read_u32_le(bytes, at + 4).ok_or_else(invalid)? as usize;
         let end = at
             .checked_add(8)
             .and_then(|n| n.checked_add(len))
@@ -175,12 +183,12 @@ pub fn validate_wav(bytes: &[u8], rate: u32) -> Result<()> {
                     return Err(invalid());
                 }
                 let f = &bytes[at + 8..end];
-                if u16::from_le_bytes(f[..2].try_into().unwrap()) != 1
-                    || u16::from_le_bytes(f[2..4].try_into().unwrap()) != 1
-                    || u32::from_le_bytes(f[4..8].try_into().unwrap()) != rate
-                    || u32::from_le_bytes(f[8..12].try_into().unwrap()) != rate * 2
-                    || u16::from_le_bytes(f[12..14].try_into().unwrap()) != 2
-                    || u16::from_le_bytes(f[14..16].try_into().unwrap()) != 16
+                if read_u16_le(f, 0) != Some(1)
+                    || read_u16_le(f, 2) != Some(1)
+                    || read_u32_le(f, 4) != Some(rate)
+                    || read_u32_le(f, 8) != Some(rate * 2)
+                    || read_u16_le(f, 12) != Some(2)
+                    || read_u16_le(f, 14) != Some(16)
                 {
                     return Err(invalid());
                 }
@@ -209,7 +217,8 @@ pub(crate) fn validate_wav_duration(bytes: &[u8], parameters: &AudioParameters) 
     // Called only after strict RIFF validation; inspect the original data chunk.
     let mut at = 12;
     while at < bytes.len() {
-        let len = u32::from_le_bytes(bytes[at + 4..at + 8].try_into().unwrap()) as usize;
+        let len = read_u32_le(bytes, at + 4)
+            .ok_or(ControlError::Invalid("truncated WAV chunk header"))? as usize;
         if &bytes[at..at + 4] == b"data" {
             let expected =
                 (parameters.seconds * parameters.sample_rate_hz as f64).round_ties_even() as usize;
