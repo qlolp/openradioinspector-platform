@@ -5,7 +5,9 @@ import { encodePathSegment } from './wire';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { historyQuery, ResourceScope, type HistoryFilters } from './api';
 import { Spectrum, Waterfall } from './charts';
+import { CandidateDossierPanel } from './CandidateDossierPanel';
 import { FieldStrengthPanel } from './FieldStrength';
+import type { SignalActivitySummary } from './signal-stats';
 import { Panel, hz, titleCase, utc } from './components';
 import { prepareSweep, type UnsupportedSweep } from './pipeline';
 import type { Desk } from './useDesk';
@@ -32,7 +34,11 @@ export function Research({
     [loaded, setLoaded] = useState(false);
   const [selected, setSelected] = useState<DisplaySweep>(),
     [unsupported, setUnsupported] = useState<UnsupportedSweep>(),
-    [comparison, setComparison] = useState<Comparison>();
+    [comparison, setComparison] = useState<Comparison>(),
+    [inspected, setInspected] = useState<{
+      frequencyHz: number;
+      finding?: SignalActivitySummary;
+    } | null>(null);
   const selectedRows = useMemo(() => {
     if (!selected) return [];
     const compatible: DisplaySweep[] = [];
@@ -74,6 +80,7 @@ export function Research({
     setSelected(undefined);
     setUnsupported(undefined);
     setComparison(undefined);
+    setInspected(null);
     setLoaded(false);
     setFilters({});
     setEventId('');
@@ -324,6 +331,11 @@ export function Research({
             <Spectrum
               sweep={selected}
               comparison={comparison}
+              historyRows={selectedRows}
+              events={desk.events}
+              onInspectFrequency={(frequencyHz, finding) =>
+                setInspected({ frequencyHz, finding })
+              }
               renderBelowPlot={({ range, changes, showChanges, hoverHz, onViewChange, onHoverHz }) => (
                 <Waterfall
                   rows={selectedRows}
@@ -333,9 +345,31 @@ export function Research({
                   hoverHz={hoverHz}
                   onViewChange={onViewChange}
                   onHoverHz={onHoverHz}
+                  onSelectCell={(row, frequencyHz) => {
+                    const found = items.find((i) => i.id === row.id);
+                    if (found) selectSource(found);
+                    setInspected({ frequencyHz });
+                  }}
                 />
               )}
             />
+            {inspected && (
+              <CandidateDossierPanel
+                api={desk.api}
+                sessionId={selected.session_id}
+                streamId={selected.stream_id}
+                sweep={selected}
+                frequencyHz={inspected.frequencyHz}
+                bufferFinding={inspected.finding}
+                dossierSupported={desk.capabilities?.features.candidate_dossier !== false}
+                onSelectSweepId={(id) => {
+                  const found = items.find((i) => i.id === id);
+                  if (found) selectSource(found);
+                  else openOriginal(id);
+                }}
+                onClose={() => setInspected(null)}
+              />
+            )}
             <FieldStrengthPanel
               api={desk.api}
               source={selected}
