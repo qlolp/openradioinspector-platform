@@ -75,6 +75,7 @@ struct NativeSpectrumInspector: View {
     @State private var selectionEnd: CGPoint?
     @State private var selectBand = false
     @State private var trackingPeak = false
+    @State private var showSignalChanges = true
     @State private var tuning = false
     @State private var tuneTask: Task<Void, Never>?
     @State private var tuneMessage = ""
@@ -110,6 +111,11 @@ struct NativeSpectrumInspector: View {
         let selected = NativeSpectrumInspection.selectedSweep(selectedID, in: displayed)
         let survey = rfExplorer ? NativeRFExplorerSurveyProgress(selected?.settings?["survey"]) : nil
         let bounds = inspectionScale ?? scale ?? PlatformSpectrumScale.fit(sweeps: displayed)
+        let changeSummary = NativeSignalChanges.detect(
+            selected: selected,
+            history: displayed,
+            reference: referenceVisible ? reference : nil
+        )
         VStack(alignment: .leading, spacing: 6) {
             NativeSpectrumViewportReader(viewport: viewport, fullRange: fullRange) { range in
                 HStack {
@@ -121,11 +127,35 @@ struct NativeSpectrumInspector: View {
                 }
             }
             HStack(spacing: 6) {
-                Button("＋") { magnify(0.5) }.accessibilityLabel("Увеличить масштаб")
-                Button("−") { magnify(2) }.accessibilityLabel("Уменьшить масштаб")
-                Button("←") { pan(-0.25) }.accessibilityLabel("Сдвинуть диапазон влево")
-                Button("→") { pan(0.25) }.accessibilityLabel("Сдвинуть диапазон вправо")
+                Button("＋") { magnify(0.5) }
+                    .accessibilityLabel("Увеличить масштаб")
+                    .help("Приблизить диапазон для детализации (также поддерживается жест масштабирования)")
+                Button("−") { magnify(2) }
+                    .accessibilityLabel("Уменьшить масштаб")
+                    .help("Отдалить диапазон для более широкого обзора")
+                Button("←") { pan(-0.25) }
+                    .accessibilityLabel("Сдвинуть диапазон влево")
+                    .help("Сдвинуть видимый участок влево (или перетаскивайте график мышью)")
+                Button("→") { pan(0.25) }
+                    .accessibilityLabel("Сдвинуть диапазон вправо")
+                    .help("Сдвинуть видимый участок вправо (или перетаскивайте график мышью)")
                 Button(survey == nil ? "Весь диапазон" : "Окно целиком") { zoom = nil }
+                    .help("Сбросить приближение и показать весь диапазон")
+                NativeSpectrumViewportReader(viewport: viewport, fullRange: fullRange) { activeRange in
+                    Text(NativeSignalChanges.zoomLabel(visible: activeRange, full: fullRange))
+                        .font(.system(size: 10, design: .monospaced))
+                        .foregroundStyle(.cyan)
+                        .padding(.horizontal, 5).padding(.vertical, 2)
+                        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 4))
+                        .help("Текущий горизонтальный масштаб относительно всего диапазона")
+                }
+                if changeSummary.source != .none {
+                    Toggle(isOn: $showSignalChanges) {
+                        Text("Изм.: +\(changeSummary.newCount) / −\(changeSummary.missingCount)")
+                    }
+                    .toggleStyle(.button)
+                    .help("Выделять новые (▲ бирюзовый) и пропавшие (▼ красный пунктир) сигналы на спектре и водопаде")
+                }
                 Menu("Инструменты") {
                     Toggle("Трёхмерный водопад", isOn: $threeDimensional)
                     Toggle("Выделение полосы", isOn: $selectBand).disabled(threeDimensional)
@@ -190,7 +220,8 @@ struct NativeSpectrumInspector: View {
                 NativeSpectrumPlot(sweeps: displayed, selected: selected, bounds: bounds, range: range,
                                    threshold: threshold, cursor: cursor, markers: markers, layout: layout,
                                    timeline: time.timeline, showMinimum: showMinimum, showMaximum: showMaximum,
-                                   reference: referenceVisible ? reference : nil)
+                                   reference: referenceVisible ? reference : nil,
+                                   signalChanges: showSignalChanges ? changeSummary.changes : [])
                     .contentShape(Rectangle())
                     .onContinuousHover { phase in
                         switch phase {
@@ -272,6 +303,32 @@ struct NativeSpectrumInspector: View {
                         .help("Остановить обновление графика. Приём и запись продолжаются, если они запущены.")
                 }
             }.font(.caption).controlSize(.small)
+            if showSignalChanges && !changeSummary.changes.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 4) {
+                        Text(changeSummary.source == .reference ? "К эталону:" : "К истории:")
+                            .font(.caption2).foregroundStyle(.secondary)
+                        ForEach(changeSummary.changes.prefix(8)) { item in
+                            Button {
+                                let center = Double(item.frequencyHz)
+                                let fullSpan = fullRange.upperBound - fullRange.lowerBound
+                                let currentSpan = self.range.upperBound - self.range.lowerBound
+                                let targetSpan = min(currentSpan, max(fullSpan / 8, min(fullSpan, 500_000)))
+                                zoom = NativeSpectrumNavigation.fitted(center: center, width: targetSpan, within: fullRange)
+                            } label: {
+                                Text("\(item.kind == .new ? "▲" : "▼") \(String(format: "%.3f МГц", Double(item.frequencyHz) / 1_000_000))")
+                                    .font(.system(size: 10, design: .monospaced))
+                                    .foregroundStyle(item.kind == .new ? Color(red: 0.25, green: 0.88, blue: 0.72) : Color(red: 1.0, green: 0.45, blue: 0.45))
+                            }
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                            .help(String(format: "Приблизить сигнал (%+.1f %@ относительно %@)",
+                                         item.delta, item.unit,
+                                         item.fromReference ? "эталона" : "истории"))
+                        }
+                    }
+                }
+            }
             if !archive.message.isEmpty {
                 Text(archive.message + (archive.nextCursor == nil ? "" : (historySweeps.count >= 128 ? " · лимит 128 свипов; сузьте окно" : " · окно загружено частично")))
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
