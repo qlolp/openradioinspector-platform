@@ -143,6 +143,7 @@ struct NativeSpectrumPlot: View {
     var showMinimum = true
     var showMaximum = true
     var reference: PlatformSweep? = nil
+    var signalChanges: [NativeSignalChange] = []
     @State private var coordinator = NativeSpectrumPlotCoordinator()
 
     var body: some View {
@@ -251,6 +252,13 @@ struct NativeSpectrumPlot: View {
                     let time = timeline.end.addingTimeInterval(-f * timeline.duration)
                     label(String(NativeSpectrumTimeline.utc(time).prefix(8)), CGPoint(x: water.minX - 7, y: water.minY + f * water.height), anchor: .trailing)
                 }
+            }
+            for change in signalChanges where range.contains(Double(change.frequencyHz)) {
+                let px = x(Double(change.frequencyHz))
+                let isNew = change.kind == .new
+                let markerColor: Color = isNew ? Color(red: 0.25, green: 0.88, blue: 0.72) : Color(red: 1.0, green: 0.45, blue: 0.45)
+                line(CGPoint(x: px, y: plot.minY), CGPoint(x: px, y: water.maxY), color: markerColor.opacity(0.75), dashed: !isNew)
+                label(isNew ? "▲" : "▼", CGPoint(x: px, y: plot.minY + 7), color: markerColor)
             }
             for (index, marker) in markers.enumerated() where range.contains(Double(marker.frequency)) {
                 let px = x(Double(marker.frequency))
