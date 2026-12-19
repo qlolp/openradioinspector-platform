@@ -1,16 +1,35 @@
 export { Spectrum } from './spectrum';
-import { FrequencyCursor } from './components';
-import { t } from './i18n';
+import { FrequencyCursor, hz } from './components';
+import { localNumber, t } from './i18n';
 import {
   useEffect,
+  useMemo,
   useRef,
   useState,
   type PointerEvent as ReactPointerEvent,
 } from 'react';
 import type { DisplaySweep } from './types';
 import { panRange, zoomRange, type FrequencyRange } from './spectrum-view';
-import type { SignalChange } from './signal-changes';
+import { nearestSample, type SignalChange } from './signal-changes';
 import { WaterfallRenderer } from './waterfall-renderer';
+
+const WATERFALL_ROWS = 256;
+
+function shortUtcTime(iso: string): string {
+  const idx = iso.indexOf('T');
+  if (idx < 0) return iso;
+  return iso.slice(idx + 1, idx + 9);
+}
+
+function relativeSeconds(rowIso: string, newestIso: string): string {
+  const a = Date.parse(rowIso);
+  const b = Date.parse(newestIso);
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return '';
+  const delta = Math.max(0, (b - a) / 1000);
+  if (delta < 0.05) return '0s';
+  if (delta < 60) return `−${delta.toFixed(1)}s`;
+  return `−${Math.floor(delta / 60)}m${Math.round(delta % 60)}s`;
+}
 
 export function Waterfall({
   rows,
@@ -22,6 +41,7 @@ export function Waterfall({
   showChanges = true,
   onViewChange,
   onHoverHz,
+  onSelectCell,
 }: {
   rows: DisplaySweep[];
   band?: FrequencyRange;
@@ -32,6 +52,7 @@ export function Waterfall({
   showChanges?: boolean;
   onViewChange?: (next: FrequencyRange) => void;
   onHoverHz?: (hz: number | null) => void;
+  onSelectCell?: (sweep: DisplaySweep, frequencyHz: number) => void;
 }) {
   const wrap = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null),
@@ -46,12 +67,19 @@ export function Waterfall({
       ? { low: newest.frequencies_hz[0], high: newest.frequencies_hz.at(-1)! }
       : undefined);
   const activeView = viewRange ?? fullBand;
-  const stateRef = useRef({ fullBand, activeView, onViewChange, onHoverHz });
-  stateRef.current = { fullBand, activeView, onViewChange, onHoverHz };
-  const dragging = useRef<{ id: number; x: number; width: number; range: FrequencyRange } | null>(
-    null,
-  );
+  const stateRef = useRef({ fullBand, activeView, onViewChange, onHoverHz, onSelectCell });
+  stateRef.current = { fullBand, activeView, onViewChange, onHoverHz, onSelectCell };
+  const dragging = useRef<{
+    id: number;
+    x: number;
+    y: number;
+    moved: boolean;
+    width: number;
+    height: number;
+    range: FrequencyRange;
+  } | null>(null);
   const [mode, setMode] = useState('Starting renderer');
+  const [hoverRowAge, setHoverRowAge] = useState<number | null>(null);
 
   useEffect(() => {
     const element = canvas.current!;
@@ -80,6 +108,11 @@ export function Waterfall({
 
   useEffect(() => {
     renderer.current?.setView(activeView);
+    if (!activeView || !rowsRef.current.length) return;
+    const timer = setTimeout(() => {
+      renderer.current?.reproject(rowsRef.current, activeView);
+    }, 65);
+    return () => clearTimeout(timer);
   }, [activeView?.low, activeView?.high]);
 
   useEffect(() => {
@@ -100,12 +133,15 @@ export function Waterfall({
   }, [Boolean(onViewChange)]);
 
   const pointerDown = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (event.button !== 0 || !onViewChange || !activeView || !fullBand) return;
+    if (event.button !== 0 || (!onViewChange && !onSelectCell) || !activeView || !fullBand) return;
     const rect = event.currentTarget.getBoundingClientRect();
     dragging.current = {
       id: event.pointerId,
       x: event.clientX,
+      y: event.clientY,
+      moved: false,
       width: Math.max(1, rect.width),
+      height: Math.max(1, rect.height),
       range: activeView,
     };
     event.currentTarget.setPointerCapture(event.pointerId);
@@ -113,18 +149,40 @@ export function Waterfall({
   const pointerMove = (event: ReactPointerEvent<HTMLDivElement>) => {
     const rect = event.currentTarget.getBoundingClientRect();
     const { fullBand: fb, activeView: av, onViewChange: cb, onHoverHz: hoverCb } = stateRef.current;
-    if (dragging.current && dragging.current.id === event.pointerId && fb && cb) {
+    if (dragging.current && dragging.current.id === event.pointerId) {
       const d = dragging.current;
       const dx = event.clientX - d.x;
-      cb(panRange(d.range, fb, (-dx / d.width) * (d.range.high - d.range.low)));
+      const dy = event.clientY - d.y;
+      if (Math.hypot(dx, dy) > 4) d.moved = true;
+      if (fb && cb) {
+        cb(panRange(d.range, fb, (-dx / d.width) * (d.range.high - d.range.low)));
+      }
     }
-    if (hoverCb && av && rect.width > 0) {
-      const f = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-      hoverCb(av.low + f * (av.high - av.low));
+    if (av && rect.width > 0 && rect.height > 0) {
+      const fx = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
+      const fy = Math.max(0, Math.min(0.9999, (event.clientY - rect.top) / rect.height));
+      hoverCb?.(av.low + fx * (av.high - av.low));
+      setHoverRowAge(Math.floor(fy * WATERFALL_ROWS));
     }
   };
   const pointerUp = (event: ReactPointerEvent<HTMLDivElement>) => {
-    if (dragging.current?.id === event.pointerId) {
+    const d = dragging.current;
+    if (d?.id === event.pointerId) {
+      if (!d.moved && event.type === 'pointerup' && stateRef.current.onSelectCell && activeView) {
+        const rect = event.currentTarget.getBoundingClientRect();
+        const fx = Math.max(0, Math.min(1, (event.clientX - rect.left) / Math.max(1, rect.width)));
+        const fy = Math.max(0, Math.min(0.9999, (event.clientY - rect.top) / Math.max(1, rect.height)));
+        const age = Math.floor(fy * WATERFALL_ROWS);
+        const targetRow =
+          age >= 0 && age < rowsRef.current.length
+            ? rowsRef.current[rowsRef.current.length - 1 - age]
+            : rowsRef.current.at(-1);
+        const freq = activeView.low + fx * (activeView.high - activeView.low);
+        const sample = nearestSample(targetRow, freq);
+        if (targetRow && sample) {
+          stateRef.current.onSelectCell(targetRow, sample.frequency_hz);
+        }
+      }
       dragging.current = null;
       if (event.currentTarget.hasPointerCapture(event.pointerId)) {
         event.currentTarget.releasePointerCapture(event.pointerId);
@@ -132,7 +190,10 @@ export function Waterfall({
     }
   };
   const pointerLeave = () => {
-    if (!dragging.current) onHoverHz?.(null);
+    if (!dragging.current) {
+      onHoverHz?.(null);
+      setHoverRowAge(null);
+    }
   };
 
   const visibleChanges =
@@ -140,16 +201,64 @@ export function Waterfall({
       ? changes.filter((c) => c.frequency_hz >= activeView.low && c.frequency_hz <= activeView.high)
       : [];
 
+  const timeTicks = useMemo(() => {
+    if (!rows.length || !newest) return [];
+    const latestIso = newest.interval.ended_at;
+    const ticks: { key: string; topPct: number; label: string }[] = [
+      { key: 'top', topPct: 2, label: `${shortUtcTime(latestIso)} · 0s` },
+    ];
+    if (rows.length >= 6) {
+      const midAge = Math.floor((rows.length - 1) / 2);
+      const midRow = rows[rows.length - 1 - midAge];
+      const topPct = Math.min(84, Math.max(14, (midAge / WATERFALL_ROWS) * 100));
+      ticks.push({
+        key: 'mid',
+        topPct,
+        label: relativeSeconds(midRow.interval.ended_at, latestIso),
+      });
+    }
+    if (rows.length >= 2) {
+      const oldestAge = Math.min(WATERFALL_ROWS - 1, rows.length - 1);
+      const oldestRow = rows[rows.length - 1 - oldestAge];
+      const topPct = Math.min(93, Math.max(24, (oldestAge / WATERFALL_ROWS) * 100));
+      if (topPct - (ticks.at(-1)?.topPct ?? 0) >= 12) {
+        ticks.push({
+          key: 'old',
+          topPct,
+          label: `${shortUtcTime(oldestRow.interval.ended_at)} · ${relativeSeconds(oldestRow.interval.ended_at, latestIso)}`,
+        });
+      }
+    }
+    return ticks;
+  }, [rows, newest]);
+
+  const hoveredCell = useMemo(() => {
+    if (hoverHz == null || hoverRowAge == null || !activeView || !newest) return undefined;
+    if (hoverHz < activeView.low || hoverHz > activeView.high) return undefined;
+    if (hoverRowAge < 0 || hoverRowAge >= rows.length) return undefined;
+    const row = rows[rows.length - 1 - hoverRowAge];
+    const sample = nearestSample(row, hoverHz);
+    if (!sample) return undefined;
+    return {
+      row,
+      sample,
+      leftPct: ((sample.frequency_hz - activeView.low) / Math.max(1, activeView.high - activeView.low)) * 100,
+      topPct: Math.min(88, Math.max(6, (hoverRowAge / WATERFALL_ROWS) * 100)),
+      rel: relativeSeconds(row.interval.ended_at, newest.interval.ended_at),
+      timeText: shortUtcTime(row.interval.ended_at),
+    };
+  }, [hoverHz, hoverRowAge, activeView, rows, newest]);
+
   return (
     <div className="waterfall-wrap">
       <div
         ref={wrap}
-        className={'waterfall' + (onViewChange ? ' waterfall-interactive' : '')}
+        className={'waterfall' + (onViewChange || onSelectCell ? ' waterfall-interactive' : '')}
         role="img"
         aria-label={t('Waterfall, {count} committed rows, newest at top', { count: rows.length })}
         title={
           onViewChange
-            ? t('Waterfall: drag to pan, scroll wheel to zoom in sync with spectrum')
+            ? t('Waterfall: drag to pan, scroll wheel to zoom, click any flash to inspect signal dossier')
             : t('Waterfall: newest measurements at the top')
         }
         onPointerDown={pointerDown}
@@ -160,6 +269,15 @@ export function Waterfall({
       >
         <canvas ref={canvas} hidden={!mode.startsWith('WebGL2')} />
         <canvas ref={fallback} hidden={mode.startsWith('WebGL2')} />
+        {timeTicks.length > 0 && (
+          <div className="waterfall-time-axis" aria-hidden="true">
+            {timeTicks.map((tick) => (
+              <span key={tick.key} style={{ top: `${tick.topPct}%` }}>
+                {tick.label}
+              </span>
+            ))}
+          </div>
+        )}
         {activeView && visibleChanges.length > 0 && (
           <div className="waterfall-change-markers" aria-hidden="true">
             {visibleChanges.map((change) => {
@@ -190,6 +308,23 @@ export function Waterfall({
               left: `${((hoverHz - activeView.low) / Math.max(1, activeView.high - activeView.low)) * 100}%`,
             }}
           />
+        )}
+        {hoveredCell && (
+          <div
+            className={
+              'waterfall-tooltip' + (hoveredCell.leftPct > 66 ? ' waterfall-tooltip-left' : '')
+            }
+            aria-hidden="true"
+            style={{ left: `${hoveredCell.leftPct}%`, top: `${hoveredCell.topPct}%` }}
+          >
+            <strong className="mono">{hz(hoveredCell.sample.frequency_hz)}</strong>
+            <span className="mono">
+              {localNumber(hoveredCell.sample.level, 1)} {hoveredCell.sample.unit}
+            </span>
+            <span className="mono muted">
+              {hoveredCell.timeText} UTC ({hoveredCell.rel})
+            </span>
+          </div>
         )}
       </div>
       <div className="chart-caption">

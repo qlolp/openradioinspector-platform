@@ -25,7 +25,11 @@ import {
   nearestSample,
   type SignalChange,
 } from './signal-changes';
-import type { Comparison, DisplaySweep } from './types';
+import {
+  computeOccupancyTrack,
+  type SignalActivitySummary,
+} from './signal-stats';
+import type { Comparison, DisplaySweep, MonitoringEvent } from './types';
 import { LiveSourceCursor, type LiveSources } from './live-presentation';
 
 interface SpectrumProps {
@@ -33,6 +37,8 @@ interface SpectrumProps {
   comparison?: Comparison;
   cursorHz?: number | null;
   liveSources?: LiveSources;
+  historyRows?: readonly DisplaySweep[];
+  events?: readonly MonitoringEvent[];
   belowPlot?: ReactNode;
   renderBelowPlot?: (ctx: {
     range: FrequencyRange;
@@ -44,16 +50,22 @@ interface SpectrumProps {
     onHoverHz: (hz: number | null) => void;
   }) => ReactNode;
   onSelectPoint?: (sweep: DisplaySweep, displayIndex: number) => void;
+  onInspectFrequency?: (frequencyHz: number, finding?: SignalActivitySummary) => void;
+  onOpenEvent?: (event: MonitoringEvent) => void;
   onViewChange?: (next: FrequencyRange) => void;
 }
 export function Spectrum({
   sweep,
   comparison,
   liveSources,
+  historyRows,
+  events,
   belowPlot,
   renderBelowPlot,
   cursorHz,
   onSelectPoint,
+  onInspectFrequency,
+  onOpenEvent,
   onViewChange,
 }: SpectrumProps) {
   const locale = useLocale();
@@ -271,7 +283,12 @@ export function Spectrum({
   const up = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragging.current;
     if (drag?.id !== event.pointerId) return;
-    if (onSelectPoint && drag.drawn && !drag.moved && event.type === 'pointerup') {
+    if (
+      (onSelectPoint || onInspectFrequency) &&
+      drag.drawn &&
+      !drag.moved &&
+      event.type === 'pointerup'
+    ) {
       const fraction =
         (event.clientX - event.currentTarget.getBoundingClientRect().left - 48) / drag.width;
       if (fraction >= 0 && fraction <= 1) {
@@ -280,7 +297,8 @@ export function Spectrum({
         let index = 0;
         for (let i = 1; i < values.length; i++)
           if (Math.abs(values[i] - frequency) < Math.abs(values[index] - frequency)) index = i;
-        onSelectPoint(drag.drawn, index);
+        onSelectPoint?.(drag.drawn, index);
+        onInspectFrequency?.(values[index]);
       }
     }
     dragging.current = undefined;
@@ -319,14 +337,28 @@ export function Spectrum({
     }
   };
 
+  const effectiveRows = historyRows ?? liveSources?.rows;
   const signalChanges = useMemo(
     () =>
       detectSignalChanges(displayedSweep ?? sweep, {
         comparison: drawn?.comparison ?? comparison,
-        historyRows: liveSources?.rows,
+        historyRows: effectiveRows,
       }),
-    [displayedSweep, sweep, drawn?.comparison, comparison, liveSources?.rows],
+    [displayedSweep, sweep, drawn?.comparison, comparison, effectiveRows],
   );
+  const occupancy = useMemo(
+    () => computeOccupancyTrack(effectiveRows, range, 72),
+    [effectiveRows, range.low, range.high],
+  );
+  const visibleEvents = useMemo(() => {
+    if (!events?.length || range.high <= range.low) return [];
+    return events
+      .filter((ev) => {
+        const c = Number(ev.center_frequency_hz);
+        return Number.isFinite(c) && c >= range.low && c <= range.high;
+      })
+      .slice(0, 12);
+  }, [events, range.low, range.high]);
   const visibleChanges =
     showChanges && signalChanges.changes.length > 0
       ? signalChanges.changes.filter((c) => c.frequency_hz >= range.low && c.frequency_hz <= range.high)
@@ -335,6 +367,12 @@ export function Spectrum({
     () => (hoverHz != null ? nearestSample(displayedSweep ?? sweep, hoverHz) : undefined),
     [displayedSweep, sweep, hoverHz],
   );
+  const hoverFinding = useMemo(() => {
+    if (!hoverSample || !occupancy.findings.length) return undefined;
+    return occupancy.findings.find(
+      (f) => Math.abs(f.frequency_hz - hoverSample.frequency_hz) <= Math.max(f.bandwidth_hz, (range.high - range.low) / 80),
+    );
+  }, [hoverSample, occupancy.findings, range.high, range.low]);
   const hoverChange = useMemo(() => {
     if (!hoverSample || !signalChanges.changes.length) return undefined;
     const tol = Math.max(1, (range.high - range.low) / 80);
@@ -485,6 +523,31 @@ export function Spectrum({
             })}
           </div>
         )}
+        {visibleEvents.length > 0 && (
+          <div className="spectrum-event-pins" aria-label={t('Detected event markers')}>
+            {visibleEvents.map((ev) => {
+              const center = Number(ev.center_frequency_hz);
+              const pct = ((center - range.low) / viewSpan) * 100;
+              return (
+                <button
+                  key={ev.id}
+                  type="button"
+                  className="spectrum-event-pin"
+                  style={{ left: `${pct}%` }}
+                  title={`${hz(center)} · ${ev.peak_level} ${ev.level_unit ?? 'dBm'}`}
+                  onPointerDown={(e) => e.stopPropagation()}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenEvent?.(ev);
+                    onInspectFrequency?.(center);
+                  }}
+                >
+                  ⚑ {hz(center)}
+                </button>
+              );
+            })}
+          </div>
+        )}
         {drawn && cursorHz != null && <FrequencyCursor hz={cursorHz} {...range} />}
         {hoverSample && hoverPct != null && (
           <div className="spectrum-hover-layer" aria-hidden="true">
@@ -501,6 +564,14 @@ export function Spectrum({
                 <span className="mono muted">
                   Δ {hoverComparison.delta_db >= 0 ? '+' : ''}
                   {localNumber(hoverComparison.delta_db, 1)} dB
+                </span>
+              )}
+              {hoverFinding && (
+                <span className="mono muted">
+                  {t('Presence')}: {hoverFinding.occupancy_pct}% · BW {hz(hoverFinding.bandwidth_hz)}
+                  {hoverFinding.median_period_s != null
+                    ? ` · Δt~${localNumber(hoverFinding.median_period_s, 1)}s`
+                    : ''}
                 </span>
               )}
               {hoverChange && (
@@ -652,11 +723,75 @@ export function Spectrum({
                 delta: `${item.delta >= 0 ? '+' : ''}${localNumber(item.delta, 1)}`,
                 u: item.unit,
               })}
-              onClick={() => focusFrequency(item.frequency_hz)}
+              onClick={() => {
+                focusFrequency(item.frequency_hz);
+                onInspectFrequency?.(item.frequency_hz);
+              }}
             >
               {item.kind === 'new' ? '▲' : '▼'} {hz(item.frequency_hz)}
             </button>
           ))}
+        </div>
+      )}
+      {occupancy.bins.length > 0 && (
+        <div className="occupancy-strip-wrap" data-testid="occupancy-strip">
+          <div
+            className="occupancy-strip"
+            role="img"
+            aria-label={t('Frequency occupancy across {n} recent passes', { n: occupancy.sweeps })}
+            title={t('Signal presence ratio (%) across recent passes in the visible band')}
+          >
+            {occupancy.bins.map((pct, idx) => (
+              <span
+                key={idx}
+                className="occupancy-cell"
+                style={{
+                  opacity: pct === 0 ? 0.08 : Math.max(0.22, pct / 100),
+                  background:
+                    pct >= 80
+                      ? 'var(--good, #16a34a)'
+                      : pct >= 35
+                        ? 'var(--accent, #0ea5e9)'
+                        : pct > 0
+                          ? 'var(--warn, #f59e0b)'
+                          : 'currentColor',
+                }}
+              />
+            ))}
+          </div>
+          {occupancy.findings.length > 0 && (
+            <div className="occupancy-findings-bar" aria-label={t('Active signal findings')}>
+              <span className="muted">
+                {t('Occupancy ({n} sw.)', { n: occupancy.sweeps })}:
+              </span>
+              {occupancy.findings.slice(0, 6).map((f) => (
+                <button
+                  key={`occ-${f.frequency_hz}`}
+                  type="button"
+                  className={'finding-chip finding-' + f.pattern}
+                  title={t('Click to zoom and open dossier (BW {bw}, {ep} episodes)', {
+                    bw: hz(f.bandwidth_hz),
+                    ep: f.episodes,
+                  })}
+                  onClick={() => {
+                    focusFrequency(f.frequency_hz);
+                    onInspectFrequency?.(f.frequency_hz, f);
+                  }}
+                >
+                  <span className="finding-occ">{f.occupancy_pct}%</span>
+                  <span className="mono">{hz(f.frequency_hz)}</span>
+                  <span className="finding-meta mono">
+                    {hz(f.bandwidth_hz)}
+                    {f.pattern === 'continuous'
+                      ? ` · ${t('cont.')}`
+                      : f.median_period_s != null
+                        ? ` · Δt~${localNumber(f.median_period_s, 1)}s`
+                        : ` · ${f.episodes}${t('ep')}`}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
         </div>
       )}
       <p className="spectrum-range mono">
