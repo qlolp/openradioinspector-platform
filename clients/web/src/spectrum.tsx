@@ -10,7 +10,7 @@ import {
 } from 'react';
 import { flushSync } from 'react-dom';
 import { FrequencyCursor, hz } from './components';
-import { localNumber, t, useLocale } from './i18n';
+import { getLocale, localNumber, t, useLocale } from './i18n';
 import { sameSpectrumContext, SpectrumRenderer, type DrawnSpectrum } from './spectrum-renderer';
 import {
   clampRange,
@@ -20,6 +20,11 @@ import {
   zoomRange,
   type FrequencyRange,
 } from './spectrum-view';
+import {
+  detectSignalChanges,
+  nearestSample,
+  type SignalChange,
+} from './signal-changes';
 import type { Comparison, DisplaySweep } from './types';
 import { LiveSourceCursor, type LiveSources } from './live-presentation';
 
@@ -29,15 +34,27 @@ interface SpectrumProps {
   cursorHz?: number | null;
   liveSources?: LiveSources;
   belowPlot?: ReactNode;
+  renderBelowPlot?: (ctx: {
+    range: FrequencyRange;
+    full: FrequencyRange;
+    changes: SignalChange[];
+    showChanges: boolean;
+    hoverHz: number | null;
+    onViewChange: (next: FrequencyRange) => void;
+    onHoverHz: (hz: number | null) => void;
+  }) => ReactNode;
   onSelectPoint?: (sweep: DisplaySweep, displayIndex: number) => void;
+  onViewChange?: (next: FrequencyRange) => void;
 }
 export function Spectrum({
   sweep,
   comparison,
   liveSources,
   belowPlot,
+  renderBelowPlot,
   cursorHz,
   onSelectPoint,
+  onViewChange,
 }: SpectrumProps) {
   const locale = useLocale();
   const plot = useRef<HTMLDivElement>(null),
@@ -48,7 +65,9 @@ export function Spectrum({
   const [display, setDisplay] = useState<
       DrawnSpectrum & { presentationEpoch?: object; coalescedSources: number }
     >(),
-    [mode, setMode] = useState('Starting renderer');
+    [mode, setMode] = useState('Starting renderer'),
+    [showChanges, setShowChanges] = useState(true),
+    [hoverHz, setHoverHz] = useState<number | null>(null);
   const full = sourceRange(sweep);
   const current = useRef({ sweep, comparison, liveSources, full, range: full });
   const changed = !sameSpectrumContext(current.current.sweep, sweep);
@@ -66,6 +85,9 @@ export function Spectrum({
       }
     | undefined
   >(undefined);
+  const minimapDrag = useRef<{ id: number; startX: number; width: number; range: FrequencyRange } | null>(
+    null,
+  );
   if (changed) dragging.current = undefined;
   const drawn =
     display &&
@@ -77,12 +99,16 @@ export function Spectrum({
   const displayedSweep = drawn?.sweep,
     range = drawn?.range ?? full,
     levels = drawn?.levels ?? sourceLevels();
-  const change = useCallback((next: FrequencyRange) => {
-    const data = current.current;
-    const bounded = clampRange(next, data.full);
-    current.current = { ...data, range: bounded };
-    renderer.current?.view(bounded);
-  }, []);
+  const change = useCallback(
+    (next: FrequencyRange) => {
+      const data = current.current;
+      const bounded = clampRange(next, data.full);
+      current.current = { ...data, range: bounded };
+      renderer.current?.view(bounded);
+      onViewChange?.(bounded);
+    },
+    [onViewChange],
+  );
   const forward = useCallback(
     (graph: SpectrumRenderer, data: SpectrumProps, range: FrequencyRange) => {
       const cursor = sourceCursor.current!;
@@ -91,8 +117,7 @@ export function Spectrum({
         // A new archive/scope can reuse every visible identity. Explicitly cancel
         // the previous source barrier even when its IDs/grid/unit are identical.
         if (batch.reset) graph.update(undefined, undefined, range);
-        for (const row of batch.rows)
-          graph.update(row, data.comparison, range, batch.publicationFrame);
+        for (const row of batch.rows) graph.update(row, data.comparison, range);
         if (batch.rows.length) return;
       } else if (cursor.epoch) {
         sourceCursor.current = new LiveSourceCursor();
@@ -181,6 +206,14 @@ export function Spectrum({
     change(zoomRange(data.range, data.full, factor));
   };
   const reset = () => change(current.current.full);
+  const focusFrequency = (targetHz: number) => {
+    const data = current.current;
+    if (!data.sweep) return;
+    const fullSpan = data.full.high - data.full.low;
+    const currentSpan = data.range.high - data.range.low;
+    const targetSpan = Math.min(currentSpan, Math.max(fullSpan / 8, Math.min(fullSpan, 500_000)));
+    change(clampRange({ low: targetHz - targetSpan / 2, high: targetHz + targetSpan / 2 }, data.full));
+  };
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     if (!current.current.sweep) return;
     if (event.altKey || event.ctrlKey || event.metaKey) return;
@@ -194,6 +227,17 @@ export function Spectrum({
     else if (event.key === 'Home' || event.code === 'KeyR') reset();
     else return;
     event.preventDefault();
+  };
+  const updateHoverFromPointer = (element: HTMLDivElement, clientX: number) => {
+    const rect = element.getBoundingClientRect();
+    const width = Math.max(1, rect.width - 60);
+    const fraction = (clientX - rect.left - 48) / width;
+    if (fraction < 0 || fraction > 1 || !current.current.sweep) {
+      setHoverHz(null);
+      return;
+    }
+    const activeRange = current.current.range;
+    setHoverHz(activeRange.low + fraction * (activeRange.high - activeRange.low));
   };
   const down = (event: PointerEvent<HTMLDivElement>) => {
     if (event.button !== 0 || !current.current.sweep) return;
@@ -212,15 +256,17 @@ export function Spectrum({
   };
   const move = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragging.current;
-    if (!drag || drag.id !== event.pointerId) return;
-    if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) drag.moved = true;
-    change(
-      panRange(
-        drag.range,
-        current.current.full,
-        (-(event.clientX - drag.x) / drag.width) * (drag.range.high - drag.range.low),
-      ),
-    );
+    if (drag && drag.id === event.pointerId) {
+      if (Math.hypot(event.clientX - drag.x, event.clientY - drag.y) > 4) drag.moved = true;
+      change(
+        panRange(
+          drag.range,
+          current.current.full,
+          (-(event.clientX - drag.x) / drag.width) * (drag.range.high - drag.range.low),
+        ),
+      );
+    }
+    updateHoverFromPointer(event.currentTarget, event.clientX);
   };
   const up = (event: PointerEvent<HTMLDivElement>) => {
     const drag = dragging.current;
@@ -241,9 +287,92 @@ export function Spectrum({
     if (event.currentTarget.hasPointerCapture(event.pointerId))
       event.currentTarget.releasePointerCapture(event.pointerId);
   };
+  const minimapDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0 || !current.current.sweep) return;
+    const rect = event.currentTarget.getBoundingClientRect();
+    const width = Math.max(1, rect.width);
+    const fullSpan = current.current.full.high - current.current.full.low;
+    const frac = Math.max(0, Math.min(1, (event.clientX - rect.left) / width));
+    const clickHz = current.current.full.low + frac * fullSpan;
+    const active = current.current.range;
+    const span = active.high - active.low;
+    const nextRange =
+      clickHz >= active.low && clickHz <= active.high
+        ? active
+        : clampRange({ low: clickHz - span / 2, high: clickHz + span / 2 }, current.current.full);
+    if (nextRange !== active) change(nextRange);
+    minimapDrag.current = { id: event.pointerId, startX: event.clientX, width, range: nextRange };
+    event.currentTarget.setPointerCapture(event.pointerId);
+  };
+  const minimapMove = (event: PointerEvent<HTMLDivElement>) => {
+    const d = minimapDrag.current;
+    if (!d || d.id !== event.pointerId) return;
+    const fullSpan = current.current.full.high - current.current.full.low;
+    const deltaHz = ((event.clientX - d.startX) / d.width) * fullSpan;
+    change(panRange(d.range, current.current.full, deltaHz));
+  };
+  const minimapUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (minimapDrag.current?.id !== event.pointerId) return;
+    minimapDrag.current = null;
+    if (event.currentTarget.hasPointerCapture(event.pointerId)) {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
+  };
+
+  const signalChanges = useMemo(
+    () =>
+      detectSignalChanges(displayedSweep ?? sweep, {
+        comparison: drawn?.comparison ?? comparison,
+        historyRows: liveSources?.rows,
+      }),
+    [displayedSweep, sweep, drawn?.comparison, comparison, liveSources?.rows],
+  );
+  const visibleChanges =
+    showChanges && signalChanges.changes.length > 0
+      ? signalChanges.changes.filter((c) => c.frequency_hz >= range.low && c.frequency_hz <= range.high)
+      : [];
+  const hoverSample = useMemo(
+    () => (hoverHz != null ? nearestSample(displayedSweep ?? sweep, hoverHz) : undefined),
+    [displayedSweep, sweep, hoverHz],
+  );
+  const hoverChange = useMemo(() => {
+    if (!hoverSample || !signalChanges.changes.length) return undefined;
+    const tol = Math.max(1, (range.high - range.low) / 80);
+    return signalChanges.changes.find((c) => Math.abs(c.frequency_hz - hoverSample.frequency_hz) <= tol);
+  }, [hoverSample, signalChanges.changes, range.high, range.low]);
+  const hoverComparison = useMemo(() => {
+    const comp = drawn?.comparison ?? comparison;
+    if (!hoverSample || !comp?.compatible || !comp.items.length) return undefined;
+    const target = hoverSample.frequency_hz;
+    let best = comp.items[0];
+    let bestDist = Math.abs(best.frequency_hz - target);
+    for (let i = 1; i < comp.items.length; i++) {
+      const dist = Math.abs(comp.items[i].frequency_hz - target);
+      if (dist < bestDist) {
+        best = comp.items[i];
+        bestDist = dist;
+      }
+    }
+    return bestDist <= Math.max(1, (full.high - full.low) / Math.max(1, comp.items.length))
+      ? best
+      : undefined;
+  }, [hoverSample, drawn?.comparison, comparison, full.high, full.low]);
+
   const outside =
     displayedSweep &&
     (displayedSweep.peak.frequency_hz < range.low || displayedSweep.peak.frequency_hz > range.high);
+  const fullSpan = Math.max(1, full.high - full.low);
+  const viewSpan = Math.max(1, range.high - range.low);
+  const zoomFactor = fullSpan / viewSpan;
+  const zoomLabel =
+    zoomFactor < 1.05
+      ? '1×'
+      : zoomFactor >= 100
+        ? `${Math.round(zoomFactor)}×`
+        : `${zoomFactor.toFixed(1).replace(/\.0$/, '')}×`;
+  const minimapLeft = ((range.low - full.low) / fullSpan) * 100;
+  const minimapWidth = Math.max(2, (viewSpan / fullSpan) * 100);
+
   const precision = Math.min(
     6,
     Math.max(3, Math.ceil(Math.log10(1e6 / (range.high - range.low))) + 1),
@@ -291,6 +420,11 @@ export function Spectrum({
       </>
     );
   }, [axisFormat, locale, range.low, range.high, levels.low, levels.high]);
+  const hoverPct =
+    hoverSample && hoverSample.frequency_hz >= range.low && hoverSample.frequency_hz <= range.high
+      ? ((hoverSample.frequency_hz - range.low) / Math.max(1, range.high - range.low)) * 100
+      : null;
+
   return (
     <div
       className="spectrum-chart"
@@ -315,6 +449,9 @@ export function Spectrum({
         onPointerMove={move}
         onPointerUp={up}
         onPointerCancel={up}
+        onPointerLeave={() => {
+          if (!dragging.current) setHoverHz(null);
+        }}
       >
         <canvas
           ref={canvas}
@@ -330,7 +467,54 @@ export function Spectrum({
           role="img"
           aria-label={label}
         />
+        {visibleChanges.length > 0 && (
+          <div className="spectrum-change-overlay" aria-hidden="true">
+            {visibleChanges.map((item) => {
+              const pct = ((item.frequency_hz - range.low) / viewSpan) * 100;
+              return (
+                <span
+                  key={`${item.kind}-${item.frequency_hz}`}
+                  className={
+                    item.kind === 'new'
+                      ? 'spectrum-marker spectrum-marker-new'
+                      : 'spectrum-marker spectrum-marker-missing'
+                  }
+                  style={{ left: `${pct}%` }}
+                />
+              );
+            })}
+          </div>
+        )}
         {drawn && cursorHz != null && <FrequencyCursor hz={cursorHz} {...range} />}
+        {hoverSample && hoverPct != null && (
+          <div className="spectrum-hover-layer" aria-hidden="true">
+            <span className="hover-cursor" style={{ left: `${hoverPct}%` }} />
+            <div
+              className={'spectrum-tooltip' + (hoverPct > 68 ? ' spectrum-tooltip-left' : '')}
+              style={{ left: `${hoverPct}%` }}
+            >
+              <strong className="mono">{hz(hoverSample.frequency_hz)}</strong>
+              <span className="mono">
+                {localNumber(hoverSample.level, 1)} {hoverSample.unit}
+              </span>
+              {hoverComparison && (
+                <span className="mono muted">
+                  Δ {hoverComparison.delta_db >= 0 ? '+' : ''}
+                  {localNumber(hoverComparison.delta_db, 1)} dB
+                </span>
+              )}
+              {hoverChange && (
+                <span
+                  className={
+                    hoverChange.kind === 'new' ? 'tooltip-badge badge-new' : 'tooltip-badge badge-missing'
+                  }
+                >
+                  {hoverChange.kind === 'new' ? t('New signal') : t('Missing signal')}
+                </span>
+              )}
+            </div>
+          </div>
+        )}
         <span className="spectrum-unit" aria-hidden="true">
           {displayedSweep?.level_unit}
         </span>
@@ -339,13 +523,24 @@ export function Spectrum({
           <span className="spectrum-empty">{t('Waiting for committed spectrum data')}</span>
         )}
       </div>
-      {belowPlot}
+      {renderBelowPlot
+        ? renderBelowPlot({
+            range,
+            full,
+            changes: signalChanges.changes,
+            showChanges,
+            hoverHz,
+            onViewChange: change,
+            onHoverHz: setHoverHz,
+          })
+        : belowPlot}
       <div className="spectrum-controls" role="group" aria-label={t('Display frequency range')}>
         <button
           type="button"
           onClick={() => pan(-1)}
           disabled={!sweep}
           aria-label={t('Pan spectrum left')}
+          title={t('Pan left (← key or drag chart right)')}
         >
           ←
         </button>
@@ -354,6 +549,7 @@ export function Spectrum({
           onClick={() => zoom(0.5)}
           disabled={!sweep}
           aria-label={t('Zoom spectrum in')}
+          title={t('Zoom in for detail (+ key or scroll wheel up)')}
         >
           +
         </button>
@@ -362,6 +558,7 @@ export function Spectrum({
           onClick={() => zoom(2)}
           disabled={!sweep}
           aria-label={t('Zoom spectrum out')}
+          title={t('Zoom out to wider band (− key or scroll wheel down)')}
         >
           −
         </button>
@@ -370,16 +567,98 @@ export function Spectrum({
           onClick={() => pan(1)}
           disabled={!sweep}
           aria-label={t('Pan spectrum right')}
+          title={t('Pan right (→ key or drag chart left)')}
         >
           →
         </button>
-        <button type="button" onClick={reset} disabled={!sweep}>
+        <button
+          type="button"
+          onClick={reset}
+          disabled={!sweep}
+          title={t('Show entire band (Home or R key)')}
+        >
           {t('Reset view')}
         </button>
+        <span className="zoom-pill mono" title={t('Current horizontal zoom relative to full band')}>
+          {zoomLabel}
+        </span>
+        {signalChanges.source !== 'none' && (
+          <button
+            type="button"
+            className={'toggle-changes-btn' + (showChanges ? ' active' : '')}
+            onClick={() => setShowChanges((v) => !v)}
+            aria-pressed={showChanges}
+            title={t('Highlight newly appeared and disappeared signals on spectrum and waterfall')}
+          >
+            {t('Changes')}: +{signalChanges.newCount} / −{signalChanges.missingCount}
+          </button>
+        )}
         <span className="muted" data-testid="spectrum-renderer-state">
           {t(mode)}
         </span>
       </div>
+      {sweep && (
+        <div
+          className="spectrum-minimap"
+          role="slider"
+          aria-label={t('Full spectrum overview navigator')}
+          aria-valuemin={full.low}
+          aria-valuemax={full.high}
+          aria-valuenow={Math.round((range.low + range.high) / 2)}
+          title={t('Click or drag to pan the visible range across the entire spectrum')}
+          onPointerDown={minimapDown}
+          onPointerMove={minimapMove}
+          onPointerUp={minimapUp}
+          onPointerCancel={minimapUp}
+        >
+          <div
+            className="spectrum-minimap-thumb"
+            style={{ left: `${minimapLeft}%`, width: `${minimapWidth}%` }}
+          />
+          {showChanges &&
+            signalChanges.changes.map((item) => (
+              <span
+                key={`mini-${item.kind}-${item.frequency_hz}`}
+                className={
+                  item.kind === 'new'
+                    ? 'minimap-pin minimap-pin-new'
+                    : 'minimap-pin minimap-pin-missing'
+                }
+                style={{ left: `${((item.frequency_hz - full.low) / fullSpan) * 100}%` }}
+              />
+            ))}
+        </div>
+      )}
+      {showChanges && signalChanges.changes.length > 0 && (
+        <div className="spectrum-changes-bar" aria-label={t('Detected signal changes')}>
+          <span className="muted">
+            {signalChanges.source === 'comparison'
+              ? t('Vs baseline (≥{t} {u})', {
+                  t: localNumber(signalChanges.threshold, 0),
+                  u: signalChanges.unit,
+                })
+              : t('Vs buffer history (≥{t} {u})', {
+                  t: localNumber(signalChanges.threshold, 0),
+                  u: signalChanges.unit,
+                })}
+          </span>
+          {signalChanges.changes.slice(0, 6).map((item) => (
+            <button
+              key={`chip-${item.kind}-${item.frequency_hz}`}
+              type="button"
+              className={item.kind === 'new' ? 'change-chip chip-new' : 'change-chip chip-missing'}
+              title={t('Zoom to {freq} ({delta} {u})', {
+                freq: hz(item.frequency_hz),
+                delta: `${item.delta >= 0 ? '+' : ''}${localNumber(item.delta, 1)}`,
+                u: item.unit,
+              })}
+              onClick={() => focusFrequency(item.frequency_hz)}
+            >
+              {item.kind === 'new' ? '▲' : '▼'} {hz(item.frequency_hz)}
+            </button>
+          ))}
+        </div>
+      )}
       <p className="spectrum-range mono">
         {hz(range.low)} — {hz(range.high)}
       </p>
@@ -397,6 +676,18 @@ export function Spectrum({
             <i className="legend-p50" aria-hidden="true" />
             {t('Baseline P50')}
           </span>
+          {showChanges && (
+            <>
+              <span>
+                <i className="legend-new" aria-hidden="true" />
+                {t('New signal')}
+              </span>
+              <span>
+                <i className="legend-missing" aria-hidden="true" />
+                {t('Missing signal')}
+              </span>
+            </>
+          )}
         </div>
       )}
       {outside && (

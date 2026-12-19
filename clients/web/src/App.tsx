@@ -3,6 +3,7 @@ import { StationGuide } from './StationGuide';
 import { LocaleControls } from './LocaleControls';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
+import type { FrequencyRange } from './spectrum-view';
 import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
@@ -540,9 +541,12 @@ function Workspace({
     () => (survey ? { low: survey.start_hz, high: survey.stop_hz } : bandRange),
     [survey, bandRange],
   );
+  const [spectrumView, setSpectrumView] = useState<FrequencyRange | undefined>(undefined);
+  const [spectrumHoverHz, setSpectrumHoverHz] = useState<number | null>(null);
   const waterfall = useMemo(() => {
     const waterfallRange =
       fullWaterfallRange ??
+      spectrumView ??
       (latest && {
         low: latest.frequencies_hz[0],
         high: latest.frequencies_hz.at(-1)!,
@@ -557,16 +561,25 @@ function Workspace({
             </span>
           )}
         </div>
-        <Waterfall key={selectedBand} rows={displayRows} band={fullWaterfallRange} />
+        <Waterfall
+          key={selectedBand}
+          rows={displayRows}
+          band={fullWaterfallRange}
+          viewRange={bandRange ? undefined : spectrumView}
+          hoverHz={spectrumHoverHz}
+          onViewChange={bandRange ? undefined : setSpectrumView}
+          onHoverHz={setSpectrumHoverHz}
+        />
       </>
     );
-  }, [fullWaterfallRange, latest, displayRows, selectedBand, locale]);
+  }, [fullWaterfallRange, latest, displayRows, selectedBand, locale, bandRange, spectrumView, spectrumHoverHz]);
   const liveSpectrum = useMemo(
     () => (
       <Spectrum
         sweep={latest}
         liveSources={{ rows: displayRows, presentation }}
         belowPlot={!bandRange && waterfall}
+        onViewChange={bandRange ? undefined : setSpectrumView}
       />
     ),
     [latest, displayRows, presentation, bandRange, waterfall],
