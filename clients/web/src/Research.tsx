@@ -2,9 +2,9 @@ import { t } from './i18n';
 import { ReceiverSegment } from './ReceiverSegment';
 import { PairedRechecks, supportsPairedRechecks } from './PairedRechecks';
 import { encodePathSegment } from './wire';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { historyQuery, ResourceScope, type HistoryFilters } from './api';
-import { Spectrum } from './charts';
+import { Spectrum, Waterfall } from './charts';
 import { FieldStrengthPanel } from './FieldStrength';
 import { Panel, hz, titleCase, utc } from './components';
 import { prepareSweep, type UnsupportedSweep } from './pipeline';
@@ -33,6 +33,16 @@ export function Research({
   const [selected, setSelected] = useState<DisplaySweep>(),
     [unsupported, setUnsupported] = useState<UnsupportedSweep>(),
     [comparison, setComparison] = useState<Comparison>();
+  const selectedRows = useMemo(() => {
+    if (!selected) return [];
+    const compatible: DisplaySweep[] = [];
+    for (const item of items) {
+      if (item.stream_id !== selected.stream_id || item.level_unit !== selected.level_unit) continue;
+      const prepared = prepareSweep(item);
+      if (prepared.sweep) compatible.push(prepared.sweep);
+    }
+    return compatible.length ? compatible.slice().reverse() : [selected];
+  }, [items, selected]);
   const [role, setRole] = useState<'receiver' | 'analyzer'>('receiver');
   const [frequency, setFrequency] = useState('100000000'),
     [mode, setMode] = useState('FM'),
@@ -311,7 +321,21 @@ export function Research({
         )}
         {selected && (
           <>
-            <Spectrum sweep={selected} comparison={comparison} />
+            <Spectrum
+              sweep={selected}
+              comparison={comparison}
+              renderBelowPlot={({ range, changes, showChanges, hoverHz, onViewChange, onHoverHz }) => (
+                <Waterfall
+                  rows={selectedRows}
+                  viewRange={range}
+                  changes={changes}
+                  showChanges={showChanges}
+                  hoverHz={hoverHz}
+                  onViewChange={onViewChange}
+                  onHoverHz={onHoverHz}
+                />
+              )}
+            />
             <FieldStrengthPanel
               api={desk.api}
               source={selected}

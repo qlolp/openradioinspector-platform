@@ -693,6 +693,179 @@
   .legend-p50 {
     background: #6f8de6;
   }
+  .legend-new {
+    background: var(--signal);
+  }
+  .legend-missing {
+    background: var(--danger);
+  }
+  .spectrum-change-overlay,
+  .spectrum-hover-layer {
+    position: absolute;
+    left: 48px;
+    top: 12px;
+    width: calc(100% - 60px);
+    height: calc(100% - 42px);
+    pointer-events: none;
+    overflow: visible;
+  }
+  .spectrum-marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    transform: translateX(-50%);
+    opacity: 0.72;
+  }
+  .spectrum-marker-new {
+    background: var(--signal);
+  }
+  .spectrum-marker-missing {
+    border-left: 2px dashed var(--danger);
+    width: 0;
+  }
+  .hover-cursor {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 1px;
+    background: var(--accent);
+    opacity: 0.85;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .spectrum-tooltip {
+    position: absolute;
+    top: 6px;
+    transform: translateX(8px);
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 5px 8px;
+    font-size: 10px;
+    line-height: 1.35;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    box-shadow: var(--shadow);
+    white-space: nowrap;
+    z-index: 4;
+  }
+  .spectrum-tooltip-left {
+    transform: translateX(calc(-100% - 8px));
+  }
+  .tooltip-badge {
+    display: inline-block;
+    font-weight: 600;
+    font-size: 9px;
+    margin-top: 2px;
+  }
+  .badge-new {
+    color: var(--signal);
+  }
+  .badge-missing {
+    color: var(--danger);
+  }
+  .zoom-pill {
+    font-size: 10px;
+    color: var(--accent);
+    border: 1px solid var(--line);
+    border-radius: 4px;
+    padding: 4px 7px;
+    background: var(--input);
+  }
+  .toggle-changes-btn.active {
+    border-color: var(--signal);
+    color: var(--signal);
+  }
+  .spectrum-minimap {
+    position: relative;
+    height: 14px;
+    margin-top: 6px;
+    border-radius: 4px;
+    border: 1px solid var(--line);
+    background: var(--input);
+    cursor: pointer;
+    user-select: none;
+    touch-action: none;
+    overflow: hidden;
+  }
+  .spectrum-minimap-thumb {
+    position: absolute;
+    top: 1px;
+    bottom: 1px;
+    border-radius: 2px;
+    background: color-mix(in srgb, var(--accent) 28%, transparent);
+    border: 1px solid var(--accent);
+    pointer-events: none;
+  }
+  .minimap-pin {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    transform: translateX(-50%);
+    pointer-events: none;
+  }
+  .minimap-pin-new {
+    background: var(--signal);
+  }
+  .minimap-pin-missing {
+    background: var(--danger);
+  }
+  .spectrum-changes-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 5px;
+    margin-top: 6px;
+    font-size: 10px;
+  }
+  .change-chip {
+    min-height: 24px;
+    padding: 2px 7px;
+    font-size: 10px;
+    border-radius: 999px;
+    font-family: ui-monospace, Consolas, monospace;
+  }
+  .chip-new {
+    border-color: var(--signal);
+    color: var(--signal);
+  }
+  .chip-missing {
+    border-color: var(--danger);
+    color: var(--danger);
+  }
+  .waterfall {
+    position: relative;
+  }
+  .waterfall-interactive {
+    cursor: grab;
+  }
+  .waterfall-interactive:active {
+    cursor: grabbing;
+  }
+  .waterfall-change-markers {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+  .waterfall-marker {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 2px;
+    transform: translateX(-50%);
+    opacity: 0.7;
+  }
+  .waterfall-marker-new {
+    background: linear-gradient(to bottom, var(--signal) 0%, transparent 18%);
+    border-left: 1px solid var(--signal);
+  }
+  .waterfall-marker-missing {
+    background: linear-gradient(to bottom, var(--danger) 0%, transparent 18%);
+    border-left: 1px dashed var(--danger);
+  }
   .spectrum-peak-warning {
     color: var(--warn);
     font-size: 11px;
