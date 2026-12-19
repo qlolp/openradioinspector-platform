@@ -1456,5 +1456,22 @@
   "Receive: active": "Receive: active",
   "Display: live": "Display: live",
   "Display: waiting": "Display: waiting",
-  "Display: saved": "Display: saved"
+  "Display: saved": "Display: saved",
+  "Missing signal": "Missing signal",
+  "Changes": "Changes",
+  "Detected signal changes": "Detected signal changes",
+  "Vs baseline (≥{t} {u})": "Vs baseline (≥{t} {u})",
+  "Vs buffer history (≥{t} {u})": "Vs buffer history (≥{t} {u})",
+  "Zoom to {freq} ({delta} {u})": "Zoom to {freq} ({delta} {u})",
+  "Pan left (← key or drag chart right)": "Pan left (← key or drag chart right)",
+  "Pan right (→ key or drag chart left)": "Pan right (→ key or drag chart left)",
+  "Zoom in for detail (+ key or scroll wheel up)": "Zoom in for detail (+ key or scroll wheel up)",
+  "Zoom out to wider band (− key or scroll wheel down)": "Zoom out to wider band (− key or scroll wheel down)",
+  "Show entire band (Home or R key)": "Show entire band (Home or R key)",
+  "Current horizontal zoom relative to full band": "Current horizontal zoom relative to full band",
+  "Highlight newly appeared and disappeared signals on spectrum and waterfall": "Highlight newly appeared and disappeared signals on spectrum and waterfall",
+  "Full spectrum overview navigator": "Full spectrum overview navigator",
+  "Click or drag to pan the visible range across the entire spectrum": "Click or drag to pan the visible range across the entire spectrum",
+  "Waterfall: drag to pan, scroll wheel to zoom in sync with spectrum": "Waterfall: drag to pan, scroll wheel to zoom in sync with spectrum",
+  "Waterfall: newest measurements at the top": "Waterfall: newest measurements at the top"
 }
