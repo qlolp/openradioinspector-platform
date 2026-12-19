@@ -49,6 +49,7 @@ function fixture(renderer: unknown, extension = true) {
     enableVertexAttribArray: vi.fn(),
     vertexAttribPointer: vi.fn(),
     getUniformLocation: vi.fn(() => ({})),
+    uniform1f: vi.fn(),
     deleteBuffer: vi.fn(),
     deleteProgram: vi.fn(),
     deleteVertexArray: vi.fn(),

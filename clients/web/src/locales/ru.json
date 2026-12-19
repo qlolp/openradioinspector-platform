@@ -1456,5 +1456,22 @@
   "Receive: active": "Приём: идёт",
   "Display: live": "Отображение: актуальные данные",
   "Display: waiting": "Отображение: ожидание данных",
-  "Display: saved": "Отображение: данные из архива"
+  "Display: saved": "Отображение: данные из архива",
+  "Missing signal": "Пропавший сигнал",
+  "Changes": "Изменения",
+  "Detected signal changes": "Обнаруженные изменения сигналов",
+  "Vs baseline (≥{t} {u})": "К эталону (≥{t} {u})",
+  "Vs buffer history (≥{t} {u})": "К истории буфера (≥{t} {u})",
+  "Zoom to {freq} ({delta} {u})": "Приблизить {freq} ({delta} {u})",
+  "Pan left (← key or drag chart right)": "Сдвинуть влево (клавиша ← или перетащите график вправо)",
+  "Pan right (→ key or drag chart left)": "Сдвинуть вправо (клавиша → или перетащите график влево)",
+  "Zoom in for detail (+ key or scroll wheel up)": "Приблизить для детализации (клавиша + или колесо мыши вверх)",
+  "Zoom out to wider band (− key or scroll wheel down)": "Отдалить для широкого обзора (клавиша − или колесо мыши вниз)",
+  "Show entire band (Home or R key)": "Показать весь диапазон (клавиша Home или R)",
+  "Current horizontal zoom relative to full band": "Текущий горизонтальный масштаб относительно всего диапазона",
+  "Highlight newly appeared and disappeared signals on spectrum and waterfall": "Выделить новые и пропавшие сигналы на спектре и водопаде",
+  "Full spectrum overview navigator": "Обзорный навигатор по всему спектру",
+  "Click or drag to pan the visible range across the entire spectrum": "Кликните или перетащите, чтобы перемещать видимый диапазон по всему спектру",
+  "Waterfall: drag to pan, scroll wheel to zoom in sync with spectrum": "Водопад: перетащите мышью для сдвига, колесо мыши для масштаба синхронно со спектром",
+  "Waterfall: newest measurements at the top": "Водопад: самые свежие измерения сверху"
 }
