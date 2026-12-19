@@ -3,6 +3,8 @@ import { StationGuide } from './StationGuide';
 import { LocaleControls } from './LocaleControls';
 import { useEffect, useMemo, useRef, useState, type MouseEvent } from 'react';
 import { Spectrum, Waterfall } from './charts';
+import { CandidateDossierPanel } from './CandidateDossierPanel';
+import type { SignalActivitySummary } from './signal-stats';
 import type { FrequencyRange } from './spectrum-view';
 import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
@@ -543,6 +545,10 @@ function Workspace({
   );
   const [spectrumView, setSpectrumView] = useState<FrequencyRange | undefined>(undefined);
   const [spectrumHoverHz, setSpectrumHoverHz] = useState<number | null>(null);
+  const [inspectedDossier, setInspectedDossier] = useState<{
+    frequencyHz: number;
+    finding?: SignalActivitySummary;
+  } | null>(null);
   const waterfall = useMemo(() => {
     const waterfallRange =
       fullWaterfallRange ??
@@ -569,6 +575,7 @@ function Workspace({
           hoverHz={spectrumHoverHz}
           onViewChange={bandRange ? undefined : setSpectrumView}
           onHoverHz={setSpectrumHoverHz}
+          onSelectCell={(_row, frequencyHz) => setInspectedDossier({ frequencyHz })}
         />
       </>
     );
@@ -578,11 +585,16 @@ function Workspace({
       <Spectrum
         sweep={latest}
         liveSources={{ rows: displayRows, presentation }}
+        events={desk.events}
+        onOpenEvent={(item) => void openEvent(item)}
+        onInspectFrequency={(frequencyHz, finding) =>
+          setInspectedDossier({ frequencyHz, finding })
+        }
         belowPlot={!bandRange && waterfall}
         onViewChange={bandRange ? undefined : setSpectrumView}
       />
     ),
-    [latest, displayRows, presentation, bandRange, waterfall],
+    [latest, displayRows, presentation, desk.events, bandRange, waterfall],
   );
   const setScreen = (value: string) => {
     if (readOnly && !['rf-explorer', 'three-instrument'].includes(value)) return;
@@ -1661,6 +1673,19 @@ function Workspace({
                 </span>
               </div>
               {unavailable && waterfall}
+              {inspectedDossier && latest && (
+                <CandidateDossierPanel
+                  api={desk.api}
+                  sessionId={latest.session_id}
+                  streamId={latest.stream_id}
+                  sweep={latest}
+                  frequencyHz={inspectedDossier.frequencyHz}
+                  bufferFinding={inspectedDossier.finding}
+                  dossierSupported={desk.capabilities?.features.candidate_dossier !== false}
+                  onSelectSweepId={(id) => void openOriginal(id)}
+                  onClose={() => setInspectedDossier(null)}
+                />
+              )}
               {!bandRange &&
                 planBand &&
                 (coverageBand ? (
