@@ -252,7 +252,13 @@ impl AutomationService {
         self.completion.wake.notify_one();
         loop {
             let notified = self.completion.done.notified();
-            if let Some(result) = self.completion.finished.lock().unwrap().clone() {
+            if let Some(result) = self
+                .completion
+                .finished
+                .lock()
+                .expect("ori-automation mutex poisoned")
+                .clone()
+            {
                 return result;
             }
             notified.await;
@@ -297,15 +303,29 @@ impl Supervisor {
         let existing = self.entries.get(&(id.into(), kind)).cloned();
         let previous = existing
             .as_ref()
-            .map(|entry| entry.state.lock().unwrap().policy.clone())
+            .map(|entry| {
+                entry
+                    .state
+                    .lock()
+                    .expect("ori-automation mutex poisoned")
+                    .policy
+                    .clone()
+            })
             .unwrap_or_else(|| policy::defaults(kind));
         let mut policy = previous.clone();
         policy
             .as_object_mut()
-            .unwrap()
-            .extend(patch.as_object().unwrap().clone());
+            .expect("ori-automation policy must be a JSON object")
+            .extend(
+                patch
+                    .as_object()
+                    .expect("ori-automation policy patch must be a JSON object")
+                    .clone(),
+            );
         policy::patch(kind, policy.clone(), &session)?;
-        let enabled = policy["enabled"].as_bool().unwrap();
+        let enabled = policy["enabled"]
+            .as_bool()
+            .expect("ori-automation policy.enabled must be a boolean");
         let enabling = enabled && previous["enabled"] != true;
         let boundary = if kind == PolicyKind::Detection && enabling {
             Some(self.archive.sweep_ingestion_boundary(id).await?)
@@ -332,7 +352,7 @@ impl Supervisor {
             running.cancel.cancel();
         }
         {
-            let mut state = entry.state.lock().unwrap();
+            let mut state = entry.state.lock().expect("ori-automation mutex poisoned");
             entry.gate.epoch.fetch_add(1, Ordering::SeqCst);
             entry.gate.enabled.store(enabled, Ordering::SeqCst);
             state.policy = policy.clone();
@@ -397,7 +417,12 @@ impl Supervisor {
                     "Политика уже выполняет независимый проход",
                 ));
             }
-            let policy = entry.state.lock().unwrap().policy.clone();
+            let policy = entry
+                .state
+                .lock()
+                .expect("ori-automation mutex poisoned")
+                .policy
+                .clone();
             let original = self.effects.capture(AutomationScope {
                 session_id: entry.id.clone(),
                 kind: entry.kind,
@@ -418,9 +443,12 @@ impl Supervisor {
             });
             check.revalidate()?;
             {
-                let mut state = entry.state.lock().unwrap();
+                let mut state = entry.state.lock().expect("ori-automation mutex poisoned");
                 state.runtime["last_run_at"] = json!(state::stamp((self.clock)()));
-                state.next = (self.monotonic)() + policy["interval_seconds"].as_f64().unwrap();
+                state.next = (self.monotonic)()
+                    + policy["interval_seconds"]
+                        .as_f64()
+                        .expect("ori-automation policy.interval_seconds must be numeric");
             }
             Ok(Some(Context {
                 archive: self.archive.clone(),
@@ -466,7 +494,7 @@ impl Supervisor {
         }
     }
     fn record_error(&self, entry: &Entry, error: &ori_session::SessionError) {
-        let mut state = entry.state.lock().unwrap();
+        let mut state = entry.state.lock().expect("ori-automation mutex poisoned");
         state.runtime["last_result"] = json!("scheduler_error");
         state.runtime["last_error"] = json!(error.message);
         state.next = (self.monotonic)() + 1.0;
@@ -517,7 +545,11 @@ impl Supervisor {
                         .any(|r| r.key == (entry.id.clone(), entry.kind))
             })
             .filter_map(|entry| {
-                let next = entry.state.lock().unwrap().next;
+                let next = entry
+                    .state
+                    .lock()
+                    .expect("ori-automation mutex poisoned")
+                    .next;
                 (next <= now).then_some((next, entry.clone()))
             })
             .collect::<Vec<_>>();
@@ -578,7 +610,11 @@ impl Supervisor {
             }
             if draining && self.tasks.is_empty() {
                 self.entries.clear();
-                *self.completion.finished.lock().unwrap() = Some(Ok(()));
+                *self
+                    .completion
+                    .finished
+                    .lock()
+                    .expect("ori-automation mutex poisoned") = Some(Ok(()));
                 self.completion.done.notify_waiters();
                 return;
             }
