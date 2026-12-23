@@ -1990,6 +1990,7 @@ impl Worker {
                         }
                         if let Some(guard) = guard {
                             guard.prepare(&result, &mut settings)?;
+                            guard.follow_up(self, actor, &sample, &mut settings).await;
                         }
                         let object = result.as_object_mut().expect("spectrum object");
                         object.insert("settings".into(), settings);

@@ -1060,6 +1060,7 @@ fn capabilities(core: &Core) -> Value {
         Value::Bool(serial && matches!(core.mode(), crate::CoreMode::Live));
     value["features"]["tinysa_zs407_guard"] = value["features"]["tinysa_zs407_receive"].clone();
     value["features"]["tinysa_zs407_monitor"] = value["features"]["tinysa_zs407_receive"].clone();
+    value["features"]["tinysa_zs407_detail"] = value["features"]["tinysa_zs407_monitor"].clone();
     value["features"]["ardv1_cyclic_panorama"] = Value::Bool(serial);
     value["features"]["ardv1_receiver_panorama"] = Value::Bool(archived);
     value["features"]["ardv1_receiver_panorama_context"] = Value::Bool(archived);

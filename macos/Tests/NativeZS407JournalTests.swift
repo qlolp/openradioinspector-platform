@@ -32,7 +32,7 @@ final class NativeZS407JournalTests: XCTestCase {
             }
             // Return short replies, even when the client has already reduced its limit.
             var rows = (1...min(limit, 7)).map { row(after + $0) }
-            if ["smart.test", "priority.test", "missingtime.test"].contains(url.host ?? ""), after == 32 {
+            if ["smart.test", "priority.test", "missingtime.test", "detail.test"].contains(url.host ?? ""), after == 32 {
                 rows[0]["event_type"] = "zs407.smart"
                 let event: [String: Any] = ["id": "rule-1", "kind": "rule", "hz": 101_100_001,
                     "start_hz": 101_100_001, "stop_hz": 101_100_001, "level_dbm": -59.5,
@@ -42,7 +42,18 @@ final class NativeZS407JournalTests: XCTestCase {
                 var payload: [String: Any] = ["stream_id": "récepteur", "sweep_id": "original",
                                               "ended_at": "2026-12-13T12:00:01Z", "pass": 4, "window": 2,
                                               "events": [event]]
-                if url.host != "smart.test" {
+                if url.host == "detail.test" {
+                    var checked = event
+                    checked["id"] = "peak"
+                    checked["kind"] = "confirmed"
+                    checked["detail"] = ["version": 1, "step_hz": 30_000, "status": "peak",
+                                         "peak_hz": 101_130_001, "peak_dbm": -53.25,
+                                         "ended_at": "2026-12-13T12:00:01.285001Z"] as [String: Any]
+                    var damaged = event
+                    damaged["id"] = "bad-extension"
+                    damaged["detail"] = ["version": 1, "step_hz": 30_000, "status": "peak"] as [String: Any]
+                    payload["events"] = [checked, damaged, event]
+                } else if url.host != "smart.test" {
                     var extra = event
                     extra["priority_scan"] = true
                     extra["id"] = "extra"
@@ -135,6 +146,19 @@ final class NativeZS407JournalTests: XCTestCase {
         let raw = try await client.zs407GuardHistory(sessionID: "séance", streamID: "récepteur")
         XCTAssertEqual(raw.entries.map(\.id), [64, 40])
         XCTAssertTrue(raw.entries.allSatisfy(\.smartEvents.isEmpty))
+    }
+
+    func testSmartHistoryRetainsOriginalEvidenceAcrossOptionalDetailVersions() async throws {
+        let page = try await node("detail").zs407GuardHistory(sessionID: "séance", streamID: "récepteur", smartOnly: true)
+        let entry = try XCTUnwrap(page.entries.first)
+        XCTAssertEqual(entry.payload.endedAt, "2026-12-13T12:00:01Z")
+        XCTAssertEqual(entry.smartEvents.map(\.id), ["peak", "bad-extension", "rule-1"])
+        XCTAssertTrue(entry.smartEvents.allSatisfy { $0.hz == 101_100_001 && $0.levelDbm == -59.5 })
+        let extra = try XCTUnwrap(entry.smartEvents.first?.detail)
+        XCTAssertEqual(extra.endedAt, "2026-12-13T12:00:01.285001Z")
+        XCTAssertEqual(extra.peakHz, 101_130_001)
+        XCTAssertEqual(extra.peakDbm, -53.25)
+        XCTAssertTrue(entry.smartEvents.dropFirst().allSatisfy { $0.detail == nil })
     }
 
     func testPriorityHistoryPreservesBothVisitsAndRequiresTime() async throws {

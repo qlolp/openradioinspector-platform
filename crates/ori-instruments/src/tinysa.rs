@@ -6,7 +6,8 @@ use crate::{
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use std::collections::HashSet;
-pub use survey::zs407_survey_window;
+pub(crate) use survey::zs407_detail_window;
+pub use survey::{zs407_detail_settings, zs407_survey_window};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub const RECEIVE_PROFILE: &str = "tinysa-ultra-zs405-receive-v1";

@@ -4,6 +4,7 @@ pub mod archive_baseline;
 mod canonical;
 pub mod conclusion;
 pub mod counts;
+pub mod detail;
 mod detector;
 pub mod dossier;
 pub mod field_guard;
