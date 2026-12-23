@@ -7,6 +7,7 @@ use super::{
 use ori_archive::{Archive, Mutation};
 use serde::Deserialize;
 use serde_json::{Value, json};
+mod detail;
 mod policy;
 mod site;
 
@@ -102,6 +103,7 @@ struct Pending {
     state: String,
     count: u64,
     site: Option<site::Next>,
+    detail_slot: Option<(u64, u64)>,
 }
 pub(super) struct Guard {
     plan: Plan,
@@ -110,6 +112,7 @@ pub(super) struct Guard {
     count: u64,
     pending: Option<Pending>,
     site: Option<site::Site>,
+    last_detail: Option<(u64, u64)>,
 }
 impl Guard {
     pub(super) fn new(plan: Plan) -> Self {
@@ -121,6 +124,7 @@ impl Guard {
             count: 0,
             pending: None,
             site: None,
+            last_detail: None,
         }
     }
     pub(super) async fn load(
@@ -203,6 +207,7 @@ impl Guard {
             state: report["state"].to_string(),
             count,
             site,
+            detail_slot: None,
         });
         Ok(())
     }
@@ -255,6 +260,7 @@ impl Guard {
             s.commit(pending.index, next);
         }
         self.windows[pending.index] = Some(pending.state);
+        self.last_detail = pending.detail_slot.or(self.last_detail);
         self.count = pending.count;
         self.committed += 1;
     }

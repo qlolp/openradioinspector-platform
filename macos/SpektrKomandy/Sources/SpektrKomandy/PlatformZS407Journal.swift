@@ -16,6 +16,55 @@ public struct PlatformZS407SmartChange: Decodable, Sendable, Identifiable {
     public let levelDbm, referenceDbm, thresholdDbm: Double
     public let firstPass, hits, visits, mask: Int
     public let source, reason, rule: String
+    public let detail: Detail?
+
+    /// A separate follow-up measurement. An unknown or damaged extension must
+    /// never mask the original transition or change its severity.
+    public struct Detail: Sendable {
+        public enum Status: String, Sendable { case peak, ambiguous, notSeen = "not_seen", unavailable }
+        public enum Shape: String, Sendable { case compact, band, broad }
+        public let status: Status
+        public let stepHz: Int64
+        public let peakHz, widthHz: Int64?
+        public let peakDbm: Double?
+        public let shape: Shape?
+        public let endedAt: String?
+
+        fileprivate init?(_ raw: PlatformComparisonSetting?, target: Int64) {
+            guard case let .object(fields) = raw, fields["version"] == .number(1),
+                  fields["step_hz"] == .number(30_000),
+                  case let .string(value) = fields["status"], let status = Status(rawValue: value) else { return nil }
+            self.status = status
+            stepHz = 30_000
+            if let stamp = fields["ended_at"] {
+                guard case let .string(text) = stamp, (try? PlatformTimestamp(text)) != nil else { return nil }
+                endedAt = text
+            } else { endedAt = nil }
+
+            if status == .peak {
+                guard case let .number(f) = fields["peak_hz"], let hz = Int64(exactly: f),
+                      (100_000...6_000_000_000).contains(hz), abs(hz - target) <= 299_995,
+                      case let .number(dbm) = fields["peak_dbm"], (-400...200).contains(dbm) else { return nil }
+                peakHz = hz
+                peakDbm = dbm
+            } else {
+                guard fields["peak_hz"] == nil, fields["peak_dbm"] == nil else { return nil }
+                peakHz = nil
+                peakDbm = nil
+            }
+            if fields["width_hz"] != nil || fields["shape"] != nil {
+                guard status == .peak, case let .number(span) = fields["width_hz"],
+                      let width = Int64(exactly: span), (60_000..<4_800_000).contains(width),
+                      width.isMultiple(of: stepHz), case let .string(label) = fields["shape"],
+                      let shape = Shape(rawValue: label) else { return nil }
+                widthHz = width
+                self.shape = shape
+            } else {
+                widthHz = nil
+                shape = nil
+            }
+        }
+    }
 
     public init?(raw: PlatformComparisonSetting) {
         guard case let .object(f) = raw else { return nil }
@@ -60,6 +109,7 @@ public struct PlatformZS407SmartChange: Decodable, Sendable, Identifiable {
         self.source = source
         self.reason = reason
         self.rule = rule
+        detail = Detail(f["detail"], target: Int64(hz))
     }
 
     public init(from decoder: Decoder) throws {

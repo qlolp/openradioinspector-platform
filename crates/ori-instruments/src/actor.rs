@@ -37,13 +37,22 @@ pub enum TinySaRequest {
     AcquireRaw(RawScanConfig),
     CaptureScreen,
     Control(TinySaControl),
-    ReadSd { filename: String },
+    ReadSd {
+        filename: String,
+    },
     ListSd,
-    ReadTrace { trace: u8 },
+    ReadTrace {
+        trace: u8,
+    },
     Marker(MarkerCommand),
     ReadRbw,
     State,
     Close,
+    /// Internal acquisition only, never a serializable control command.
+    #[serde(skip)]
+    PollZs407Detail {
+        target_hz: u64,
+    },
 }
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum TinySaReply {
@@ -101,7 +110,10 @@ impl TinySaActor {
                 active.store(
                     matches!(
                         request.command,
-                        TinySaRequest::Prepare | TinySaRequest::Control(_) | TinySaRequest::Close
+                        TinySaRequest::Prepare
+                            | TinySaRequest::Control(_)
+                            | TinySaRequest::PollZs407Detail { .. }
+                            | TinySaRequest::Close
                     ),
                     Ordering::SeqCst,
                 );
@@ -109,6 +121,10 @@ impl TinySaActor {
                     TinySaRequest::Prepare => adapter.prepare().await.map(|_| TinySaReply::Ready),
                     TinySaRequest::Inspect => adapter.inspect().await.map(TinySaReply::Inspection),
                     TinySaRequest::Poll => adapter.poll_spectrum().await.map(TinySaReply::Spectrum),
+                    TinySaRequest::PollZs407Detail { target_hz } => adapter
+                        .poll_zs407_detail(target_hz)
+                        .await
+                        .map(TinySaReply::Spectrum),
                     TinySaRequest::PollBand(config) => {
                         adapter.poll_band(config).await.map(TinySaReply::Spectrum)
                     }
@@ -389,6 +405,9 @@ fn enqueue_inner<C, R>(
 
 fn validate_tinysa_request(command: &TinySaRequest) -> Result<()> {
     match command {
+        TinySaRequest::PollZs407Detail { target_hz } => {
+            crate::tinysa::zs407_detail_window(*target_hz)?;
+        }
         TinySaRequest::Control(control) => crate::tinysa::validate_control_request(control)?,
         TinySaRequest::ReadSd { filename } => crate::tinysa::validate_filename(filename)?,
         TinySaRequest::ReadTrace { trace } if !(1..=4).contains(trace) => {

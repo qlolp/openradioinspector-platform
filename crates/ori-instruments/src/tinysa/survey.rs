@@ -9,6 +9,7 @@ const MIN_HZ: u64 = 100_000;
 const MAX_HZ: u64 = 6_000_000_000;
 const OVERVIEW_STEP_HZ: u64 = (MAX_HZ - MIN_HZ) / 10_000;
 const NARROW_RBW_HZ: u32 = 30_000;
+const DETAIL_STEP_HZ: u64 = 30_000;
 const FAST_RBW_HZ: u32 = 850_000;
 
 #[derive(Clone, Copy)]
@@ -75,7 +76,10 @@ impl Survey {
     /// Only a prompt-terminated, ordered subset of this exact window is
     /// eligible for one fresh scan. Never combine rows across attempts.
     pub(super) fn is_short_window(self, window: ReceiveConfig, hz: &[u64]) -> bool {
-        !hz.is_empty()
+        // The one-shot detail measurement uses a different grid and never
+        // enters the regular overview's short-window retry path.
+        window.stop_hz - window.start_hz == u64::from(window.points - 1) * self.step_hz
+            && !hz.is_empty()
             && hz.len() < window.points as usize
             && hz.windows(2).all(|pair| pair[0] < pair[1])
             && hz.iter().all(|&f| {
@@ -122,6 +126,63 @@ pub fn zs407_survey_window(
     Ok((plan.window(index), plan.windows))
 }
 
+pub(crate) fn zs407_detail_window(target_hz: u64) -> Result<ReceiveConfig> {
+    const POINTS: u32 = 161;
+    const SPAN_HZ: u64 = (POINTS - 1) as u64 * DETAIL_STEP_HZ;
+    if !(MIN_HZ..=MAX_HZ).contains(&target_hz) {
+        return Err(InstrumentError::InvalidRequest(
+            "detail target outside the ZS407 overview".into(),
+        ));
+    }
+    let start_hz = target_hz
+        .saturating_sub(SPAN_HZ / 2)
+        .clamp(MIN_HZ, MAX_HZ - SPAN_HZ);
+    Ok(ReceiveConfig {
+        start_hz,
+        stop_hz: start_hz + SPAN_HZ,
+        points: POINTS,
+        rbw_hz: NARROW_RBW_HZ,
+    })
+}
+
+fn valid_detail(sample: &SpectrumSample, target_hz: u64, config: ReceiveConfig) -> bool {
+    sample.kind == SpectrumKind::RawSpectrum
+        && sample.level_unit == "dBm"
+        && sample.interval.started_at <= sample.interval.ended_at
+        && sample.frequencies_hz.len() == config.points as usize
+        && sample.levels.len() == sample.frequencies_hz.len()
+        && sample.levels.iter().all(|v| (-400.0..=200.0).contains(v))
+        && sample
+            .frequencies_hz
+            .iter()
+            .enumerate()
+            .all(|(i, &hz)| hz == config.start_hz + i as u64 * DETAIL_STEP_HZ)
+        && sample.settings
+            == json!({
+                "target_hz":target_hz, "rbw_requested_hz":config.rbw_hz, "rbw_applied_state":"unknown",
+                "instrument_settings":{
+                    "start_hz":config.start_hz, "stop_hz":config.stop_hz,
+                    "points":config.points, "rbw_hz":config.rbw_hz, "ultra":true,
+                    "lna":false, "attenuation_db":"auto", "calculation":"off"
+                }
+            })
+}
+
+/// Validate and project a fresh detail scan for nesting in the overview record.
+/// The parent supplies event association and checks the ordering of both intervals.
+pub fn zs407_detail_settings(sample: &SpectrumSample, target_hz: u64) -> Option<Value> {
+    let config = zs407_detail_window(target_hz).ok()?;
+    valid_detail(sample, target_hz, config).then(|| {
+        json!({
+            "interval":sample.interval, "level_unit":sample.level_unit,
+            "frequencies_hz":sample.frequencies_hz, "levels":sample.levels,
+            "instrument_settings":sample.settings["instrument_settings"],
+            "rbw_requested_hz":sample.settings["rbw_requested_hz"],
+            "rbw_applied_state":sample.settings["rbw_applied_state"]
+        })
+    })
+}
+
 impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
     /// One acknowledged input path for the entire plan. Ultra requires the
     /// operator's explicit selection; no unlock or control mode is attempted.
@@ -163,6 +224,58 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             after_pass,
         });
         Ok(self)
+    }
+
+    /// One supplemental measurement on the already verified overview input.
+    /// Keep the overview cursor and priority schedule unchanged. No additional
+    /// visit is credited to the overview and no raw identity is returned.
+    pub async fn poll_zs407_detail(&mut self, target_hz: u64) -> Result<SpectrumSample> {
+        let config = zs407_detail_window(target_hz)?;
+        if self.receive_profile != ZS407_RECEIVE_PROFILE
+            || self
+                .survey
+                .is_none_or(|plan| plan.step_hz != OVERVIEW_STEP_HZ)
+        {
+            return Err(InstrumentError::InvalidRequest(
+                "detail requires a full ZS407 overview".into(),
+            ));
+        }
+        self.require_input()?;
+        // Unexpected RBW replies may contain free-form text from the instrument.
+        let safe_error = |error| match error {
+            InstrumentError::Rejected(_) => {
+                InstrumentError::Rejected("ZS407 detail RBW change rejected".into())
+            }
+            other => other,
+        };
+        let previous = self.receive;
+        let settings = self.settings.clone();
+        let cursor = self.sequence;
+        let result = self.poll_window(config, false).await;
+        self.sequence = cursor;
+        let mut sample = match result {
+            Ok(sample) => sample,
+            Err(error) => return self.failed(safe_error(error)),
+        };
+        sample.settings = json!({
+            "target_hz":target_hz,
+            "instrument_settings":sample.settings["instrument_settings"],
+            "rbw_requested_hz":sample.settings["rbw_requested_hz"],
+            "rbw_applied_state":sample.settings["rbw_applied_state"]
+        });
+        if !valid_detail(&sample, target_hz, config) {
+            return self.failed(InstrumentError::Protocol(
+                "invalid ZS407 detail measurement".into(),
+            ));
+        }
+        // Do not publish the new sample or restore the cached settings until
+        // the device has acknowledged the return to the overview bandwidth.
+        if let Err(error) = self.ack(&format!("rbw {}", previous.rbw_hz / 1000)).await {
+            return self.failed(safe_error(error));
+        }
+        self.receive = previous;
+        self.settings = settings;
+        Ok(sample)
     }
 
     async fn checked_survey_window(&mut self, plan: Survey, index: u64) -> Result<SpectrumSample> {

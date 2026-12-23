@@ -18,7 +18,7 @@ pub(super) struct Config {
     site: String,
     reference: String,
     pub(super) reuse: bool,
-    rules: Vec<Rule>,
+    pub(super) rules: Vec<Rule>,
     pub(super) priority_hz: Option<u64>,
 }
 
