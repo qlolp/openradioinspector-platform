@@ -103,6 +103,9 @@ pub(super) fn validate_plan(value: &Value, ultra: bool) -> Result<WatchPlan, Str
             return Err("Начало полосы должно быть ниже конца".into());
         }
         let points = integer_hz(&band["points"], 2, 450, "points")? as u32;
+        if stop_hz - start_hz < u64::from(points - 1) {
+            return Err("Полоса уже, чем число точек развёртки".into());
+        }
         let rbw_hz = band["rbw_hz"]
             .as_u64()
             .filter(|value| RBW.contains(value))
@@ -615,6 +618,8 @@ mod tests {
         assert!(validate_plan(&json!({"bands":[{"name":"x","start_hz":1,"stop_hz":2,"rbw_hz":10000,"points":9}], "output_enabled": true}), false).is_err());
         let mut plan = plan().to_json();
         plan["bands"][0]["stop_hz"] = json!(7_000_000_000u64);
+        assert!(validate_plan(&plan, false).is_err());
+        plan["bands"][0]["stop_hz"] = json!(100_000_007u64);
         assert!(validate_plan(&plan, false).is_err());
     }
 }

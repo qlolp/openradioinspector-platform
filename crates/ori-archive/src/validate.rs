@@ -147,7 +147,7 @@ pub(crate) fn format_original_times(value: &mut Value) {
                     && let Ok(formatted) = format_time(stamp)
                 {
                     *item = json!(formatted);
-                } else {
+                } else if !matches!(key.as_str(), "settings" | "metadata") {
                     format_original_times(item);
                 }
             }
