@@ -13,7 +13,8 @@ use crate::period::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
-use std::collections::HashSet;
+use std::cmp::Ordering;
+use std::collections::{BinaryHeap, HashSet};
 use unicode_general_category::{GeneralCategory, get_general_category};
 use unicode_normalization::UnicodeNormalization;
 
@@ -30,6 +31,15 @@ pub const MAX_FREQUENCY_HZ: i64 = 9_007_199_254_740_991;
 pub const MAX_MASK_BYTES: usize = 65_536;
 pub const MAX_MASK_VERTICES: usize = 128;
 pub const MAX_REFERENCE_NAME_LENGTH: usize = 80;
+
+type PeriodFinish = (
+    PeriodConditions,
+    Vec<Value>,
+    Value,
+    Value,
+    Option<Value>,
+    String,
+);
 
 const MASK_FORMAT: &str = "openradioinspector-spectral-mask";
 const ORDER: &str = "Свипы периода должны идти в порядке времени начала";
@@ -162,6 +172,34 @@ struct KeptRegion {
     ordinal: usize,
 }
 
+#[derive(Clone)]
+struct RankedRegion(KeptRegion);
+
+impl PartialEq for RankedRegion {
+    fn eq(&self, other: &Self) -> bool {
+        self.0.points == other.0.points && self.0.ordinal == other.0.ordinal
+    }
+}
+
+impl Eq for RankedRegion {}
+
+impl PartialOrd for RankedRegion {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RankedRegion {
+    fn cmp(&self, other: &Self) -> Ordering {
+        // The heap gives up the narrowest region first and, among equals, the later one.
+        other
+            .0
+            .points
+            .cmp(&self.0.points)
+            .then(self.0.ordinal.cmp(&other.0.ordinal))
+    }
+}
+
 struct ActiveRun {
     grid: Vec<i64>,
     started_at: String,
@@ -192,7 +230,7 @@ struct Builder {
     record: Sha256,
     runs: Vec<Value>,
     run: Option<ActiveRun>,
-    kept: Vec<KeptRegion>,
+    kept: BinaryHeap<RankedRegion>,
     count: usize,
     points: usize,
     peak: Option<KeptRegion>,
@@ -207,10 +245,8 @@ struct SweepMeta {
 }
 
 fn exact6(value: f64) -> f64 {
-    // Python `round(value, 6)` is ties-to-even on the scaled decimal.
-    let scaled = value * 1_000_000.0;
-    let rounded = scaled.round_ties_even();
-    rounded / 1_000_000.0
+    // Python `round(value, 6)` rounds the original float, not `value * 1e6`.
+    format!("{value:.6}").parse().expect("six-decimal level")
 }
 
 fn median(values: &[f64]) -> f64 {
@@ -338,20 +374,25 @@ fn relative_kernel(
     let window = window_points as usize;
     let mut baseline = vec![0.0; points];
     if points >= window {
-        for idx in 0..radius {
-            baseline[idx] = median(&item.levels[0..idx + radius + 1]);
+        for (idx, slot) in baseline.iter_mut().enumerate().take(radius) {
+            *slot = median(&item.levels[0..idx + radius + 1]);
         }
-        for idx in radius..points - radius {
-            baseline[idx] = median(&item.levels[idx - radius..idx + radius + 1]);
+        for (idx, slot) in baseline
+            .iter_mut()
+            .enumerate()
+            .take(points - radius)
+            .skip(radius)
+        {
+            *slot = median(&item.levels[idx - radius..idx + radius + 1]);
         }
-        for idx in points - radius..points {
-            baseline[idx] = median(&item.levels[idx - radius..points]);
+        for (idx, slot) in baseline.iter_mut().enumerate().skip(points - radius) {
+            *slot = median(&item.levels[idx - radius..points]);
         }
     } else {
-        for idx in 0..points {
+        for (idx, slot) in baseline.iter_mut().enumerate() {
             let start = idx.saturating_sub(radius);
             let end = (idx + radius + 1).min(points);
-            baseline[idx] = median(&item.levels[start..end]);
+            *slot = median(&item.levels[start..end]);
         }
     }
     let threshold: Vec<f64> = baseline.iter().map(|level| level + margin_db).collect();
@@ -581,7 +622,7 @@ impl Builder {
             record: Sha256::new(),
             runs: Vec::new(),
             run: None,
-            kept: Vec::new(),
+            kept: BinaryHeap::new(),
             count: 0,
             points: 0,
             peak: None,
@@ -619,16 +660,9 @@ impl Builder {
             {
                 self.peak = Some(entry.clone());
             }
-            self.kept.push(entry);
+            self.kept.push(RankedRegion(entry));
             if self.kept.len() > MAX_KEPT_REGIONS {
-                let worst = self
-                    .kept
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, entry)| (entry.points, std::cmp::Reverse(entry.ordinal)))
-                    .map(|(index, _)| index)
-                    .expect("kept region");
-                self.kept.remove(worst);
+                self.kept.pop();
             }
         }
     }
@@ -692,17 +726,7 @@ impl Builder {
         until: Option<&str>,
         boundary: u64,
         no_sweeps: &str,
-    ) -> Result<
-        (
-            PeriodConditions,
-            Vec<Value>,
-            Value,
-            Value,
-            Option<Value>,
-            String,
-        ),
-        String,
-    > {
+    ) -> Result<PeriodFinish, String> {
         self.close();
         let Some(first) = self.first else {
             return Err(no_sweeps.to_owned());
@@ -758,7 +782,8 @@ impl Builder {
             "regions": self.count,
             "region_points": self.points,
         });
-        self.kept.sort_by(|left, right| {
+        let mut kept: Vec<KeptRegion> = self.kept.into_iter().map(|entry| entry.0).collect();
+        kept.sort_by(|left, right| {
             right
                 .points
                 .cmp(&left.points)
@@ -766,8 +791,8 @@ impl Builder {
         });
         let regions = json!({
             "count": self.count,
-            "kept": self.kept.len(),
-            "list": self.kept,
+            "kept": kept.len(),
+            "list": kept,
         });
         let peak = self
             .peak
@@ -1742,4 +1767,16 @@ pub fn render_mask(period: &Value, mask: &Value) -> Result<String, String> {
         "Описывает, где за период уровень стоял выше линии маски — пределов, заданных по частотам. Это не заключение об отсутствии устройств.",
         &conditions_text(&conditions, &tail),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::exact6;
+
+    #[test]
+    fn exact6_matches_python_round_on_a_decimal_halfway_boundary() {
+        assert_eq!(exact6(80.1234565), 80.123457);
+        assert_eq!(exact6(-80.1234565), -80.123457);
+        assert_eq!(exact6(1.2000000000000028), 1.2);
+    }
 }
