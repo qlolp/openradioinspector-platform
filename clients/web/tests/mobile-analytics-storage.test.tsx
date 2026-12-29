@@ -247,6 +247,48 @@ describe('StorageOptimizerCard & SessionAnalyticsPanel', () => {
           },
         };
       }
+      if (path === '/api/v1/sessions/sess-1/relative-period') {
+        return {
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          data: {
+            source: {
+              session_id: 'sess-1',
+              stream_id: 'tinysa:primary',
+              sweeps: 120,
+              record_sha256: 'abc123record',
+            },
+            window_points: 21,
+            margin_db: 6,
+            relative: {
+              method: 'archive_relative_threshold_period',
+              registered: { exceeding_samples: 12, samples: 360 },
+              conditions: { sweeps: 120, runs: 1 },
+            },
+          },
+        };
+      }
+      if (path === '/api/v1/sessions/sess-1/mask-period') {
+        return {
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          data: {
+            source: {
+              session_id: 'sess-1',
+              stream_id: 'tinysa:primary',
+              sweeps: 120,
+              record_sha256: 'abc123record',
+              mask_sha256: 'maskhash',
+            },
+            mask: { name: 'Lab' },
+            period: {
+              method: 'archive_spectral_mask_period',
+              registered: { exceeding_samples: 4, samples: 360 },
+              conditions: { sweeps: 120, runs: 1 },
+            },
+          },
+        };
+      }
       expect(path).toBe('/api/v1/sessions/sess-1/period-conclusion');
       return {
         contract: 'openradioinspector-platform',
@@ -320,6 +362,26 @@ describe('StorageOptimizerCard & SessionAnalyticsPanel', () => {
       await act(async () => periodBtn.click());
       expect(element.querySelector('[data-testid="period-results"]')?.textContent).toContain(
         '37 / 12000',
+      );
+
+      const relativeTab = tabs.find((b) => b.textContent?.includes('Relative threshold'))!;
+      await act(async () => relativeTab.click());
+      const relativeBtn = element.querySelector(
+        '[data-testid="compute-relative-btn"]',
+      ) as HTMLButtonElement;
+      await act(async () => relativeBtn.click());
+      expect(element.querySelector('[data-testid="relative-results"]')?.textContent).toContain(
+        '12 / 360',
+      );
+
+      const maskTab = tabs.find((b) => b.textContent?.includes('Spectral mask'))!;
+      await act(async () => maskTab.click());
+      const maskBtn = element.querySelector(
+        '[data-testid="compute-mask-btn"]',
+      ) as HTMLButtonElement;
+      await act(async () => maskBtn.click());
+      expect(element.querySelector('[data-testid="mask-results"]')?.textContent).toContain(
+        '4 / 360',
       );
     } finally {
       await act(async () => root.unmount());

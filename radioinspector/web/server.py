@@ -114,6 +114,8 @@ _SESSION_ANALYSIS_BODY_LIMITS = {
     "observation-conclusion": MAX_CONTEXT_REQUEST_BYTES,
     "session-journal": MAX_CONTEXT_REQUEST_BYTES,
     "period-conclusion": MAX_CONTEXT_REQUEST_BYTES,
+    "relative-period": MAX_CONTEXT_REQUEST_BYTES,
+    "mask-period": MAX_MASK_REQUEST_BYTES,
     "candidate-dossier": MAX_CONTEXT_REQUEST_BYTES,
     "archive-baseline": MAX_CONTEXT_REQUEST_BYTES,
     "candidate-frequency-rounding": MAX_ROUNDING_REQUEST_BYTES,
@@ -1413,6 +1415,7 @@ class Handler(BaseHTTPRequestHandler):
                 and parts[4] in (
                     "sweep-context", "sweep-occupancy", "sweep-intercept",
                     "observation-conclusion", "session-journal", "period-conclusion",
+                    "relative-period", "mask-period",
                     "candidate-dossier", "archive-baseline",
                 )
             ):
@@ -1422,6 +1425,8 @@ class Handler(BaseHTTPRequestHandler):
                     else self.sessions.observation_conclusion if parts[4] == "observation-conclusion"
                     else self.sessions.session_journal if parts[4] == "session-journal"
                     else self.sessions.period_conclusion if parts[4] == "period-conclusion"
+                    else self.sessions.relative_period if parts[4] == "relative-period"
+                    else self.sessions.mask_period if parts[4] == "mask-period"
                     else self.sessions.candidate_dossier if parts[4] == "candidate-dossier"
                     else self.sessions.archive_baseline if parts[4] == "archive-baseline"
                     else self.sessions.sweep_context

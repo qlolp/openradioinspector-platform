@@ -265,6 +265,14 @@
     },
     {
       "method": "POST",
+      "path": "/api/v1/sessions/{id}/relative-period"
+    },
+    {
+      "method": "POST",
+      "path": "/api/v1/sessions/{id}/mask-period"
+    },
+    {
+      "method": "POST",
       "path": "/api/v1/sessions/{id}/candidate-dossier"
     },
     {
@@ -905,8 +913,8 @@
       "radioinspector/tinysa/api.py": "15e75bd770642e7f408ddc62c1c0a9c343fe386a565ef22f7dd2f0b6f2324b87",
       "radioinspector/web/event_streams.py": "d5a0e4199b2812ad641cca0fadbd79d33fbc2d4319c01ecb0bb2ed447cf5d07c",
       "radioinspector/web/frequency_routes.py": "acf61aaaf17968e454fa7e1e50f0dc7ed314e8fa56a122c5e240b2f4718485ed",
-      "radioinspector/web/openapi.py": "6b6d1aed002a3f04b369e7dfd1c55bdf759cb4bb2969c0a74a120c620d5b4af9",
-      "radioinspector/web/server.py": "4e4e963c5957c4fdad197950577725ace41b7d4159c33a9791a21a85b2dc3700"
+      "radioinspector/web/openapi.py": "e3bf7ad0cda73d339e8a331b400b25fc7cc75a80455b8298c00b97f44d65bf84",
+      "radioinspector/web/server.py": "068a88cdde3a8e9b563a0848c363685debf77ee8bfecd6ae8367ae19e5ec677a"
     }
   }
 }

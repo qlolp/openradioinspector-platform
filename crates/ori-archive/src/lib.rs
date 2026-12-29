@@ -20,6 +20,7 @@ mod json;
 mod model;
 mod outbox;
 mod panorama_events;
+mod period_analytics;
 mod period_conclusion;
 mod queries;
 mod query_indexes;
