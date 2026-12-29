@@ -167,6 +167,33 @@ class _FastMaskKernel:
         }
 
 
+def validate_mask_request(payload) -> tuple:
+    """Validate a read-only mask-period HTTP request."""
+    from .contracts import format_time
+
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос маски за период')
+    if 'mask' not in payload or not set(payload) <= {'stream_id', 'from', 'until', 'mask'}:
+        raise ValueError('Запрос маски за период принимает mask и необязательные stream_id, from, until')
+    mask = checked_mask(payload['mask'])
+    stream_id = payload.get('stream_id')
+    if stream_id is not None:
+        if not isinstance(stream_id, str) or not stream_id.strip() or len(stream_id) > 128:
+            raise ValueError('stream_id должен быть непустой строкой до 128 символов или null')
+    raw_from, raw_until = payload.get('from'), payload.get('until')
+    if raw_from is not None and not isinstance(raw_from, str):
+        raise ValueError('время начала периода должно быть ISO-строкой')
+    if raw_until is not None and not isinstance(raw_until, str):
+        raise ValueError('время конца периода должно быть ISO-строкой')
+    begin, end = period_bounds(raw_from, raw_until)
+    return (
+        stream_id,
+        None if begin is None else format_time(begin),
+        None if end is None else format_time(end),
+        mask,
+    )
+
+
 def build_mask(items, mask, *, start=None, until=None, boundary=None) -> dict:
     """Consume the sweeps of a period as ``archive_reader.period`` yields them; return what they show against ``mask``.
 
