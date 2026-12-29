@@ -445,6 +445,8 @@ pub enum TinySaControl {
     },
     ApplyReceivePreset(ReceivePreset),
     ConfigureReceive(ReceiveAdjustment),
+    /// Prepare reproducible ordinary input for background spectrum watch.
+    ArmWatch,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]

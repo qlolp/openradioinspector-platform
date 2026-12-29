@@ -152,6 +152,21 @@ pub fn plan_operation(operation: &Operation, state: &TinySaState) -> Result<Exec
             revision_effect = RevisionEffect::AdvanceAfterAcknowledgement;
             control(TinySaControl::GeneratorSweep(config.clone()))
         }
+        Operation::WatchStart { .. } => {
+            if state.control_mode != ControlMode::Monitoring
+                || state.device_mode != DeviceMode::Input
+            {
+                return Err(ControlError::Conflict(
+                    "receive configuration requires monitoring input",
+                ));
+            }
+            revision_effect = RevisionEffect::AdvanceAfterAcknowledgement;
+            control(TinySaControl::ArmWatch)
+        }
+        Operation::WatchStop => {
+            revision_effect = RevisionEffect::AdvanceAfterAcknowledgement;
+            TinySaRequest::State
+        }
         Operation::LeaseRenew
         | Operation::ServiceGuide { .. }
         | Operation::PresetExport
@@ -216,5 +231,5 @@ pub fn status_from_tinysa(state: &TinySaState, connection: &str, revision: u64) 
     {
         sweep.insert("confirm".into(), confirmed);
     }
-    json!({"mode":state.control_mode,"profile":ori_instruments::CONTROL_PROFILE,"revision":revision,"connection_id":connection,"settings_complete":false,"profile_verified":state.control_profile_verified,"settings":settings,"settings_source":state.settings_source,"settings_readback":state.settings_readback,"lease_active":false,"lease_seconds":0,"device_mode":state.device_mode,"device_mode_readback":state.device_mode_readback,"generator_output_readback":state.generator_output_readback,"hardware_validation":state.hardware_validation,"restart_required":state.restart_required})
+    json!({"mode":state.control_mode,"profile":ori_instruments::CONTROL_PROFILE,"revision":revision,"connection_id":connection,"settings_complete":false,"profile_verified":state.control_profile_verified,"settings":settings,"settings_source":state.settings_source,"settings_readback":state.settings_readback,"lease_active":false,"lease_seconds":0,"device_mode":state.device_mode,"device_mode_readback":state.device_mode_readback,"generator_output_readback":state.generator_output_readback,"hardware_validation":state.hardware_validation,"restart_required":state.restart_required,"watch":null,"watch_band":null})
 }

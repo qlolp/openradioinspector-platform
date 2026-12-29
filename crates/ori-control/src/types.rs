@@ -222,6 +222,7 @@ operations! {
     Marker => "marker", Measurement => "measurement", PresetExport => "preset.export",
     PresetImport => "preset.import", SelfTest => "selftest.start", GeneratorSweep => "generator.sweep",
     OutputOff => "output.off", AudioInputs => "audio.inputs", AudioCapture => "audio.capture",
+    WatchStart => "watch.start", WatchStop => "watch.stop",
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InstrumentFamily {
@@ -340,6 +341,8 @@ pub enum Operation {
     OutputOff,
     AudioInputs,
     AudioCapture(AudioParameters),
+    WatchStart { document: String },
+    WatchStop,
 }
 impl Operation {
     pub const fn kind(&self) -> OperationKind {
@@ -374,6 +377,8 @@ impl Operation {
             Self::OutputOff => OperationKind::OutputOff,
             Self::AudioInputs => OperationKind::AudioInputs,
             Self::AudioCapture(_) => OperationKind::AudioCapture,
+            Self::WatchStart { .. } => OperationKind::WatchStart,
+            Self::WatchStop => OperationKind::WatchStop,
         }
     }
     pub const fn priority(&self) -> ExecutionPriority {
@@ -428,6 +433,8 @@ pub struct ExecutionOutcome {
     pub status: Value,
     pub steps: Vec<ExecutedStep>,
     pub interval: OperationInterval,
+    /// Previous watch status captured before `watch.stop`, if any.
+    pub watch_journal: Option<Value>,
 }
 pub struct CancellationRequest {
     pub operation_id: String,

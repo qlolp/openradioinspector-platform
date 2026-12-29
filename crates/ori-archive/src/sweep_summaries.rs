@@ -65,8 +65,8 @@ pub(crate) fn read(db: &Connection, row: &Row<'_>) -> Result<Value> {
         return Ok(json!({
             "id":id, "session_id":row.get::<_,String>("session_id")?,
             "stream_id":row.get::<_,String>("stream_id")?, "level_unit":row.get::<_,String>("level_unit")?,
-            "interval":{"started_at":validate::utc(&row.get::<_,String>("started_at")?)?,
-                        "ended_at":validate::utc(&row.get::<_,String>("ended_at")?)?},
+            "interval":{"started_at":validate::format_time(&row.get::<_,String>("started_at")?)?,
+                        "ended_at":validate::format_time(&row.get::<_,String>("ended_at")?)?},
             "point_count":count, "min_frequency_hz":row.get::<_,i64>("min_hz")?,
             "max_frequency_hz":row.get::<_,i64>("max_hz")?, "peak_frequency_hz":row.get::<_,i64>("peak_hz")?,
             "peak_level":level
@@ -74,6 +74,7 @@ pub(crate) fn read(db: &Connection, row: &Row<'_>) -> Result<Value> {
     }
     let mut sweep = rows::get_sweep(db, &id)?.ok_or(ArchiveError::NotFound)?;
     validate::sweep(&mut sweep)?;
+    validate::format_original_times(&mut sweep);
     let peak = Spectrum::from_validated(&sweep);
     Ok(json!({
         "id":id, "session_id":sweep["session_id"], "stream_id":sweep["stream_id"],

@@ -269,6 +269,39 @@ pub(crate) async fn prepare(
             let inputs = executor.audio_inputs().await?;
             result = json!({"available":!inputs.inputs.is_empty(),"devices":inputs.inputs.into_iter().map(|v|json!({"index":v.id,"name":v.label,"input_channels":v.channels,"default_sample_rate_hz":v.default_sample_rate_hz})).collect::<Vec<_>>(),"reason":null,"source":"analog_input","usb_pcm":false});
         }
+        Operation::WatchStart { .. } => {
+            let payload = to_json_vec(&json!({
+                "transition": "started",
+                "run_id": status["watch"]["run_id"],
+                "plan": outcome.watch_journal.clone().unwrap_or(Value::Null),
+            }))
+            .map_err(|_| ControlError::Invalid("invalid spectrum watch journal"))?;
+            let mut metadata = provenance(&status, revision, &outcome.interval, "host_control");
+            metadata["event_type"] = json!("spectrum_watch_lifecycle");
+            make(
+                ArtifactKind::Diagnostic,
+                "application/json",
+                "spectrum-watch-start.json",
+                payload,
+                metadata,
+            )?;
+        }
+        Operation::WatchStop => {
+            let payload = to_json_vec(&json!({
+                "transition": "stopped",
+                "watch": outcome.watch_journal.clone().unwrap_or(Value::Null),
+            }))
+            .map_err(|_| ControlError::Invalid("invalid spectrum watch journal"))?;
+            let mut metadata = provenance(&status, revision, &outcome.interval, "host_control");
+            metadata["event_type"] = json!("spectrum_watch_lifecycle");
+            make(
+                ArtifactKind::Diagnostic,
+                "application/json",
+                "spectrum-watch-stop.json",
+                payload,
+                metadata,
+            )?;
+        }
         Operation::AudioCapture(parameters) => {
             check().map_err(|_| ControlError::Denied)?;
             let acknowledged_state = replies
@@ -314,19 +347,8 @@ pub(crate) async fn prepare(
     })
 }
 pub fn catalog() -> Value {
-    let mut catalog = parse_json_value(include_bytes!("resources/capabilities.json"), 1024 * 1024)
-        .expect("versioned Python catalog");
-    catalog["operations"]["receive.configure"] = json!({
-        "label":"Приёмный диапазон и RBW",
-        "fields":{
-            "start_hz":{"label":"Начало, Гц","type":"integer","default":88000000,"min":100000,"max":6000000000u64},
-            "stop_hz":{"label":"Конец, Гц","type":"integer","default":108000000,"min":100000,"max":6000000000u64},
-            "points":{"label":"Точек","type":"integer","default":201,"min":2,"max":450},
-            "rbw_hz":{"label":"RBW, Гц","type":"choice","choices":[200,1000,3000,10000,30000,100000,300000,600000,850000],"default":30000}
-        },
-        "continuous_zero_span":false
-    });
-    catalog
+    parse_json_value(include_bytes!("resources/capabilities.json"), 1024 * 1024)
+        .expect("versioned Python catalog")
 }
 pub fn service_guide(name: &str) -> Result<Value> {
     let guides = parse_json_value(include_bytes!("resources/guides.json"), 1024 * 1024)

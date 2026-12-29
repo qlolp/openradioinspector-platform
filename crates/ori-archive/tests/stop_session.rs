@@ -7,6 +7,8 @@ async fn receipt_budget_counts_exact_utf8_bytes_and_keeps_the_durable_event() {
     let payload = json!({"annotation":"Радио\n\"A\"", "levels":[-0.0, -88.125]});
     let expected = json!({"sequence":1,"event_type":"annotation","occurred_at":stamp,
         "session_id":null,"payload":payload});
+    let read_back = json!({"sequence":1,"event_type":"annotation","occurred_at":"2026-01-01T00:00:00Z",
+        "session_id":null,"payload":payload});
     let length = serde_json::to_vec(&expected).unwrap().len();
     for budget in [length - 1, length] {
         let dir = tempfile::tempdir().unwrap();
@@ -31,7 +33,7 @@ async fn receipt_budget_counts_exact_utf8_bytes_and_keeps_the_durable_event() {
         assert_eq!(result.last_sequence, Some(1));
         archive.close().await.unwrap();
         let reader = Archive::open(ArchiveConfig::new(&path)).unwrap();
-        assert_eq!(reader.events(0, 1).await.unwrap(), vec![expected.clone()]);
+        assert_eq!(reader.events(0, 1).await.unwrap(), vec![read_back.clone()]);
         reader.close().await.unwrap();
     }
 }

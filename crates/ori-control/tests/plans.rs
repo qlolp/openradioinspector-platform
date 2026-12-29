@@ -45,6 +45,9 @@ fn typed_plans_reuse_existing_registry_and_do_not_resume_or_enable_rf_implicitly
             OperationKind::LeaseAcquire => json!({"acknowledge_rf":true}),
             OperationKind::Setting => json!({"name":"lna","value":false}),
             OperationKind::ReceiveConfigure => json!({"lna":false}),
+            OperationKind::WatchStart => {
+                json!({"document":"{\"bands\":[{\"name\":\"FM\",\"start_hz\":88000000,\"stop_hz\":108000000,\"rbw_hz\":30000,\"points\":201}]}"})
+            }
             OperationKind::Touch => json!({"x":0,"y":0}),
             OperationKind::Keypad => json!({"text":"100M"}),
             OperationKind::SdDelete => json!({"confirm_delete":true}),

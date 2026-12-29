@@ -712,7 +712,7 @@ async fn until_cutoff_drains_a_dispatched_rx_and_archives_its_original() {
                 .into_iter()
                 .find(|w| w.stream_id == stream)
                 .unwrap();
-            if worker.stopping == Some(true) || !worker.alive {
+            if worker.stopping || !worker.alive {
                 break;
             }
             tokio::task::yield_now().await;
