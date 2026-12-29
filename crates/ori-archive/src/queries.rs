@@ -159,9 +159,11 @@ fn context_sources(
     }
     let mut remaining = maximum;
     charge(&anchor, &mut remaining)?;
-    let stamp = anchor["interval"]["started_at"]
-        .as_str()
-        .ok_or_else(|| error::invalid("context timestamp"))?;
+    let stamp = validate::utc(
+        anchor["interval"]["started_at"]
+            .as_str()
+            .ok_or_else(|| error::invalid("context timestamp"))?,
+    )?;
     let stream = anchor["stream_id"]
         .as_str()
         .ok_or_else(|| error::invalid("context stream"))?;
@@ -483,10 +485,11 @@ fn query_sweeps_with_budget<T>(
         charge(&value, remaining)?;
         if items.len() < query.limit {
             last = Some(MeasurementCursor {
-                started_at: value["interval"]["started_at"]
-                    .as_str()
-                    .expect("decoded timestamp")
-                    .into(),
+                started_at: validate::utc(
+                    value["interval"]["started_at"]
+                        .as_str()
+                        .expect("decoded timestamp"),
+                )?,
                 id: value["id"].as_str().expect("decoded ID").into(),
             });
             items.push(encode(value)?);
@@ -756,10 +759,17 @@ impl Archive {
                     )?;
                 }
                 let next_cursor = if more {
-                    items.last().map(|value| MeasurementCursor {
-                        started_at: value["interval"]["started_at"].as_str().unwrap().into(),
-                        id: value["id"].as_str().unwrap().into(),
-                    })
+                    items
+                        .last()
+                        .map(|value| -> Result<MeasurementCursor> {
+                            Ok(MeasurementCursor {
+                                started_at: validate::utc(
+                                    value["interval"]["started_at"].as_str().unwrap(),
+                                )?,
+                                id: value["id"].as_str().unwrap().into(),
+                            })
+                        })
+                        .transpose()?
                 } else {
                     None
                 };

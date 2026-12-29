@@ -77,16 +77,19 @@ pub fn validate_period_request(payload: &Value) -> Result<PeriodRequest, String>
     let Some(obj) = payload.as_object() else {
         return Err("Некорректный запрос заключения за период".to_owned());
     };
-    for key in obj.keys() {
-        if !matches!(
-            key.as_str(),
-            "stream_id" | "from" | "until" | "threshold_dbm" | "durations_seconds"
-        ) {
-            return Err(
-                "Запрос заключения за период принимает threshold_dbm, durations_seconds и необязательные stream_id, from, until"
-                    .to_owned(),
-            );
-        }
+    let required = ["threshold_dbm", "durations_seconds"];
+    if required.iter().any(|key| !obj.contains_key(*key))
+        || obj.keys().any(|key| {
+            !matches!(
+                key.as_str(),
+                "stream_id" | "from" | "until" | "threshold_dbm" | "durations_seconds"
+            )
+        })
+    {
+        return Err(
+            "Запрос заключения за период принимает threshold_dbm, durations_seconds и необязательные stream_id, from, until"
+                .to_owned(),
+        );
     }
     let Some(thr_val) = obj.get("threshold_dbm") else {
         return Err("Для заключения за период нужен порог dBm".to_owned());
