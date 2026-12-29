@@ -1,8 +1,8 @@
 # Rust monitoring guard
 
-The Rust candidate ports the existing Python monitoring domain. Python remains
-the authority for `robust-city-v1` detector behavior and monitoring-v4 records;
-this work does not switch the default core or establish hardware acceptance.
+The Rust core ports the existing Python monitoring domain. Python remains the
+oracle for `robust-city-v1` detector behavior and monitoring-v4 records.
+Hardware acceptance remains open.
 
 The library implements projects, operator declarations, allowed signals,
 confirmed baselines, legacy cadence, analysis/dispositions, preflight/storage

@@ -2,8 +2,10 @@
 
 `crates/ori-runtime` is a standalone Rust 2024 library and foreground
 `ori-supervisor` executable. The primary deployment is Pi/Linux. Nothing in
-`deploy/` installs or starts itself. The legacy Python default remains available;
-these templates require the backend IPC integration described below before use.
+`deploy/` installs or starts itself. The default measurement core is `ori-core`.
+The legacy Python server remains an explicit fallback and must not write the
+same archive while Rust owns it. These templates require the backend IPC
+integration described below before use.
 
 Implemented and verified with synthetic child processes, temporary files,
 loopback sockets, and temporary TLS keys on Linux x86_64. This establishes no
