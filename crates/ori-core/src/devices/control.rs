@@ -838,6 +838,9 @@ impl Worker {
                 ));
             }
             let watch_plan = if let Operation::WatchStart { document } = &request.operation {
+                if self.control.paused() {
+                    return Err(ControlError::Conflict("acquisition is paused"));
+                }
                 if self.control.watch_running() {
                     return Err(ControlError::Conflict("stop spectrum watch first"));
                 }

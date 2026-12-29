@@ -1950,6 +1950,7 @@ impl Worker {
             .result()
             .await?;
         self.control.set_watch_band(index);
+        self.control.refresh(self.native.as_ref());
         Ok(())
     }
     async fn after_watch_sweep(&self, source: &Value) -> DeviceResult<()> {
