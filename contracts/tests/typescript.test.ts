@@ -70,7 +70,11 @@ test('runtime backend and request feature selection fails closed', () => {
     assert.deepEqual(runtimeOperations.find(op=>op.operation_id==='get_api_v1_events_ws')!.query,['after']);
     const ids=(backend:string,features:string[]=[],capabilities:string[]=[],request:any={})=>selectRuntimeOperations(backend,features,capabilities,request).map(op=>op.operation_id);
     assert.throws(()=>ids('unknown'));
-    assert.equal(ids('python-legacy').length,153);
+    assert.equal(ids('python-legacy').length,155);
+    assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_relative_period'));
+    assert.ok(ids('rust-candidate',['relative_period']).includes('post_api_v1_sessions_id_relative_period'));
+    assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_mask_period'));
+    assert.ok(ids('rust-candidate',['mask_period']).includes('post_api_v1_sessions_id_mask_period'));
     assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_field_strength_rms_v2'));
     assert.ok(ids('rust-candidate',['field_strength_rms_v2']).includes('post_api_v1_sessions_id_field_strength_rms_v2'));
     assert.ok(!ids('rust-candidate').includes('post_api_v1_sessions_id_sweep_intercept'));

@@ -6638,6 +6638,25 @@ export const runtimeOperations = [
     ],
     "capabilities": [],
     "features": [
+      "mask_period"
+    ],
+    "max_request_bytes": 524288,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_mask_period",
+    "path": "/api/v1/sessions/{id}/mask-period",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
       "measurement_map"
     ],
     "max_request_bytes": 262144,
@@ -6946,6 +6965,25 @@ export const runtimeOperations = [
     "query": [
       "stream_id"
     ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "python-legacy",
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "relative_period"
+    ],
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "operation_id": "post_api_v1_sessions_id_relative_period",
+    "path": "/api/v1/sessions/{id}/relative-period",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
     "request_features": []
   },
   {

@@ -106,7 +106,7 @@ class OpenAPIContractTests(unittest.TestCase):
         spec = self.contract()
         for suffix in (
             'sweep-quality', 'sweep-context', 'signal-list/import',
-            'period-conclusion', 'candidate-dossier', 'archive-baseline',
+            'period-conclusion', 'relative-period', 'mask-period', 'candidate-dossier', 'archive-baseline',
         ):
             template = '/api/v1/sessions/{id}/' + suffix
             budget = spec['paths'][template]['post']['x-ori-max-request-bytes']

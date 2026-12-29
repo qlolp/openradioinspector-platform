@@ -251,6 +251,8 @@ class SessionService:
                 "observation_conclusion": True,
                 "session_journal": True,
                 "period_conclusion": True,
+                "relative_period": True,
+                "mask_period": True,
                 "candidate_dossier": True,
                 "archive_baseline": True,
                 "spectral_mask_analysis": True,
@@ -1012,6 +1014,114 @@ class SessionService:
                 "durations_seconds": conclusion["durations_seconds"],
                 "conclusion": conclusion,
             }
+
+    def relative_period(self, session_id: str, payload: dict) -> dict[str, Any]:
+        """Build a read-only relative-threshold period over one atomic archive snapshot."""
+        from .relative_period import build_relative, validate_relative_request
+
+        stream_id, start, until, window_points, margin_db = validate_relative_request(payload)
+        relative = self._read_period(
+            session_id, stream_id, start, until,
+            lambda items, boundary: build_relative(
+                items, window_points=window_points, margin_db=margin_db,
+                start=start, until=until, boundary=boundary,
+            ),
+        )
+        return {
+            "source": relative["source"],
+            "window_points": window_points,
+            "margin_db": margin_db,
+            "relative": relative,
+        }
+
+    def mask_period(self, session_id: str, payload: dict) -> dict[str, Any]:
+        """Build a read-only mask period over one atomic archive snapshot."""
+        from .mask_period import build_mask, validate_mask_request
+
+        stream_id, start, until, mask = validate_mask_request(payload)
+        period = self._read_period(
+            session_id, stream_id, start, until,
+            lambda items, boundary: build_mask(
+                items, mask, start=start, until=until, boundary=boundary,
+            ),
+        )
+        return {"source": period["source"], "mask": mask, "period": period}
+
+    def _read_period(self, session_id, stream_id, start, until, build):
+        """Read one archive period through the shared read-only reader."""
+        from . import archive_reader as ar
+        from .period_conclusion import period_bounds
+        from .report_text import plural
+        from .session_store import _archive_time, _json
+
+        if self._store is not None:
+            context_manager = (
+                ar.ArchiveReader(self._store.path)
+                if self._store.persistent
+                else ar.ArchiveReader.borrow_connection(self._store._connection)
+            )
+            lock = None if self._store.persistent else self._store._lock
+            if lock is not None:
+                lock.acquire()
+            try:
+                with context_manager as reader:
+                    if not reader.has_session(session_id):
+                        raise SessionNotFoundError(session_id)
+                    boundary = reader.boundary(session_id)
+                    return build(
+                        reader.period(
+                            session_id, boundary=boundary, stream_id=stream_id, start=start, until=until,
+                        ),
+                        boundary,
+                    )
+            finally:
+                if lock is not None:
+                    lock.release()
+
+        with self._lock:
+            self._get_locked(session_id)
+            begin, end = period_bounds(start, until)
+            begin_us = None if begin is None else ar._to_micros(begin)
+            end_us = None if end is None else ar._to_micros(end)
+            ingestion = list(self._ingestion.get((session_id, None), []))
+            boundary = ingestion[-1][0] if ingestion else 0
+            groups: dict[str, list[tuple[int, str, Sweep]]] = {}
+            for _seq, sw in ingestion:
+                if stream_id is not None and sw.stream_id != stream_id:
+                    continue
+                moment_us = ar._to_micros(sw.interval.started_at)
+                if (begin_us is None or begin_us <= moment_us) and (end_us is None or moment_us < end_us):
+                    groups.setdefault(sw.stream_id, []).append((moment_us, sw.id, sw))
+            total_sweeps = sum(len(entries) for entries in groups.values())
+            if total_sweeps > ar.MAX_PERIOD_SWEEPS:
+                raise ValueError(
+                    f"За период записано {total_sweeps} свипов, это больше {ar._with_spaces(ar.MAX_PERIOD_SWEEPS)}; "
+                    "разделите период ключами --from и --until или укажите один поток ключом --stream"
+                )
+            if stream_id is not None:
+                chosen = stream_id
+            else:
+                streams = sorted(groups)
+                if len(streams) > 1:
+                    raise ValueError(
+                        ar.SEVERAL_STREAMS.format(streams=plural(len(streams), "поток", "потока", "потоков"))
+                    )
+                chosen = streams[0] if streams else None
+            selected_sweeps = sorted(groups.get(chosen, []), key=lambda row: (row[0], row[1]))
+            if not selected_sweeps:
+                where = f"потоке {ar._shown(chosen)}" if chosen is not None else f"сеансе {ar._shown(session_id)}"
+                raise ValueError(f"В {where}{ar._in_period(start, until)} нет свипов")
+            items_list = [
+                ar.item((
+                    sw.id, sw.session_id, sw.stream_id,
+                    _archive_time(sw.interval.started_at), _archive_time(sw.interval.ended_at),
+                    json.dumps(sw.frequencies_hz, separators=(",", ":"), allow_nan=False),
+                    json.dumps(sw.levels, separators=(",", ":"), allow_nan=False),
+                    sw.level_unit, _json(sw.settings),
+                ))
+                for _us, _id, sw in selected_sweeps
+            ]
+            return build(items_list, boundary)
 
     def candidate_dossier(self, session_id: str, payload: dict) -> dict[str, Any]:
         """Build a read-only candidate frequency dossier over one atomic archive snapshot."""
