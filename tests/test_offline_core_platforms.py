@@ -11,8 +11,11 @@ from tools.release import offline_core
 
 class OfflineCoreDefaultBackend(unittest.TestCase):
     def test_default_backend_is_rust_and_python_remains_an_explicit_fallback(self):
-        release = Path("/owned/releases/0.4.0")
-        data = Path("/owned/data")
+        # Anchor at the filesystem root so the paths are absolute on Windows
+        # and short enough for the supervisor socket limit.
+        root = Path(Path.cwd().anchor) / "owned"
+        release = root / "releases" / "0.4.0"
+        data = root / "data"
         default = offline_core.backend_spec(release, data, 8770)
         fallback = offline_core.legacy_backend_spec(release, data, 8770)
         self.assertEqual(default["name"], "rust-core")
