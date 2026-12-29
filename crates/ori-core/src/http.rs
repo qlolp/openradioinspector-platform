@@ -102,7 +102,10 @@ pub(crate) fn request_limit(path: &str) -> usize {
             "v1",
             "sessions",
             _,
-            "sweep-mask-analysis" | "candidate-frequency-rounding" | "frequency-rounding",
+            "sweep-mask-analysis"
+            | "mask-period"
+            | "candidate-frequency-rounding"
+            | "frequency-rounding",
         ]
         | ["api", "v1", "sessions", _, "signal-list", "import"] => 524288,
         ["api", "v1", "sessions", _, "measurement-map"] => 262144,
@@ -120,6 +123,7 @@ pub(crate) fn request_limit(path: &str) -> usize {
             | "observation-conclusion"
             | "session-journal"
             | "period-conclusion"
+            | "relative-period"
             | "candidate-dossier"
             | "archive-baseline"
             | "sweep-quality"
@@ -251,7 +255,12 @@ async fn dispatch(
         && parts[..3] == ["api", "v1", "sessions"]
         && matches!(
             parts[4].as_str(),
-            "session-journal" | "period-conclusion" | "candidate-dossier" | "archive-baseline"
+            "session-journal"
+                | "period-conclusion"
+                | "relative-period"
+                | "mask-period"
+                | "candidate-dossier"
+                | "archive-baseline"
         );
     let references = parts.len() == 5
         && parts[..3] == ["api", "v1", "sessions"]
@@ -1051,6 +1060,8 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["duty_evidence"] = Value::Bool(archived);
     value["features"]["session_journal"] = Value::Bool(archived);
     value["features"]["period_conclusion"] = Value::Bool(archived);
+    value["features"]["relative_period"] = Value::Bool(archived);
+    value["features"]["mask_period"] = Value::Bool(archived);
     value["features"]["candidate_dossier"] = Value::Bool(archived);
     value["features"]["archive_baseline"] = Value::Bool(archived);
     value["features"]["three_source_duty"] = Value::Bool(archived);
@@ -1299,6 +1310,14 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
         ["api", "v1", "sessions", id, "period-conclusion"] => Ok(envelope(
             StatusCode::OK,
             crate::period_conclusion::read(core, id, payload).await?,
+        )),
+        ["api", "v1", "sessions", id, "relative-period"] => Ok(envelope(
+            StatusCode::OK,
+            crate::period_analytics::relative(core, id, payload).await?,
+        )),
+        ["api", "v1", "sessions", id, "mask-period"] => Ok(envelope(
+            StatusCode::OK,
+            crate::period_analytics::mask(core, id, payload).await?,
         )),
         ["api", "v1", "sessions", id, "candidate-dossier"] => Ok(envelope(
             StatusCode::OK,
