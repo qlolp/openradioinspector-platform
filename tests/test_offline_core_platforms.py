@@ -9,6 +9,24 @@ from unittest.mock import patch
 from tools.release import offline_core
 
 
+class OfflineCoreDefaultBackend(unittest.TestCase):
+    def test_default_backend_is_rust_and_python_remains_an_explicit_fallback(self):
+        release = Path("/owned/releases/0.4.0")
+        data = Path("/owned/data")
+        default = offline_core.backend_spec(release, data, 8770)
+        fallback = offline_core.legacy_backend_spec(release, data, 8770)
+        self.assertEqual(default["name"], "rust-core")
+        self.assertEqual(default["program"], str(release / "bin/ori-core"))
+        self.assertEqual(default["args"][:6], ["--mode", "live", "--data-dir", str(data), "--host", "127.0.0.1"])
+        self.assertIn("--analysis-python", default["args"])
+        self.assertIn(str(release / "runtimes/research/bin/python3"), default["args"])
+        self.assertIn("--research-best-effort", default["args"])
+        self.assertNotIn("--allow-serial", default["args"])
+        self.assertEqual(fallback["name"], "legacy-python")
+        self.assertEqual(fallback["program"], str(release / "runtimes/legacy/bin/python3"))
+        self.assertNotEqual(default["program"], fallback["program"])
+
+
 class OfflineCorePlatforms(unittest.TestCase):
     def test_unsupported_hosts_reject_before_reading_spec_or_publishing_payloads(self):
         for system in ("Windows", "Darwin"):

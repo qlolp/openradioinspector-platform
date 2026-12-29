@@ -6,9 +6,10 @@ library. Its scientific callback runs the original Python `ApplicationState`,
 There is no second implementation of their NumPy algorithms.
 
 The library does not implement HTTP, SSE transport, device access or the global
-runtime writer lease. Python remains the default application until Core wires
-and accepts this compatibility surface. This work does not change the modern
-archive/history service or convert legacy floating-point grids to integer Hz.
+runtime writer lease. `ori-core` is the default measurement core and calls the
+original Python scientific algorithms through this compatibility surface. The
+Python CLI remains available. This work does not convert legacy floating-point
+grids to integer Hz.
 
 ## Public interface and HTTP mapping
 
