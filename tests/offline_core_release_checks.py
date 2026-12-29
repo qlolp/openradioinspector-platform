@@ -236,6 +236,16 @@ class ProbeSafety(unittest.TestCase):
             self.assertEqual(result.code,0);self.assertEqual(result.stdout.decode().strip(),argument)
             self.assertFalse(marker.exists())
 
+    def test_research_worker_environment_omits_loader_and_credential_paths(self):
+        from tools.release import _offline_process as process
+        with tempfile.TemporaryDirectory(prefix='ori-offline-worker-env-') as directory:
+            env=process.worker_environment(Path(directory))
+            self.assertNotIn('LD_LIBRARY_PATH',env)
+            self.assertNotIn('PYTHONPATH',env)
+            self.assertNotIn('HOME',env)
+            self.assertNotIn('ORI_RUNTIME_CONTROL_TOKEN',env)
+            self.assertEqual(env['PYTHONNOUSERSITE'],'1')
+
     def test_output_and_timeout_limits_reap_only_the_owned_probe_group(self):
         from tools.release import _offline_process as process
         with tempfile.TemporaryDirectory(prefix='ori-offline-probe-') as directory:

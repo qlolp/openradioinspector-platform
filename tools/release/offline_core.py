@@ -568,10 +568,11 @@ except Exception:
 '''
 
 
-def _probe(argv,release,diagnostics,role=None,timeout=30):
+def _probe(argv,release,diagnostics,role=None,timeout=30,worker=False):
     with tempfile.TemporaryDirectory(prefix='ori-offline-probe-') as directory:
         cwd=Path(directory)
-        try:result=child.run(argv,cwd=cwd,env=child.environment(release,cwd,role),timeout=timeout)
+        env=child.worker_environment(cwd) if worker else child.environment(release,cwd,role)
+        try:result=child.run(argv,cwd=cwd,env=env,timeout=timeout)
         except (OSError,child.ProbeError) as error:raise ReleaseError('probe_execution_failed') from error
     return result
 
@@ -593,6 +594,12 @@ def probe_python(prefix,role,expected,diagnostics):
     except ReleaseError as error:raise ReleaseError('python_probe_failed') from error
     if result.code!=0 or not isinstance(value,dict) or value.get('ok') is not True:raise ReleaseError('python_probe_failed')
     if value.get('implementation')!='cpython' or value.get('packages')!=expected:raise ReleaseError('python_probe_failed')
+    if role=='research':
+        # The scientific worker clears the environment and does not inherit LD_LIBRARY_PATH.
+        worker=_probe([str(python),'-I','-B','-c',PYTHON_PROBE,str(prefix),role,json.dumps(expected,sort_keys=True)],release,diagnostics,role,worker=True)
+        try:worker_value=strict_json(worker.stdout)
+        except ReleaseError as error:raise ReleaseError('research_worker_environment') from error
+        if worker.code!=0 or worker_value!=value:raise ReleaseError('research_worker_environment')
     return value
 
 
@@ -779,7 +786,8 @@ def backend_spec(release,data,port):
     if not data.is_absolute() or not 1<=port<=65535:raise ReleaseError('template_parameters')
     research=release/'runtimes/research/bin/python3'
     return {'name':'rust-core','program':str(release/'bin/ori-core'),
-            'args':['--mode','live','--data-dir',str(data),'--host','127.0.0.1','--port',str(port),
+            'args':['--mode','live','--data-dir',str(data),'--task-book',str(data/'tasks.json'),
+                    '--host','127.0.0.1','--port',str(port),
                     '--analysis-python',str(research),'--research-best-effort'],
             'environment':{'LD_LIBRARY_PATH':f'{release}/lib'},
             'control_addr':f'127.0.0.1:{port}','ports':[f'127.0.0.1:{port}'],

@@ -6,9 +6,12 @@ service, switches a `current` pointer, or copies an existing archive. The
 generated supervisor default is `ori-core` in `--mode live`, which owns the
 archive writer and does not pass `--allow-serial`. The scientific worker is
 started with the release research interpreter and `--research-best-effort`;
-a delegated cgroup remains an operator setting. `legacy-backend.json` keeps the
-Python HTTP server as an explicit fallback. Existing Linux, Windows and macOS
-deployment templates are unchanged except the example supervisor file.
+a delegated cgroup remains an operator setting. The default backend passes
+`--task-book` to `<data-dir>/tasks.json`, matching the Python launcher book.
+Release verification starts that research interpreter again with the scientific
+worker environment, which does not inherit `LD_LIBRARY_PATH`. `legacy-backend.json`
+keeps the Python HTTP server as an explicit fallback. Existing Linux, Windows
+and macOS deployment templates are unchanged except the example supervisor file.
 
 The tool follows the existing `BackendSpec` and foreground supervisor contracts
 in [runtime-modernization.md](runtime-modernization.md), and consumes assets
@@ -168,10 +171,11 @@ overlap data or release directories. The Unix supervisor socket path must fit
 shadow spec uses distinct public/control ports; it does not own a writer and is
 not a successful supervised cutover target. Replay requires a separately
 prepared private copy and explicit operator review. The default live backend
-does not pass `--allow-serial` or `--allow-audio`. Research hard-memory limits
-stay off unless an operator supplies a delegated cgroup. Rollback uses the same
-latest data directory, never a restored earlier archive. Only one writer may
-own that directory.
+does not pass `--allow-serial` or `--allow-audio`. It keeps the operator task
+book at `<data-dir>/tasks.json`. Research hard-memory limits stay off unless an
+operator supplies a delegated cgroup. Rollback uses the same latest data
+directory, never a restored earlier archive. Only one writer may own that
+directory.
 
 The separate explicit `rehearse` command starts real foreground test children,
 not system services, on a **new** private scratch/data directory:
