@@ -90,6 +90,18 @@ def cases():
     edges = [item(2, FLOOR), item(3, raised(FLOOR, (4, 5), -70.0))]
     short = [item(0, [-90.0, -89.0], grid=[100_000_000, 100_020_000])]
     outside = [item(0, [-90.0] * 5, grid=OTHER)]
+    halfway_mask = {
+        **MASK,
+        "name": "Halfway",
+        "vertices": [
+            {"frequency_hz": 99_000_000, "limit_dbm": -80.1234565},
+            {"frequency_hz": 101_000_000, "limit_dbm": -80.1234565},
+        ],
+    }
+    halfway = [
+        item(0, [0.0] * 11),
+        item(1, [0.0000003] * 11),
+    ]
     return [
         {"name": "relative-quiet", "kind": "relative", "items": quiet, "window_points": 5, "margin_db": 6.0},
         {"name": "relative-signals", "kind": "relative", "items": signal, "window_points": 5, "margin_db": 6.0,
@@ -102,6 +114,7 @@ def cases():
         {"name": "mask-edges", "kind": "mask", "items": edges, "mask": MASK,
          "start": "2026-11-11T11:59:00Z", "until": "2026-11-11T12:01:00Z"},
         {"name": "mask-outside", "kind": "mask", "items": outside, "mask": MASK, "error": True},
+        {"name": "mask-halfway-rounding", "kind": "mask", "items": halfway, "mask": halfway_mask},
     ]
 
 

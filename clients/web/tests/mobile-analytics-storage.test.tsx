@@ -373,6 +373,22 @@ describe('StorageOptimizerCard & SessionAnalyticsPanel', () => {
       expect(element.querySelector('[data-testid="relative-results"]')?.textContent).toContain(
         '12 / 360',
       );
+      const downloads: Blob[] = [];
+      const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockImplementation((blob) => {
+        downloads.push(blob as Blob);
+        return 'blob:analytics';
+      });
+      const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+      const relativeExport = [...element.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Export JSON',
+      ) as HTMLButtonElement;
+      await act(async () => relativeExport.click());
+      const relativeArtifact = JSON.parse(await (downloads[0] as Blob).text());
+      expect(relativeArtifact).toMatchObject({
+        format: 'openradioinspector-relative-threshold',
+        format_version: 1,
+        data: { window_points: 21, margin_db: 6 },
+      });
 
       const maskTab = tabs.find((b) => b.textContent?.includes('Spectral mask'))!;
       await act(async () => maskTab.click());
@@ -383,6 +399,18 @@ describe('StorageOptimizerCard & SessionAnalyticsPanel', () => {
       expect(element.querySelector('[data-testid="mask-results"]')?.textContent).toContain(
         '4 / 360',
       );
+      const maskExport = [...element.querySelectorAll('button')].find(
+        (button) => button.textContent === 'Export JSON',
+      ) as HTMLButtonElement;
+      await act(async () => maskExport.click());
+      const maskArtifact = JSON.parse(await (downloads[1] as Blob).text());
+      expect(maskArtifact).toMatchObject({
+        format: 'openradioinspector-mask-period',
+        format_version: 1,
+        data: { mask: { name: 'Lab' } },
+      });
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
     } finally {
       await act(async () => root.unmount());
     }

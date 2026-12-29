@@ -147,6 +147,10 @@ export function formatByteSize(bytes: number): string {
   return `${localNumber(bytes / (1024 * 1024 * 1024), 2)} GB`;
 }
 
+function portableArtifact(format: string, data: unknown) {
+  return { format, format_version: 1, data };
+}
+
 function downloadJsonFile(filename: string, payload: unknown) {
   const blob = new Blob([JSON.stringify(payload, null, 2)], {
     type: 'application/json;charset=utf-8',
@@ -686,7 +690,12 @@ export function SessionAnalyticsPanel({
             {relativeData && (
               <button
                 type="button"
-                onClick={() => downloadJsonFile(`relative-period-${sessionId}.json`, relativeData)}
+                onClick={() =>
+                  downloadJsonFile(
+                    `relative-period-${sessionId}.json`,
+                    portableArtifact('openradioinspector-relative-threshold', relativeData),
+                  )
+                }
               >
                 {t('Export JSON')}
               </button>
@@ -719,11 +728,7 @@ export function SessionAnalyticsPanel({
           <div className="analytics-inline-form">
             <label>
               {t('Mask JSON')}
-              <textarea
-                rows={8}
-                value={maskInput}
-                onChange={(e) => setMaskInput(e.target.value)}
-              />
+              <textarea rows={8} value={maskInput} onChange={(e) => setMaskInput(e.target.value)} />
             </label>
             <button
               type="button"
@@ -737,7 +742,12 @@ export function SessionAnalyticsPanel({
             {maskData && (
               <button
                 type="button"
-                onClick={() => downloadJsonFile(`mask-period-${sessionId}.json`, maskData)}
+                onClick={() =>
+                  downloadJsonFile(
+                    `mask-period-${sessionId}.json`,
+                    portableArtifact('openradioinspector-mask-period', maskData),
+                  )
+                }
               >
                 {t('Export JSON')}
               </button>

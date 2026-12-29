@@ -9,7 +9,10 @@ import tempfile
 import threading
 import unittest
 
+from radioinspector.intercept_export import read_envelope
+from radioinspector.mask_export import FORMAT as MASK_FORMAT
 from radioinspector.mask_export import from_archive as mask_from_archive
+from radioinspector.relative_export import FORMAT as RELATIVE_FORMAT
 from radioinspector.relative_export import from_archive as relative_from_archive
 from radioinspector.session_service import SessionService
 from radioinspector.session_store import SQLiteSessionStore
@@ -110,6 +113,11 @@ class PeriodAnalyticsApiTests(unittest.TestCase):
         )
         self.assertEqual(relative["data"], expected)
         self.assertEqual(relative["data"]["relative"]["method"], "archive_relative_threshold_period")
+        wrapped = json.dumps(
+            {"format": RELATIVE_FORMAT, "format_version": 1, "data": relative["data"]},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        self.assertEqual(read_envelope(wrapped)["data"], relative["data"])
 
         status, mask = self.request(base + "/mask-period", {"stream_id": "spectrum", "mask": MASK})
         self.assertEqual(status, 200, mask)
@@ -118,6 +126,11 @@ class PeriodAnalyticsApiTests(unittest.TestCase):
         )
         self.assertEqual(mask["data"], expected_mask)
         self.assertEqual(mask["data"]["period"]["method"], "archive_spectral_mask_period")
+        wrapped_mask = json.dumps(
+            {"format": MASK_FORMAT, "format_version": 1, "data": mask["data"]},
+            ensure_ascii=False,
+        ).encode("utf-8")
+        self.assertEqual(read_envelope(wrapped_mask)["data"], mask["data"])
 
         status, rejected = self.request(base + "/relative-period?limit=1", {})
         self.assertEqual(status, 400, rejected)
