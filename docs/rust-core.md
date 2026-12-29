@@ -1,11 +1,12 @@
 # Shared Rust core candidate
 
-`ori-core` is an explicit candidate built around Tokio/Axum, `ori-archive`,
+`ori-core` is the default measurement core, built around Tokio/Axum, `ori-archive`,
 `ori-contracts`, `ori-instruments`, `ori-session`, `ori-guard`, and `ori-runtime`.
-Python remains the default until the separate cutover.
-The public API parity profile passed on synthetic nodes. Relative-period and
-mask-period are read-only `/api/v1` routes on both cores and match the Python
-oracle on synthetic archives. Release and hardware acceptance remain open.
+The public API parity profile passed on synthetic nodes, including the read-only
+`relative-period` and `mask-period` routes. The Python CLI and the scientific
+worker remain. The Python HTTP server stays a compatible fallback and must not
+write the same archive at the same time. Release packaging and hardware
+acceptance remain open.
 Capabilities report the actual implementation and its remaining gaps; an
 unimplemented operation is never proxied to a second Python archive writer.
 
@@ -305,7 +306,9 @@ and `/tasks/{name}/cancel` routes use `ori-tasks` with the same envelopes and
 private input paths omitted. Names remain exact UTF-8 through percent-encoded
 routes. The default book is an owned ephemeral directory, removed only after
 the actual scheduler thread has joined. `--task-book FILE` selects an explicit
-operator book; records survive restart, while execution remains disabled.
+operator book; records survive restart, while execution remains disabled. The
+default supervised backend passes `--task-book` to `<data-dir>/tasks.json`, the
+same book the Python launcher opens.
 
 The default scheduler preserves the documented software lifecycle: explicit
 enable starts the scheduler and due tasks change their software status. Default

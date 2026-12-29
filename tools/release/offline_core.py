@@ -568,10 +568,11 @@ except Exception:
 '''
 
 
-def _probe(argv,release,diagnostics,role=None,timeout=30):
+def _probe(argv,release,diagnostics,role=None,timeout=30,worker=False):
     with tempfile.TemporaryDirectory(prefix='ori-offline-probe-') as directory:
         cwd=Path(directory)
-        try:result=child.run(argv,cwd=cwd,env=child.environment(release,cwd,role),timeout=timeout)
+        env=child.worker_environment(cwd) if worker else child.environment(release,cwd,role)
+        try:result=child.run(argv,cwd=cwd,env=env,timeout=timeout)
         except (OSError,child.ProbeError) as error:raise ReleaseError('probe_execution_failed') from error
     return result
 
@@ -593,6 +594,12 @@ def probe_python(prefix,role,expected,diagnostics):
     except ReleaseError as error:raise ReleaseError('python_probe_failed') from error
     if result.code!=0 or not isinstance(value,dict) or value.get('ok') is not True:raise ReleaseError('python_probe_failed')
     if value.get('implementation')!='cpython' or value.get('packages')!=expected:raise ReleaseError('python_probe_failed')
+    if role=='research':
+        # The scientific worker clears the environment and does not inherit LD_LIBRARY_PATH.
+        worker=_probe([str(python),'-I','-B','-c',PYTHON_PROBE,str(prefix),role,json.dumps(expected,sort_keys=True)],release,diagnostics,role,worker=True)
+        try:worker_value=strict_json(worker.stdout)
+        except ReleaseError as error:raise ReleaseError('research_worker_environment') from error
+        if worker.code!=0 or worker_value!=value:raise ReleaseError('research_worker_environment')
     return value
 
 
@@ -762,12 +769,27 @@ def _supervisor_data_path(data):
     return data
 
 
-def backend_spec(release,data,port):
+def legacy_backend_spec(release,data,port):
+    """Compatible Python writer kept as an explicit fallback, never a second writer."""
     release=Path(release).absolute();data=_supervisor_data_path(data)
     if not data.is_absolute() or not 1<=port<=65535:raise ReleaseError('template_parameters')
     return {'name':'legacy-python','program':str(release/'runtimes/legacy/bin/python3'),
             'args':['-I','-B','-c',CORE_MAIN,'--data-dir',str(data),'--host','127.0.0.1','--port',str(port)],
             'environment':{'LD_LIBRARY_PATH':f'{release}/runtimes/legacy/lib:{release}/lib'},
+            'control_addr':f'127.0.0.1:{port}','ports':[f'127.0.0.1:{port}'],
+            'startup_timeout_ms':120000,'shutdown_timeout_ms':120000}
+
+
+def backend_spec(release,data,port):
+    """Default measurement core. Live mode writes the archive and does not open serial."""
+    release=Path(release).absolute();data=_supervisor_data_path(data)
+    if not data.is_absolute() or not 1<=port<=65535:raise ReleaseError('template_parameters')
+    research=release/'runtimes/research/bin/python3'
+    return {'name':'rust-core','program':str(release/'bin/ori-core'),
+            'args':['--mode','live','--data-dir',str(data),'--task-book',str(data/'tasks.json'),
+                    '--host','127.0.0.1','--port',str(port),
+                    '--analysis-python',str(research),'--research-best-effort'],
+            'environment':{'LD_LIBRARY_PATH':f'{release}/lib'},
             'control_addr':f'127.0.0.1:{port}','ports':[f'127.0.0.1:{port}'],
             'startup_timeout_ms':120000,'shutdown_timeout_ms':120000}
 
@@ -780,8 +802,10 @@ def render(release,data,port,output,previous=None):
     if output.exists() or output.is_symlink():raise ReleaseError('template_output_exists')
     _private_directory(output.parent)
     backend=backend_spec(release,data,port)
-    files={'supervisor.json':{'data_directory':str(data),'backend':backend},'legacy-backend.json':backend,
-           'rust-candidate.json':{'name':'rust-shadow-candidate','program':str(release/'bin/ori-core'),
+    files={'supervisor.json':{'data_directory':str(data),'backend':backend},
+           'legacy-backend.json':legacy_backend_spec(release,data,port),
+           'rust-candidate.json':backend,
+           'rust-shadow.json':{'name':'rust-shadow-candidate','program':str(release/'bin/ori-core'),
             'args':['--mode','shadow','--data-dir',str(data),'--host','127.0.0.1','--port',str(port),'--control-port',str(port+1)],
             'environment':{'LD_LIBRARY_PATH':f'{release}/lib'},'control_addr':f'127.0.0.1:{port+1}',
             'ports':[f'127.0.0.1:{port}',f'127.0.0.1:{port+1}'],'startup_timeout_ms':120000,'shutdown_timeout_ms':120000}}
@@ -898,12 +922,13 @@ def rehearse(previous,candidate,scratch,diagnostics,limits=Limits()):
                 fcntl.flock(lock.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB);fcntl.flock(lock.fileno(),fcntl.LOCK_UN)
         check_released_listener(port)
         selection=strict_json(_read_regular(data/'.ori-runtime/selection.json',1024*1024))
-        if selection['program']!=str(old/'runtimes/legacy/bin/python3'):raise ReleaseError('rollback_selection_not_preserved')
+        if selection['program']!=str(old/'bin/ori-core'):raise ReleaseError('rollback_selection_not_preserved')
         report={'acceptance':'owned_linux_software_rehearsal_only','previous_release':old.name,'candidate_release':new.name,
                 'component_build_revisions':{k:v.get('build_revision') for k,v in verify_inventory(new)['components'].items()},
                 'latest_measurement_count':len(after),'latest_measurements_sha256':hashlib.sha256(canonical(after)).hexdigest(),
                 'writer_lease_released':True,'instance_lease_released':True,'owned_children_reaped':True,
-                'system_service_changed':False,'existing_data_touched':False,'rust_promoted':False}
+                'system_service_changed':False,'existing_data_touched':False,'rust_promoted':True,
+                'python_fallback':'legacy-backend.json','hardware_tested':False}
         _report(diagnostics,'rehearse','passed',**report)
         return report
     except BaseException as error:

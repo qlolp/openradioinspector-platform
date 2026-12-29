@@ -2,9 +2,16 @@
 
 `tools/release/offline_core.py` assembles **already prepared local inputs**. It
 never downloads, installs packages, builds binaries, registers/starts a system
-service, switches a `current` pointer, copies an existing archive, or promotes
-Rust. Legacy Python remains the generated supervisor default. Existing Linux,
-Windows and macOS deployment templates are unchanged.
+service, switches a `current` pointer, or copies an existing archive. The
+generated supervisor default is `ori-core` in `--mode live`, which owns the
+archive writer and does not pass `--allow-serial`. The scientific worker is
+started with the release research interpreter and `--research-best-effort`;
+a delegated cgroup remains an operator setting. The default backend passes
+`--task-book` to `<data-dir>/tasks.json`, matching the Python launcher book.
+Release verification starts that research interpreter again with the scientific
+worker environment, which does not inherit `LD_LIBRARY_PATH`. `legacy-backend.json`
+keeps the Python HTTP server as an explicit fallback. Existing Linux, Windows
+and macOS deployment templates are unchanged except the example supervisor file.
 
 The tool follows the existing `BackendSpec` and foreground supervisor contracts
 in [runtime-modernization.md](runtime-modernization.md), and consumes assets
@@ -154,17 +161,21 @@ python3 tools/release/offline_core.py render /owned/releases/0.4.0-candidate.1 \
   --previous /owned/releases/0.4.0-candidate.0
 ```
 
-The output contains a default legacy
-`supervisor.json`, its exact `legacy-backend.json`, optional
-`rollback-backend.json`, and an explicitly named Rust **shadow candidate** spec.
-All executables/argv/data paths are concrete; rendering does not create or read
-an archive. Config output cannot overlap data or release directories. The Unix
-supervisor socket path must fit 107 bytes, so overly long data paths fail before
-installation/start. The Rust shadow spec uses distinct public/control ports;
-it does not own a writer and is not a successful supervised cutover target.
-Replay requires a separately prepared private copy and explicit operator review;
-this tool enables neither serial/audio acquisition nor research resource limits.
-Rollback uses the same latest data directory, never a restored earlier archive.
+The output contains a default Rust `supervisor.json`, the matching
+`rust-candidate.json`, the Python fallback `legacy-backend.json`, optional
+`rollback-backend.json` for the previous Rust release, and a separate
+`rust-shadow.json` that opens no writer. All executables/argv/data paths are
+concrete; rendering does not create or read an archive. Config output cannot
+overlap data or release directories. The Unix supervisor socket path must fit
+107 bytes, so overly long data paths fail before installation/start. The Rust
+shadow spec uses distinct public/control ports; it does not own a writer and is
+not a successful supervised cutover target. Replay requires a separately
+prepared private copy and explicit operator review. The default live backend
+does not pass `--allow-serial` or `--allow-audio`. It keeps the operator task
+book at `<data-dir>/tasks.json`. Research hard-memory limits stay off unless an
+operator supplies a delegated cgroup. Rollback uses the same latest data
+directory, never a restored earlier archive. Only one writer may own that
+directory.
 
 The separate explicit `rehearse` command starts real foreground test children,
 not system services, on a **new** private scratch/data directory:
@@ -175,14 +186,16 @@ python3 tools/release/offline_core.py rehearse \
   --scratch /tmp/ori-rehearsal-new --report-dir /owned/reports/rehearsal
 ```
 
-It installs two new release paths, starts the real Supervisor with relocated
-legacy Python, records synthetic measurements through the real API, performs
-orderly cutover, records a latest measurement, explicitly rolls back and checks
-unchanged IDs, UTC/raw payloads, negative-zero/adjacent-ULP bits. It then shuts
-down, reaps owned children, reacquires actual writer/instance OS locks and checks
-listener release while correctly allowing closed TCP TIME_WAIT connections.
-It never loads an existing installation's data, selects Rust or opens hardware.
-Reports and the new private test archive remain for review, including failures.
+It installs two new release paths, starts the real Supervisor with the default
+Rust core, records synthetic measurements through the real API, performs
+orderly cutover, records a latest measurement, explicitly rolls back to the
+previous Rust release and checks unchanged IDs, UTC/raw payloads,
+negative-zero/adjacent-ULP bits. It then shuts down, reaps owned children,
+reacquires actual writer/instance OS locks and checks listener release while
+correctly allowing closed TCP TIME_WAIT connections. It never loads an existing
+installation's data or opens hardware. The Python fallback stays in
+`legacy-backend.json` and is not started beside the Rust writer. Reports and the
+new private test archive remain for review, including failures.
 
 ## Verification and limits
 

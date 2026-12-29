@@ -2,8 +2,8 @@
 
 `ori-history` adds an owned history service alongside the canonical `Archive`.
 It does not own acquisition, stop/disarm a guard, change source measurements,
-or install a service. Python remains the accepted default until the assembled
-software and physical acceptance gates pass.
+or install a service. `ori-core` is the default measurement core after public
+API parity. Hardware acceptance remains open.
 
 Owned snapshot child directories and history storage roots are explicitly
 non-recursive on all platforms; the Unix-only `0700` permission request remains

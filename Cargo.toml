@@ -9,4 +9,4 @@ codegen-units = 1
 strip = true
 
 [workspace.metadata.ori]
-status = "candidate; Python remains the accepted default until parity and physical gates pass"
+status = "accepted default measurement core after public API parity; Python CLI and the scientific worker remain; hardware acceptance is open"
