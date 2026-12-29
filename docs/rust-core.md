@@ -3,7 +3,9 @@
 `ori-core` is an explicit candidate built around Tokio/Axum, `ori-archive`,
 `ori-contracts`, `ori-instruments`, `ori-session`, `ori-guard`, and `ori-runtime`.
 Python remains the default until the separate cutover.
-The public API parity profile passed on synthetic nodes. Release and hardware acceptance remain open.
+The public API parity profile passed on synthetic nodes. Relative-period and
+mask-period are read-only `/api/v1` routes on both cores and match the Python
+oracle on synthetic archives. Release and hardware acceptance remain open.
 Capabilities report the actual implementation and its remaining gaps; an
 unimplemented operation is never proxied to a second Python archive writer.
 

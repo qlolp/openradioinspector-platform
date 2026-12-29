@@ -707,6 +707,18 @@
         "period_conclusion"
       ]
     },
+    "post_api_v1_sessions_id_relative_period": {
+      "capabilities": [],
+      "features": [
+        "relative_period"
+      ]
+    },
+    "post_api_v1_sessions_id_mask_period": {
+      "capabilities": [],
+      "features": [
+        "mask_period"
+      ]
+    },
     "post_api_v1_sessions_id_candidate_dossier": {
       "capabilities": [],
       "features": [
