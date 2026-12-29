@@ -158,7 +158,10 @@ impl State {
     }
     pub(super) fn overlay_watch(&self, status: &mut Value) {
         let watch = self.watch.lock().expect("spectrum watch poisoned");
-        let band = *self.watch_band.lock().expect("spectrum watch band poisoned");
+        let band = *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned");
         status["watch"] = watch
             .as_ref()
             .map(super::watch::SpectrumWatch::status)
@@ -174,7 +177,10 @@ impl State {
     pub(super) fn start_watch(&self, plan: super::watch::WatchPlan) {
         *self.watch.lock().expect("spectrum watch poisoned") =
             Some(super::watch::SpectrumWatch::new(plan));
-        *self.watch_band.lock().expect("spectrum watch band poisoned") = None;
+        *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned") = None;
     }
     pub(super) fn stop_watch(&self) -> Option<Value> {
         let previous = self
@@ -183,18 +189,27 @@ impl State {
             .expect("spectrum watch poisoned")
             .take()
             .map(|watch| watch.status());
-        *self.watch_band.lock().expect("spectrum watch band poisoned") = None;
+        *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned") = None;
         previous
     }
     pub(super) fn pending_watch_band(&self) -> Option<(usize, super::watch::WatchBand)> {
         let watch = self.watch.lock().expect("spectrum watch poisoned");
         let watch = watch.as_ref()?;
         let index = watch.next_band_index();
-        let current = *self.watch_band.lock().expect("spectrum watch band poisoned");
+        let current = *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned");
         (current != Some(index)).then(|| (index, watch.plan.bands[index].clone()))
     }
     pub(super) fn set_watch_band(&self, index: usize) {
-        *self.watch_band.lock().expect("spectrum watch band poisoned") = Some(index);
+        *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned") = Some(index);
     }
     pub(super) fn observe_watch(
         &self,

@@ -20,9 +20,9 @@ use ori_contracts::{
     DeviceRole, DeviceStream, Session, from_json_slice, parse_json_value, to_json_vec,
 };
 use ori_instruments::{
-    ArDv1, ArDv1Actor, ArDv1Reply, ArDv1Request, CyclicReceiverScope, IoLimits, Rbw, ReceiveAdjustment,
-    ReceiveConfig, ReceiverConfig, ReceiverMode, ReceiverProfile, ReceiverScope, Setting, TinySa,
-    TinySaActor, TinySaControl, TinySaReply, TinySaRequest,
+    ArDv1, ArDv1Actor, ArDv1Reply, ArDv1Request, CyclicReceiverScope, IoLimits, Rbw,
+    ReceiveAdjustment, ReceiveConfig, ReceiverConfig, ReceiverMode, ReceiverProfile, ReceiverScope,
+    Setting, TinySa, TinySaActor, TinySaControl, TinySaReply, TinySaRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -1995,8 +1995,8 @@ impl Worker {
         document: &Value,
         extra: Value,
     ) -> DeviceResult<()> {
-        let payload = to_json_vec(document)
-            .map_err(|error| DeviceError::Invalid(error.to_string()))?;
+        let payload =
+            to_json_vec(document).map_err(|error| DeviceError::Invalid(error.to_string()))?;
         let occurred_at = watch::format_time(&crate::utc_now());
         let mut metadata = json!({
             "occurred_at": occurred_at,

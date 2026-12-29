@@ -1359,15 +1359,23 @@ async fn all_29_public_operations_keep_real_evidence_or_exact_windows_research_r
                             .remove(name);
                     }
                 }
-                if expected["capabilities"]["settings"].get("vbw_ratio").is_none() {
-                    assert!(actual["capabilities"]["settings"].get("vbw_ratio").is_some());
+                if expected["capabilities"]["settings"]
+                    .get("vbw_ratio")
+                    .is_none()
+                {
+                    assert!(
+                        actual["capabilities"]["settings"]
+                            .get("vbw_ratio")
+                            .is_some()
+                    );
                     actual["capabilities"]["settings"]
                         .as_object_mut()
                         .unwrap()
                         .remove("vbw_ratio");
                 }
                 for key in ["watch", "watch_band", "restart_required"] {
-                    if expected["status"].get(key).is_none() && actual["status"].get(key).is_some() {
+                    if expected["status"].get(key).is_none() && actual["status"].get(key).is_some()
+                    {
                         actual["status"].as_object_mut().unwrap().remove(key);
                     }
                 }
@@ -1383,7 +1391,8 @@ async fn all_29_public_operations_keep_real_evidence_or_exact_windows_research_r
                 } else {
                     expected.pointer(pointer).and_then(Value::as_object)
                 };
-                if let (Some(actual_status), Some(expected_status)) = (actual_status, expected_status)
+                if let (Some(actual_status), Some(expected_status)) =
+                    (actual_status, expected_status)
                     && actual_status.contains_key("mode")
                     && actual_status.contains_key("revision")
                 {

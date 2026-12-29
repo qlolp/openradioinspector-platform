@@ -5,7 +5,9 @@ use ori_monitoring::{AllowedSignal, Detector, Parameters, Region, build_baseline
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-const RBW: [u64; 9] = [200, 1000, 3000, 10000, 30000, 100000, 300000, 600000, 850000];
+const RBW: [u64; 9] = [
+    200, 1000, 3000, 10000, 30000, 100000, 300000, 600000, 850000,
+];
 
 #[derive(Clone, Debug)]
 pub(super) struct WatchPlan {
@@ -66,7 +68,10 @@ pub(super) fn validate_plan(value: &Value, ultra: bool) -> Result<WatchPlan, Str
         "allowed",
         "bands",
     ];
-    if object.keys().any(|key| !allowed_keys.contains(&key.as_str())) {
+    if object
+        .keys()
+        .any(|key| !allowed_keys.contains(&key.as_str()))
+    {
         return Err("Неизвестное поле плана наблюдения".into());
     }
     let bands = object
@@ -114,8 +119,13 @@ pub(super) fn validate_plan(value: &Value, ultra: bool) -> Result<WatchPlan, Str
     let impulse_db = number(object.get("impulse_db"), 12.0, 1.0, 100.0, "impulse_db")?;
     let confirmations = integer(object.get("confirmations"), 3, 1, 20, "confirmations")? as usize;
     let window_sweeps = integer(object.get("window_sweeps"), 5, 1, 20, "window_sweeps")? as usize;
-    let baseline_sweeps =
-        integer(object.get("baseline_sweeps"), 20, 20, 256, "baseline_sweeps")? as usize;
+    let baseline_sweeps = integer(
+        object.get("baseline_sweeps"),
+        20,
+        20,
+        256,
+        "baseline_sweeps",
+    )? as usize;
     let baseline_seconds = number(
         object.get("baseline_seconds"),
         60.0,
@@ -390,12 +400,23 @@ impl SpectrumWatch {
             .cloned()
             .collect();
         for key in closing {
-            let event = self.bands[index].active.get_mut(&key).expect("active event");
+            let event = self.bands[index]
+                .active
+                .get_mut(&key)
+                .expect("active event");
             let first = event["first_bin"].as_u64().unwrap_or(0) as usize;
             let last = event["last_bin"].as_u64().unwrap_or(0) as usize;
             let held = (first..=last).any(|bin| {
-                step.excess_db.get(bin).copied().unwrap_or(f64::NEG_INFINITY)
-                    >= step.thresholds_db.get(bin).copied().unwrap_or(f64::INFINITY) - 3.0
+                step.excess_db
+                    .get(bin)
+                    .copied()
+                    .unwrap_or(f64::NEG_INFINITY)
+                    >= step
+                        .thresholds_db
+                        .get(bin)
+                        .copied()
+                        .unwrap_or(f64::INFINITY)
+                        - 3.0
             });
             let quiet = event["quiet_sweeps"].as_u64().unwrap_or(0);
             event["quiet_sweeps"] = json!(if held { 0 } else { quiet + 1 });
@@ -450,7 +471,13 @@ fn integer_hz(value: &Value, min: u64, max: u64, label: &str) -> Result<u64, Str
         .ok_or_else(|| format!("Некорректное значение: {label}"))
 }
 
-fn integer(value: Option<&Value>, default: u64, min: u64, max: u64, label: &str) -> Result<u64, String> {
+fn integer(
+    value: Option<&Value>,
+    default: u64,
+    min: u64,
+    max: u64,
+    label: &str,
+) -> Result<u64, String> {
     match value {
         None => Ok(default),
         Some(value) => integer_hz(value, min, max, label),
@@ -530,7 +557,8 @@ mod tests {
             "../../../../contracts/fixtures/tinysa-watch-v1.json"
         ))
         .unwrap();
-        let mut watch = SpectrumWatch::new(validate_plan(&fixture["request"]["plan"], false).unwrap());
+        let mut watch =
+            SpectrumWatch::new(validate_plan(&fixture["request"]["plan"], false).unwrap());
         for i in 0..fixture["baseline"]["count"].as_u64().unwrap() as i64 {
             watch
                 .observe(
