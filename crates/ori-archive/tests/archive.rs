@@ -28,7 +28,8 @@ async fn committed_sources_reopen_with_original_ids_utc_microseconds_and_f64_bit
     assert_eq!(committed.ingestion_boundary, Some(1));
     let mut whole = fixture()["sweep"].clone();
     whole["id"] = json!("whole-second-sweep");
-    whole["interval"] = json!({"started_at":"2026-11-11T12:00:01Z","ended_at":"2026-11-11T12:00:02Z"});
+    whole["interval"] =
+        json!({"started_at":"2026-11-11T12:00:01Z","ended_at":"2026-11-11T12:00:02Z"});
     let whole_commit = archive.append_sweeps(vec![whole]).await.unwrap();
     assert_eq!(
         whole_commit.items[0]["interval"]["started_at"],

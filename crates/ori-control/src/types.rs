@@ -341,7 +341,9 @@ pub enum Operation {
     OutputOff,
     AudioInputs,
     AudioCapture(AudioParameters),
-    WatchStart { document: String },
+    WatchStart {
+        document: String,
+    },
     WatchStop,
 }
 impl Operation {

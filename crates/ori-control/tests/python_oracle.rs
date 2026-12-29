@@ -1125,8 +1125,15 @@ async fn all_29_operations_match_actual_python_transcripts_and_artifacts_commit_
                         .remove(name);
                 }
             }
-            if expected["capabilities"]["settings"].get("vbw_ratio").is_none() {
-                assert!(actual["capabilities"]["settings"].get("vbw_ratio").is_some());
+            if expected["capabilities"]["settings"]
+                .get("vbw_ratio")
+                .is_none()
+            {
+                assert!(
+                    actual["capabilities"]["settings"]
+                        .get("vbw_ratio")
+                        .is_some()
+                );
                 actual["capabilities"]["settings"]
                     .as_object_mut()
                     .unwrap()
