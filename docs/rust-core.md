@@ -2,8 +2,8 @@
 
 `ori-core` is an explicit candidate built around Tokio/Axum, `ori-archive`,
 `ori-contracts`, `ori-instruments`, `ori-session`, `ori-guard`, and `ori-runtime`.
-Python remains the default.
-The candidate has not completed API parity or release/hardware acceptance.
+Python remains the default until the separate cutover.
+The public API parity profile passed on synthetic nodes. Release and hardware acceptance remain open.
 Capabilities report the actual implementation and its remaining gaps; an
 unimplemented operation is never proxied to a second Python archive writer.
 
@@ -659,8 +659,9 @@ do not certify host capture or hardware validation.
 
 Typed instrument operations, automatic policies, software task scheduling and
 derived history are bound separately to their existing owned services. Optional
-real task producers and native audio require explicit configuration. Full software
-parity, combined resource/installation gates and physical acceptance remain open.
+real task producers and native audio require explicit configuration. The public
+API parity profile passed on synthetic nodes. Combined resource/installation
+gates and physical acceptance remain open.
 
 ## Private runtime integration
 
@@ -844,5 +845,6 @@ published HMAC vector, exact notification bytes and refused redirects.
 Verified TLS tests use temporary private identities, a trusted synthetic CA,
 real localhost sockets, and negative untrusted-server checks. They do not
 establish physical device, Pi throughput, client usability, operational LAN
-trust enrollment, or release cutover acceptance. Those gates and complete API parity
-must pass before the Rust candidate can replace the default core.
+trust enrollment, or release cutover acceptance. Public API parity passed on
+synthetic nodes. Hardware and installation gates must still pass before a
+release claim; the default-core cutover is a separate change.

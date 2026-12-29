@@ -995,7 +995,7 @@ fn build_baseline_limits(
         limits.push(DossierDisclaimer {
             code: "period_edges".to_owned(),
             text: format!(
-                "Период задан шире записи: {} свипов потока в это время в архиве нет, наблюдение в это время не оценивалось.",
+                "Период задан шире записи: {} свипов потока в архиве нет, наблюдение в это время не оценивалось.",
                 edges_phrase(conditions.before_seconds, conditions.after_seconds),
             ),
         });

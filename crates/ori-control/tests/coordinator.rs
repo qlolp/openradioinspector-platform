@@ -106,6 +106,7 @@ impl ControlExecutor for Executor {
                     started_at: at,
                     ended_at: at,
                 },
+                watch_journal: None,
             })
         })
     }

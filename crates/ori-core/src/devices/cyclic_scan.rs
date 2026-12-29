@@ -228,7 +228,7 @@ impl Scan {
             matches!(status.state.as_str(), "error" | "degraded") || status.consecutive_errors > 0;
         let state = if failed {
             "interrupted"
-        } else if !status.alive || status.stopping == Some(true) {
+        } else if !status.alive || status.stopping {
             "stopped"
         } else if status.current["restart_required"] == true {
             "interrupted"

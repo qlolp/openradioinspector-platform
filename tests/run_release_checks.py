@@ -1279,6 +1279,14 @@ def release_checks(*, swift: bool = False, modern: bool = False, research_python
                             # This explicit hardware probe belongs to bench acceptance;
                             # synthetic runs must never auto-open an attached device.
                             command += ["--skip", "DvoynoyObzorSessionTests.SessionTests/testPhysicalTinySAUltraSmokeIfConnected"]
+                            # Hardware and private-archive opt-in probes skip unless their explicit environment is set.
+                            # Synthetic release checks never attach equipment or a local survey archive.
+                            for hardware_case in (
+                                "DvoynoyObzorSessionTests.NativeZS407ArchiveIntegrationTests/testArchivedGuardThresholdAndJournal",
+                                "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalGuardViaOperatorModel",
+                                "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalWizardTrainingAndRevisit",
+                            ):
+                                command += ["--skip", hardware_case]
                             # Native Security/WebKit need the actual login context;
                             # keep private temp roots and the final fixture URLs.
                             command_environment = environment.copy()

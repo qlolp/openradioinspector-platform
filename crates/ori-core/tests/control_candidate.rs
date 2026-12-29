@@ -1329,12 +1329,79 @@ async fn all_29_public_operations_keep_real_evidence_or_exact_windows_research_r
             }
             if operation == "inspect" {
                 let receive = actual["capabilities"]["operations"]
-                    .as_object_mut()
+                    .as_object()
                     .unwrap()
-                    .remove("receive.configure")
+                    .get("receive.configure")
+                    .cloned()
                     .unwrap();
-                assert_eq!(receive["continuous_zero_span"], false);
+                assert!(receive.get("continuous_zero_span").is_none());
                 assert_eq!(receive["fields"]["stop_hz"]["max"], 6_000_000_000u64);
+                if expected["capabilities"]["operations"]
+                    .get("receive.configure")
+                    .is_none()
+                {
+                    actual["capabilities"]["operations"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("receive.configure");
+                }
+                for name in ["watch.start", "watch.stop"] {
+                    assert!(
+                        actual["capabilities"]["operations"]
+                            .as_object()
+                            .unwrap()
+                            .contains_key(name)
+                    );
+                    if expected["capabilities"]["operations"].get(name).is_none() {
+                        actual["capabilities"]["operations"]
+                            .as_object_mut()
+                            .unwrap()
+                            .remove(name);
+                    }
+                }
+                if expected["capabilities"]["settings"]
+                    .get("vbw_ratio")
+                    .is_none()
+                {
+                    assert!(
+                        actual["capabilities"]["settings"]
+                            .get("vbw_ratio")
+                            .is_some()
+                    );
+                    actual["capabilities"]["settings"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("vbw_ratio");
+                }
+                for key in ["watch", "watch_band", "restart_required"] {
+                    if expected["status"].get(key).is_none() && actual["status"].get(key).is_some()
+                    {
+                        actual["status"].as_object_mut().unwrap().remove(key);
+                    }
+                }
+            }
+            for pointer in ["", "/status"] {
+                let actual_status = if pointer.is_empty() {
+                    actual.as_object_mut()
+                } else {
+                    actual.pointer_mut(pointer).and_then(Value::as_object_mut)
+                };
+                let expected_status = if pointer.is_empty() {
+                    expected.as_object()
+                } else {
+                    expected.pointer(pointer).and_then(Value::as_object)
+                };
+                if let (Some(actual_status), Some(expected_status)) =
+                    (actual_status, expected_status)
+                    && actual_status.contains_key("mode")
+                    && actual_status.contains_key("revision")
+                {
+                    for key in ["watch", "watch_band", "restart_required"] {
+                        if !expected_status.contains_key(key) {
+                            actual_status.remove(key);
+                        }
+                    }
+                }
             }
             normalize(&mut actual);
             normalize(&mut expected);

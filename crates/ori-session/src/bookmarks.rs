@@ -21,7 +21,7 @@ impl SessionService {
     ) -> SessionResult<Value> {
         if !exact_keys(payload, &["name", "entries"]) {
             return Err(SessionError::invalid(
-                "A frequency set requires only name and entries",
+                "Набор частот содержит только name и entries",
             ));
         }
         let set_name = name(&payload["name"])?;

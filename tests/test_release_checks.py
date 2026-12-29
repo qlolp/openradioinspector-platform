@@ -1311,8 +1311,13 @@ class OrchestrationTests(unittest.TestCase):
         self.assertTrue(all("--scratch-path" in args for args in swift_commands))
         self.assertNotIn("--skip", swift_commands[0])
         native = swift_commands[1]
-        self.assertEqual(native[native.index("--skip") + 1],
-                         "DvoynoyObzorSessionTests.SessionTests/testPhysicalTinySAUltraSmokeIfConnected")
+        skips = [native[index + 1] for index, value in enumerate(native) if value == "--skip"]
+        self.assertEqual(skips, [
+            "DvoynoyObzorSessionTests.SessionTests/testPhysicalTinySAUltraSmokeIfConnected",
+            "DvoynoyObzorSessionTests.NativeZS407ArchiveIntegrationTests/testArchivedGuardThresholdAndJournal",
+            "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalGuardViaOperatorModel",
+            "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalWizardTrainingAndRevisit",
+        ])
         self.assertNotIn("--filter", native)
         xcode = commands[-1][0]
         self.assertEqual(xcode[0], "xcodebuild")

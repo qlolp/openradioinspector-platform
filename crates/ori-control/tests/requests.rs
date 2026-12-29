@@ -24,7 +24,7 @@ fn admission_matches_python_shape_but_detailed_errors_remain_async() {
 }
 #[test]
 fn typed_allowlist_and_defaults_are_real_python_forms() {
-    assert_eq!(OperationKind::ALL.len(), 30);
+    assert_eq!(OperationKind::ALL.len(), 32);
     let values = [
         ("inspect", json!({})),
         ("capture", json!({})),
@@ -62,6 +62,11 @@ fn typed_allowlist_and_defaults_are_real_python_forms() {
         ("output.off", json!({})),
         ("audio.inputs", json!({})),
         ("audio.capture", json!({"confirm_connection":true})),
+        (
+            "watch.start",
+            json!({"document":"{\"bands\":[{\"name\":\"FM\",\"start_hz\":88000000,\"stop_hz\":108000000,\"rbw_hz\":30000,\"points\":201}]}"}),
+        ),
+        ("watch.stop", json!({})),
     ];
     for (name, parameters) in values {
         let kind = OperationKind::parse(name).unwrap();

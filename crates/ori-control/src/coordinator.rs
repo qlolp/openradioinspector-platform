@@ -609,6 +609,12 @@ impl Coordinator {
             status["control_error"] =
                 json!("operation persistence failed; control is closed to new work");
         }
+        if status.get("transactions").is_none() {
+            status["transactions"] = json!([]);
+        }
+        if status.get("previous_transactions").is_none() {
+            status["previous_transactions"] = json!([]);
+        }
         Ok(status)
     }
     pub fn capabilities(&self, target: &Target) -> Result<Value> {
@@ -621,6 +627,15 @@ impl Coordinator {
         let mut caps = catalog();
         if let Some(ops) = caps["operations"].as_object_mut() {
             for (name, spec) in ops {
+                // Python forms omit `available` on receive/watch; the public
+                // collected-control projection only accepts it on the reviewed
+                // asynchronous operations.
+                if matches!(
+                    name.as_str(),
+                    "receive.configure" | "watch.start" | "watch.stop"
+                ) {
+                    continue;
+                }
                 spec["available"] = json!(OperationKind::parse(name).ok().is_some_and(|k| {
                     snapshot.supported_operations.contains(&k)
                         && (!matches!(k, OperationKind::Measurement) || snapshot.science_available)
@@ -1665,6 +1680,8 @@ fn changes_preview(kind: OperationKind) -> bool {
             | OperationKind::MonitorResume
             | OperationKind::Setting
             | OperationKind::ReceiveConfigure
+            | OperationKind::WatchStart
+            | OperationKind::WatchStop
             | OperationKind::Touch
             | OperationKind::Release
             | OperationKind::Keypad
