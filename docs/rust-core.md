@@ -306,7 +306,9 @@ and `/tasks/{name}/cancel` routes use `ori-tasks` with the same envelopes and
 private input paths omitted. Names remain exact UTF-8 through percent-encoded
 routes. The default book is an owned ephemeral directory, removed only after
 the actual scheduler thread has joined. `--task-book FILE` selects an explicit
-operator book; records survive restart, while execution remains disabled.
+operator book; records survive restart, while execution remains disabled. The
+default supervised backend passes `--task-book` to `<data-dir>/tasks.json`, the
+same book the Python launcher opens.
 
 The default scheduler preserves the documented software lifecycle: explicit
 enable starts the scheduler and due tasks change their software status. Default

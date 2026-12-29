@@ -31,6 +31,16 @@ def environment(release: Path, cwd: Path, role: str | None = None):
                                     'NUMEXPR_NUM_THREADS','VECLIB_MAXIMUM_THREADS','ARROW_NUM_THREADS')}}
 
 
+def worker_environment(cwd: Path):
+    """Match the scientific worker: no inherited loader path or credentials."""
+    (cwd/'tmp').mkdir(mode=0o700,exist_ok=True)
+    return {'PATH':'/usr/bin:/bin','LANG':'C.UTF-8','LC_ALL':'C.UTF-8','LC_CTYPE':'C.UTF-8',
+            'TZ':'UTC','TMPDIR':str(cwd/'tmp'),'PYTHONNOUSERSITE':'1','PYTHONUTF8':'1',
+            'PYTHONIOENCODING':'utf-8','PYTHONDONTWRITEBYTECODE':'1',
+            **{name:'1' for name in ('OPENBLAS_NUM_THREADS','OMP_NUM_THREADS','MKL_NUM_THREADS',
+                                    'NUMEXPR_NUM_THREADS','VECLIB_MAXIMUM_THREADS','ARROW_NUM_THREADS')}}
+
+
 def exited(process):
     # Keep the owned leader unreaped until group cleanup, so its PGID cannot be
     # recycled while we may still signal it. Linux is this tool's target.

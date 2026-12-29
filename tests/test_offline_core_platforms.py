@@ -17,7 +17,7 @@ class OfflineCoreDefaultBackend(unittest.TestCase):
         fallback = offline_core.legacy_backend_spec(release, data, 8770)
         self.assertEqual(default["name"], "rust-core")
         self.assertEqual(default["program"], str(release / "bin/ori-core"))
-        self.assertEqual(default["args"][:6], ["--mode", "live", "--data-dir", str(data), "--host", "127.0.0.1"])
+        self.assertEqual(default["args"][:8], ["--mode", "live", "--data-dir", str(data), "--task-book", str(data / "tasks.json"), "--host", "127.0.0.1"])
         self.assertIn("--analysis-python", default["args"])
         self.assertIn(str(release / "runtimes/research/bin/python3"), default["args"])
         self.assertIn("--research-best-effort", default["args"])
