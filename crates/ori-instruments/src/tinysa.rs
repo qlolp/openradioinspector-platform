@@ -793,7 +793,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
             TinySaControl::EnterLab
             | TinySaControl::OutputOff
             | TinySaControl::Trace(_)
-            | TinySaControl::ConfigureReceive(_) => {}
+            | TinySaControl::ConfigureReceive(_)
+            | TinySaControl::ArmWatch => {}
             TinySaControl::Set(setting) if !setting_command(setting)?.requires_lab => {}
             _ => self.require_lab()?,
         }
@@ -852,6 +853,39 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> TinySa<T> {
                     self.control_mode = ControlMode::Monitoring;
                 }
                 TinySaControl::Set(setting) => self.apply_setting(setting).await?,
+                TinySaControl::ArmWatch => {
+                    if self.control_mode != ControlMode::Monitoring {
+                        return Err(InstrumentError::UnsafeState(
+                            "spectrum watch requires monitoring".into(),
+                        ));
+                    }
+                    for command in [
+                        "output",
+                        "caloutput",
+                        "mode",
+                        "trigger",
+                        "calc",
+                        "trace",
+                        "refresh",
+                        "sweep",
+                        "rbw",
+                    ] {
+                        self.require_command(command)?;
+                    }
+                    self.checked_ack("output off").await?;
+                    self.checked_ack("caloutput off").await?;
+                    self.checked_ack("mode input").await?;
+                    for command in ["trigger auto", "calc off", "trace dBm", "refresh off"] {
+                        self.checked_ack(command).await?;
+                    }
+                    self.settings["output_enabled"] = json!(false);
+                    self.settings["caloutput_mhz"] = json!("off");
+                    self.settings["trigger_mode"] = json!("auto");
+                    self.settings["calculation"] = json!("off");
+                    self.settings["trace_unit"] = json!("dBm");
+                    self.device_mode = DeviceMode::Input;
+                    self.trace_processed = false;
+                }
                 TinySaControl::ConfigureReceive(_) => {
                     let (merged, commands) = adjustment.expect("validated receive adjustment");
                     for wire in &commands {

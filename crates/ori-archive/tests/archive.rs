@@ -26,6 +26,22 @@ async fn committed_sources_reopen_with_original_ids_utc_microseconds_and_f64_bit
         .unwrap();
     assert_eq!(committed.events[0]["sequence"], 2);
     assert_eq!(committed.ingestion_boundary, Some(1));
+    let mut whole = fixture()["sweep"].clone();
+    whole["id"] = json!("whole-second-sweep");
+    whole["interval"] = json!({"started_at":"2026-11-11T12:00:01Z","ended_at":"2026-11-11T12:00:02Z"});
+    let whole_commit = archive.append_sweeps(vec![whole]).await.unwrap();
+    assert_eq!(
+        whole_commit.items[0]["interval"]["started_at"],
+        "2026-11-11T12:00:01Z"
+    );
+    assert_eq!(
+        archive
+            .get_sweep("whole-second-sweep")
+            .await
+            .unwrap()
+            .unwrap()["interval"]["ended_at"],
+        "2026-11-11T12:00:02Z"
+    );
     let mut observation = fixture()["observation"].clone();
     observation["level"] = json!(-0.0);
     archive
@@ -57,7 +73,7 @@ async fn committed_sources_reopen_with_original_ids_utc_microseconds_and_f64_bit
         (-0.0_f64).to_bits()
     );
     assert_eq!(observation["level_unit"], "s_meter_count");
-    assert_eq!(archive.events(0, 10).await.unwrap().len(), 3);
+    assert_eq!(archive.events(0, 10).await.unwrap().len(), 4);
     let status = archive.status().await.unwrap();
     assert_eq!(status["journal_mode"], "wal");
     assert_eq!(status["synchronous"], 2);

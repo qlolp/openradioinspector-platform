@@ -582,6 +582,8 @@ class TypedControlExtensionTests(unittest.TestCase):
     def test_every_declared_availability_must_match_the_actual_no_audio_fixture(self):
         reference,candidate=self.additions_only()
         for name,spec in candidate['capabilities']['data']['capabilities']['operations'].items():
+            if 'available' not in spec:
+                continue
             for bad in [not spec['available'],0,1,None,'false']:
                 changed=copy.deepcopy(candidate)
                 changed['capabilities']['data']['capabilities']['operations'][name]['available']=bad

@@ -321,7 +321,9 @@ pub(crate) fn apply(
                         &mut result,
                         vectors,
                     )?;
-                    result.items.push(value);
+                    let mut returned = value;
+                    validate::format_original_times(&mut returned);
+                    result.items.push(returned);
                 }
             }
             Mutation::Observations(values) => {
@@ -336,7 +338,9 @@ pub(crate) fn apply(
                         ),
                         &mut result,
                     )?;
-                    result.items.push(value);
+                    let mut returned = value;
+                    validate::format_original_times(&mut returned);
+                    result.items.push(returned);
                 }
             }
             Mutation::Event(draft) => event(&tx, draft, &mut result)?,

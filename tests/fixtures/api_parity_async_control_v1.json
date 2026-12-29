@@ -309,7 +309,7 @@
   },
   "catalogue": {
     "source": "crates/ori-control/src/resources/capabilities.json",
-    "sha256": "4cbb82a501b2cb941cd3840e6c15d09a71fa0e9c7554d1e63323edb6910a57d0"
+    "sha256": "cd9510762c1c9ae3c610436443519c59255a8dd9a92d610fc0153d7cf972f1b8"
   },
   "candidate_operation_availability": {
     "inspect": true,

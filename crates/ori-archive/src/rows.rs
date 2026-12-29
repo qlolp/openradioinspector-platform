@@ -14,11 +14,11 @@ fn json_column(row: &Row<'_>, key: &str) -> Result<Value> {
     crate::parse_json_value(raw.as_bytes(), 32 * 1024 * 1024)
 }
 fn time(row: &Row<'_>, key: &str) -> Result<String> {
-    validate::utc(&row.get::<_, String>(key)?)
+    validate::format_time(&row.get::<_, String>(key)?)
 }
 fn optional_time(row: &Row<'_>, key: &str) -> Result<Option<String>> {
     row.get::<_, Option<String>>(key)?
-        .map(|s| validate::utc(&s))
+        .map(|s| validate::format_time(&s))
         .transpose()
 }
 pub(crate) fn sweep(row: &Row<'_>) -> Result<Value> {
@@ -55,7 +55,9 @@ pub(crate) fn event(row: &Row<'_>) -> Result<Value> {
         "session_id": row.get::<_, Option<String>>("session_id")?,
     });
     // Move the validated vectors into the envelope without rebuilding them via json!.
-    event["payload"] = crate::panorama_events::payload(row)?;
+    let mut payload = crate::panorama_events::payload(row)?;
+    validate::format_original_times(&mut payload);
+    event["payload"] = payload;
     Ok(event)
 }
 pub(crate) fn session(db: &Connection, id: &str) -> Result<Option<Value>> {

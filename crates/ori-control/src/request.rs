@@ -533,6 +533,23 @@ pub fn parse_operation(kind: OperationKind, parameters: &Value) -> Result<Operat
                 confirm_connection: confirm(p, "confirm_connection")?,
             })
         }
+        OperationKind::WatchStart => {
+            keys(p, &["document"])?;
+            let document = p
+                .get("document")
+                .and_then(Value::as_str)
+                .ok_or(ControlError::Invalid("watch plan document required"))?;
+            if document.len() > 65_536 {
+                return Err(ControlError::Invalid("watch plan document required"));
+            }
+            Operation::WatchStart {
+                document: document.to_owned(),
+            }
+        }
+        OperationKind::WatchStop => {
+            keys(p, &[])?;
+            Operation::WatchStop
+        }
     })
 }
 const GUIDE_NAMES: [&str; 12] = [
