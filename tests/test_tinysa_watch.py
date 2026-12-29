@@ -55,6 +55,8 @@ class WatchTests(unittest.TestCase):
             with self.subTest(patch=patch),self.assertRaises(ValueError):validate_plan({**plan(),**patch})
         bad=plan();bad['bands'][0]['stop_hz']=7000000000
         with self.assertRaises(ValueError):validate_plan(bad)
+        narrow=plan();narrow['bands'][0]['stop_hz']=100000007
+        with self.assertRaises(ValueError):validate_plan(narrow)
 
     def test_gap_breaks_confirmations_and_marks_active_event_interrupted(self):
         watch=self.ready(); levels=[-100.]*9;levels[4]=-85
