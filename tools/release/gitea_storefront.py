@@ -27,11 +27,11 @@ from . import (
     release_acceptance as acceptance,
     storefront,
 )
+from .gitea_site import read_gitea_server
 from .macos_rc_package import digest, read_json, write_json
 from .release_artifacts import ARTIFACTS, require, sha, verify_sums, write_sums
 
 
-DEFAULT_GITEA_SERVER = "https://gitea.example.invalid/git"
 DEFAULT_GITEA_REPO = "evgeny/openradioinspector-migration-pilot"
 
 REQUIRED_PUBLIC_SIGNING = {
@@ -418,7 +418,8 @@ def main(argv: list[str] | None = None) -> int:
     p_prep.add_argument("tag", help="Public storefront tag (for example v0.4.0-macos.rc.1, v0.4.0, android-field-v0.1.0)")
     p_prep.add_argument("source_revision", help="Full 40-char lowercase Git SHA in private Gitea")
     p_prep.add_argument("directory", type=Path, help="New local staging directory for public assets")
-    p_prep.add_argument("--gitea-server", default=DEFAULT_GITEA_SERVER)
+    p_prep.add_argument("--gitea-server", default=None,
+                        help="Private Gitea HTTPS site; defaults to ORI_GITEA_SERVER or ORI_GITEA_SITE")
     p_prep.add_argument("--gitea-repo", default=DEFAULT_GITEA_REPO)
     p_prep.add_argument("--gitea-token-file", type=Path, default=None)
     p_prep.add_argument("--gitea-tag", default=None, help="Single-platform private Gitea release tag")
@@ -454,7 +455,8 @@ def main(argv: list[str] | None = None) -> int:
             sources = parse_gitea_sources(args.gitea_source, args.gitea_tag, args.approved_sums, selected)
             witnesses = _parse_witness_args(args.witness)
             token = gitea.read_token(token_file=args.gitea_token_file)
-            client = gitea.GiteaClient(args.gitea_server, args.gitea_repo, token)
+            server = args.gitea_server or read_gitea_server()
+            client = gitea.GiteaClient(server, args.gitea_repo, token)
             public_sums = prepare_from_gitea(
                 client,
                 tag=args.tag,

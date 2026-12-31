@@ -34,6 +34,13 @@ class PilotDraftTests(unittest.TestCase):
         self.local.write_text(json.dumps(self.data))
         return folder
 
+    def test_missing_gitea_site_stops_publication(self):
+        self.stage("android")
+        with patch.dict("os.environ", {"ORI_GITEA_SERVER": "", "ORI_GITEA_SITE": ""}, clear=False):
+            with patch.object(draft, "SERVER", ""):
+                with self.assertRaisesRegex(Exception, "ORI_GITEA_SERVER or ORI_GITEA_SITE"):
+                    draft.create_draft(self.root, self.rev, "android", TOKEN)
+
     def test_refuse_other_revision_extra_metadata_and_replaced_bytes(self):
         folder = self.stage("android")
         with self.assertRaisesRegex(ValueError, "Unreviewed"):
@@ -55,8 +62,9 @@ class PilotDraftTests(unittest.TestCase):
     def test_existing_tag_blocks_creation(self, client):
         self.stage("ios")
         client.return_value.request_json.return_value = {"name": "existing"}
-        with self.assertRaisesRegex(ValueError, "Existing tag"):
-            draft.create_draft(self.root, self.rev, "ios", TOKEN)
+        with patch.object(draft, "SERVER", "https://gitea.example.test/git"):
+            with self.assertRaisesRegex(ValueError, "Existing tag"):
+                draft.create_draft(self.root, self.rev, "ios", TOKEN)
 
     def test_all_six_drafts_round_trip(self):
         from tests.test_gitea_pilot_release import REV

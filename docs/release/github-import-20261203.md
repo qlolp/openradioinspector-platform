@@ -3,7 +3,7 @@
 Основной репозиторий дальнейшей разработки: приватный Gitea
 `evgeny/openradioinspector-migration-pilot`.
 
-Origin: `https://gitea.example.invalid/git/evgeny/openradioinspector-migration-pilot.git`.
+Origin: закрытая Gitea, путь `evgeny/openradioinspector-migration-pilot.git`. Базовый HTTPS-адрес задаётся через `ORI_GITEA_SITE` / `ORI_GITEA_SERVER` и в публичное дерево не входит.
 Источник переноса: `https://github.com/qlolp/openradioinspector-app.git`.
 
 ## Состав и история

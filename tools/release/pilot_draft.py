@@ -6,9 +6,19 @@ import subprocess
 
 from . import gitea_pilot_release as release
 from . import pilot_packages
+from .gitea_site import read_gitea_server
 
-SERVER = "https://gitea.example.invalid/git"
+# Tests patch this override. An empty value reads ORI_GITEA_SERVER / ORI_GITEA_SITE.
+SERVER = ""
 REPO = "evgeny/openradioinspector-migration-pilot"
+
+
+def gitea_server():
+    if SERVER:
+        return SERVER.rstrip("/")
+    return read_gitea_server()
+
+
 INVENTORY = pilot_packages.ROOT / "docs/release/pilot-2.json"
 NOTES = {
     "macos": "DMG ad-hoc для Apple Silicon. Исправлена отрисовка спектра. Требуется повторный тест нагрузки.",
@@ -38,13 +48,14 @@ def create_draft(root, revision, target, token):
     if set(manifest) != {"source_sha", "platform", "channel", "files"}:
         raise ValueError("Unexpected engineering metadata")
     tag = candidate["tag"]
-    client = release.GiteaClient(SERVER, REPO, token)
+    server = gitea_server()
+    client = release.GiteaClient(server, REPO, token)
     if client.request_json("GET", f"/tags/{tag}", allow_404=True) is not None:
         raise ValueError("Existing tag, refusing to reuse")
-    note = (f"{NOTES[target]} Сборка [#{candidate['run']}]({SERVER}/{REPO}/actions/runs/{candidate['run']}). "
+    note = (f"{NOTES[target]} Сборка [#{candidate['run']}]({server}/{REPO}/actions/runs/{candidate['run']}). "
             "Аппаратная приёмка этого пакета не завершена.")
     return release.publish_release(
-        directory, revision, target, server=SERVER, repo=REPO, tag=tag, token=token,
+        directory, revision, target, server=server, repo=REPO, tag=tag, token=token,
         hardware_note=note, require_signing="adhoc" if target == "macos" else "engineering",
         draft=True,
     )
