@@ -67,7 +67,7 @@
 <details>
 <summary>Ядро, владение приборами и хранение данных</summary>
 
-- Запуск и устройства. [Ядро](rust-core.md) · [Управление инструментами](rust-control.md) · [Привязка к исполнителю](rust-core-instrument-control.md) · [Серийные адаптеры](rust-instruments.md) · [Остановленный исполнитель](core-retained-worker.md) · [Реакция на задержку сбора](rust-acquisition-pressure.md) · [Аудиозахват](rust-audio.md)
+- Запуск и устройства. [Ядро](rust-core.md) · [Управление инструментами](rust-control.md) · [Привязка к исполнителю](rust-core-instrument-control.md) · [Серийные адаптеры](rust-instruments.md) · [Реестр драйверов](sensor-drivers.md) · [Остановленный исполнитель](core-retained-worker.md) · [Реакция на задержку сбора](rust-acquisition-pressure.md) · [Аудиозахват](rust-audio.md)
 - Бизнес-правила. [Сеансы](rust-session.md) · [Детектор](rust-monitoring.md) · [Охрана](rust-guard.md) · [Разрешения](rust-guard-control-grants.md) · [Отмена ожидания покрытия](guard-coverage-cancellation.md) · [Точность кандидата](candidate-scalar-precision.md) · [Состояние сеанса при записи](rust-sampled-lifecycle.md)
 - Архив SQLite. [Устройство архива](rust-archive.md) · [Запросы](rust-archive-queries.md) · [Исходные данные](rust-raw-source-compatibility.md) · [Жизненный цикл сеанса](archive-session-lifecycle.md) · [Доставка уведомлений](rust-archive-outbox.md) · [Контрольные точки WAL](rust-checkpoint-maintenance.md)
 - Копии и анализ. [Параметры резервного копирования](rust-backup-options.md) · [Выгрузка снимка](rust-snapshot-export.md) · [Общий бюджет ввода-вывода](shared-background-io.md) · [Привязка фоновых операций](rust-background-io-hooks.md) · [Производная история](rust-history.md) · [Прежний формат панорам](rust-legacy.md)

@@ -386,6 +386,77 @@ impl crate::RestoreKeys for SecurityStatusMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorDriverRole {
+    #[serde(rename = "spectrum_analyzer")]
+    SpectrumAnalyzer,
+    #[serde(rename = "receiver")]
+    Receiver,
+    #[serde(rename = "sensor")]
+    Sensor,
+}
+impl crate::RestoreKeys for SensorDriverRole {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorDriverValidation {
+    #[serde(rename = "synthetic")]
+    Synthetic,
+    #[serde(rename = "not_run")]
+    NotRun,
+    #[serde(rename = "hardware")]
+    Hardware,
+}
+impl crate::RestoreKeys for SensorDriverValidation {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorDriverChannelKind {
+    #[serde(rename = "spectrum")]
+    Spectrum,
+    #[serde(rename = "receiver_observation")]
+    ReceiverObservation,
+    #[serde(rename = "scalar")]
+    Scalar,
+}
+impl crate::RestoreKeys for SensorDriverChannelKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorDriverConnectionKind {
+    #[serde(rename = "internal")]
+    Internal,
+    #[serde(rename = "serial")]
+    Serial,
+    #[serde(rename = "network")]
+    Network,
+}
+impl crate::RestoreKeys for SensorDriverConnectionKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorDriverSettingKind {
+    #[serde(rename = "integer")]
+    Integer,
+    #[serde(rename = "number")]
+    Number,
+    #[serde(rename = "boolean")]
+    Boolean,
+    #[serde(rename = "text")]
+    Text,
+    #[serde(rename = "object")]
+    Object,
+    #[serde(rename = "list")]
+    List,
+}
+impl crate::RestoreKeys for SensorDriverSettingKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SignalRecognitionState {
     #[serde(rename = "new")]
     New,
@@ -2093,6 +2164,140 @@ impl crate::RestoreKeys for SecurityStatus {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorDriver {
+    pub additional_settings: bool,
+    pub available: bool,
+    pub capabilities: Vec<String>,
+    pub channels: Vec<SensorDriverChannel>,
+    pub connection: SensorDriverConnection,
+    pub description: String,
+    pub id: String,
+    pub links: Vec<SensorDriverLink>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_instances: Option<u64>,
+    pub profiles: Vec<String>,
+    pub role: SensorDriverRole,
+    pub settings: Vec<SensorDriverSetting>,
+    pub simulated: bool,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unavailable_reason: Option<String>,
+    pub unit: String,
+    pub validation: SensorDriverValidation,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorDriver {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.channels);
+        crate::RestoreKeys::restore_keys(&mut self.connection);
+        crate::RestoreKeys::restore_keys(&mut self.links);
+        crate::RestoreKeys::restore_keys(&mut self.settings);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorDriverCatalog {
+    pub drivers: Vec<SensorDriver>,
+    pub max_instances: u64,
+    pub schema_version: u64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorDriverCatalog {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.drivers);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorDriverChannel {
+    pub id: String,
+    pub kind: SensorDriverChannelKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub quantity: Option<String>,
+    pub title: String,
+    pub unit: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorDriverChannel {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorDriverConnection {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub allowed_baud: Option<Vec<u64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_baud: Option<u64>,
+    pub kind: SensorDriverConnectionKind,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorDriverConnection {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorDriverLink {
+    pub kind: String,
+    pub max_links: u64,
+    pub target_roles: Vec<String>,
+    pub title: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorDriverLink {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorDriverSetting {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_boolean: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_number: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub integer_choices: Option<Vec<u64>>,
+    pub key: String,
+    pub kind: SensorDriverSettingKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min: Option<f64>,
+    pub required: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text_choices: Option<Vec<String>>,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unit: Option<String>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorDriverSetting {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalBandReference {
     pub applicability: String,
     pub end_hz: u64,
@@ -3094,6 +3299,18 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         path: "/api/v1/security/status",
         backends: &["rust-candidate"],
         features: &[],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_drivers",
+        method: "GET",
+        path: "/api/v1/sensor-drivers",
+        backends: &["rust-candidate"],
+        features: &["sensor_driver_registry"],
         capabilities: &[],
         query: &[],
         path_parameters: &[],

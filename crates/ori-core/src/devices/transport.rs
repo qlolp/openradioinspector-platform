@@ -1,6 +1,8 @@
 //! Connectors are explicit operator configuration. No enumeration or opening
 //! happens when a manager is constructed or a session is merely started.
-use super::{DeviceError, DeviceFuture, DeviceResult, rf_explorer, simulator};
+#[cfg(all(windows, feature = "serial"))]
+use super::rf_explorer;
+use super::{DeviceError, DeviceFuture, DeviceResult, simulator};
 use ori_contracts::{DeviceStream, JSONObject};
 use std::{
     pin::Pin,
@@ -34,14 +36,15 @@ pub trait TransportFactory: Send + Sync + 'static {
 /// A connector may support additional line rates, but each instrument must
 /// open at a rate accepted by its own profile.
 pub(super) fn baud(settings: &JSONObject) -> DeviceResult<u32> {
-    let default = match settings.get("adapter").and_then(serde_json::Value::as_str) {
-        Some(rf_explorer::ADAPTER) => {
-            return Ok(simulator::integer(settings, "baud", 500_000, 500_000, 500_000)? as u32);
-        }
-        Some("tinysa-serial") => 9600,
-        _ => 115200,
-    };
-    let baud = simulator::integer(settings, "baud", default, 9600, 115200)?;
+    let declared = settings
+        .get("adapter")
+        .and_then(serde_json::Value::as_str)
+        .and_then(|id| super::drivers::builtin().get(id))
+        .and_then(|driver| super::drivers::baud(driver.descriptor(), settings));
+    if let Some(baud) = declared {
+        return baud;
+    }
+    let baud = simulator::integer(settings, "baud", 115200, 9600, 115200)?;
     if !matches!(baud, 9600 | 19200 | 38400 | 57600 | 115200) {
         return Err(DeviceError::Invalid(
             "Unsupported native serial baud".into(),

@@ -1,0 +1,106 @@
+.driver-catalog {
+  margin-top: 16px;
+  min-width: 0;
+}
+.driver-catalog-head,
+.driver-card-head,
+.driver-catalog-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+}
+.driver-catalog-head h2,
+.driver-card-head h3 {
+  margin: 0;
+}
+.driver-catalog-tools {
+  justify-content: flex-start;
+  margin-bottom: 12px;
+}
+.driver-catalog-tools label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.driver-catalog-tools select {
+  width: auto;
+}
+.driver-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  align-items: start;
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.driver-card {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow-wrap: anywhere;
+}
+.driver-card h3 {
+  font-size: 1rem;
+}
+.driver-card code {
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.driver-card p {
+  margin: 8px 0;
+}
+.driver-state {
+  color: var(--warn);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.driver-state.ready {
+  color: var(--signal);
+}
+.driver-reason {
+  color: var(--warn);
+}
+.driver-card dl {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+.driver-card dt {
+  color: var(--muted);
+}
+.driver-card dd {
+  margin: 0;
+}
+.driver-card summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.driver-settings {
+  overflow-x: auto;
+}
+.driver-settings table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.driver-settings th,
+.driver-settings td {
+  padding: 6px 8px 6px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  vertical-align: top;
+  white-space: normal;
+}
+.driver-settings tbody th {
+  font-weight: 500;
+}
+.driver-settings th code {
+  display: block;
+}

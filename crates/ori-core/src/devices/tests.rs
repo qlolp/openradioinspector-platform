@@ -1256,7 +1256,7 @@ async fn processed_or_zero_span_device_output_cannot_be_relabelled_as_a_raw_moni
         .unwrap();
     let result = worker
         .poll(
-            &mut Adapter::Native(Native::Analyzer(actor)),
+            &mut drivers::wrap(Native::Analyzer(actor)),
             None,
             None,
             None,

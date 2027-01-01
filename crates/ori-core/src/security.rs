@@ -59,6 +59,7 @@ impl AuthContext {
             (method.as_str(), resource),
             ("GET", ["security", "status"])
                 | ("GET", ["health" | "capabilities" | "sessions" | "events"])
+                | ("GET", ["sensor-drivers"])
                 | ("GET", ["events", "history" | "ws"])
                 | ("GET", ["sessions", _])
                 | ("GET", ["private-backup", "status"])

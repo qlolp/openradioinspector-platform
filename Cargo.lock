@@ -1728,6 +1728,7 @@ dependencies = [
  "ori-legacy",
  "ori-monitoring",
  "ori-runtime",
+ "ori-sensors",
  "ori-session",
  "ori-stream",
  "ori-tasks",
@@ -1862,6 +1863,17 @@ dependencies = [
  "tokio",
  "url",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "ori-sensors"
+version = "0.1.0"
+dependencies = [
+ "chrono",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
 ]
 
 [[package]]

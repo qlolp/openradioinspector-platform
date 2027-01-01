@@ -711,6 +711,15 @@ async fn get(
                     .await?
             )
         }
+        ["api", "v1", "sensor-drivers"] => {
+            if !query.is_empty() {
+                return Err(ApiError::invalid("Driver catalog accepts no parameters"));
+            }
+            core.devices
+                .as_ref()
+                .ok_or_else(|| ApiError::unavailable("sensor_driver_registry"))?
+                .driver_catalog()?
+        }
         ["api", "v1", "serial-ports"] => {
             if !query.is_empty() {
                 return Err(ApiError::invalid(
@@ -1078,6 +1087,7 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["monitoring_storage_forecast"] = Value::Bool(domains);
     value["features"]["monitoring_duty_schedule"] = Value::Bool(domains);
     value["features"]["monitoring_notification_channels"] = Value::Bool(domains);
+    value["features"]["sensor_driver_registry"] = Value::Bool(core.devices.is_some());
     value["features"]["serial_port_candidates"] =
         Value::Bool(core.config.devices.port_candidates.is_some());
     value["features"]["monitoring_draft_port_correction"] = Value::Bool(domains);

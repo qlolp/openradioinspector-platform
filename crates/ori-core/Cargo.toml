@@ -16,6 +16,7 @@ audio = ["ori-audio/native"]
 ori-archive = { path = "../ori-archive" }
 ori-contracts = { path = "../ori-contracts" }
 ori-instruments = { path = "../ori-instruments" }
+ori-sensors = { path = "../ori-sensors" }
 ori-runtime = { path = "../ori-runtime" }
 ori-session = { path = "../ori-session" }
 ori-monitoring = { path = "../ori-monitoring" }
