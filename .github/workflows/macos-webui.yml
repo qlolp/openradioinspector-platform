@@ -1,0 +1,61 @@
+name: macOS WebUI shell
+on:
+  pull_request:
+    paths:
+      - 'clients/macos-webui/**'
+      - 'crates/ori-core/src/main.rs'
+      - '.github/workflows/macos-webui.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'clients/macos-webui/**'
+      - 'crates/ori-core/src/main.rs'
+      - '.github/workflows/macos-webui.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-webui-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-webui-shell:
+    runs-on: xcode-27
+    timeout-minutes: 40
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: '26.13.0'
+      - name: Build the WebUI embedded in ori-core
+        run: |
+          npm ci --prefix clients/web --ignore-scripts --no-audit --no-fund
+          npm --prefix clients/web run build
+          python3 tools/build_modern_web.py
+      - name: Install an isolated Rust toolchain
+        run: |
+          export RUSTUP_HOME="$RUNNER_TEMP/ori-macos-rustup"
+          rustup toolchain install 1.99.1 --profile minimal
+          echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
+          echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: Build ori-core with serial support
+        run: |
+          export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
+          export CC="$(xcrun --sdk macosx --find clang)" CXX="$(xcrun --sdk macosx --find clang++)"
+          cargo build --locked -p ori-core --features serial
+      - name: Run policy, supervision and WKWebView tests
+        env:
+          ORI_TEST_CORE: ${{ github.workspace }}/target/debug/ori-core
+        run: xcrun swift test --package-path clients/macos-webui
+      - name: Package and smoke test the app
+        run: bash clients/macos-webui/ci/smoke_app.sh "$GITHUB_WORKSPACE/target/debug/ori-core" "$RUNNER_TEMP/ori-macos-shell"

@@ -6,7 +6,20 @@ OUT_DIR="${1:-$SCRIPT_DIR/dist}"
 CORE_BIN="${2:-}"
 APP_BUNDLE="$OUT_DIR/OpenRadioInspector.app"
 
-mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources"
+if [[ -z "$CORE_BIN" || ! -f "$CORE_BIN" || ! -x "$CORE_BIN" ]]; then
+  echo "usage: build_app.sh OUT_DIR /path/to/ori-core (an executable ori-core is required)" >&2
+  exit 2
+fi
+if ! "$CORE_BIN" --help 2>&1 | grep -- '--stdin-lifeline' >/dev/null; then
+  echo "$CORE_BIN does not look like ori-core" >&2
+  exit 2
+fi
+
+swift build --package-path "$SCRIPT_DIR" -c release --product OpenRadioInspector
+BIN_DIR="$(swift build --package-path "$SCRIPT_DIR" -c release --show-bin-path)"
+
+rm -rf "$APP_BUNDLE"
+mkdir -p "$APP_BUNDLE/Contents/MacOS" "$APP_BUNDLE/Contents/Resources" "$APP_BUNDLE/Contents/Helpers"
 
 cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -42,15 +55,12 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-swiftc -O \
-  -framework AppKit -framework WebKit \
-  "$SCRIPT_DIR/main.swift" \
-  -o "$APP_BUNDLE/Contents/MacOS/OpenRadioInspector"
+cp "$BIN_DIR/OpenRadioInspector" "$APP_BUNDLE/Contents/MacOS/OpenRadioInspector"
+cp "$CORE_BIN" "$APP_BUNDLE/Contents/Helpers/ori-core"
+chmod 755 "$APP_BUNDLE/Contents/MacOS/OpenRadioInspector" "$APP_BUNDLE/Contents/Helpers/ori-core"
 
-if [[ -n "$CORE_BIN" && -f "$CORE_BIN" ]]; then
-  mkdir -p "$APP_BUNDLE/Contents/Helpers"
-  cp -f "$CORE_BIN" "$APP_BUNDLE/Contents/Helpers/ori-core"
-  chmod 755 "$APP_BUNDLE/Contents/Helpers/ori-core"
-fi
+# Ad-hoc signature only seals the bundle; Developer ID signing is out of scope here.
+codesign --force --sign - "$APP_BUNDLE/Contents/Helpers/ori-core"
+codesign --force --sign - "$APP_BUNDLE"
 
 echo "Built unified WebUI macOS app: $APP_BUNDLE"
