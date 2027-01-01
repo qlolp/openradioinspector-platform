@@ -52,18 +52,38 @@ async fn simulated_sensor_is_archived_and_readable() {
 
     let capabilities = api.get("capabilities").await;
     assert_eq!(capabilities["features"]["scalar_measurements"], true);
-    api.post("sessions", json!({"id":"s","name":"Scalar","streams":[
-        {"id":"probe","device":"Probe","role":"sensor","level_unit":"°C","settings":{"adapter":"scalar-sim","period_s":0.02}},
-        {"id":"rx","device":"RX","role":"receiver","level_unit":"s_meter_count"}]})).await;
-    let listed = api.get("sessions").await;
-    let probe = &listed[0]["streams"][0];
-    assert_eq!(probe["role"], "simulator");
-    assert_eq!(probe["capabilities"], json!(["ori.sensor.v1"]));
-    serde_json::from_value::<ori_contracts::Session>(listed[0].clone()).unwrap();
-    let root = "sessions/s/streams/probe/scalar-measurements";
-    assert_eq!(api.get(root).await, json!({"items":[]}));
+    let contract: Value = serde_json::from_str(RUNTIME_OPENAPI_V1_JSON).unwrap();
+    let schemas = &contract["components"]["schemas"];
+    assert_eq!(
+        api.get("sensor-streams").await,
+        json!({"schema_version":1,"items":[]})
+    );
+    let legacy =
+        json!({"name":"Old","streams":[{"device":"Probe","role":"sensor","level_unit":"°C"}]});
+    assert_eq!(api.call("sessions", Some(legacy)).await.0, 400);
+    api.post(
+        "sessions",
+        json!({"id":"s","name":"Scalar","streams":[
+        {"id":"rx","device":"RX","role":"receiver","level_unit":"s_meter_count"}]}),
+    )
+    .await;
+    let draft = json!({"session_id":"s","adapter":"scalar-sim","settings":{"period_s":0.02}});
+    let created = api.post("sensor-streams", draft.clone()).await;
+    conforms(schemas, "SensorStream", &created);
+    conforms(schemas, "SensorStreamWorker", &created["worker"]);
+    assert_eq!(created["role"], "sensor");
+    assert_eq!(created["simulated"], true);
+    let sensor = format!("sensor-streams/{}", created["id"].as_str().unwrap());
+    let root = format!("{sensor}/measurements");
+    assert_eq!(api.get(&root).await, json!({"items":[]}));
+    assert_eq!(
+        api.call(&format!("{sensor}/start"), Some(json!({})))
+            .await
+            .0,
+        400
+    );
     api.post("sessions/s/start", json!({})).await;
-    api.post("sessions/s/streams/probe/start", json!({})).await;
+    api.post(&format!("{sensor}/start"), json!({})).await;
     let page = tokio::time::timeout(Duration::from_secs(10), async {
         loop {
             let page = api.get(&format!("{root}?limit=4")).await;
@@ -75,10 +95,32 @@ async fn simulated_sensor_is_archived_and_readable() {
     })
     .await
     .unwrap();
+    let listed = api.get("sensor-streams?session_id=s").await;
+    conforms(schemas, "SensorStreamList", &listed);
+    assert_eq!(listed["items"][0]["worker"]["alive"], true);
+    assert_eq!(
+        api.get("sessions").await[0]["streams"]
+            .as_array()
+            .unwrap()
+            .len(),
+        1
+    );
+    for path in ["workers", "sessions/s/workers"] {
+        assert_eq!(api.get(path).await.as_array().unwrap().len(), 1);
+    }
+    let stopped = api.post(&format!("{sensor}/stop"), json!({})).await;
+    assert_eq!(stopped["worker"]["alive"], false);
+    api.post(&format!("{sensor}/start"), json!({})).await;
     api.post("sessions/s/stop", json!({})).await;
-
-    let contract: Value = serde_json::from_str(RUNTIME_OPENAPI_V1_JSON).unwrap();
-    let schemas = &contract["components"]["schemas"];
+    assert_eq!(api.get(&sensor).await["worker"]["alive"], false);
+    assert_eq!(api.call("sensor-streams", Some(draft)).await.0, 409);
+    for bad in [
+        (json!({"session_id":"none","adapter":"scalar-sim"}), 404),
+        (json!({"session_id":"s","adapter":"tinysa-sim"}), 400),
+        (json!({"session_id":"s"}), 400),
+    ] {
+        assert_eq!(api.call("sensor-streams", Some(bad.0)).await.0, bad.1);
+    }
     conforms(schemas, "ScalarMeasurementPage", &page);
     conforms(schemas, "ScalarMeasurement", &page["items"][0]);
     let before = page["next_before"].as_i64().unwrap();
@@ -103,12 +145,14 @@ async fn simulated_sensor_is_archived_and_readable() {
         (format!("{root}?channel=X"), 400),
         (format!("{root}?other=1"), 400),
         (format!("{root}/latest?limit=1"), 400),
-        ("sessions/s/streams/none/scalar-measurements".into(), 404),
-        ("sessions/s/streams/rx/scalar-measurements".into(), 409),
+        ("sensor-streams?other=1".into(), 400),
+        ("sensor-streams?session_id=none".into(), 404),
+        ("sensor-streams/none".into(), 404),
+        ("sensor-streams/rx/measurements".into(), 404),
     ] {
         assert_eq!(api.call(&path, None).await.0, status, "{path}");
     }
-    assert!(api.call(root, Some(json!({}))).await.0 >= 400);
+    assert!(api.call(&root, Some(json!({}))).await.0 >= 400);
     core.request_shutdown();
     tokio::time::timeout(Duration::from_secs(5), serving)
         .await

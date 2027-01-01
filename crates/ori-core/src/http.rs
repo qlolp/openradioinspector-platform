@@ -820,16 +820,9 @@ async fn get(
             "passes",
             tail @ ..,
         ] => crate::rf_explorer_history::read(&core, id, stream, tail, &query).await?,
-        [
-            "api",
-            "v1",
-            "sessions",
-            id,
-            "streams",
-            stream,
-            "scalar-measurements",
-            tail @ ..,
-        ] => crate::scalar_measurements::read(&core, id, stream, tail, &query).await?,
+        ["api", "v1", "sensor-streams", tail @ ..] => {
+            crate::scalar_measurements::read(&core, tail, &query).await?
+        }
         ["api", "v1", "sessions", id, "sweep-summaries"] => {
             crate::history::summaries(&core, id, &query).await?
         }
@@ -1348,6 +1341,10 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
             StatusCode::OK,
             crate::archive_baseline::read(core, id, payload).await?,
         )),
+        ["api", "v1", "sensor-streams", tail @ ..] => {
+            let (status, value) = crate::scalar_measurements::write(core, tail, payload).await?;
+            Ok(envelope(status, value))
+        }
         ["api", "v1", "archive", "optimize"] => Ok(envelope(
             StatusCode::OK,
             core.archive()?.optimize_storage().await?,

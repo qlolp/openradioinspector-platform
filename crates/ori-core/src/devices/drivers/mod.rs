@@ -3,6 +3,7 @@
 //! listed in `standalone_drivers`.
 mod catalog;
 mod legacy;
+mod sensors;
 mod standalone;
 #[cfg(test)]
 mod tests;
@@ -103,8 +104,6 @@ pub(super) fn builtin() -> &'static Drivers {
         drivers
     })
 }
-
-pub(super) use standalone::is_sensor;
 
 pub(super) fn is_legacy(id: &str) -> bool {
     legacy::IDS.contains(&id)

@@ -124,6 +124,9 @@ def rust_models(schemas, include_common=True):
         lines += ["#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]", f"pub enum {name} {{"]
         for value in values:
             lines += [f'    #[serde(rename = "{value}")]', "    " + "".join(p.title() for p in re.split('[^a-zA-Z0-9]+', value)) + ","]
+        if name == "DeviceRole":
+            # In-process only: sensor streams use their own versioned collection.
+            lines += ["    /// Sensor stream inside the core; never part of the baseline wire format.", "    #[serde(skip)]", "    Sensor,"]
         lines += ["}", f"impl crate::RestoreKeys for {name} {{ fn restore_keys(&mut self) {{}} }}", ""]
     for name, schema in schemas.items():
         if name == "JSONObject": continue

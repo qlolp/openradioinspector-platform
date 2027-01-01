@@ -396,6 +396,15 @@ public enum SensorDriverSettingKind: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum SensorStreamRole: String, Sendable, Codable, CaseIterable {
+    case sensor = "sensor"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum SignalRecognitionState: String, Sendable, Codable, CaseIterable {
     case new = "new"
     case similar = "similar"
@@ -3531,6 +3540,171 @@ public struct SensorDriverSetting: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct SensorStream: ContractModel, Equatable, Sendable {
+    public var adapter: String
+    public var created_at: String
+    public var device: String
+    public var id: String
+    public var port: String?
+    public var role: SensorStreamRole
+    public var session_id: String
+    public var settings: JSONObject
+    public var simulated: Bool
+    public var unit: String
+    public var worker: SensorStreamWorker
+    public var extra: JSONObject
+    public init(adapter: String, created_at: String, device: String, id: String, port: String? = nil, role: SensorStreamRole, session_id: String, settings: JSONObject, simulated: Bool, unit: String, worker: SensorStreamWorker, extra: JSONObject = [:]) {
+        self.adapter = adapter
+        self.created_at = created_at
+        self.device = device
+        self.id = id
+        self.port = port
+        self.role = role
+        self.session_id = session_id
+        self.settings = settings
+        self.simulated = simulated
+        self.unit = unit
+        self.worker = worker
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let adapterValue = object.removeValue(forKey: "adapter") else { throw ContractError.invalid("Missing adapter") }
+        adapter = try adapterValue.requireString()
+        guard let created_atValue = object.removeValue(forKey: "created_at") else { throw ContractError.invalid("Missing created_at") }
+        created_at = try created_atValue.requireString()
+        guard let deviceValue = object.removeValue(forKey: "device") else { throw ContractError.invalid("Missing device") }
+        device = try deviceValue.requireString()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        if let value = object.removeValue(forKey: "port"), value != .null { port = try value.requireString() } else { port = nil }
+        guard let roleValue = object.removeValue(forKey: "role") else { throw ContractError.invalid("Missing role") }
+        role = try SensorStreamRole(json: roleValue)
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let settingsValue = object.removeValue(forKey: "settings") else { throw ContractError.invalid("Missing settings") }
+        settings = try settingsValue.requireObject()
+        guard let simulatedValue = object.removeValue(forKey: "simulated") else { throw ContractError.invalid("Missing simulated") }
+        simulated = try simulatedValue.requireBool()
+        guard let unitValue = object.removeValue(forKey: "unit") else { throw ContractError.invalid("Missing unit") }
+        unit = try unitValue.requireString()
+        guard let workerValue = object.removeValue(forKey: "worker") else { throw ContractError.invalid("Missing worker") }
+        worker = try SensorStreamWorker(json: workerValue)
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["adapter"] = .string(adapter)
+        object["created_at"] = .string(created_at)
+        object["device"] = .string(device)
+        object["id"] = .string(id)
+        if let value = port { object["port"] = .string(value) }
+        object["role"] = role.json
+        object["session_id"] = .string(session_id)
+        object["settings"] = .object(settings)
+        object["simulated"] = .bool(simulated)
+        object["unit"] = .string(unit)
+        object["worker"] = worker.json
+        return .object(object)
+    }
+}
+
+public struct SensorStreamList: ContractModel, Equatable, Sendable {
+    public var items: [SensorStream]
+    public var schema_version: UInt64
+    public var extra: JSONObject
+    public init(items: [SensorStream], schema_version: UInt64, extra: JSONObject = [:]) {
+        self.items = items
+        self.schema_version = schema_version
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let itemsValue = object.removeValue(forKey: "items") else { throw ContractError.invalid("Missing items") }
+        items = try itemsValue.requireArray().map { try SensorStream(json: $0) }
+        guard let schema_versionValue = object.removeValue(forKey: "schema_version") else { throw ContractError.invalid("Missing schema_version") }
+        schema_version = try schema_versionValue.requireUInt64()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["items"] = .array(items.map { $0.json })
+        object["schema_version"] = .integer(String(schema_version))
+        return .object(object)
+    }
+}
+
+public struct SensorStreamRequest: ContractModel, Equatable, Sendable {
+    public var adapter: String
+    public var device: String?
+    public var port: String?
+    public var session_id: String
+    public var settings: JSONObject?
+    public var extra: JSONObject
+    public init(adapter: String, device: String? = nil, port: String? = nil, session_id: String, settings: JSONObject? = nil, extra: JSONObject = [:]) {
+        self.adapter = adapter
+        self.device = device
+        self.port = port
+        self.session_id = session_id
+        self.settings = settings
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let adapterValue = object.removeValue(forKey: "adapter") else { throw ContractError.invalid("Missing adapter") }
+        adapter = try adapterValue.requireString()
+        if let value = object.removeValue(forKey: "device"), value != .null { device = try value.requireString() } else { device = nil }
+        if let value = object.removeValue(forKey: "port"), value != .null { port = try value.requireString() } else { port = nil }
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        if let value = object.removeValue(forKey: "settings"), value != .null { settings = try value.requireObject() } else { settings = nil }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["adapter"] = .string(adapter)
+        if let value = device { object["device"] = .string(value) }
+        if let value = port { object["port"] = .string(value) }
+        object["session_id"] = .string(session_id)
+        if let value = settings { object["settings"] = .object(value) }
+        return .object(object)
+    }
+}
+
+public struct SensorStreamWorker: ContractModel, Equatable, Sendable {
+    public var alive: Bool
+    public var last_error: String?
+    public var measurements: UInt64
+    public var state: String
+    public var extra: JSONObject
+    public init(alive: Bool, last_error: String? = nil, measurements: UInt64, state: String, extra: JSONObject = [:]) {
+        self.alive = alive
+        self.last_error = last_error
+        self.measurements = measurements
+        self.state = state
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let aliveValue = object.removeValue(forKey: "alive") else { throw ContractError.invalid("Missing alive") }
+        alive = try aliveValue.requireBool()
+        if let value = object.removeValue(forKey: "last_error"), value != .null { last_error = try value.requireString() } else { last_error = nil }
+        guard let measurementsValue = object.removeValue(forKey: "measurements") else { throw ContractError.invalid("Missing measurements") }
+        measurements = try measurementsValue.requireUInt64()
+        guard let stateValue = object.removeValue(forKey: "state") else { throw ContractError.invalid("Missing state") }
+        state = try stateValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["alive"] = .bool(alive)
+        if let value = last_error { object["last_error"] = .string(value) }
+        object["measurements"] = .integer(String(measurements))
+        object["state"] = .string(state)
+        return .object(object)
+    }
+}
+
 public struct SignalBandReference: ContractModel, Equatable, Sendable {
     public var applicability: String
     public var end_hz: UInt64
@@ -3708,6 +3882,13 @@ RuntimeOperationDescriptor(operationId: "post_api_v1_security_credentials_curren
 RuntimeOperationDescriptor(operationId: "post_api_v1_security_pair",method: "POST",path: "/api/v1/security/pair",backends: ["rust-candidate"],features: [],capabilities: ["lan_tls"], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 4096),
 RuntimeOperationDescriptor(operationId: "get_api_v1_security_status",method: "GET",path: "/api/v1/security/status",backends: ["rust-candidate"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sensor_drivers",method: "GET",path: "/api/v1/sensor-drivers",backends: ["rust-candidate"],features: ["sensor_driver_registry"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sensor_streams",method: "GET",path: "/api/v1/sensor-streams",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: ["session_id", "limit"], pathParameters: [], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sensor_streams",method: "POST",path: "/api/v1/sensor-streams",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sensor_streams_id_",method: "GET",path: "/api/v1/sensor-streams/{id}",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sensor_streams_id_measurements",method: "GET",path: "/api/v1/sensor-streams/{id}/measurements",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: ["channel", "before", "limit"], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sensor_streams_id_measurements_latest",method: "GET",path: "/api/v1/sensor-streams/{id}/measurements/latest",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sensor_streams_id_start",method: "POST",path: "/api/v1/sensor-streams/{id}/start",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "post_api_v1_sensor_streams_id_stop",method: "POST",path: "/api/v1/sensor-streams/{id}/stop",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_serial_ports",method: "GET",path: "/api/v1/serial-ports",backends: ["rust-candidate"],features: ["serial_port_candidates"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions",method: "GET",path: "/api/v1/sessions",backends: ["python-legacy", "rust-candidate"],features: ["sessions"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions",method: "POST",path: "/api/v1/sessions",backends: ["python-legacy", "rust-candidate"],features: ["sessions"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 65536),
@@ -3802,8 +3983,6 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_i
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["columns", "hold_since"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_point",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}/point",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["frequency_hz", "hold_since"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_windows",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}/windows",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["limit", "after_tile"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
-RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: ["channel", "before", "limit"], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
-RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements/latest",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_start",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/start",backends: ["python-legacy", "rust-candidate"],features: ["independent_worker_commands"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_stop",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/stop",backends: ["python-legacy", "rust-candidate"],features: ["independent_worker_commands"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_tune",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/tune",backends: ["python-legacy", "rust-candidate"],features: ["independent_worker_commands"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),

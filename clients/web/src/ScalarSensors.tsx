@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import type { Api } from './api';
 import { useLocale, type Locale } from './i18n';
 import {
   formatScalar,
+  listSensors,
   ownsSensor,
   readSensor,
   scalarSensors,
@@ -15,6 +16,7 @@ import {
   type ScalarMeasurement,
   type ScalarSensor,
   type ScalarSnapshot,
+  type SensorStream,
 } from './scalar-sensors';
 import { driverText, parseDriverCatalog, type SensorDriver } from './sensor-drivers';
 import type { Session } from './types';
@@ -105,7 +107,7 @@ function SensorCard({
   };
   const state = snapshot && sensorState(snapshot);
   const session = snapshot?.session ?? sensor.session;
-  const synthetic = driver?.simulated || snapshot?.latest.some((item) => item.simulated);
+  const synthetic = sensor.stream.simulated;
   return (
     <article className="scalar-card" aria-label={sensor.stream.device}>
       <div className="scalar-row">
@@ -122,7 +124,7 @@ function SensorCard({
           </button>
         )}
       </div>
-      {snapshot?.worker?.last_error && (state === 'error' || state === 'failing') && (
+      {snapshot?.worker.last_error && (state === 'error' || state === 'failing') && (
         <p className="scalar-error">{snapshot.worker.last_error}</p>
       )}
       {error && (
@@ -238,6 +240,26 @@ export function ScalarSensors({
   const [chosen, setChosen] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [streams, setStreams] = useState<SensorStream[] | null>();
+
+  const reload = useCallback(
+    (signal?: AbortSignal) =>
+      listSensors(api, signal).then(
+        (items) => {
+          if (!signal?.aborted) setStreams(items);
+        },
+        () => {
+          if (!signal?.aborted) setStreams(null);
+        },
+      ),
+    [api],
+  );
+  // A change of the session list may bring sensors started elsewhere.
+  useEffect(() => {
+    const abort = new AbortController();
+    void reload(abort.signal);
+    return () => abort.abort();
+  }, [reload, sessions]);
 
   useEffect(() => {
     if (!canStart) return;
@@ -258,7 +280,7 @@ export function ScalarSensors({
 
   const options = startableDrivers(drivers ?? []);
   const driver = options.find((item) => item.id === driverId) ?? options[0];
-  const sensors = scalarSensors(sessions);
+  const sensors = scalarSensors(streams ?? [], sessions);
   const sensor = sensors.find((item) => item.key === chosen) ?? sensors[0];
 
   async function start() {
@@ -270,7 +292,7 @@ export function ScalarSensors({
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : String(reason));
     }
-    await onChanged().catch(() => undefined);
+    await Promise.all([onChanged().catch(() => undefined), reload()]);
     setBusy(false);
   }
 
@@ -316,7 +338,7 @@ export function ScalarSensors({
             {text('sensor')}
             <select value={sensor.key} onChange={(event) => setChosen(event.target.value)}>
               {sensors.map((item) => {
-                const created = (item.session as Session & { created_at?: string }).created_at;
+                const created = item.stream.created_at;
                 return (
                   <option key={item.key} value={item.key}>
                     {label(item.stream.device)}
@@ -338,14 +360,21 @@ export function ScalarSensors({
           key={sensor.key}
           api={api}
           sensor={sensor}
-          driver={drivers?.find((item) => item.id === sensor.stream.settings?.adapter)}
+          driver={drivers?.find((item) => item.id === sensor.stream.adapter)}
           onChanged={async () => {
             setChosen(sensor.key);
-            await onChanged();
+            await Promise.all([onChanged().catch(() => undefined), reload()]);
           }}
         />
+      ) : streams === null ? (
+        <div className="scalar-row" role="alert">
+          <span>{text('listFailed')}</span>
+          <button type="button" onClick={() => void reload()}>
+            {text('retry')}
+          </button>
+        </div>
       ) : (
-        <p className="muted">{text('none')}</p>
+        streams && <p className="muted">{text('none')}</p>
       )}
     </section>
   );

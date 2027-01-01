@@ -41,6 +41,9 @@ pub enum DeviceRole {
     Receiver,
     #[serde(rename = "simulator")]
     Simulator,
+    /// Sensor stream inside the core; never part of the baseline wire format.
+    #[serde(skip)]
+    Sensor,
 }
 impl crate::RestoreKeys for DeviceRole {
     fn restore_keys(&mut self) {}

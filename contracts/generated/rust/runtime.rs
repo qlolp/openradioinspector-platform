@@ -470,6 +470,15 @@ impl crate::RestoreKeys for SensorDriverSettingKind {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorStreamRole {
+    #[serde(rename = "sensor")]
+    Sensor,
+}
+impl crate::RestoreKeys for SensorStreamRole {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SignalRecognitionState {
     #[serde(rename = "new")]
     New,
@@ -2401,6 +2410,85 @@ impl crate::RestoreKeys for SensorDriverSetting {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStream {
+    pub adapter: String,
+    pub created_at: String,
+    pub device: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    pub role: SensorStreamRole,
+    pub session_id: String,
+    pub settings: JSONObject,
+    pub simulated: bool,
+    pub unit: String,
+    pub worker: SensorStreamWorker,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStream {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.settings);
+        crate::RestoreKeys::restore_keys(&mut self.worker);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStreamList {
+    pub items: Vec<SensorStream>,
+    pub schema_version: u64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStreamList {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.items);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStreamRequest {
+    pub adapter: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<JSONObject>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStreamRequest {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.settings);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStreamWorker {
+    pub alive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    pub measurements: u64,
+    pub state: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStreamWorker {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SignalBandReference {
     pub applicability: String,
     pub end_hz: u64,
@@ -3417,6 +3505,90 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &[],
         path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams",
+        method: "GET",
+        path: "/api/v1/sensor-streams",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &["session_id", "limit"],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sensor_streams",
+        method: "POST",
+        path: "/api/v1/sensor-streams",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams_id_",
+        method: "GET",
+        path: "/api/v1/sensor-streams/{id}",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams_id_measurements",
+        method: "GET",
+        path: "/api/v1/sensor-streams/{id}/measurements",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &["channel", "before", "limit"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams_id_measurements_latest",
+        method: "GET",
+        path: "/api/v1/sensor-streams/{id}/measurements/latest",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sensor_streams_id_start",
+        method: "POST",
+        path: "/api/v1/sensor-streams/{id}/start",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sensor_streams_id_stop",
+        method: "POST",
+        path: "/api/v1/sensor-streams/{id}/stop",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
         max_request_bytes: None,
         request_features: &[],
     },
@@ -4545,30 +4717,6 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &["limit", "after_tile"],
         path_parameters: &["id", "stream_id", "pass_id"],
-        max_request_bytes: None,
-        request_features: &[],
-    },
-    RuntimeOperation {
-        operation_id: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",
-        method: "GET",
-        path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements",
-        backends: &["rust-candidate"],
-        features: &["scalar_measurements"],
-        capabilities: &[],
-        query: &["channel", "before", "limit"],
-        path_parameters: &["id", "stream_id"],
-        max_request_bytes: None,
-        request_features: &[],
-    },
-    RuntimeOperation {
-        operation_id: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",
-        method: "GET",
-        path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements/latest",
-        backends: &["rust-candidate"],
-        features: &["scalar_measurements"],
-        capabilities: &[],
-        query: &[],
-        path_parameters: &["id", "stream_id"],
         max_request_bytes: None,
         request_features: &[],
     },

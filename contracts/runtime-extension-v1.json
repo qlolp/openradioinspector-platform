@@ -4719,6 +4719,132 @@
           "started_at",
           "ended_at"
         ]
+      },
+      "SensorStreamWorker": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string"
+          },
+          "alive": {
+            "type": "boolean"
+          },
+          "measurements": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Committed polls of the current worker."
+          },
+          "last_error": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "alive",
+          "measurements"
+        ]
+      },
+      "SensorStream": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "sensor"
+            ]
+          },
+          "device": {
+            "type": "string"
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "simulated": {
+            "type": "boolean",
+            "description": "Assigned by the core from the driver descriptor."
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Driver settings plus period_s and max_consecutive_errors."
+          },
+          "worker": {
+            "$ref": "#/components/schemas/SensorStreamWorker"
+          }
+        },
+        "required": [
+          "id",
+          "session_id",
+          "role",
+          "device",
+          "adapter",
+          "unit",
+          "simulated",
+          "created_at",
+          "settings",
+          "worker"
+        ]
+      },
+      "SensorStreamList": {
+        "type": "object",
+        "properties": {
+          "schema_version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SensorStream"
+            }
+          }
+        },
+        "required": [
+          "schema_version",
+          "items"
+        ]
+      },
+      "SensorStreamRequest": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string"
+          },
+          "adapter": {
+            "type": "string"
+          },
+          "device": {
+            "type": "string"
+          },
+          "port": {
+            "type": "string"
+          },
+          "settings": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Driver settings plus period_s and max_consecutive_errors."
+          }
+        },
+        "required": [
+          "session_id",
+          "adapter"
+        ],
+        "additionalProperties": false
       }
     },
     "securitySchemes": {
@@ -9511,10 +9637,203 @@
         }
       }
     },
-    "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements": {
+    "/api/v1/sensor-streams": {
       "get": {
-        "description": "Committed scalar measurements of a sensor stream, newest first. A sensor stream is created with role `sensor` or with role `simulator` and the capability `ori.sensor.v1`; session routes always return the latter form.",
-        "operationId": "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",
+        "description": "Newest sensor streams. These streams never appear in /api/v1/sessions or /api/v1/workers.",
+        "operationId": "get_api_v1_sensor_streams",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "session_id",
+            "required": false,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 100,
+              "format": "uint64",
+              "maximum": 1000,
+              "minimum": 1,
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SensorStreamList"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Newest sensor streams. These streams never appear in /api/v1/sessions or /api/v1/workers."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Session or sensor stream not found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-support": {
+          "capabilities": [],
+          "features": [
+            "scalar_measurements"
+          ]
+        }
+      },
+      "post": {
+        "description": "Attach a sensor stream to a draft or running session. The core assigns id, role, unit and simulated.",
+        "operationId": "post_api_v1_sensor_streams",
+        "parameters": [],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SensorStream"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Attach a sensor stream to a draft or running session. The core assigns id, role, unit and simulated."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Session or sensor stream not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-support": {
+          "capabilities": [],
+          "features": [
+            "scalar_measurements"
+          ]
+        },
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SensorStreamRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/v1/sensor-streams/{id}": {
+      "get": {
+        "description": "One sensor stream with its worker state.",
+        "operationId": "get_api_v1_sensor_streams_id_",
         "parameters": [
           {
             "in": "path",
@@ -9525,10 +9844,281 @@
               "minLength": 1,
               "type": "string"
             }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SensorStream"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "One sensor stream with its worker state."
           },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Session or sensor stream not found."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-support": {
+          "capabilities": [],
+          "features": [
+            "scalar_measurements"
+          ]
+        }
+      }
+    },
+    "/api/v1/sensor-streams/{id}/start": {
+      "post": {
+        "description": "Start the worker of a sensor stream in a running session.",
+        "operationId": "post_api_v1_sensor_streams_id_start",
+        "parameters": [
           {
             "in": "path",
-            "name": "stream_id",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SensorStream"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Start the worker of a sensor stream in a running session."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Session or sensor stream not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-support": {
+          "capabilities": [],
+          "features": [
+            "scalar_measurements"
+          ]
+        }
+      }
+    },
+    "/api/v1/sensor-streams/{id}/stop": {
+      "post": {
+        "description": "Stop the worker of a sensor stream. Stopping the session stops it too.",
+        "operationId": "post_api_v1_sensor_streams_id_stop",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "maxLength": 200,
+              "minLength": 1,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SensorStream"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Stop the worker of a sensor stream. Stopping the session stops it too."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Session or sensor stream not found."
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Resource state is incompatible with this operation."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Archive query exceeded its resource budget or the archive is unavailable."
+          }
+        },
+        "x-ori-support": {
+          "capabilities": [],
+          "features": [
+            "scalar_measurements"
+          ]
+        }
+      }
+    },
+    "/api/v1/sensor-streams/{id}/measurements": {
+      "get": {
+        "description": "Committed scalar measurements of a sensor stream, newest first.",
+        "operationId": "get_api_v1_sensor_streams_id_measurements",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
             "required": true,
             "schema": {
               "maxLength": 200,
@@ -9591,7 +10181,7 @@
                 }
               }
             },
-            "description": "Committed scalar measurements of a sensor stream, newest first. A sensor stream is created with role `sensor` or with role `simulator` and the capability `ori.sensor.v1`; session routes always return the latter form."
+            "description": "Committed scalar measurements of a sensor stream, newest first."
           },
           "400": {
             "content": {
@@ -9621,17 +10211,7 @@
                 }
               }
             },
-            "description": "Session or stream not found."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Resource state is incompatible with this operation."
+            "description": "Session or sensor stream not found."
           },
           "503": {
             "content": {
@@ -9652,24 +10232,14 @@
         }
       }
     },
-    "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements/latest": {
+    "/api/v1/sensor-streams/{id}/measurements/latest": {
       "get": {
         "description": "Latest committed measurement of every channel of a sensor stream, ordered by channel.",
-        "operationId": "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",
+        "operationId": "get_api_v1_sensor_streams_id_measurements_latest",
         "parameters": [
           {
             "in": "path",
             "name": "id",
-            "required": true,
-            "schema": {
-              "maxLength": 200,
-              "minLength": 1,
-              "type": "string"
-            }
-          },
-          {
-            "in": "path",
-            "name": "stream_id",
             "required": true,
             "schema": {
               "maxLength": 200,
@@ -9728,17 +10298,7 @@
                 }
               }
             },
-            "description": "Session or stream not found."
-          },
-          "409": {
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorEnvelope"
-                }
-              }
-            },
-            "description": "Resource state is incompatible with this operation."
+            "description": "Session or sensor stream not found."
           },
           "503": {
             "content": {
@@ -9770,6 +10330,10 @@
     "get_api_v1_private_backup_status",
     "get_api_v1_security_status",
     "get_api_v1_sensor_drivers",
+    "get_api_v1_sensor_streams",
+    "get_api_v1_sensor_streams_id_",
+    "get_api_v1_sensor_streams_id_measurements",
+    "get_api_v1_sensor_streams_id_measurements_latest",
     "get_api_v1_sessions",
     "get_api_v1_sessions_id",
     "get_api_v1_sessions_id_archive_locations",
@@ -9788,8 +10352,6 @@
     "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id",
     "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_point",
     "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_windows",
-    "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",
-    "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",
     "get_api_v1_sessions_id_sweep_summaries",
     "get_api_v1_sessions_id_sweeps",
     "get_api_v1_sessions_id_sweeps_sweep_id",

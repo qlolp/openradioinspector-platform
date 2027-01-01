@@ -6,16 +6,17 @@ import { Api } from '../src/api';
 import { setLocale } from '../src/i18n';
 import { ScalarSensors } from '../src/ScalarSensors';
 import {
-  SENSOR_CAPABILITY,
+  listSensors,
   parseScalars,
   scalarSensors,
   sensorState,
   startableDrivers,
   trendPoints,
   type ScalarMeasurement,
+  type SensorStream,
 } from '../src/scalar-sensors';
 import type { SensorDriver } from '../src/sensor-drivers';
-import type { Session, WorkerStatus } from '../src/types';
+import type { Session } from '../src/types';
 
 const driver: SensorDriver = {
   id: 'scalar-sim',
@@ -48,15 +49,30 @@ const reading = (sequence: number, extra: Partial<ScalarMeasurement> = {}): Scal
   simulated: true,
   ...extra,
 });
+const sensorStream = (extra: Partial<SensorStream> = {}): SensorStream => ({
+  id: 'p',
+  session_id: 's',
+  role: 'sensor',
+  device: driver.title,
+  adapter: 'scalar-sim',
+  unit: '°C',
+  simulated: true,
+  created_at: '2026-11-11T00:00:00.000000Z',
+  worker: { state: 'disconnected', alive: false, measurements: 0 },
+  ...extra,
+});
 const envelope = (data: unknown) => ({
   contract: 'openradioinspector-platform',
   contract_version: 1,
   data,
 });
 
-function core(options: { failStart?: boolean; failCatalog?: boolean; bad?: boolean } = {}) {
+function core(
+  options: { failStart?: boolean; failCatalog?: boolean; bad?: boolean; failList?: boolean } = {},
+) {
   const calls: string[] = [];
   let session: Session | undefined;
+  let created = false;
   const request = async (url: string, body?: unknown) => {
     const path = url.replace('/api/v1', '');
     if (body !== undefined) calls.push(path);
@@ -66,29 +82,31 @@ function core(options: { failStart?: boolean; failCatalog?: boolean; bad?: boole
     }
     if (path === '/sessions' && body) {
       const draft = body as Session;
-      session = { ...draft, id: 's', state: 'draft', streams: [
-          {
-            ...draft.streams[0],
-            id: 'p',
-            role: 'simulator',
-            capabilities: ['scalar', SENSOR_CAPABILITY],
-          } as Session['streams'][number],
-        ],
-      };
+      session = { ...draft, id: 's', state: 'draft' };
       return envelope(session);
     }
-    if (path === '/sessions') return envelope(session ? [session] : []);
+    if (path === '/sessions' && !body) return envelope(session ? [session] : []);
     if (path === '/sessions/s') return envelope(session);
     if (path === '/sessions/s/start') session = { ...session!, state: 'running' };
     if (path === '/sessions/s/stop') session = { ...session!, state: 'stopped' };
-    if (path === '/sessions/s/streams/p/start' && options.failStart) throw Error('busy port');
+    if (path === '/sensor-streams/p/start' && options.failStart) throw Error('busy port');
     const alive = session?.state === 'running';
-    if (path.endsWith('/workers'))
-      return envelope([{ stream_id: 'p', alive, state: alive ? 'running' : 'stopped' }]);
+    const stream = sensorStream({
+      worker: { state: alive ? 'running' : 'stopped', alive, measurements: 0 },
+    });
+    if (path === '/sensor-streams' && body) {
+      created = true;
+      return envelope(stream);
+    }
+    if (path === '/sensor-streams') {
+      if (options.failList) throw Error('offline');
+      return envelope({ schema_version: 1, items: created ? [stream] : [] });
+    }
+    if (path === '/sensor-streams/p') return envelope(stream);
     const items = [reading(2, { quality: 'degraded' }), reading(1)];
     if (path.endsWith('/latest'))
       return envelope({ items: options.bad ? [{ value: 'x' }] : items.slice(0, 1) });
-    if (path.includes('/scalar-measurements?')) return envelope({ items });
+    if (path.includes('/measurements?')) return envelope({ items });
     return envelope(session);
   };
   return { api: new Api({ request } as ConstructorParameters<typeof Api>[0]), calls, options };
@@ -127,7 +145,12 @@ it('starts a sensor, shows readings and stops it', async () => {
   const element = await mount(api);
   expect(element.textContent).toContain('Сеансов с датчиками пока нет.');
   await click(element, 'Запустить датчик');
-  expect(calls).toEqual(['/sessions', '/sessions/s/start', '/sessions/s/streams/p/start']);
+  expect(calls).toEqual([
+    '/sessions',
+    '/sessions/s/start',
+    '/sensor-streams',
+    '/sensor-streams/p/start',
+  ]);
   for (const part of ['Температура', '21 °C', 'Снижено', 'Синтетические данные', 'Работает'])
     expect(element.textContent).toContain(part);
   expect(element.textContent).toContain('2026-11-11 00:00:01.250 UTC');
@@ -153,6 +176,17 @@ it('cleans up after a failed start and reports bad data', async () => {
   expect(element.textContent).toContain('Could not load measurements.');
 });
 
+it('retries a failed sensor list', async () => {
+  setLocale('en');
+  const { api, options } = core({ failList: true });
+  const element = await mount(api, false);
+  expect(element.textContent).toContain('Could not load sensors.');
+  await expect(listSensors(api)).rejects.toThrow();
+  options.failList = false;
+  await click(element, 'Retry');
+  expect(element.textContent).toContain('No sensor sessions yet.');
+});
+
 it('offers no start without a driver registry', async () => {
   setLocale('en');
   const element = await mount(core().api, false);
@@ -160,18 +194,12 @@ it('offers no start without a driver registry', async () => {
 });
 
 it('validates and derives sensor data', () => {
-  const session = (
-    id: string,
-    state: string,
-    role = 'simulator',
-    capabilities = [SENSOR_CAPABILITY],
-  ) => ({ id, name: id, state, streams: [{ id: 'p', role, capabilities }] }) as unknown as Session;
-  const sensors = scalarSensors([
-    session('s', 'running'),
-    session('t', 'stopped'),
-    session('u', 'running', 'receiver'),
-    session('v', 'running', 'simulator', []),
-  ]);
+  const session = (id: string, state: string) =>
+    ({ id, name: id, state, streams: [] }) as unknown as Session;
+  const sensors = scalarSensors(
+    [sensorStream({ id: 'q', session_id: 't' }), sensorStream()],
+    [session('s', 'running'), session('t', 'stopped')],
+  );
   expect(sensors.map((s) => s.session.id)).toEqual(['s', 't']);
   expect(parseScalars({ items: [reading(1)] }, sensors[0])).toHaveLength(1);
   expect(() => parseScalars({ items: [reading(1)] }, sensors[1])).toThrow();
@@ -186,10 +214,10 @@ it('validates and derives sensor data', () => {
   expect(trendPoints([1], 10, 10)).toBe('');
   expect(trendPoints([1, 3], 10, 10)).toBe('0.0,10.0 10.0,0.0');
   expect(trendPoints([2, 2], 10, 10)).toBe('0.0,5.0 10.0,5.0');
-  const state = (worker: Partial<WorkerStatus>) =>
+  const state = (worker: Partial<SensorStream['worker']>) =>
     sensorState({
       session: session('s', 'running'),
-      worker: worker as WorkerStatus,
+      worker: { ...sensorStream().worker, ...worker },
       latest: [],
       recent: [],
     });

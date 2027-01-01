@@ -1,7 +1,7 @@
 import type { Api } from './api';
 import type { Locale } from './i18n';
 import type { SensorDriver } from './sensor-drivers';
-import type { Session, Stream, WorkerStatus } from './types';
+import type { Session } from './types';
 import { encodePathSegment } from './wire';
 
 export type ScalarQuality = 'good' | 'degraded' | 'invalid';
@@ -18,14 +18,25 @@ export interface ScalarMeasurement {
   adapter: string;
   simulated: boolean;
 }
+export interface SensorStream {
+  id: string;
+  session_id: string;
+  role: 'sensor';
+  device: string;
+  adapter: string;
+  unit: string;
+  simulated: boolean;
+  created_at: string;
+  worker: { state: string; alive: boolean; measurements: number; last_error?: string };
+}
 export interface ScalarSensor {
   key: string;
   session: Session;
-  stream: Stream;
+  stream: SensorStream;
 }
 export interface ScalarSnapshot {
   session: Session;
-  worker?: WorkerStatus;
+  worker: SensorStream['worker'];
   latest: ScalarMeasurement[];
   /** Oldest first. */
   recent: ScalarMeasurement[];
@@ -72,25 +83,53 @@ export function parseScalars(value: unknown, sensor: ScalarSensor): ScalarMeasur
 const time = (session: Session) =>
   Date.parse((session as Session & { created_at?: string }).created_at ?? '') || 0;
 
-/** The v1 role enum is closed, so the core serves sensors as marked simulators. */
-export const SENSOR_CAPABILITY = 'ori.sensor.v1';
-const isSensor = (stream: Stream & { capabilities?: string[] }) =>
-  stream.role === 'simulator' && !!stream.capabilities?.includes(SENSOR_CAPABILITY);
+function isSensorStream(value: unknown): value is SensorStream {
+  return (
+    isRecord(value) &&
+    value.role === 'sensor' &&
+    ['id', 'session_id', 'device', 'adapter', 'unit', 'created_at'].every(
+      (key) => typeof value[key] === 'string',
+    ) &&
+    typeof value.simulated === 'boolean' &&
+    isRecord(value.worker) &&
+    typeof value.worker.state === 'string' &&
+    typeof value.worker.alive === 'boolean'
+  );
+}
 
-/** Sensor streams of every session, running and newest first. */
-export function scalarSensors(sessions: Session[]): ScalarSensor[] {
-  return sessions
-    .map((session, index) => ({ session, index }))
+function parseSensorStream(value: unknown): SensorStream {
+  if (!isSensorStream(value)) throw Error('Invalid sensor stream');
+  return value;
+}
+
+/** Sensor streams live outside the baseline session list. */
+export async function listSensors(api: Api, signal?: AbortSignal): Promise<SensorStream[]> {
+  const value = await api.get('/sensor-streams', signal);
+  if (!isRecord(value) || value.schema_version !== 1 || !Array.isArray(value.items))
+    throw Error('Invalid sensor stream list');
+  return value.items.map(parseSensorStream);
+}
+
+/** Sensors with their sessions, running and newest first. */
+export function scalarSensors(streams: SensorStream[], sessions: Session[]): ScalarSensor[] {
+  const known = new Map(sessions.map((session) => [session.id, session]));
+  const rank = ({ session, stream }: ScalarSensor) =>
+    stream.worker.alive ? 2 : Number(session.state === 'running');
+  return streams
+    .map((stream) => ({
+      key: stream.id,
+      stream,
+      session: known.get(stream.session_id) ?? {
+        id: stream.session_id,
+        name: stream.device,
+        state: '',
+        streams: [],
+      },
+    }))
     .sort(
       (a, b) =>
-        Number(b.session.state === 'running') - Number(a.session.state === 'running') ||
-        time(b.session) - time(a.session) ||
-        b.index - a.index,
-    )
-    .flatMap(({ session }) =>
-      (session.streams ?? [])
-        .filter(isSensor)
-        .map((stream) => ({ key: JSON.stringify([session.id, stream.id]), session, stream })),
+        rank(b) - rank(a) ||
+        (Date.parse(b.stream.created_at) || 0) - (Date.parse(a.stream.created_at) || 0),
     );
 }
 
@@ -105,35 +144,34 @@ export const startableDrivers = (drivers: SensorDriver[]) =>
   );
 
 export const ownsSensor = (sensor: ScalarSensor) =>
-  sensor.session.metadata?.[SCALAR_OWNER] === true && sensor.session.streams.length === 1;
+  sensor.session.metadata?.[SCALAR_OWNER] === true && sensor.session.streams.length === 0;
 
 const sessionPath = (id: string) => '/sessions/' + encodePathSegment(id);
-const streamPath = (session: string, stream: string) =>
-  sessionPath(session) + '/streams/' + encodePathSegment(stream);
+const sensorPath = (id: string) => '/sensor-streams/' + encodePathSegment(id);
 
 export async function startSensor(api: Api, driver: SensorDriver, name: string) {
   const session = await api.post<Session>('/sessions', {
     name,
     metadata: { [SCALAR_OWNER]: true, receive_only: true },
-    streams: [
-      {
-        device: name,
-        role: 'sensor',
-        level_unit: driver.unit,
-        capabilities: driver.capabilities,
-        settings: { adapter: driver.id, period_s: 1 },
-      },
-    ],
+    streams: [],
   });
-  const stream = session.streams[0];
+  const path = sessionPath(session.id);
   try {
-    await api.post(sessionPath(session.id) + '/start', {});
-    await api.post(streamPath(session.id, stream.id) + '/start', {});
+    await api.post(path + '/start', {});
+    const stream = parseSensorStream(
+      await api.post('/sensor-streams', {
+        session_id: session.id,
+        adapter: driver.id,
+        device: name,
+        settings: { period_s: 1 },
+      }),
+    );
+    await api.post(sensorPath(stream.id) + '/start', {});
+    return stream.id;
   } catch (error) {
-    await api.post(sessionPath(session.id) + '/stop', {}).catch(() => undefined);
+    await api.post(path + '/stop', {}).catch(() => undefined);
     throw error;
   }
-  return JSON.stringify([session.id, stream.id]);
 }
 
 export async function stopSensor(api: Api, sensor: ScalarSensor) {
@@ -145,19 +183,18 @@ export async function readSensor(
   sensor: ScalarSensor,
   signal: AbortSignal,
 ): Promise<ScalarSnapshot> {
-  const path = sessionPath(sensor.session.id);
-  const root = streamPath(sensor.session.id, sensor.stream.id) + '/scalar-measurements';
-  const [session, workers] = await Promise.all([
-    api.get<Session>(path, signal),
-    api.get<WorkerStatus[]>(path + '/workers', signal).catch(() => []),
+  const path = sensorPath(sensor.stream.id);
+  const [session, stream] = await Promise.all([
+    api.get<Session>(sessionPath(sensor.session.id), signal),
+    api.get(path, signal).then(parseSensorStream),
   ]);
   const [latest, recent] = await Promise.all([
-    api.get(root + '/latest', signal),
-    api.get(`${root}?limit=${SCALAR_TREND}`, signal),
+    api.get(path + '/measurements/latest', signal),
+    api.get(`${path}/measurements?limit=${SCALAR_TREND}`, signal),
   ]);
   return {
     session,
-    worker: workers.find((worker) => worker.stream_id === sensor.stream.id),
+    worker: stream.worker,
     latest: parseScalars(latest, sensor),
     recent: parseScalars(recent, sensor).reverse(),
   };
@@ -197,6 +234,7 @@ const words = {
     'Нет драйверов датчиков, которые можно запустить отсюда.',
   ],
   catalogFailed: ['Could not load sensor drivers.', 'Не удалось загрузить драйверы датчиков.'],
+  listFailed: ['Could not load sensors.', 'Не удалось загрузить список датчиков.'],
   retry: ['Retry', 'Повторить'],
   loading: ['Loading measurements…', 'Загрузка измерений…'],
   failed: ['Could not load measurements.', 'Не удалось загрузить измерения.'],
@@ -223,8 +261,8 @@ export const scalarText = (locale: Locale) => (key: ScalarText) =>
   words[key][locale === 'ru' ? 1 : 0];
 
 export function sensorState({ session, worker }: ScalarSnapshot): ScalarText {
-  if (worker?.state === 'error') return 'error';
-  if (session.state !== 'running' || !worker?.alive) return 'stopped';
+  if (worker.state === 'error') return 'error';
+  if (session.state !== 'running' || !worker.alive) return 'stopped';
   if (worker.state === 'degraded') return 'failing';
   return worker.state === 'running' ? 'running' : 'starting';
 }

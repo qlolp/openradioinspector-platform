@@ -6,8 +6,11 @@ use serde_json::{Value, json};
 
 fn session() -> Value {
     json!({"id":"s","name":"Scalars","created_at":"2026-11-11T00:00:00Z","streams":[
-        {"id":"probe","device":"probe","role":"sensor","level_unit":"mixed"},
         {"id":"rx","device":"rx","role":"receiver","level_unit":"dBm"}]})
+}
+fn sensor(id: &str) -> Value {
+    json!({"id":id,"session_id":"s","role":"sensor","device":"probe","adapter":"probe-sim",
+        "unit":"°C","simulated":true,"created_at":"2026-11-11T00:00:00Z","settings":{"period_s":1}})
 }
 fn reading(id: &str, channel: &str, value: f64) -> Value {
     json!({"id":id,"session_id":"s","stream_id":"probe","channel":channel,"value":value,
@@ -26,6 +29,7 @@ fn query() -> ScalarQuery {
 async fn open(path: &std::path::Path) -> Archive {
     let archive = Archive::open(ArchiveConfig::new(path)).unwrap();
     archive.create_session(session()).await.unwrap();
+    archive.create_sensor_stream(sensor("probe")).await.unwrap();
     archive
 }
 fn ids(page: &Value) -> Vec<&str> {
@@ -66,6 +70,7 @@ async fn readings_round_trip_exactly_through_reopen_backup_and_conversion() {
     materialize_archive(&compact, &plain).unwrap();
     for file in [&path, &restored, &compact, &plain] {
         let archive = Archive::open(ArchiveConfig::new(file)).unwrap();
+        assert!(archive.sensor_stream("probe").await.unwrap().is_some());
         let page = archive.scalar_measurements(query()).await.unwrap();
         assert_eq!(page["items"][0], batch.items[1]);
         assert_eq!(
@@ -136,6 +141,7 @@ async fn invalid_or_conflicting_batches_leave_nothing() {
     for (key, value) in [
         ("stream_id", json!("rx")),
         ("unit", json!("K")),
+        ("simulated", json!(false)),
         ("quality", json!("fine")),
         ("channel", json!("Bad Name")),
         ("value", json!("1")),
@@ -164,7 +170,9 @@ async fn invalid_or_conflicting_batches_leave_nothing() {
 async fn migration_adds_tables_and_refuses_unknown_or_corrupt_state() {
     let temp = tempfile::tempdir().unwrap();
     let path = temp.path().join("archive.sqlite");
-    open(&path).await.close().await.unwrap();
+    let archive = Archive::open(ArchiveConfig::new(&path)).unwrap();
+    archive.create_session(session()).await.unwrap();
+    archive.close().await.unwrap();
     let db = rusqlite::Connection::open(&path).unwrap();
     let version = || -> i64 {
         db.query_row("PRAGMA user_version", [], |r| r.get(0))
@@ -185,11 +193,13 @@ async fn migration_adds_tables_and_refuses_unknown_or_corrupt_state() {
     assert!(ids(&archive.latest_scalars("s", "probe").await.unwrap()).is_empty());
     archive.backup(&temp.path().join("empty")).await.unwrap();
     assert!(archive.get_session("s").await.unwrap().is_some());
+    assert!(archive.sensor_stream("probe").await.unwrap().is_none());
+    archive.create_sensor_stream(sensor("probe")).await.unwrap();
     archive
         .append_scalars(vec![reading("a", "temp", 1.0)])
         .await
         .unwrap();
-    assert_eq!((tables(), version()), (2, before));
+    assert_eq!((tables(), version()), (3, before));
     db.execute(
         "UPDATE ori_scalar_measurements SET value_bits_le=?",
         [f64::NAN.to_le_bytes().to_vec()],
@@ -212,19 +222,46 @@ async fn migration_adds_tables_and_refuses_unknown_or_corrupt_state() {
 }
 
 #[tokio::test]
-async fn sensor_streams_keep_a_baseline_role_in_storage() {
+async fn sensor_streams_stay_outside_the_session_record() {
     let temp = tempfile::tempdir().unwrap();
     let archive = open(&temp.path().join("archive.sqlite")).await;
     let saved = archive.get_session("s").await.unwrap().unwrap();
-    assert_eq!(saved["streams"][0]["role"], "simulator");
+    assert_eq!(saved["streams"].as_array().unwrap().len(), 1);
+    let mut second = sensor("second");
+    second["port"] = json!("/dev/ttyFAKE0");
+    let stored = archive.create_sensor_stream(second.clone()).await.unwrap();
     assert_eq!(
-        saved["streams"][0]["capabilities"],
-        json!(["ori.sensor.v1"])
+        archive.sensor_stream("second").await.unwrap(),
+        Some(stored.clone())
     );
-    assert!(ori_archive::is_sensor_stream(&saved["streams"][0]));
-    assert!(!ori_archive::is_sensor_stream(&saved["streams"][1]));
-    let mut bad = session();
-    bad["id"] = json!("bad");
-    bad["streams"][0]["capabilities"] = json!("x");
-    assert!(archive.create_session(bad).await.is_err());
+    assert_eq!(
+        archive.sensor_streams(Some("s"), 10).await.unwrap()[0],
+        stored
+    );
+    assert_eq!(archive.sensor_streams(None, 1).await.unwrap(), [stored]);
+    assert!(
+        archive
+            .sensor_streams(Some("other"), 10)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    second["id"] = json!("third");
+    assert!(archive.create_sensor_stream(second).await.is_err());
+    for (key, value) in [
+        ("id", json!("rx")),
+        ("id", json!("probe")),
+        ("session_id", json!("missing")),
+        ("role", json!("simulator")),
+        ("extra", json!(1)),
+    ] {
+        let mut bad = sensor("bad");
+        bad[key] = value;
+        assert!(archive.create_sensor_stream(bad).await.is_err(), "{key}");
+    }
+    let mut legacy = session();
+    legacy["id"] = json!("legacy");
+    legacy["streams"][0]["id"] = json!("other");
+    legacy["streams"][0]["role"] = json!("sensor");
+    assert!(archive.create_session(legacy).await.is_err());
 }

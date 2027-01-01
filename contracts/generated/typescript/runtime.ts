@@ -38,6 +38,7 @@ export type SensorDriverValidation = "synthetic" | "not_run" | "hardware";
 export type SensorDriverChannelKind = "spectrum" | "receiver_observation" | "scalar";
 export type SensorDriverConnectionKind = "internal" | "serial" | "network";
 export type SensorDriverSettingKind = "integer" | "number" | "boolean" | "text" | "object" | "list";
+export type SensorStreamRole = "sensor";
 export type SignalRecognitionState = "new" | "similar" | "changed";
 export interface AudioEvidenceInfo {
   artifact_id: string;
@@ -740,6 +741,44 @@ export interface SensorDriverSetting {
   text_choices?: Array<string>;
   title: string;
   unit?: string;
+  [key: string]: unknown;
+}
+
+export interface SensorStream {
+  adapter: string;
+  created_at: string;
+  device: string;
+  id: string;
+  port?: string;
+  role: SensorStreamRole;
+  session_id: string;
+  settings: JSONObject;
+  simulated: boolean;
+  unit: string;
+  worker: SensorStreamWorker;
+  [key: string]: unknown;
+}
+
+export interface SensorStreamList {
+  items: Array<SensorStream>;
+  schema_version: Integer;
+  [key: string]: unknown;
+}
+
+export interface SensorStreamRequest {
+  adapter: string;
+  device?: string;
+  port?: string;
+  session_id: string;
+  settings?: JSONObject;
+  [key: string]: unknown;
+}
+
+export interface SensorStreamWorker {
+  alive: boolean;
+  last_error?: string;
+  measurements: Integer;
+  state: string;
   [key: string]: unknown;
 }
 
@@ -4399,6 +4438,132 @@ const schemas = {...baselineSchemas, ...{
     ],
     "type": "object"
   },
+  "SensorStream": {
+    "properties": {
+      "adapter": {
+        "type": "string"
+      },
+      "created_at": {
+        "type": "string"
+      },
+      "device": {
+        "type": "string"
+      },
+      "id": {
+        "type": "string"
+      },
+      "port": {
+        "type": "string"
+      },
+      "role": {
+        "enum": [
+          "sensor"
+        ],
+        "type": "string"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "settings": {
+        "additionalProperties": true,
+        "description": "Driver settings plus period_s and max_consecutive_errors.",
+        "type": "object"
+      },
+      "simulated": {
+        "description": "Assigned by the core from the driver descriptor.",
+        "type": "boolean"
+      },
+      "unit": {
+        "type": "string"
+      },
+      "worker": {
+        "$ref": "#/components/schemas/SensorStreamWorker"
+      }
+    },
+    "required": [
+      "id",
+      "session_id",
+      "role",
+      "device",
+      "adapter",
+      "unit",
+      "simulated",
+      "created_at",
+      "settings",
+      "worker"
+    ],
+    "type": "object"
+  },
+  "SensorStreamList": {
+    "properties": {
+      "items": {
+        "items": {
+          "$ref": "#/components/schemas/SensorStream"
+        },
+        "type": "array"
+      },
+      "schema_version": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "schema_version",
+      "items"
+    ],
+    "type": "object"
+  },
+  "SensorStreamRequest": {
+    "additionalProperties": false,
+    "properties": {
+      "adapter": {
+        "type": "string"
+      },
+      "device": {
+        "type": "string"
+      },
+      "port": {
+        "type": "string"
+      },
+      "session_id": {
+        "type": "string"
+      },
+      "settings": {
+        "additionalProperties": true,
+        "description": "Driver settings plus period_s and max_consecutive_errors.",
+        "type": "object"
+      }
+    },
+    "required": [
+      "session_id",
+      "adapter"
+    ],
+    "type": "object"
+  },
+  "SensorStreamWorker": {
+    "properties": {
+      "alive": {
+        "type": "boolean"
+      },
+      "last_error": {
+        "type": "string"
+      },
+      "measurements": {
+        "description": "Committed polls of the current worker.",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "state": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "alive",
+      "measurements"
+    ],
+    "type": "object"
+  },
   "SignalBandPlanEnvelope": {
     "allOf": [
       {
@@ -4852,6 +5017,14 @@ export const decodeSensorDriverLink = (value: JSONValue): SensorDriverLink => wa
 export const encodeSensorDriverLink = (value: SensorDriverLink): string => stringifyJSON(walk(schemas.SensorDriverLink as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeSensorDriverSetting = (value: JSONValue): SensorDriverSetting => walk(schemas.SensorDriverSetting as unknown as Schema,value,false) as unknown as SensorDriverSetting;
 export const encodeSensorDriverSetting = (value: SensorDriverSetting): string => stringifyJSON(walk(schemas.SensorDriverSetting as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorStream = (value: JSONValue): SensorStream => walk(schemas.SensorStream as unknown as Schema,value,false) as unknown as SensorStream;
+export const encodeSensorStream = (value: SensorStream): string => stringifyJSON(walk(schemas.SensorStream as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorStreamList = (value: JSONValue): SensorStreamList => walk(schemas.SensorStreamList as unknown as Schema,value,false) as unknown as SensorStreamList;
+export const encodeSensorStreamList = (value: SensorStreamList): string => stringifyJSON(walk(schemas.SensorStreamList as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorStreamRequest = (value: JSONValue): SensorStreamRequest => walk(schemas.SensorStreamRequest as unknown as Schema,value,false) as unknown as SensorStreamRequest;
+export const encodeSensorStreamRequest = (value: SensorStreamRequest): string => stringifyJSON(walk(schemas.SensorStreamRequest as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorStreamWorker = (value: JSONValue): SensorStreamWorker => walk(schemas.SensorStreamWorker as unknown as Schema,value,false) as unknown as SensorStreamWorker;
+export const encodeSensorStreamWorker = (value: SensorStreamWorker): string => stringifyJSON(walk(schemas.SensorStreamWorker as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeSignalBandReference = (value: JSONValue): SignalBandReference => walk(schemas.SignalBandReference as unknown as Schema,value,false) as unknown as SignalBandReference;
 export const encodeSignalBandReference = (value: SignalBandReference): string => stringifyJSON(walk(schemas.SignalBandReference as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeSignalRecognition = (value: JSONValue): SignalRecognition => walk(schemas.SignalRecognition as unknown as Schema,value,false) as unknown as SignalRecognition;
@@ -6321,6 +6494,135 @@ export const runtimeOperations = [
     "operation_id": "get_api_v1_sensor_drivers",
     "path": "/api/v1/sensor-drivers",
     "path_parameters": [],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sensor_streams",
+    "path": "/api/v1/sensor-streams",
+    "path_parameters": [],
+    "query": [
+      "session_id",
+      "limit"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "POST",
+    "operation_id": "post_api_v1_sensor_streams",
+    "path": "/api/v1/sensor-streams",
+    "path_parameters": [],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sensor_streams_id_",
+    "path": "/api/v1/sensor-streams/{id}",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sensor_streams_id_measurements",
+    "path": "/api/v1/sensor-streams/{id}/measurements",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [
+      "channel",
+      "before",
+      "limit"
+    ],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sensor_streams_id_measurements_latest",
+    "path": "/api/v1/sensor-streams/{id}/measurements/latest",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "POST",
+    "operation_id": "post_api_v1_sensor_streams_id_start",
+    "path": "/api/v1/sensor-streams/{id}/start",
+    "path_parameters": [
+      "id"
+    ],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "scalar_measurements"
+    ],
+    "max_request_bytes": null,
+    "method": "POST",
+    "operation_id": "post_api_v1_sensor_streams_id_stop",
+    "path": "/api/v1/sensor-streams/{id}/stop",
+    "path_parameters": [
+      "id"
+    ],
     "query": [],
     "request_features": []
   },
@@ -8108,48 +8410,6 @@ export const runtimeOperations = [
       "limit",
       "after_tile"
     ],
-    "request_features": []
-  },
-  {
-    "backends": [
-      "rust-candidate"
-    ],
-    "capabilities": [],
-    "features": [
-      "scalar_measurements"
-    ],
-    "max_request_bytes": null,
-    "method": "GET",
-    "operation_id": "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",
-    "path": "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements",
-    "path_parameters": [
-      "id",
-      "stream_id"
-    ],
-    "query": [
-      "channel",
-      "before",
-      "limit"
-    ],
-    "request_features": []
-  },
-  {
-    "backends": [
-      "rust-candidate"
-    ],
-    "capabilities": [],
-    "features": [
-      "scalar_measurements"
-    ],
-    "max_request_bytes": null,
-    "method": "GET",
-    "operation_id": "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",
-    "path": "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements/latest",
-    "path_parameters": [
-      "id",
-      "stream_id"
-    ],
-    "query": [],
     "request_features": []
   },
   {

@@ -346,6 +346,10 @@ pub(crate) fn apply(
                     result.items.push(returned);
                 }
             }
+            Mutation::SensorStream(value) => {
+                crate::scalar::install(&tx)?;
+                result.items.push(crate::scalar::insert_stream(&tx, value)?);
+            }
             Mutation::Scalars(values) => {
                 crate::scalar::install(&tx)?;
                 let mut groups: Vec<Vec<Value>> = Vec::new();

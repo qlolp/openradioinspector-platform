@@ -31,8 +31,8 @@ mod rf_explorer;
 mod rows;
 mod scalar;
 pub use scalar::{
-    SCALAR_BATCH_LIMIT, SCALAR_PAGE_LIMIT, SCALAR_SCHEMA_VERSION, SENSOR_STREAM_CAPABILITY,
-    ScalarQuery, is_sensor_stream, mark_sensor_stream, valid_scalar_channel,
+    SCALAR_BATCH_LIMIT, SCALAR_PAGE_LIMIT, SCALAR_SCHEMA_VERSION, SENSOR_STREAM_LIMIT, ScalarQuery,
+    valid_scalar_channel,
 };
 mod schema;
 mod session_journal;

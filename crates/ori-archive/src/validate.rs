@@ -239,7 +239,6 @@ pub(crate) fn session(value: &mut Value) -> Result<()> {
         }
         stream["session_id"] = json!(id);
         text(stream, "device")?;
-        crate::scalar::mark_sensor_stream(stream)?;
         choice(
             stream,
             "role",
@@ -538,6 +537,7 @@ pub(crate) fn mutations(values: &mut [Mutation]) -> Result<()> {
                     observation(value)?;
                 }
             }
+            Mutation::SensorStream(value) => crate::scalar::validate_stream(value)?,
             Mutation::Scalars(items) => crate::scalar::validate_batch(items)?,
             Mutation::Event(value) => event(value)?,
             Mutation::Monitoring { kind, value } => {

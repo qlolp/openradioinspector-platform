@@ -1,7 +1,7 @@
 //! Versioned additive storage for scalar readings of `sensor` streams.
 //! The canonical `user_version` stays unchanged, so older writers keep
 //! opening the archive and ignore these tables. The tables are created in the
-//! transaction of the first scalar write, so archives without sensors stay as is.
+//! transaction that creates the first sensor stream, so archives without sensors stay as is.
 use crate::{Archive, ArchiveError, CommittedBatch, Mutation, Result, error::invalid, validate};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde_json::{Value, json};
@@ -10,10 +10,19 @@ use std::collections::HashSet;
 pub const SCALAR_SCHEMA_VERSION: i64 = 1;
 pub const SCALAR_BATCH_LIMIT: usize = 128;
 pub const SCALAR_PAGE_LIMIT: usize = 1000;
-/// Marks a `sensor` stream. The shared v1 role enum is closed for older
-/// clients and cores, so such streams are stored and served with the legacy
-/// `simulator` role and this capability.
-pub const SENSOR_STREAM_CAPABILITY: &str = "ori.sensor.v1";
+/// Sensor streams attached to one session.
+pub const SENSOR_STREAM_LIMIT: usize = 32;
+const STREAM_FIELDS: [&str; 9] = [
+    "id",
+    "session_id",
+    "role",
+    "device",
+    "adapter",
+    "unit",
+    "simulated",
+    "created_at",
+    "settings",
+];
 const QUALITIES: [&str; 3] = ["good", "degraded", "invalid"];
 const FIELDS: [&str; 10] = [
     "id",
@@ -30,6 +39,20 @@ const FIELDS: [&str; 10] = [
 
 const DDL: &str = "CREATE TABLE IF NOT EXISTS ori_scalar_schema(singleton INTEGER PRIMARY KEY CHECK(singleton=1), version INTEGER NOT NULL);
 INSERT OR IGNORE INTO ori_scalar_schema VALUES(1,1);
+CREATE TABLE IF NOT EXISTS ori_scalar_streams(
+    sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+    id TEXT NOT NULL UNIQUE,
+    session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+    device TEXT NOT NULL,
+    adapter TEXT NOT NULL,
+    unit TEXT NOT NULL,
+    port TEXT,
+    simulated INTEGER NOT NULL CHECK(simulated IN (0,1)),
+    created_at TEXT NOT NULL,
+    settings_json TEXT NOT NULL,
+    UNIQUE(id,session_id)
+);
+CREATE INDEX IF NOT EXISTS ori_scalar_stream_session ON ori_scalar_streams(session_id,sequence);
 CREATE TABLE IF NOT EXISTS ori_scalar_measurements(
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     id TEXT NOT NULL UNIQUE,
@@ -43,7 +66,7 @@ CREATE TABLE IF NOT EXISTS ori_scalar_measurements(
     ended_at TEXT NOT NULL,
     adapter TEXT NOT NULL,
     simulated INTEGER NOT NULL CHECK(simulated IN (0,1)),
-    FOREIGN KEY(stream_id,session_id) REFERENCES streams(id,session_id) ON DELETE CASCADE
+    FOREIGN KEY(stream_id,session_id) REFERENCES ori_scalar_streams(id,session_id) ON DELETE CASCADE
 );
 CREATE INDEX IF NOT EXISTS ori_scalar_stream ON ori_scalar_measurements(stream_id,sequence);
 CREATE INDEX IF NOT EXISTS ori_scalar_channel ON ori_scalar_measurements(stream_id,channel,sequence);";
@@ -63,7 +86,9 @@ fn exists(db: &Connection, name: &str) -> Result<bool> {
 
 pub(crate) fn check(db: &Connection) -> Result<()> {
     let metadata = exists(db, "ori_scalar_schema")?;
-    if metadata != exists(db, "ori_scalar_measurements")? {
+    if metadata != exists(db, "ori_scalar_measurements")?
+        || metadata != exists(db, "ori_scalar_streams")?
+    {
         return Err(ArchiveError::Corrupt(
             "incomplete scalar measurement extension".into(),
         ));
@@ -160,43 +185,98 @@ pub(crate) fn validate_batch(items: &mut [Value]) -> Result<()> {
     Ok(())
 }
 
-pub fn is_sensor_stream(stream: &Value) -> bool {
-    stream["role"] == "simulator"
-        && stream["capabilities"]
-            .as_array()
-            .is_some_and(|c| c.iter().any(|c| c == SENSOR_STREAM_CAPABILITY))
+pub(crate) fn validate_stream(stream: &mut Value) -> Result<()> {
+    let object = stream.as_object().ok_or_else(|| invalid("sensor stream"))?;
+    if !STREAM_FIELDS.iter().all(|f| object.contains_key(*f))
+        || object
+            .keys()
+            .any(|k| k != "port" && !STREAM_FIELDS.contains(&k.as_str()))
+    {
+        return Err(invalid("sensor stream fields"));
+    }
+    for key in ["id", "session_id", "device"] {
+        bounded(stream, key, 200)?;
+    }
+    bounded(stream, "unit", 64)?;
+    bounded(stream, "adapter", 64)?;
+    if stream.get("port").is_some() {
+        bounded(stream, "port", 1000)?;
+    }
+    if stream["role"] != "sensor" {
+        return Err(invalid("role"));
+    }
+    if !stream["simulated"].is_boolean() {
+        return Err(invalid("simulated"));
+    }
+    validate::object(stream, "settings")?;
+    if stream["settings"].to_string().len() > 16 * 1024 {
+        return Err(invalid("settings"));
+    }
+    stream["created_at"] = json!(validate::utc(validate::text(stream, "created_at")?)?);
+    Ok(())
 }
 
-/// Rewrite a stream declared with `role: "sensor"` into its compatible form.
-pub fn mark_sensor_stream(stream: &mut Value) -> Result<()> {
-    if stream.get("role").and_then(Value::as_str) != Some("sensor") {
-        return Ok(());
+pub(crate) fn insert_stream(db: &Connection, stream: Value) -> Result<Value> {
+    let (id, session) = (field(&stream, "id"), field(&stream, "session_id"));
+    let state: String = db
+        .query_row("SELECT state FROM sessions WHERE id=?", [session], |r| {
+            r.get(0)
+        })
+        .optional()?
+        .ok_or(ArchiveError::NotFound)?;
+    // Workers of both collections share one identifier space.
+    if state == "stopped" || crate::rows::exists(db, "streams", id)? {
+        return Err(ArchiveError::Conflict);
     }
-    stream["role"] = json!("simulator");
-    if stream.get("capabilities").is_none() {
-        stream["capabilities"] = json!([]);
+    let port = stream.get("port").and_then(Value::as_str);
+    let (count, taken): (i64, bool) = db.query_row(
+        "SELECT COUNT(*), COALESCE(MAX(port=?2),0) OR EXISTS(SELECT 1 FROM streams WHERE session_id=?1 AND port=?2) FROM ori_scalar_streams WHERE session_id=?1",
+        params![session, port],
+        |r| Ok((r.get(0)?, r.get(1)?)),
+    )?;
+    if count >= SENSOR_STREAM_LIMIT as i64 || taken {
+        return Err(ArchiveError::Conflict);
     }
-    validate::strings(stream, "capabilities")?;
-    if !is_sensor_stream(stream) {
-        stream["capabilities"]
-            .as_array_mut()
-            .expect("validated capabilities")
-            .push(json!(SENSOR_STREAM_CAPABILITY));
+    db.execute("INSERT INTO ori_scalar_streams(id,session_id,device,adapter,unit,port,simulated,created_at,settings_json) VALUES(?,?,?,?,?,?,?,?,?)",
+        params![id, session, field(&stream, "device"), field(&stream, "adapter"), field(&stream, "unit"), port,
+            stream["simulated"].as_bool(), field(&stream, "created_at"), stream["settings"].to_string()])?;
+    Ok(stream)
+}
+
+fn streams(db: &Connection, filter: &str, key: &str, limit: usize) -> Result<Vec<Value>> {
+    if !exists(db, "ori_scalar_streams")? {
+        return Ok(Vec::new());
     }
-    Ok(())
+    let mut statement = db.prepare_cached(&format!(
+        "SELECT id,session_id,device,adapter,unit,port,simulated,created_at,settings_json FROM ori_scalar_streams WHERE {filter} LIMIT ?2"
+    ))?;
+    let mut rows = statement.query(params![key, limit as i64])?;
+    let mut items = Vec::new();
+    while let Some(r) = rows.next()? {
+        let text = |i: usize| r.get::<_, String>(i);
+        let mut item = json!({"id": text(0)?, "session_id": text(1)?, "role": "sensor",
+            "device": text(2)?, "adapter": text(3)?, "unit": text(4)?,
+            "simulated": r.get::<_, bool>(6)?, "created_at": text(7)?,
+            "settings": serde_json::from_str::<Value>(&text(8)?)?});
+        if let Some(port) = r.get::<_, Option<String>>(5)? {
+            item["port"] = json!(port);
+        }
+        items.push(item);
+    }
+    Ok(items)
 }
 
 pub(crate) fn insert(db: &Connection, mut item: Value) -> Result<Value> {
     let (session, stream) = (field(&item, "session_id"), field(&item, "stream_id"));
-    let owner: Option<(String, String)> = db
-        .prepare_cached("SELECT role,capabilities_json FROM streams WHERE id=? AND session_id=?")?
+    let owner: Option<(String, bool)> = db
+        .prepare_cached(
+            "SELECT adapter,simulated FROM ori_scalar_streams WHERE id=? AND session_id=?",
+        )?
         .query_row([stream, session], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    let sensor = owner.is_some_and(|(role, capabilities)| {
-        is_sensor_stream(&json!({"role": role,
-            "capabilities": serde_json::from_str::<Value>(&capabilities).unwrap_or_default()}))
-    });
-    if !sensor {
+    if !owner.is_some_and(|(adapter, simulated)| {
+        item["adapter"] == adapter.as_str() && item["simulated"] == simulated
+    }) {
         return Err(ArchiveError::Conflict);
     }
     let (channel, unit) = (field(&item, "channel"), field(&item, "unit"));
@@ -284,6 +364,31 @@ pub struct ScalarQuery {
 }
 
 impl Archive {
+    /// Attach a sensor stream to a session that has not stopped.
+    pub async fn create_sensor_stream(&self, value: Value) -> Result<Value> {
+        let mut batch = self.apply(vec![Mutation::SensorStream(value)]).await?;
+        batch.items.pop().ok_or(ArchiveError::NotFound)
+    }
+
+    /// Newest sensor streams, optionally of one session.
+    pub async fn sensor_streams(&self, session: Option<&str>, limit: usize) -> Result<Vec<Value>> {
+        crate::validate_limit(limit, SCALAR_PAGE_LIMIT)?;
+        let session = session.map(str::to_owned);
+        self.inner
+            .read(move |db| match session {
+                Some(id) => streams(db, "session_id=?1 ORDER BY sequence DESC", &id, limit),
+                None => streams(db, "?1='' ORDER BY sequence DESC", "", limit),
+            })
+            .await
+    }
+
+    pub async fn sensor_stream(&self, id: &str) -> Result<Option<Value>> {
+        let id = id.to_owned();
+        self.inner
+            .read(move |db| Ok(streams(db, "id=?1", &id, 1)?.pop()))
+            .await
+    }
+
     /// Commit readings atomically and publish one `scalar.received` event
     /// per stream in the batch.
     pub async fn append_scalars(&self, values: Vec<Value>) -> Result<CommittedBatch> {
