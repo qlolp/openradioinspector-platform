@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
 """Reject known research blobs, proprietary asset paths, and the closed Gitea address.
 
-The live Tailscale address is assembled from fragments at runtime, so the
-public tree does not have to embed that address in order to reject its return.
-This is not a legal opinion.
+The closed address is stored only as SHA-256 digests. Candidate hostnames and
+tailnet tokens are hashed at scan time, so the public tree does not embed the
+address in order to reject its return. This is not a legal opinion.
 """
 import argparse
 import hashlib
+import os
+import re
 import tarfile
 import zipfile
 import subprocess
@@ -14,16 +16,27 @@ from pathlib import Path
 
 FORBIDDEN = ('CD Ligtht 32314', 'docs/commercial-help-texts.md', 'docs/images/rinspectorrt-light')
 
+# SHA-256 of the closed host, its HTTPS git URL, and the tailnet token.
+CLOSED_NEEDLE_HASHES = frozenset({
+    'a981392df933009927909567424232270a9e6084a88e57dad183ad2eea92cc31',
+    '19e32e52c10edaba707b033685dfab269195ddd3ffb7fdeaeabe74a4fe2bab37',
+    'fa6e2d2d722bd5cb61c5c28e76695da3ccb7989083158063ae3955654e21617d',
+})
+HOST_RE = re.compile(rb'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.ts\.net')
+TAILNET_RE = re.compile(rb'tail[a-z0-9]{4,}')
+URL_RE = re.compile(rb'https://[A-Za-z0-9.-]+\.ts\.net/git')
+
+
+def needle_hashes():
+    hashes = set(CLOSED_NEEDLE_HASHES)
+    extra = os.environ.get('ORI_PUBLIC_TREE_EXTRA_HASHES', '')
+    hashes.update(part.strip() for part in extra.split(',') if part.strip())
+    return hashes
+
 
 def forbidden_tree_needles():
-    """Assemble closed-Gitea needles without storing them as contiguous literals."""
-    tailnet = 'tail' + 'closed-tailnet-id'
-    host = 'closed-gitea-host.' + tailnet + '.ts.net'
-    return (
-        ('https://' + host + '/git').encode(),
-        host.encode(),
-        tailnet.encode(),
-    )
+    """Return digest-matched needles. Kept for callers that still expect this name."""
+    return tuple(sorted(needle_hashes()))
 
 # Decompression-bomb guards: screening reads archive members into memory, so
 # both a single member and the archive total must stay within explicit limits.
@@ -42,6 +55,10 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
         for line in git('rev-list', '--objects', tip).decode(errors='surrogateescape').splitlines():
             oid, _, path = line.partition(' ')
             if oid in blocked or any(path == p or path.startswith(p+'/') for p in FORBIDDEN):
+                bad.append((oid, path))
+            elif path and git('cat-file', '-t', oid).decode().strip() == 'blob' and blob_contains_forbidden_text(
+                git('cat-file', 'blob', oid)
+            ):
                 bad.append((oid, path))
         # rev-list names each object only once. A blob shared with an allowed
         # path must still be detected at every forbidden name in a past tree.
@@ -71,7 +88,11 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
 def blob_contains_forbidden_text(data):
     if not data:
         return False
-    return any(needle in data for needle in forbidden_tree_needles())
+    hashes = needle_hashes()
+    candidates = set(HOST_RE.findall(data))
+    candidates.update(TAILNET_RE.findall(data))
+    candidates.update(URL_RE.findall(data))
+    return any(hashlib.sha256(item).hexdigest() in hashes for item in candidates)
 
 
 def artifact_violations(path, blocked):

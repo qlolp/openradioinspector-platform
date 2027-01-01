@@ -42,10 +42,13 @@ class TestPublicArtifactPolicy(unittest.TestCase):
             self.assertEqual(result.returncode,0,result.stderr)
 
     def test_closed_gitea_address_is_rejected(self):
+        import hashlib
+        import os
         import subprocess
-        # Assemble the live address at runtime so this test file does not
-        # republish it as a contiguous public-tree string.
-        needle = 'https://' + 'closed-gitea-host.' + 'tail' + 'closed-tailnet-id' + '.ts.net/git'
+        # Use a synthetic host. The live closed address stays out of this file
+        # and is recognised only by the digest list in the scanner.
+        needle = 'https://seminar.example.ts.net/git'
+        digest = hashlib.sha256(needle.encode()).hexdigest()
         with tempfile.TemporaryDirectory() as root:
             root=Path(root)
             subprocess.run(['git','init','-q',str(root)],check=True)
@@ -54,9 +57,27 @@ class TestPublicArtifactPolicy(unittest.TestCase):
             subprocess.run(['git','-C',str(root),'-c','user.name=Test','-c','user.email=test@example.invalid',
                             'commit','-qm','fixture'],check=True)
             blocked=root/'blocked.txt';blocked.write_text('')
-            result=self.run_scan(root,blocked)
+            script = Path(__file__).resolve().parents[1] / 'tools/release/check_public_tree.py'
+            result=subprocess.run(
+                ['python3', str(script), '--repository', str(root), '--blocked-blobs', str(blocked)],
+                capture_output=True, text=True,
+                env={**os.environ, 'ORI_PUBLIC_TREE_EXTRA_HASHES': digest},
+            )
             self.assertEqual(result.returncode,1,result.stderr)
             self.assertIn('notes.md',result.stdout)
+
+    def test_unlisted_tailnet_host_passes(self):
+        import subprocess
+        with tempfile.TemporaryDirectory() as root:
+            root=Path(root)
+            subprocess.run(['git','init','-q',str(root)],check=True)
+            (root/'notes.md').write_text('fixture host pi5.example.ts.net\n')
+            subprocess.run(['git','-C',str(root),'add','.'],check=True)
+            subprocess.run(['git','-C',str(root),'-c','user.name=Test','-c','user.email=test@example.invalid',
+                            'commit','-qm','fixture'],check=True)
+            blocked=root/'blocked.txt';blocked.write_text('')
+            result=self.run_scan(root,blocked)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
 
     def test_current_public_tree_passes(self):
         import subprocess
