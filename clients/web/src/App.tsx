@@ -1744,6 +1744,7 @@ function Workspace({
               sessions={desk.sessions}
               reload={desk.reloadSessions}
               serialPorts={desk.capabilities.features.serial_port_candidates === true}
+              sensors={desk.capabilities.features.scalar_measurements === true}
             />
           </div>
         )}

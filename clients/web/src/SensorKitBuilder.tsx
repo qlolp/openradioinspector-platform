@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { Api } from './api';
 import { utc } from './components';
 import { useLocale } from './i18n';
@@ -25,7 +25,13 @@ import {
   isKitSession,
   kitFromSession,
   kitLimit,
-  kitSession,
+  kitStatusApi,
+  createKit,
+  isSensor,
+  sensorKeys,
+  usableCatalog,
+  withSensors,
+  type KitStatus,
   linkTargets,
   needsEndpoint,
   removeInstance,
@@ -34,7 +40,7 @@ import {
   startKit,
   startStream,
   streamDriver,
-  streamPath,
+  stopStream,
   type Kit,
   type KitInstance,
   type KitIssue,
@@ -44,7 +50,8 @@ import type { Session, Stream, WorkerStatus } from './types';
 import './SensorDriverCatalog.css';
 import './SensorKitBuilder.css';
 
-type Words = ReturnType<typeof driverText> & ReturnType<typeof kitText>;
+type Words = ReturnType<typeof driverText> &
+  ReturnType<typeof kitText> & { reason: (code: string) => string };
 const message = (cause: unknown) => (cause instanceof Error ? cause.message : String(cause));
 const PRIMARY_FIELDS = 6;
 
@@ -192,7 +199,7 @@ function InstanceCard({
   update: (change: (kit: Kit) => Kit) => void;
   words: Words;
 }) {
-  const { say, text, term, label } = words;
+  const { say, text, term, label, reason } = words;
   const [expanded, setExpanded] = useState(false);
   const driver = findDriver(catalog, instance.driverId);
   const edit = (change: (item: KitInstance) => KitInstance) =>
@@ -255,7 +262,7 @@ function InstanceCard({
         {term('role', driver.role)} · {driver.unit} · {term('validation', driver.validation)}
       </p>
       {!driver.available && driver.unavailable_reason && (
-        <p className="driver-reason">{term('reason', driver.unavailable_reason)}</p>
+        <p className="driver-reason">{reason(driver.unavailable_reason)}</p>
       )}
       <div className="kit-issues">
         <Issues issues={general} words={words} />
@@ -399,7 +406,7 @@ function KitEditor({
   submit: (start: boolean) => void;
   words: Words;
 }) {
-  const { say, text, term, label } = words;
+  const { say, text, term, label, reason } = words;
   const portsId = useId();
   const [chosen, setChosen] = useState('');
   const [tried, setTried] = useState(false);
@@ -469,9 +476,7 @@ function KitEditor({
         </div>
         {driver && !driver.available && (
           <p className="driver-reason">
-            {driver.unavailable_reason
-              ? term('reason', driver.unavailable_reason)
-              : text('unavailable')}
+            {driver.unavailable_reason ? reason(driver.unavailable_reason) : text('unavailable')}
           </p>
         )}
         {driver?.available && !canAdd(catalog, kit, driver) && (
@@ -551,7 +556,7 @@ interface Launch {
 function KitRun({
   api,
   catalog,
-  session,
+  session: stored,
   launch,
   setLaunch,
   changed,
@@ -566,25 +571,32 @@ function KitRun({
   launch: Launch;
   setLaunch: (change: (now: Launch) => Launch) => void;
   changed: (session: Session) => void;
-  copy: () => void;
+  copy: (session: Session) => void;
   words: Words;
 }) {
   const { say, term, label } = words;
-  const path = sessionPath(session.id);
+  const path = sessionPath(stored.id);
+  const hasSensors = sensorKeys(stored).length > 0;
+  const statusApi = useMemo(
+    () => kitStatusApi(api, stored.id, hasSensors),
+    [api, stored.id, hasSensors],
+  );
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [confirmed, setConfirmed] = useState(false);
-  const live = session.state === 'running';
-  const pending = launch.session === session.id ? launch.pending : [];
-  const read = useArchiveRead<WorkerStatus[]>(
-    api,
+  const live = stored.state === 'running';
+  const pending = launch.session === stored.id ? launch.pending : [];
+  const read = useArchiveRead<KitStatus>(
+    statusApi,
     path + '/workers',
     live && visible ? 1500 : 0,
     false,
     revision * 2 + (pending.length ? 1 : 0),
   );
-  const workers = Array.isArray(read?.value) ? read.value : [];
+  const workers = read?.value?.workers ?? [];
+  const session = withSensors(stored, read?.value?.sensors ?? []);
+  const unloaded = hasSensors && !read?.value;
   const worker = (stream: Stream) => workers.find((w) => w.stream_id === stream.id);
   const alive = session.streams.filter((s) => worker(s)?.alive).length;
   const idle = session.streams.filter((s) => !worker(s)?.alive).map((s) => s.id);
@@ -594,7 +606,7 @@ function KitRun({
   );
   const open = session.state === 'draft' || live;
   const locked = busy || pending.length > 0;
-  const blocked = locked || (hardware && !confirmed);
+  const blocked = locked || unloaded || (hardware && !confirmed);
   const links = sessionLinks(session);
   const nameOf = (id: string) => session.streams.find((s) => s.id === id)?.device ?? id;
 
@@ -663,7 +675,12 @@ function KitRun({
             </button>
           </>
         )}
-        <button type="button" name="copy" disabled={locked} onClick={copy}>
+        <button
+          type="button"
+          name="copy"
+          disabled={locked || unloaded}
+          onClick={() => copy(session)}
+        >
           {say('copy')}
         </button>
         {locked && <span role="status">{say('working')}</span>}
@@ -701,8 +718,12 @@ function KitRun({
               <dl>
                 <dt>{say('measurements')}</dt>
                 <dd>{status?.measurements ?? 0}</dd>
-                <dt>{say('last')}</dt>
-                <dd>{utc(status?.last_measurement_at)}</dd>
+                {!isSensor(stream) && (
+                  <>
+                    <dt>{say('last')}</dt>
+                    <dd>{utc(status?.last_measurement_at)}</dd>
+                  </>
+                )}
               </dl>
               {links
                 .filter((l) => l.from === stream.id)
@@ -718,13 +739,7 @@ function KitRun({
                     <button
                       type="button"
                       disabled={busy || status.stopping}
-                      onClick={() =>
-                        void act(() =>
-                          api.post(streamPath(session.id, stream.id) + '/stop', {
-                            mode: 'graceful',
-                          }),
-                        )
-                      }
+                      onClick={() => void act(() => stopStream(api, session.id, stream))}
                     >
                       {say('stop')}
                     </button>
@@ -823,8 +838,8 @@ function KitPanel({
     setBusy(true);
     setError('');
     try {
-      const created = await api.post<Session>('/sessions', kitSession(catalog, kit));
-      changed(created);
+      const created = await createKit(api, catalog, kit);
+      changed({ ...created, streams: created.streams.filter((s) => !isSensor(s)) });
       setKit(emptyKit());
       setSelected(created.id);
       if (start)
@@ -881,8 +896,8 @@ function KitPanel({
           launch={launch}
           setLaunch={setLaunch}
           changed={changed}
-          copy={() => {
-            setKit(kitFromSession(catalog, session));
+          copy={(full) => {
+            setKit(kitFromSession(catalog, full));
             setSelected('');
             setError('');
           }}
@@ -908,14 +923,21 @@ export function SensorKitBuilder({
   sessions,
   reload,
   serialPorts = false,
+  sensors = false,
 }: {
   api: Api;
   sessions: Session[];
   reload: () => Promise<void>;
   serialPorts?: boolean;
+  sensors?: boolean;
 }) {
   const locale = useLocale();
-  const words = { ...driverText(locale), ...kitText(locale) };
+  const base = { ...driverText(locale), ...kitText(locale) };
+  const words = {
+    ...base,
+    reason: (code: string) =>
+      code === 'sensors_unsupported' ? base.say('noSensors') : base.term('reason', code),
+  };
   const [open, setOpen] = useState(false);
   const [attempt, setAttempt] = useState(0);
   const [catalog, setCatalog] = useState<DriverCatalog | null>();
@@ -926,6 +948,7 @@ export function SensorKitBuilder({
     api
       .get('/sensor-drivers', controller.signal)
       .then(parseDriverCatalog)
+      .then((value) => usableCatalog(value, sensors))
       .then(
         (value) => {
           if (!controller.signal.aborted) setCatalog(value);
@@ -935,7 +958,7 @@ export function SensorKitBuilder({
         },
       );
     return () => controller.abort();
-  }, [api, wanted, attempt]);
+  }, [api, wanted, attempt, sensors]);
   return (
     <section className="panel driver-catalog kit-builder" aria-label={words.say('title')}>
       <div className="driver-catalog-head">

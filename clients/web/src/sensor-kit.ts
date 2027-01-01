@@ -1,4 +1,4 @@
-import type { Api } from './api';
+import { Api } from './api';
 import type { DriverCatalog, DriverSetting, SensorDriver } from './sensor-drivers';
 import type { Session, Stream, WorkerStatus } from './types';
 import { encodePathSegment, parseWire, stringifyJSON } from './wire';
@@ -312,7 +312,8 @@ export function checkKit(catalog: DriverCatalog, kit: Kit): KitIssue[] {
     counts.set(driver.id, count);
     if (driver.max_instances != null && count > driver.max_instances)
       issues.push({ code: 'tooManyOfDriver', detail: String(driver.max_instances), ...at });
-    if (!instance.name.trim()) issues.push({ code: 'instanceName', ...at });
+    if (!instance.name.trim() || bytes(instance.name.trim()) > 200)
+      issues.push({ code: 'instanceName', ...at });
     if (needsEndpoint(driver)) {
       const endpoint = instance.endpoint.trim();
       const key = endpointKey(driver, endpoint);
@@ -333,50 +334,95 @@ export function checkKit(catalog: DriverCatalog, kit: Kit): KitIssue[] {
 
 export const blocking = (issues: KitIssue[]) => issues.filter((issue) => !issue.advisory);
 
-/** Body for `POST /api/v1/sessions`. Fresh stream identifiers allow resubmission. */
+/** `sensor` streams live in their own collection, outside `session.streams`. */
+export const isSensor = (item: { role: string }) => item.role === 'sensor';
+
+/** Hide `sensor` drivers from a core that cannot store them. */
+export function usableCatalog(catalog: DriverCatalog, sensors: boolean): DriverCatalog {
+  if (sensors) return catalog;
+  return {
+    ...catalog,
+    drivers: catalog.drivers.map((driver) =>
+      isSensor(driver) && driver.available
+        ? { ...driver, available: false, unavailable_reason: 'sensors_unsupported' }
+        : driver,
+    ),
+  };
+}
+
+/**
+ * Body for `POST /api/v1/sessions` and the sensor streams attached to it afterwards.
+ * The core assigns sensor identifiers, so links name sensors by the keys listed in
+ * `sensor_kit.sensors` in creation order. Fresh identifiers allow resubmission.
+ */
 export function kitSession(catalog: DriverCatalog, kit: Kit) {
   if (blocking(checkKit(catalog, kit)).length) throw Error('Invalid sensor combination');
   const ids = new Map(kit.instances.map((item) => [item.id, newId()]));
+  const members = kit.instances.map((instance) => {
+    const driver = findDriver(catalog, instance.driverId)!;
+    return {
+      id: ids.get(instance.id)!,
+      device: instance.name.trim(),
+      role: driver.role,
+      level_unit: driver.unit,
+      ...(needsEndpoint(driver) && { port: instance.endpoint.trim() }),
+      capabilities: driver.capabilities,
+      settings: instanceSettings(driver, instance).settings,
+    };
+  });
+  const sensors = members.filter(isSensor);
   return {
-    name: kit.name.trim(),
-    metadata: {
-      receive_only: true,
-      hardware_validation: 'not_run',
-      sensor_kit: {
-        version: 1,
-        start: 'parallel',
-        links: kit.links.map((link) => ({
-          kind: link.kind,
-          from: ids.get(link.from)!,
-          to: ids.get(link.to)!,
-        })),
+    session: {
+      name: kit.name.trim(),
+      metadata: {
+        receive_only: true,
+        hardware_validation: 'not_run',
+        sensor_kit: {
+          version: 1,
+          start: 'parallel',
+          links: kit.links.map((link) => ({
+            kind: link.kind,
+            from: ids.get(link.from)!,
+            to: ids.get(link.to)!,
+          })),
+          ...(sensors.length > 0 && { sensors: sensors.map((s) => s.id) }),
+        },
       },
+      streams: members.filter((member) => !isSensor(member)),
     },
-    streams: kit.instances.map((instance) => {
-      const driver = findDriver(catalog, instance.driverId)!;
-      return {
-        id: ids.get(instance.id)!,
-        device: instance.name.trim(),
-        role: driver.role,
-        level_unit: driver.unit,
-        ...(needsEndpoint(driver) && { port: instance.endpoint.trim() }),
-        capabilities: driver.capabilities,
-        settings: instanceSettings(driver, instance).settings,
-      };
-    }),
+    sensors: sensors.map(({ device, settings: { adapter, ...settings }, ...member }) => ({
+      adapter,
+      device,
+      ...('port' in member && { port: member.port }),
+      settings,
+    })),
   };
 }
 
 export const isKitSession = (session: Session) => isRecord(session.metadata?.sensor_kit);
 export const streamDriver = (stream: Stream) => String(stream.settings?.adapter ?? '');
 
+export function sensorKeys(session: Session): string[] {
+  const kit = session.metadata?.sensor_kit;
+  return isRecord(kit) && Array.isArray(kit.sensors) ? kit.sensors.map(String) : [];
+}
+
+/** Links resolved to stream identifiers; sensors follow the ordinary streams. */
 export function sessionLinks(session: Session): KitLink[] {
   const kit = session.metadata?.sensor_kit;
   if (!isRecord(kit) || !Array.isArray(kit.links)) return [];
-  return kit.links.filter(
-    (link): link is KitLink =>
-      isRecord(link) && ['kind', 'from', 'to'].every((key) => typeof link[key] === 'string'),
-  );
+  const sensors = session.streams.filter(isSensor);
+  const ids = new Map(sensorKeys(session).map((key, i) => [key, sensors[i]?.id ?? key]));
+  return kit.links
+    .filter(
+      (link): link is KitLink =>
+        isRecord(link) && ['kind', 'from', 'to'].every((key) => typeof link[key] === 'string'),
+    )
+    .map((link) => ({
+      kind: link.kind,
+      from: ids.get(link.from) ?? link.from,
+      to: ids.get(link.to) ?? link.to,
+    }));
 }
 
 const pretty = (value: unknown) => stringifyJSON(value as Parameters<typeof stringifyJSON>[0]);
@@ -411,12 +457,106 @@ export function kitFromSession(catalog: DriverCatalog, session: Session): Kit {
 }
 
 export const sessionPath = (id: string) => '/sessions/' + encodePathSegment(id);
-export const streamPath = (session: string, stream: string) =>
-  `${sessionPath(session)}/streams/${encodePathSegment(stream)}`;
+const sensorPath = (id: string) => '/sensor-streams/' + encodePathSegment(id);
+const streamPath = (session: string, stream: Stream) =>
+  isSensor(stream)
+    ? sensorPath(stream.id)
+    : `${sessionPath(session)}/streams/${encodePathSegment(stream.id)}`;
+
+export async function createKit(api: Api, catalog: DriverCatalog, kit: Kit): Promise<Session> {
+  const body = kitSession(catalog, kit);
+  const session = await api.post<Session>('/sessions', body.session);
+  const sensors: Stream[] = [];
+  try {
+    // Sequential creation keeps the order that links rely on.
+    for (const sensor of body.sensors) {
+      const record = await api.post<SensorRecord>('/sensor-streams', {
+        session_id: session.id,
+        ...sensor,
+      });
+      sensors.push(sensorStream(record));
+    }
+  } catch (cause) {
+    const path = sessionPath(session.id);
+    await api
+      .post(path + '/start', {})
+      .then(() => api.post(path + '/stop', {}))
+      .catch(() => undefined);
+    throw cause;
+  }
+  return withSensors(session, sensors);
+}
+
+interface SensorRecord {
+  id: string;
+  device: string;
+  adapter: string;
+  unit: string;
+  port?: string;
+  settings?: Record<string, unknown>;
+  worker: { state: string; alive: boolean; measurements: number; last_error?: string };
+}
+export interface KitStatus {
+  sensors: Stream[];
+  workers: WorkerStatus[];
+}
+
+function sensorWorker(record: SensorRecord): WorkerStatus {
+  if (!isRecord(record) || typeof record.id !== 'string' || !isRecord(record.worker))
+    throw Error('Invalid sensor stream');
+  return {
+    ...record.worker,
+    stream_id: record.id,
+    device: record.device,
+    adapter: record.adapter,
+    current: {},
+  };
+}
+
+function sensorStream(record: SensorRecord): Stream {
+  sensorWorker(record);
+  return {
+    id: record.id,
+    device: record.device,
+    role: 'sensor',
+    port: record.port ?? '',
+    level_unit: record.unit,
+    settings: { ...record.settings, adapter: record.adapter },
+  };
+}
+
+export const withSensors = (session: Session, sensors: Stream[]): Session =>
+  sensors.length ? { ...session, streams: [...session.streams, ...sensors] } : session;
+
+/** Serves ordinary and sensor stream status as one polled resource. */
+export function kitStatusApi(api: Api, session: string, sensors: boolean): Api {
+  return new Api({
+    async request(path, _, signal) {
+      const [workers, page] = await Promise.all([
+        api.get<WorkerStatus[]>(path.slice('/api/v1'.length), signal),
+        sensors
+          ? api.get<{ schema_version: number; items: SensorRecord[] }>(
+              `/sensor-streams?session_id=${encodeURIComponent(session)}&limit=${KIT_LIMIT}`,
+              signal,
+            )
+          : { schema_version: 1, items: [] },
+      ]);
+      if (!Array.isArray(workers) || page?.schema_version !== 1 || !Array.isArray(page.items))
+        throw Error('Invalid stream status');
+      // The core lists the newest sensor first.
+      const records = [...page.items].reverse();
+      const data: KitStatus = {
+        workers: [...workers, ...records.map(sensorWorker)],
+        sensors: records.map(sensorStream),
+      };
+      return { contract: 'openradioinspector-platform', contract_version: 1, data };
+    },
+  });
+}
 
 /**
- * Start every idle stream at once. The core starts a fresh kit in one request;
- * when some streams already run, only the idle ones are requested together.
+ * Start every idle stream at once. The core starts the ordinary streams of a fresh
+ * kit in one request; sensors and the rest of a partly running kit start individually.
  */
 export async function startKit(
   api: Api,
@@ -427,14 +567,25 @@ export async function startKit(
   const path = sessionPath(session.id);
   if (session.state === 'draft') started(await api.post<Session>(path + '/start', {}));
   const alive = new Set(workers.filter((w) => w.alive).map((w) => w.stream_id));
-  if (!alive.size) return api.post<WorkerStatus[]>(path + '/workers/start', {});
-  const idle = session.streams.filter((stream) => !alive.has(stream.id));
-  return Promise.all(idle.map((stream) => startStream(api, session.id, stream)));
+  const batch = !alive.size && session.streams.some((stream) => !isSensor(stream));
+  const single = session.streams.filter(
+    (stream) => !alive.has(stream.id) && (!batch || isSensor(stream)),
+  );
+  const apart = Promise.all(single.map((stream) => startStream(api, session.id, stream)));
+  try {
+    const together = batch ? await api.post<WorkerStatus[]>(path + '/workers/start', {}) : [];
+    return [...together, ...(await apart)];
+  } finally {
+    await apart;
+  }
 }
 
 export async function startStream(api: Api, session: string, stream: Stream) {
   try {
-    return await api.post<WorkerStatus>(streamPath(session, stream.id) + '/start', {});
+    const path = streamPath(session, stream) + '/start';
+    return isSensor(stream)
+      ? sensorWorker(await api.post<SensorRecord>(path, {}))
+      : await api.post<WorkerStatus>(path, {});
   } catch (cause) {
     return {
       stream_id: stream.id,
@@ -447,4 +598,11 @@ export async function startStream(api: Api, session: string, stream: Stream) {
       last_error: cause instanceof Error ? cause.message : String(cause),
     } satisfies WorkerStatus;
   }
+}
+
+export function stopStream(api: Api, session: string, stream: Stream) {
+  return api.post(
+    streamPath(session, stream) + '/stop',
+    isSensor(stream) ? {} : { mode: 'graceful' },
+  );
 }

@@ -68,6 +68,7 @@ const words = {
     'This session is finished. Copy it to start the same combination again.',
     'Сеанс завершён. Чтобы снова запустить эту комбинацию, скопируйте её.',
   ],
+  noSensors: ['This core cannot store sensor streams', 'Это ядро не умеет хранить потоки датчиков'],
   statusFailed: ['Stream status is unavailable', 'Состояние потоков недоступно'],
 } satisfies Record<string, [string, string]>;
 
@@ -81,7 +82,10 @@ const issues: Record<KitIssueCode, [string, string]> = {
   ],
   unknownDriver: ['This core has no such driver:', 'В этом ядре нет драйвера'],
   unavailable: ['The driver is unavailable on this node.', 'Драйвер недоступен на этом узле.'],
-  instanceName: ['Enter a stream name.', 'Введите название потока.'],
+  instanceName: [
+    'Enter a stream name of up to 200 bytes.',
+    'Введите название потока длиной до 200 байт.',
+  ],
   endpointRequired: ['Enter the connection address.', 'Укажите адрес подключения.'],
   endpointInvalid: ['Invalid connection address.', 'Недопустимый адрес подключения.'],
   endpointTwice: [

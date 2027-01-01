@@ -10,6 +10,7 @@ import {
   blocking,
   canAdd,
   checkKit,
+  createKit,
   driverFields,
   duplicateInstance,
   emptyKit,
@@ -18,6 +19,7 @@ import {
   parseField,
   removeInstance,
   startKit,
+  usableCatalog,
   type Kit,
 } from '../src/sensor-kit';
 import { SensorKitBuilder } from '../src/SensorKitBuilder';
@@ -50,14 +52,14 @@ const analyzer: SensorDriver = {
   additional_settings: true,
   capabilities: ['scan_plan'],
   profiles: [],
-  links: [{ kind: 'context', title: 'Context', target_roles: ['sensor'], max_links: 1 }],
+  links: [{ kind: 'context', title: 'Context', target_roles: ['receiver'], max_links: 1 }],
   available: true,
 };
 const probe: SensorDriver = {
   ...analyzer,
   id: 'probe',
   title: 'Probe',
-  role: 'sensor',
+  role: 'receiver',
   unit: 'Cel',
   simulated: false,
   validation: 'not_run',
@@ -87,7 +89,7 @@ function sample(): Kit {
 it('builds a session from the catalog and restores it as a draft', () => {
   const kit = sample();
   kit.instances[0].extra = '{"other": 1}';
-  const body = kitSession(catalog, kit);
+  const body = kitSession(catalog, kit).session;
   expect(body.name).toBe('Kit');
   const [a, p] = body.streams;
   expect(a).toMatchObject({ role: 'spectrum_analyzer', level_unit: 'dBm' });
@@ -100,7 +102,7 @@ it('builds a session from the catalog and restores it as a draft', () => {
     other: 1,
   });
   expect(p).toMatchObject({
-    role: 'sensor',
+    role: 'receiver',
     level_unit: 'Cel',
     port: 'com3',
     settings: { adapter: 'probe', mode: 'a', baud: 9600 },
@@ -111,7 +113,7 @@ it('builds a session from the catalog and restores it as a draft', () => {
     links: [{ kind: 'context', from: a.id, to: p.id }],
   });
   const restored = kitFromSession(catalog, { ...body, id: 's', state: 'stopped' } as Session);
-  const again = kitSession(catalog, restored);
+  const again = kitSession(catalog, restored).session;
   expect(again.streams[0].settings).toEqual(a.settings);
   expect(again.streams[0].id).not.toBe(a.id);
   expect(again.metadata.sensor_kit.links[0].to).toBe(again.streams[1].id);
@@ -139,7 +141,7 @@ it('validates fields by schema and defers advisory ranges to the driver', () => 
 
   const kit = sample();
   kit.instances[0].values.plan = '{"a":1}';
-  expect(kitSession(catalog, kit).streams[0].settings).not.toHaveProperty('period_s');
+  expect(kitSession(catalog, kit).session.streams[0].settings).not.toHaveProperty('period_s');
   kit.instances[0].extra = '{"adapter":"x"}';
   expect(codes(kit)).toEqual(['reserved']);
   expect(() => kitSession(catalog, kit)).toThrow();
@@ -220,7 +222,7 @@ afterEach(async () => {
   cleanup = undefined;
   setLocale('ru');
 });
-async function mount(request: (path: string, body?: unknown) => Promise<unknown>) {
+async function mount(request: (path: string, body?: unknown) => Promise<unknown>, sensors = false) {
   const element = document.createElement('div');
   document.body.append(element);
   const root = createRoot(element);
@@ -230,7 +232,9 @@ async function mount(request: (path: string, body?: unknown) => Promise<unknown>
   };
   const api = connect(request);
   await act(async () =>
-    root.render(<SensorKitBuilder api={api} sessions={[]} reload={async () => {}} />),
+    root.render(
+      <SensorKitBuilder sensors={sensors} api={api} sessions={[]} reload={async () => {}} />,
+    ),
   );
   return element;
 }
@@ -317,4 +321,105 @@ it('retries a failed catalog load', async () => {
   await click(element.querySelector('button')!);
   await click(element.querySelector('[role=alert] button')!);
   expect(find(element, 'kit-name')).not.toBeNull();
+});
+
+const thermo: SensorDriver = {
+  ...probe,
+  id: 'thermo',
+  role: 'sensor',
+  simulated: true,
+  connection: { kind: 'internal' },
+  settings: [setting('seed', 'integer', { default_number: 7 })],
+};
+const mixed: DriverCatalog = {
+  ...catalog,
+  drivers: [{ ...analyzer, links: [{ ...analyzer.links[0], target_roles: ['sensor'] }] }, thermo],
+};
+const record = (id: string, body: object, alive = false) => ({
+  ...body,
+  id,
+  unit: 'Cel',
+  worker: { state: alive ? 'running' : 'disconnected', alive, measurements: alive ? 5 : 0 },
+});
+
+it('runs sensor streams through their own collection', async () => {
+  setLocale('en');
+  expect(usableCatalog(mixed, false).drivers[1].available).toBe(false);
+  let session!: Session;
+  const sensors: { id: string; body: object; alive: boolean }[] = [];
+  const routes: string[] = [];
+  const element = await mount(async (path, body) => {
+    const route = path.replace('/api/v1', '');
+    if (body !== undefined) routes.push(route);
+    if (route === '/sensor-drivers') return envelope(mixed);
+    if (route === '/sessions')
+      return envelope((session = { ...(body as Session), id: 's1', state: 'draft' }));
+    if (route === '/sessions/s1/start')
+      return envelope((session = { ...session, state: 'running' }));
+    if (route === '/sensor-streams') {
+      const sensor = { id: 'core' + sensors.length, body: body as object, alive: false };
+      sensors.push(sensor);
+      return envelope(record(sensor.id, sensor.body));
+    }
+    if (route.startsWith('/sensor-streams?session_id=s1'))
+      return envelope({
+        schema_version: 1,
+        items: sensors.map((s) => record(s.id, s.body, s.alive)).reverse(),
+      });
+    const one = /^\/sensor-streams\/(\w+)\/(start|stop)$/.exec(route);
+    if (one) {
+      const sensor = sensors.find((s) => s.id === one[1])!;
+      sensor.alive = one[2] === 'start';
+      return envelope(record(sensor.id, sensor.body, sensor.alive));
+    }
+    return envelope([]);
+  }, true);
+  await click(element.querySelector('button')!);
+  await enter(element, 'kit-name', 'Mixed');
+  await click(find(element, 'add'));
+  await enter(element, 'driver', 'thermo');
+  await click(find(element, 'add'));
+  await click(find(element, 'add'));
+  await click(element.querySelectorAll('.kit-links input')[1]);
+  await click(find(element, 'launch'));
+  expect(session.streams).toHaveLength(1);
+  expect(sensors[0].body).toEqual({
+    session_id: 's1',
+    adapter: 'thermo',
+    device: 'Probe',
+    settings: { seed: 7 },
+  });
+  expect(routes).toContain('/sessions/s1/workers/start');
+  expect(element.textContent).toContain('Active streams: 2 / 3');
+  expect(element.textContent).toContain('Context → Probe 2');
+  await click(element.querySelector('[data-stream=core1] button')!);
+  expect(routes.at(-1)).toBe('/sensor-streams/core1/stop');
+  expect(element.textContent).toContain('Active streams: 1 / 3');
+  await click(find(element, 'copy'));
+  expect(find<HTMLInputElement>(element, 'seed').value).toBe('7');
+});
+
+it('closes a half-created session when a sensor is rejected', async () => {
+  const routes: string[] = [];
+  const api = connect(async (path) => {
+    routes.push(path);
+    if (path.endsWith('/sensor-streams')) return { error: { code: 'x', message: 'rejected' } };
+    return envelope({ id: 's', state: 'draft', streams: [] });
+  });
+  const kit = addInstance({ ...emptyKit(), name: 'K' }, thermo);
+  await expect(createKit(api, mixed, kit)).rejects.toThrow('rejected');
+  expect(routes.slice(2)).toEqual(['/api/v1/sessions/s/start', '/api/v1/sessions/s/stop']);
+  routes.length = 0;
+  await startKit(
+    api,
+    {
+      id: 's',
+      name: 'K',
+      state: 'running',
+      streams: [{ id: 't', device: 't', role: 'sensor', port: '', level_unit: '', settings: {} }],
+    },
+    [],
+    () => {},
+  );
+  expect(routes).toEqual(['/api/v1/sensor-streams/t/start']);
 });
