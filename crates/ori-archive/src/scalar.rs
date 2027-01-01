@@ -1,6 +1,7 @@
 //! Versioned additive storage for scalar readings of `sensor` streams.
 //! The canonical `user_version` stays unchanged, so older writers keep
-//! opening the archive and ignore these tables.
+//! opening the archive and ignore these tables. The tables are created in the
+//! transaction of the first scalar write, so archives without sensors stay as is.
 use crate::{Archive, ArchiveError, CommittedBatch, Mutation, Result, error::invalid, validate};
 use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter};
 use serde_json::{Value, json};
@@ -86,7 +87,9 @@ pub(crate) fn check(db: &Connection) -> Result<()> {
 }
 
 pub(crate) fn install(db: &Connection) -> Result<()> {
-    db.execute_batch(DDL)?;
+    if !exists(db, "ori_scalar_measurements")? {
+        db.execute_batch(DDL)?;
+    }
     Ok(())
 }
 
@@ -267,6 +270,9 @@ impl Archive {
         }
         self.inner
             .read(move |db| {
+                if !exists(db, "ori_scalar_measurements")? {
+                    return Ok(json!({"items": []}));
+                }
                 let mut sql = format!("{COLUMNS} WHERE stream_id=? AND session_id=?");
                 let mut args: Vec<rusqlite::types::Value> =
                     vec![query.stream_id.into(), query.session_id.into()];
@@ -302,6 +308,9 @@ impl Archive {
         let (session, stream) = (session.to_owned(), stream.to_owned());
         self.inner
             .read(move |db| {
+                if !exists(db, "ori_scalar_measurements")? {
+                    return Ok(json!({"items": []}));
+                }
                 // Skip-scan the channel index so cost follows the channel count.
                 let mut next = db.prepare_cached(
                     "SELECT channel FROM ori_scalar_measurements WHERE stream_id=? AND channel>? ORDER BY channel LIMIT 1",

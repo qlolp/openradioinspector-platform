@@ -171,15 +171,25 @@ async fn migration_adds_tables_and_refuses_unknown_or_corrupt_state() {
             .unwrap()
     };
     let before = version();
-    db.execute_batch("DROP TABLE ori_scalar_measurements; DROP TABLE ori_scalar_schema;")
-        .unwrap();
+    let tables = || -> i64 {
+        db.query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name GLOB 'ori_scalar_*'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap()
+    };
+    assert_eq!(tables(), 0);
     let archive = Archive::open(ArchiveConfig::new(&path)).unwrap();
-    assert_eq!(version(), before);
+    assert!(ids(&archive.scalar_measurements(query()).await.unwrap()).is_empty());
+    assert!(ids(&archive.latest_scalars("s", "probe").await.unwrap()).is_empty());
+    archive.backup(&temp.path().join("empty")).await.unwrap();
     assert!(archive.get_session("s").await.unwrap().is_some());
     archive
         .append_scalars(vec![reading("a", "temp", 1.0)])
         .await
         .unwrap();
+    assert_eq!((tables(), version()), (2, before));
     db.execute(
         "UPDATE ori_scalar_measurements SET value_bits_le=?",
         [f64::NAN.to_le_bytes().to_vec()],

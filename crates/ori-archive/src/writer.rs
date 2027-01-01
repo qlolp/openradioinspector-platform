@@ -347,6 +347,7 @@ pub(crate) fn apply(
                 }
             }
             Mutation::Scalars(values) => {
+                crate::scalar::install(&tx)?;
                 let mut groups: Vec<Vec<Value>> = Vec::new();
                 for value in values {
                     let saved = crate::scalar::insert(&tx, value)?;

@@ -279,7 +279,6 @@ pub(crate) fn writer(
     tx.execute_batch(PRECISION_DDL)?;
     crate::receiver_panorama::install(&tx)?;
     crate::candidate_precision::install(&tx)?;
-    crate::scalar::install(&tx)?;
     crate::export_indexes::install(&tx)?;
     crate::query_indexes::install(&tx)?;
     let count: i64 = tx.query_row("SELECT COUNT(*) FROM ori_archive_schema", [], |r| r.get(0))?;
