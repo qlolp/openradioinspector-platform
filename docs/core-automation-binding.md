@@ -35,12 +35,13 @@ Neither API refreshes an existing receipt. Stop, lifecycle replacement, and
 Archive close invalidate old dispatches permanently. Draft opt-in may activate
 after the operator explicitly starts that same session.
 
-Detection submits exactly one owned Sweep to the bounded Python RPC method
-`automatic_detection_regions`. Python calls the existing `detect_regions`
-algorithm. Rust validates its closed response and retains original Hz, dBm,
-float values, IDs, and UTC intervals; it does not implement threshold math.
-The shared research owner must keep cancellation, process cleanup, and its
-registration until the actual child is reaped.
+Detection passes exactly one owned Sweep to the native port of `detect_regions`
+in `ori-automation` (see [native automatic detection](native-automatic-detection.md)).
+With `CoreConfig::worker_only_analysis` it instead uses the bounded Python RPC
+method `automatic_detection_regions` and validates its closed response. Both
+paths retain original Hz, dBm, float values, IDs, and UTC intervals. The shared
+research owner keeps cancellation and its registration until the computation
+returns or the actual child is reaped.
 
 Handoff uses an existing retained worker and its original execution gate. It
 does not open, steal, resume, or replace a worker. Completion uses the existing
@@ -71,7 +72,7 @@ server. It records disabled defaults, original validation messages, and Draft
 opt-in followed by explicit start and the original detector. Hardware
 validation is not performed by these tests.
 
-The Linux integration gate uses an isolated installed Python 3.15 worker for
+The Linux integration gate for the worker path uses an isolated installed Python 3.15 worker for
 the original detector, an owned blocked child for cancellation and actual reap,
 two independently paired TLS credentials, and explicitly connected synthetic
 receiver workers. Completion is also tested after the receiver has stopped,
@@ -83,7 +84,7 @@ must finish cleanup before close acknowledges and the writer lease releases.
 
 The existing Runtime explicitly refuses Windows LAN private state without a
 verified owner-only DACL and refuses research children without process-tree
-containment. The tests assert those actual fail-closed boundaries on Windows;
+containment. The worker-path tests assert those actual fail-closed boundaries on Windows;
 they do not skip the cases, synthesize detector results, or claim Windows TLS
 or scientific-child availability. macOS and Windows were not executed in this
 Linux workspace. Those boundaries remain separate from hardware verification.

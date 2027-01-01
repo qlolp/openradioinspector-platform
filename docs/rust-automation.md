@@ -21,7 +21,8 @@ captures the **original** cached lifecycle, worker/tune and Guard generations
 once at dispatch admission, before task/callback awaits. It returns a
 `TuneCompletionCheck`; it must not do I/O or obtain a replacement permit.
 `detect(DetectionRequest, original, cancellation)` returns typed detected
-regions from the established Python algorithm via the same global
+regions from `detect_regions`, the native port of the established Python
+algorithm ([details](native-automatic-detection.md)), via the same global
 `ResearchPool` as other science/history jobs. `tune(TuneRequest, original,
 cancellation)` performs the authorized receiver action and returns its original
 `TuneReceipt`. Core must validate the provided original receipt before external
@@ -105,7 +106,8 @@ clock/ID/tune callbacks and no background threads, network or physical devices.
 Its committed oracle records the authority/generator source hashes, 97 status,
 event, validation and combined-policy actions, and original Python scientific
 region vectors. The Rust fixture keeps real archive and Session logic and
-substitutes only scientific/device callbacks. Additional tests exercise blocked
+checks the native detector against those vectors and substitutes device
+callbacks. Additional tests exercise blocked
 science/tune, epoch and original-receipt invalidation, coordinator admission,
 priority/receiver races and cancellation-safe shutdown.
 

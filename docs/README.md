@@ -79,7 +79,7 @@
 
 - Обмен данными. [Контракты Rust](rust-contracts.md) · [Двоичные кадры](measurement-stream.md) · [Допуск кодировщиков WebSocket](websocket-encoder-admission.md) · [Контракт истории](history-runtime-contract.md) · [Соглашения о курсорах и данных](modernization-contracts-and-history.md)
 - Python и фоновые задачи. [RuntimeBridge](python-runtime-bridge.md) · [Владелец записи](python-writer-ownership.md) · [Жизненный цикл SSE](python-event-stream-lifecycle.md) · [Процессы средств проверки API](api-tool-process-ownership.md) · [Научный RPC](research-rpc.md) · [Исследовательский worker](research-worker.md) · [Диагностика завершения](worker-cleanup-diagnostics.md)
-- Политики сеанса. [Автоматика Rust](rust-automation.md) · [Привязка в ядре](core-automation-binding.md) · [Настройка в работающем сеансе](automation-running-setup.md) · [Проверка политики](automation-policy-validation.md) · [Фиксация политики](automation-policy-commit.md) · [Курсор детектора](automatic-detection-cursor.md) · [Завершение исследования](automatic-completion.md)
+- Политики сеанса. [Автоматика Rust](rust-automation.md) · [Привязка в ядре](core-automation-binding.md) · [Настройка в работающем сеансе](automation-running-setup.md) · [Проверка политики](automation-policy-validation.md) · [Фиксация политики](automation-policy-commit.md) · [Курсор детектора](automatic-detection-cursor.md) · [Нативный детектор](native-automatic-detection.md) · [Завершение исследования](automatic-completion.md)
 - Задания. [Планировщик](task-scheduler.md) · [TaskBook Rust](rust-tasks.md) · [Исполнение задания](rust-task-execution.md)
 
 </details>
