@@ -10,6 +10,10 @@ use std::collections::HashSet;
 pub const SCALAR_SCHEMA_VERSION: i64 = 1;
 pub const SCALAR_BATCH_LIMIT: usize = 128;
 pub const SCALAR_PAGE_LIMIT: usize = 1000;
+/// Marks a `sensor` stream. The shared v1 role enum is closed for older
+/// clients and cores, so such streams are stored and served with the legacy
+/// `simulator` role and this capability.
+pub const SENSOR_STREAM_CAPABILITY: &str = "ori.sensor.v1";
 const QUALITIES: [&str; 3] = ["good", "degraded", "invalid"];
 const FIELDS: [&str; 10] = [
     "id",
@@ -156,13 +160,43 @@ pub(crate) fn validate_batch(items: &mut [Value]) -> Result<()> {
     Ok(())
 }
 
+pub fn is_sensor_stream(stream: &Value) -> bool {
+    stream["role"] == "simulator"
+        && stream["capabilities"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|c| c == SENSOR_STREAM_CAPABILITY))
+}
+
+/// Rewrite a stream declared with `role: "sensor"` into its compatible form.
+pub fn mark_sensor_stream(stream: &mut Value) -> Result<()> {
+    if stream.get("role").and_then(Value::as_str) != Some("sensor") {
+        return Ok(());
+    }
+    stream["role"] = json!("simulator");
+    if stream.get("capabilities").is_none() {
+        stream["capabilities"] = json!([]);
+    }
+    validate::strings(stream, "capabilities")?;
+    if !is_sensor_stream(stream) {
+        stream["capabilities"]
+            .as_array_mut()
+            .expect("validated capabilities")
+            .push(json!(SENSOR_STREAM_CAPABILITY));
+    }
+    Ok(())
+}
+
 pub(crate) fn insert(db: &Connection, mut item: Value) -> Result<Value> {
     let (session, stream) = (field(&item, "session_id"), field(&item, "stream_id"));
-    let role: Option<String> = db
-        .prepare_cached("SELECT role FROM streams WHERE id=? AND session_id=?")?
-        .query_row([stream, session], |r| r.get(0))
+    let owner: Option<(String, String)> = db
+        .prepare_cached("SELECT role,capabilities_json FROM streams WHERE id=? AND session_id=?")?
+        .query_row([stream, session], |r| Ok((r.get(0)?, r.get(1)?)))
         .optional()?;
-    if role.as_deref() != Some("sensor") {
+    let sensor = owner.is_some_and(|(role, capabilities)| {
+        is_sensor_stream(&json!({"role": role,
+            "capabilities": serde_json::from_str::<Value>(&capabilities).unwrap_or_default()}))
+    });
+    if !sensor {
         return Err(ArchiveError::Conflict);
     }
     let (channel, unit) = (field(&item, "channel"), field(&item, "unit"));

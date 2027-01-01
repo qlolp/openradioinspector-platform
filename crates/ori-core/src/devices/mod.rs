@@ -804,6 +804,11 @@ impl DeviceManager {
         })?;
         let descriptor = driver.descriptor();
         let legacy = drivers::is_legacy(adapter_name);
+        if legacy && drivers::is_sensor(&stream) {
+            return Err(DeviceError::Invalid(format!(
+                "{adapter_name} does not accept the sensor role"
+            )));
+        }
         if !legacy {
             self.admit_standalone(descriptor)?;
             driver.validate(&stream)?;
@@ -2216,7 +2221,7 @@ impl Worker {
                         } else {
                             self.archive.append_sweeps(vec![measurement]).await
                         }
-                    } else if self.stream.role == DeviceRole::Sensor {
+                    } else if drivers::is_sensor(&self.stream) {
                         let items = match measurement {
                             Value::Array(items) => items,
                             _ => Vec::new(),

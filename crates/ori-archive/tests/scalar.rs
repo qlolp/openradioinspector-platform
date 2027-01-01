@@ -210,3 +210,21 @@ async fn migration_adds_tables_and_refuses_unknown_or_corrupt_state() {
     db.execute("DROP TABLE ori_scalar_schema", []).unwrap();
     assert!(Archive::open(ArchiveConfig::new(&path)).is_err());
 }
+
+#[tokio::test]
+async fn sensor_streams_keep_a_baseline_role_in_storage() {
+    let temp = tempfile::tempdir().unwrap();
+    let archive = open(&temp.path().join("archive.sqlite")).await;
+    let saved = archive.get_session("s").await.unwrap().unwrap();
+    assert_eq!(saved["streams"][0]["role"], "simulator");
+    assert_eq!(
+        saved["streams"][0]["capabilities"],
+        json!(["ori.sensor.v1"])
+    );
+    assert!(ori_archive::is_sensor_stream(&saved["streams"][0]));
+    assert!(!ori_archive::is_sensor_stream(&saved["streams"][1]));
+    let mut bad = session();
+    bad["id"] = json!("bad");
+    bad["streams"][0]["capabilities"] = json!("x");
+    assert!(archive.create_session(bad).await.is_err());
+}

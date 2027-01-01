@@ -4,7 +4,7 @@ use crate::{
     error::{ApiError, ApiResult},
 };
 use axum::http::StatusCode;
-use ori_archive::{SCALAR_PAGE_LIMIT, ScalarQuery, valid_scalar_channel};
+use ori_archive::{SCALAR_PAGE_LIMIT, ScalarQuery, is_sensor_stream, valid_scalar_channel};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -53,7 +53,7 @@ pub(crate) async fn read(
         limit: positive(query, "limit", SCALAR_PAGE_LIMIT as i64)?.unwrap_or(100) as usize,
     };
     let context = crate::http::stream_context(core, session, stream).await?;
-    if context["role"] != "sensor" {
+    if !is_sensor_stream(&context) {
         return Err(ApiError::new(
             StatusCode::CONFLICT,
             "not_a_sensor_stream",

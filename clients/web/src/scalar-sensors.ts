@@ -72,6 +72,11 @@ export function parseScalars(value: unknown, sensor: ScalarSensor): ScalarMeasur
 const time = (session: Session) =>
   Date.parse((session as Session & { created_at?: string }).created_at ?? '') || 0;
 
+/** The v1 role enum is closed, so the core serves sensors as marked simulators. */
+export const SENSOR_CAPABILITY = 'ori.sensor.v1';
+const isSensor = (stream: Stream & { capabilities?: string[] }) =>
+  stream.role === 'simulator' && !!stream.capabilities?.includes(SENSOR_CAPABILITY);
+
 /** Sensor streams of every session, running and newest first. */
 export function scalarSensors(sessions: Session[]): ScalarSensor[] {
   return sessions
@@ -84,7 +89,7 @@ export function scalarSensors(sessions: Session[]): ScalarSensor[] {
     )
     .flatMap(({ session }) =>
       (session.streams ?? [])
-        .filter((stream) => stream.role === 'sensor')
+        .filter(isSensor)
         .map((stream) => ({ key: JSON.stringify([session.id, stream.id]), session, stream })),
     );
 }

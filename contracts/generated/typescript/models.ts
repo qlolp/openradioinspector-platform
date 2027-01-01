@@ -4,7 +4,7 @@ export type {JSONValue, JSONObject, Integer} from './codec.ts';
 
 export type CandidateState = "new" | "queued" | "investigating" | "resolved" | "dismissed";
 export type CoreCandidateInfoMode = "shadow" | "replay" | "live";
-export type DeviceRole = "spectrum_analyzer" | "receiver" | "simulator" | "sensor";
+export type DeviceRole = "spectrum_analyzer" | "receiver" | "simulator";
 export type DutyEvidenceClassification = "insufficient_evidence" | "observed" | "candidate" | "corroborated_candidate";
 export type DutyEvidenceSourceCoverage = "measured" | "unmeasured" | "missing";
 export type DutyEvidenceSourceSourceKind = "sweep" | "observation";

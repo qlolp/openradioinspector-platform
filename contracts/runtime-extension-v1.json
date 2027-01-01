@@ -9513,7 +9513,7 @@
     },
     "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements": {
       "get": {
-        "description": "Committed scalar measurements of a sensor stream, newest first.",
+        "description": "Committed scalar measurements of a sensor stream, newest first. A sensor stream is created with role `sensor` or with role `simulator` and the capability `ori.sensor.v1`; session routes always return the latter form.",
         "operationId": "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",
         "parameters": [
           {
@@ -9591,7 +9591,7 @@
                 }
               }
             },
-            "description": "Committed scalar measurements of a sensor stream, newest first."
+            "description": "Committed scalar measurements of a sensor stream, newest first. A sensor stream is created with role `sensor` or with role `simulator` and the capability `ori.sensor.v1`; session routes always return the latter form."
           },
           "400": {
             "content": {

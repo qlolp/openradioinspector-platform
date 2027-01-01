@@ -239,10 +239,11 @@ pub(crate) fn session(value: &mut Value) -> Result<()> {
         }
         stream["session_id"] = json!(id);
         text(stream, "device")?;
+        crate::scalar::mark_sensor_stream(stream)?;
         choice(
             stream,
             "role",
-            &["spectrum_analyzer", "receiver", "simulator", "sensor"],
+            &["spectrum_analyzer", "receiver", "simulator"],
         )?;
         text(stream, "level_unit")?;
         default(stream, "state", json!("disconnected"));

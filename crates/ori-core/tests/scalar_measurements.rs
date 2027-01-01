@@ -55,6 +55,11 @@ async fn simulated_sensor_is_archived_and_readable() {
     api.post("sessions", json!({"id":"s","name":"Scalar","streams":[
         {"id":"probe","device":"Probe","role":"sensor","level_unit":"°C","settings":{"adapter":"scalar-sim","period_s":0.02}},
         {"id":"rx","device":"RX","role":"receiver","level_unit":"s_meter_count"}]})).await;
+    let listed = api.get("sessions").await;
+    let probe = &listed[0]["streams"][0];
+    assert_eq!(probe["role"], "simulator");
+    assert_eq!(probe["capabilities"], json!(["ori.sensor.v1"]));
+    serde_json::from_value::<ori_contracts::Session>(listed[0].clone()).unwrap();
     let root = "sessions/s/streams/probe/scalar-measurements";
     assert_eq!(api.get(root).await, json!({"items":[]}));
     api.post("sessions/s/start", json!({})).await;

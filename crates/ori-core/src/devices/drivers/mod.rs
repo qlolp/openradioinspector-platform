@@ -104,6 +104,8 @@ pub(super) fn builtin() -> &'static Drivers {
     })
 }
 
+pub(super) use standalone::is_sensor;
+
 pub(super) fn is_legacy(id: &str) -> bool {
     legacy::IDS.contains(&id)
 }

@@ -135,7 +135,6 @@ class DeviceRole(str, Enum):
     SPECTRUM_ANALYZER = "spectrum_analyzer"
     RECEIVER = "receiver"
     SIMULATOR = "simulator"
-    SENSOR = "sensor"
 
 
 class CandidateState(str, Enum):

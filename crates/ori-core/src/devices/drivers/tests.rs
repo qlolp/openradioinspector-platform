@@ -204,6 +204,7 @@ fn builtin_defaults_pass_the_original_parsers() {
         let role = serde_json::to_value(d.role).unwrap();
         let mut raw = stream("x", role.as_str().unwrap(), &d.unit, settings);
         raw["port"] = json!("/dev/ttyFAKE0");
+        ori_archive::mark_sensor_stream(&mut raw).unwrap();
         let parsed: DeviceStream = serde_json::from_value(raw).unwrap();
         d.check_settings(parsed.settings.as_ref().unwrap()).unwrap();
         driver.validate(&parsed).unwrap();

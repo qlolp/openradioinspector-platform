@@ -6,6 +6,7 @@ import { Api } from '../src/api';
 import { setLocale } from '../src/i18n';
 import { ScalarSensors } from '../src/ScalarSensors';
 import {
+  SENSOR_CAPABILITY,
   parseScalars,
   scalarSensors,
   sensorState,
@@ -65,7 +66,15 @@ function core(options: { failStart?: boolean; failCatalog?: boolean; bad?: boole
     }
     if (path === '/sessions' && body) {
       const draft = body as Session;
-      session = { ...draft, id: 's', state: 'draft', streams: [{ ...draft.streams[0], id: 'p' }] };
+      session = { ...draft, id: 's', state: 'draft', streams: [
+          {
+            ...draft.streams[0],
+            id: 'p',
+            role: 'simulator',
+            capabilities: ['scalar', SENSOR_CAPABILITY],
+          } as Session['streams'][number],
+        ],
+      };
       return envelope(session);
     }
     if (path === '/sessions') return envelope(session ? [session] : []);
@@ -151,12 +160,17 @@ it('offers no start without a driver registry', async () => {
 });
 
 it('validates and derives sensor data', () => {
-  const session = (id: string, state: string, role = 'sensor') =>
-    ({ id, name: id, state, streams: [{ id: 'p', role }] }) as unknown as Session;
+  const session = (
+    id: string,
+    state: string,
+    role = 'simulator',
+    capabilities = [SENSOR_CAPABILITY],
+  ) => ({ id, name: id, state, streams: [{ id: 'p', role, capabilities }] }) as unknown as Session;
   const sensors = scalarSensors([
     session('s', 'running'),
     session('t', 'stopped'),
     session('u', 'running', 'receiver'),
+    session('v', 'running', 'simulator', []),
   ]);
   expect(sensors.map((s) => s.session.id)).toEqual(['s', 't']);
   expect(parseScalars({ items: [reading(1)] }, sensors[0])).toHaveLength(1);

@@ -27,11 +27,19 @@ pub(super) fn register(
     drivers.register(Bridge(driver))
 }
 
+pub(in crate::devices) fn is_sensor(stream: &DeviceStream) -> bool {
+    stream.role == DeviceRole::Simulator
+        && stream
+            .capabilities
+            .as_ref()
+            .is_some_and(|c| c.iter().any(|c| c == ori_archive::SENSOR_STREAM_CAPABILITY))
+}
+
 fn config(stream: &DeviceStream, id: &str) -> DeviceResult<InstanceConfig> {
     let role = match stream.role {
         DeviceRole::SpectrumAnalyzer => DriverRole::SpectrumAnalyzer,
         DeviceRole::Receiver => DriverRole::Receiver,
-        DeviceRole::Sensor => DriverRole::Sensor,
+        DeviceRole::Simulator if is_sensor(stream) => DriverRole::Sensor,
         DeviceRole::Simulator => {
             return Err(DeviceError::Invalid(format!(
                 "{id} does not accept the simulator role"
