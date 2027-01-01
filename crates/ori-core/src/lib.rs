@@ -41,6 +41,7 @@ mod receiver_panorama;
 mod recovery;
 mod rf_explorer_history;
 mod room_visits;
+mod scalar_measurements;
 mod security;
 mod session_journal;
 pub mod task_execution;

@@ -2216,6 +2216,12 @@ impl Worker {
                         } else {
                             self.archive.append_sweeps(vec![measurement]).await
                         }
+                    } else if self.stream.role == DeviceRole::Sensor {
+                        let items = match measurement {
+                            Value::Array(items) => items,
+                            _ => Vec::new(),
+                        };
+                        self.archive.append_scalars(items).await
                     } else {
                         // The same worker owns the poll and the tune revision.
                         // Bind committed samples to their acquisition context.

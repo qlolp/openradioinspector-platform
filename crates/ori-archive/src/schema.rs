@@ -67,6 +67,7 @@ fn table(db: &Connection, name: &str) -> Result<bool> {
 }
 pub(crate) fn versions(db: &Connection) -> Result<(i64, i64, i64)> {
     crate::candidate_precision::check(db)?;
+    crate::scalar::check(db)?;
     crate::export_indexes::check(db)?;
     crate::query_indexes::check(db)?;
     let main: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
@@ -278,6 +279,7 @@ pub(crate) fn writer(
     tx.execute_batch(PRECISION_DDL)?;
     crate::receiver_panorama::install(&tx)?;
     crate::candidate_precision::install(&tx)?;
+    crate::scalar::install(&tx)?;
     crate::export_indexes::install(&tx)?;
     crate::query_indexes::install(&tx)?;
     let count: i64 = tx.query_row("SELECT COUNT(*) FROM ori_archive_schema", [], |r| r.get(0))?;

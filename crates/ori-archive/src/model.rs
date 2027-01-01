@@ -122,6 +122,7 @@ pub enum Mutation {
     },
     Sweeps(Vec<Value>),
     Observations(Vec<Value>),
+    Scalars(Vec<Value>),
     Event(EventDraft),
     Monitoring {
         kind: String,

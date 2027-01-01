@@ -29,6 +29,7 @@ public enum DeviceRole: String, Sendable, Codable, CaseIterable {
     case spectrum_analyzer = "spectrum_analyzer"
     case receiver = "receiver"
     case simulator = "simulator"
+    case sensor = "sensor"
     public init(json: JSONValue) throws {
         guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
         self = value

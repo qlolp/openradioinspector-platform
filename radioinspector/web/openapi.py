@@ -251,7 +251,7 @@ def schemas():
     raw = obj()
     interval = obj({'started_at': utc, 'ended_at': utc}, ('started_at', 'ended_at'))
     stream = obj({'id': identifier, 'session_id': identifier, 'device': text,
-        'role': {'type': 'string', 'enum': ['spectrum_analyzer', 'receiver', 'simulator']},
+        'role': {'type': 'string', 'enum': ['spectrum_analyzer', 'receiver', 'simulator', 'sensor']},
         'level_unit': identifier, 'port': nullable_text, 'settings': raw,
         'capabilities': array(text), 'state': text}, ('id', 'session_id', 'device', 'role', 'level_unit'))
     session = obj({'id': identifier, 'name': text, 'created_at': utc,

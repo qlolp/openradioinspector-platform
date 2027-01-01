@@ -242,7 +242,7 @@ pub(crate) fn session(value: &mut Value) -> Result<()> {
         choice(
             stream,
             "role",
-            &["spectrum_analyzer", "receiver", "simulator"],
+            &["spectrum_analyzer", "receiver", "simulator", "sensor"],
         )?;
         text(stream, "level_unit")?;
         default(stream, "state", json!("disconnected"));
@@ -537,6 +537,7 @@ pub(crate) fn mutations(values: &mut [Mutation]) -> Result<()> {
                     observation(value)?;
                 }
             }
+            Mutation::Scalars(items) => crate::scalar::validate_batch(items)?,
             Mutation::Event(value) => event(value)?,
             Mutation::Monitoring { kind, value } => {
                 if !KINDS.contains(&kind.as_str()) {

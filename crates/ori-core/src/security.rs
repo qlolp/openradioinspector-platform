@@ -60,6 +60,11 @@ impl AuthContext {
             ("GET", ["security", "status"])
                 | ("GET", ["health" | "capabilities" | "sessions" | "events"])
                 | ("GET", ["sensor-drivers"])
+                | ("GET", ["sessions", _, "streams", _, "scalar-measurements"])
+                | (
+                    "GET",
+                    ["sessions", _, "streams", _, "scalar-measurements", "latest"]
+                )
                 | ("GET", ["events", "history" | "ws"])
                 | ("GET", ["sessions", _])
                 | ("GET", ["private-backup", "status"])

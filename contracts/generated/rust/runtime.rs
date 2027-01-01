@@ -355,6 +355,19 @@ impl crate::RestoreKeys for ReceiverPanoramaLevelUnit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScalarMeasurementQuality {
+    #[serde(rename = "good")]
+    Good,
+    #[serde(rename = "degraded")]
+    Degraded,
+    #[serde(rename = "invalid")]
+    Invalid,
+}
+impl crate::RestoreKeys for ScalarMeasurementQuality {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScanPlanRevisionHardwareValidation {
     #[serde(rename = "not_run")]
     NotRun,
@@ -2085,6 +2098,96 @@ impl crate::RestoreKeys for RoomVisitSnapshot {
         crate::RestoreKeys::restore_keys(&mut self.profile);
         crate::RestoreKeys::restore_keys(&mut self.streams);
     }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarInterval {
+    pub ended_at: UtcTimestamp,
+    pub started_at: UtcTimestamp,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarInterval {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarLatest {
+    pub items: Vec<ScalarMeasurement>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarLatest {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.items);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarMeasurement {
+    pub adapter: String,
+    pub channel: String,
+    pub id: String,
+    pub interval: ScalarInterval,
+    pub quality: ScalarMeasurementQuality,
+    #[serde(deserialize_with = "runtime_integer_scalarmeasurement_sequence")]
+    pub sequence: u64,
+    pub session_id: String,
+    pub simulated: bool,
+    pub stream_id: String,
+    pub unit: String,
+    pub value: f64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarMeasurement {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.interval);
+    }
+}
+
+fn runtime_integer_scalarmeasurement_sequence<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u64, D::Error> {
+    let value: u64 = Deserialize::deserialize(deserializer)?;
+    if !(1..=9007199254740991).contains(&value) {
+        return Err(serde::de::Error::custom("Integer outside schema bounds"));
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarMeasurementPage {
+    pub items: Vec<ScalarMeasurement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "runtime_integer_scalarmeasurementpage_next_before")]
+    pub next_before: Option<u64>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarMeasurementPage {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.items);
+    }
+}
+
+fn runtime_integer_scalarmeasurementpage_next_before<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    let value: Option<u64> = Deserialize::deserialize(deserializer)?;
+    if value.is_some_and(|v| !(1..=9007199254740991).contains(&v)) {
+        return Err(serde::de::Error::custom("Integer outside schema bounds"));
+    }
+    Ok(value)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -4442,6 +4545,30 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &["limit", "after_tile"],
         path_parameters: &["id", "stream_id", "pass_id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &["channel", "before", "limit"],
+        path_parameters: &["id", "stream_id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",
+        method: "GET",
+        path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements/latest",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id", "stream_id"],
         max_request_bytes: None,
         request_features: &[],
     },

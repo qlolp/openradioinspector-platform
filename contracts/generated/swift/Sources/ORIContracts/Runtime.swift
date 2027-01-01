@@ -298,6 +298,17 @@ public enum ReceiverPanoramaLevelUnit: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum ScalarMeasurementQuality: String, Sendable, Codable, CaseIterable {
+    case good = "good"
+    case degraded = "degraded"
+    case invalid = "invalid"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum ScanPlanRevisionHardwareValidation: String, Sendable, Codable, CaseIterable {
     case not_run = "not_run"
     public init(json: JSONValue) throws {
@@ -2916,6 +2927,147 @@ public struct RoomVisitSnapshot: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct ScalarInterval: ContractModel, Equatable, Sendable {
+    public var ended_at: UtcTimestamp
+    public var started_at: UtcTimestamp
+    public var extra: JSONObject
+    public init(ended_at: UtcTimestamp, started_at: UtcTimestamp, extra: JSONObject = [:]) {
+        self.ended_at = ended_at
+        self.started_at = started_at
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let ended_atValue = object.removeValue(forKey: "ended_at") else { throw ContractError.invalid("Missing ended_at") }
+        ended_at = try UtcTimestamp(json: ended_atValue)
+        guard let started_atValue = object.removeValue(forKey: "started_at") else { throw ContractError.invalid("Missing started_at") }
+        started_at = try UtcTimestamp(json: started_atValue)
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["ended_at"] = ended_at.json
+        object["started_at"] = started_at.json
+        return .object(object)
+    }
+}
+
+public struct ScalarLatest: ContractModel, Equatable, Sendable {
+    public var items: [ScalarMeasurement]
+    public var extra: JSONObject
+    public init(items: [ScalarMeasurement], extra: JSONObject = [:]) {
+        self.items = items
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let itemsValue = object.removeValue(forKey: "items") else { throw ContractError.invalid("Missing items") }
+        items = try itemsValue.requireArray().map { try ScalarMeasurement(json: $0) }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["items"] = .array(items.map { $0.json })
+        return .object(object)
+    }
+}
+
+public struct ScalarMeasurement: ContractModel, Equatable, Sendable {
+    public var adapter: String
+    public var channel: String
+    public var id: String
+    public var interval: ScalarInterval
+    public var quality: ScalarMeasurementQuality
+    public var sequence: UInt64
+    public var session_id: String
+    public var simulated: Bool
+    public var stream_id: String
+    public var unit: String
+    public var value: Double
+    public var extra: JSONObject
+    public init(adapter: String, channel: String, id: String, interval: ScalarInterval, quality: ScalarMeasurementQuality, sequence: UInt64, session_id: String, simulated: Bool, stream_id: String, unit: String, value: Double, extra: JSONObject = [:]) {
+        self.adapter = adapter
+        self.channel = channel
+        self.id = id
+        self.interval = interval
+        self.quality = quality
+        self.sequence = sequence
+        self.session_id = session_id
+        self.simulated = simulated
+        self.stream_id = stream_id
+        self.unit = unit
+        self.value = value
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let adapterValue = object.removeValue(forKey: "adapter") else { throw ContractError.invalid("Missing adapter") }
+        adapter = try adapterValue.requireString()
+        guard let channelValue = object.removeValue(forKey: "channel") else { throw ContractError.invalid("Missing channel") }
+        channel = try channelValue.requireString()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        guard let intervalValue = object.removeValue(forKey: "interval") else { throw ContractError.invalid("Missing interval") }
+        interval = try ScalarInterval(json: intervalValue)
+        guard let qualityValue = object.removeValue(forKey: "quality") else { throw ContractError.invalid("Missing quality") }
+        quality = try ScalarMeasurementQuality(json: qualityValue)
+        guard let sequenceValue = object.removeValue(forKey: "sequence") else { throw ContractError.invalid("Missing sequence") }
+        sequence = try sequenceValue.requireUInt64()
+        guard sequence >= 1 && sequence <= 9007199254740991 else { throw ContractError.invalid("Integer outside schema bounds") }
+        guard let session_idValue = object.removeValue(forKey: "session_id") else { throw ContractError.invalid("Missing session_id") }
+        session_id = try session_idValue.requireString()
+        guard let simulatedValue = object.removeValue(forKey: "simulated") else { throw ContractError.invalid("Missing simulated") }
+        simulated = try simulatedValue.requireBool()
+        guard let stream_idValue = object.removeValue(forKey: "stream_id") else { throw ContractError.invalid("Missing stream_id") }
+        stream_id = try stream_idValue.requireString()
+        guard let unitValue = object.removeValue(forKey: "unit") else { throw ContractError.invalid("Missing unit") }
+        unit = try unitValue.requireString()
+        guard let valueValue = object.removeValue(forKey: "value") else { throw ContractError.invalid("Missing value") }
+        value = try valueValue.requireDouble()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["adapter"] = .string(adapter)
+        object["channel"] = .string(channel)
+        object["id"] = .string(id)
+        object["interval"] = interval.json
+        object["quality"] = quality.json
+        object["sequence"] = .integer(String(sequence))
+        object["session_id"] = .string(session_id)
+        object["simulated"] = .bool(simulated)
+        object["stream_id"] = .string(stream_id)
+        object["unit"] = .string(unit)
+        object["value"] = .number(value)
+        return .object(object)
+    }
+}
+
+public struct ScalarMeasurementPage: ContractModel, Equatable, Sendable {
+    public var items: [ScalarMeasurement]
+    public var next_before: UInt64?
+    public var extra: JSONObject
+    public init(items: [ScalarMeasurement], next_before: UInt64? = nil, extra: JSONObject = [:]) {
+        self.items = items
+        self.next_before = next_before
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let itemsValue = object.removeValue(forKey: "items") else { throw ContractError.invalid("Missing items") }
+        items = try itemsValue.requireArray().map { try ScalarMeasurement(json: $0) }
+        if let value = object.removeValue(forKey: "next_before"), value != .null { next_before = try value.requireUInt64() } else { next_before = nil }
+        if let value = next_before { guard value >= 1 && value <= 9007199254740991 else { throw ContractError.invalid("Integer outside schema bounds") } }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["items"] = .array(items.map { $0.json })
+        if let value = next_before { object["next_before"] = .integer(String(value)) }
+        return .object(object)
+    }
+}
+
 public struct ScanBand: ContractModel, Equatable, Sendable {
     public var id: String
     public var max_revisit_seconds: Double
@@ -3650,6 +3802,8 @@ RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_i
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["columns", "hold_since"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_point",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}/point",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["frequency_hz", "hold_since"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_rf_explorer_passes_pass_id_windows",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/rf-explorer/passes/{pass_id}/windows",backends: ["rust-candidate"],features: ["rf_explorer_survey_panorama"],capabilities: [], requestFeatures: [], query: ["limit", "after_tile"], pathParameters: ["id", "stream_id", "pass_id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: ["channel", "before", "limit"], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sessions_id_streams_stream_id_scalar_measurements_latest",method: "GET",path: "/api/v1/sessions/{id}/streams/{stream_id}/scalar-measurements/latest",backends: ["rust-candidate"],features: ["scalar_measurements"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_start",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/start",backends: ["python-legacy", "rust-candidate"],features: ["independent_worker_commands"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_stop",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/stop",backends: ["python-legacy", "rust-candidate"],features: ["independent_worker_commands"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions_id_streams_stream_id_tune",method: "POST",path: "/api/v1/sessions/{id}/streams/{stream_id}/tune",backends: ["python-legacy", "rust-candidate"],features: ["independent_worker_commands"],capabilities: [], requestFeatures: [], query: [], pathParameters: ["id", "stream_id"], maxRequestBytes: 65536),

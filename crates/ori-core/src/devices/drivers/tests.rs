@@ -60,7 +60,18 @@ impl DriverInstance<Standalone> for Running {
             }
             let now = crate::utc_now();
             let interval = json!({"started_at": now, "ended_at": now});
-            Ok(if self.role == DriverRole::SpectrumAnalyzer {
+            Ok(if self.role == DriverRole::Sensor {
+                Sample::Scalar(vec![ori_sensors::ScalarReading {
+                    channel: "main".into(),
+                    value: 21.5,
+                    unit: "Cel".into(),
+                    interval: ori_sensors::Interval {
+                        started_at: now.clone(),
+                        ended_at: now,
+                    },
+                    quality: ori_sensors::Quality::Good,
+                }])
+            } else if self.role == DriverRole::SpectrumAnalyzer {
                 Sample::Spectrum(json!({"id":"forged","stream_id":"forged",
                     "frequencies_hz":[100_000_000, 101_000_000, 102_000_000],
                     "levels":[-90.0,-60.0,-90.0],"level_unit":"dBm","interval":interval,
@@ -180,7 +191,8 @@ fn builtin_defaults_pass_the_original_parsers() {
         .drivers()
         .map(|d| d.descriptor().id.as_str())
         .collect();
-    assert_eq!(ids, legacy::IDS);
+    assert_eq!(ids[..legacy::IDS.len()], legacy::IDS);
+    assert_eq!(ids[legacy::IDS.len()..], [ori_sensors::SCALAR_SIMULATOR_ID]);
     for driver in builtin().drivers() {
         let d = driver.descriptor();
         let mut settings = json!({"adapter": d.id});
@@ -365,10 +377,11 @@ async fn standalone_drivers_run_beside_legacy_adapters_and_fail_alone() {
 }
 
 #[tokio::test]
-async fn unavailable_and_scalar_drivers_are_refused() {
+async fn oversized_and_unavailable_drivers_are_refused() {
     let closed = Arc::new(AtomicU64::new(0));
     let mut drivers = builtin().clone();
-    let scalar = fake("scalar", DriverRole::Sensor, Connection::Internal, &closed);
+    let mut scalar = fake("scalar", DriverRole::Sensor, Connection::Internal, &closed);
+    scalar.descriptor.channels[0].unit = "u".repeat(65);
     assert!(standalone::register(&mut drivers, Arc::new(scalar)).is_err());
 
     let dir = tempfile::tempdir().unwrap();
@@ -391,4 +404,59 @@ async fn unavailable_and_scalar_drivers_are_refused() {
         manager.start_stream("s", "n", gate()).await,
         Err(DeviceError::Unsupported(_))
     ));
+}
+
+#[tokio::test]
+async fn scalar_sensors_commit_independently_beside_radio_streams() {
+    let dir = tempfile::tempdir().unwrap();
+    let closed = Arc::new(AtomicU64::new(0));
+    let streams = vec![
+        stream(
+            "sim",
+            "sensor",
+            "°C",
+            json!({"adapter":"scalar-sim","period_s":0.01}),
+        ),
+        stream(
+            "own",
+            "sensor",
+            "Cel",
+            json!({"adapter":"probe","period_s":0.01}),
+        ),
+        stream(
+            "broken",
+            "sensor",
+            "Cel",
+            json!({"adapter":"probe","period_s":0.01,"fail":1,"max_consecutive_errors":1}),
+        ),
+        stream("wrong", "sensor", "dBm", json!({"adapter":"tinysa-sim"})),
+        stream(
+            "radio",
+            "spectrum_analyzer",
+            "dBm",
+            json!({"adapter":"tinysa-sim","period_s":0.01}),
+        ),
+    ];
+    let probe = fake("probe", DriverRole::Sensor, Connection::Internal, &closed);
+    let manager = manager(&dir, streams, crate::CoreMode::Replay, false, vec![probe]).await;
+    let started = manager.start_session("s").await.unwrap();
+    assert_eq!(started[3].state, "error");
+    until(&manager, "broken", |w| !w.alive && w.state == "error").await;
+    let sim = until(&manager, "sim", |w| w.measurements > 2).await;
+    assert!(sim.last_measurement_id.is_some());
+    until(&manager, "own", |w| w.measurements > 1).await;
+    until(&manager, "radio", |w| w.measurements > 1).await;
+    let latest = manager.archive.latest_scalars("s", "sim").await.unwrap();
+    assert_eq!(latest["items"].as_array().unwrap().len(), 3);
+    assert_eq!(latest["items"][0]["adapter"], "scalar-sim");
+    assert_eq!(latest["items"][0]["simulated"], true);
+    let own = manager.archive.latest_scalars("s", "own").await.unwrap();
+    assert_eq!(own["items"][0]["value"], 21.5);
+    assert!(
+        manager
+            .tune(Target::new("s", "sim"), 100_000_000, None, gate())
+            .await
+            .is_err()
+    );
+    manager.close().await.unwrap();
 }

@@ -205,6 +205,7 @@ const terms: Record<string, [string, string]> = {
   'channel.spectrum': ['Spectrum', 'Спектр'],
   'channel.receiver_observation': ['Receiver observation', 'Наблюдение приёмника'],
   'channel.scalar': ['Scalar value', 'Скалярное значение'],
+  'capability.scalar': ['Scalar measurements', 'Скалярные измерения'],
   'capability.scan_plan': ['Scan plans', 'Планы сканирования'],
   'capability.tune': ['Tuning', 'Перестройка частоты'],
   'capability.instrument_control': ['Instrument control', 'Управление прибором'],
@@ -229,6 +230,13 @@ const terms: Record<string, [string, string]> = {
 
 /** Russian wording for the built-in drivers; other drivers keep their own text. */
 const builtin: Record<string, string> = {
+  'Scalar sensor simulator': 'Симулятор скалярного датчика',
+  'Synthetic temperature, humidity and supply voltage':
+    'Синтетические температура, влажность и напряжение питания',
+  Temperature: 'Температура',
+  'Relative humidity': 'Относительная влажность',
+  'Supply voltage': 'Напряжение питания',
+  'Samples per cycle': 'Отсчётов за цикл',
   'tinySA simulator': 'Симулятор tinySA',
   'AR-DV1 simulator': 'Симулятор AR-DV1',
   'Repeatable synthetic spectrum with configurable emitters.':

@@ -257,7 +257,8 @@ export const schemas = {
         "enum": [
           "spectrum_analyzer",
           "receiver",
-          "simulator"
+          "simulator",
+          "sensor"
         ],
         "type": "string"
       },

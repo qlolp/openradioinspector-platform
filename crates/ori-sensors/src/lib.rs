@@ -11,6 +11,7 @@ mod driver;
 mod registry;
 mod sample;
 mod settings;
+mod simulator;
 
 pub use combination::{Combination, Link};
 pub use descriptor::{
@@ -24,6 +25,7 @@ pub use driver::{
 pub use registry::Registry;
 pub use sample::{Interval, Quality, Sample, ScalarReading};
 pub use settings::{SettingDescriptor, SettingKind, Settings};
+pub use simulator::{SCALAR_SIMULATOR_ID, ScalarSimulator};
 
 use serde::{Deserialize, Serialize};
 

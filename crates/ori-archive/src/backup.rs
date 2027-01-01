@@ -315,6 +315,7 @@ fn has_table(db: &Connection, name: &str) -> Result<bool> {
 fn integrity(db: &Connection) -> Result<()> {
     crate::panorama_events::verify(db)?;
     crate::candidate_precision::validate_rows(db)?;
+    crate::scalar::validate_rows(db)?;
     if db.query_row("PRAGMA integrity_check(1)", [], |row| {
         row.get::<_, String>(0)
     })? != "ok"

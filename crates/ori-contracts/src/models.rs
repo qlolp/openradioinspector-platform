@@ -41,6 +41,8 @@ pub enum DeviceRole {
     Receiver,
     #[serde(rename = "simulator")]
     Simulator,
+    #[serde(rename = "sensor")]
+    Sensor,
 }
 impl crate::RestoreKeys for DeviceRole {
     fn restore_keys(&mut self) {}

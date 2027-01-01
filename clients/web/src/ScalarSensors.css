@@ -1,0 +1,140 @@
+.scalar-sensors {
+  margin-top: 16px;
+  min-width: 0;
+}
+.scalar-sensors h2,
+.scalar-card h3 {
+  margin: 0;
+}
+.scalar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.scalar-tools {
+  margin-bottom: 12px;
+}
+.scalar-tools label {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  max-width: 100%;
+}
+.scalar-tools select {
+  width: auto;
+  max-width: 100%;
+}
+.scalar-card {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+.scalar-card h3 {
+  font-size: 1rem;
+}
+.scalar-card > .scalar-row > button {
+  margin-left: auto;
+}
+.scalar-tag {
+  padding: 1px 8px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.scalar-state,
+.scalar-quality {
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+.scalar-state.running,
+.scalar-quality.good {
+  color: var(--signal);
+}
+.scalar-state.failing,
+.scalar-quality.degraded {
+  color: var(--warn);
+}
+.scalar-state.error,
+.scalar-quality.invalid,
+.scalar-error {
+  color: var(--danger);
+}
+.scalar-channels {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr));
+  gap: 12px;
+  margin: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.scalar-channels li {
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.scalar-channels .scalar-row {
+  justify-content: space-between;
+}
+.scalar-value {
+  margin: 8px 0;
+  font-size: 1.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.scalar-value.invalid {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.scalar-value small {
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 400;
+}
+.scalar-channels svg {
+  display: block;
+  width: 100%;
+  height: 52px;
+}
+.scalar-channels polyline {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+}
+.scalar-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 8px;
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.8rem;
+}
+.scalar-card summary {
+  cursor: pointer;
+  color: var(--accent);
+}
+.scalar-table {
+  max-height: 320px;
+  overflow: auto;
+}
+.scalar-table table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85rem;
+}
+.scalar-table th,
+.scalar-table td {
+  padding: 4px 12px 4px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: left;
+  white-space: nowrap;
+}

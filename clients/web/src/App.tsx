@@ -8,6 +8,7 @@ import type { SignalActivitySummary } from './signal-stats';
 import type { FrequencyRange } from './spectrum-view';
 import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
+import { ScalarSensors } from './ScalarSensors';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { SensorDriverCatalog } from './SensorDriverCatalog';
 import { Prepare } from './Prepare';
@@ -1739,6 +1740,15 @@ function Workspace({
           desk.capabilities?.features.sensor_driver_registry === true && (
             <SensorDriverCatalog api={desk.api} />
           )}
+        {workspace === 'monitoring' && desk.capabilities?.features.scalar_measurements === true && (
+          <ScalarSensors
+            key={desk.connectionVersion}
+            api={desk.api}
+            sessions={desk.sessions}
+            canStart={!readOnly && desk.capabilities.features.sensor_driver_registry === true}
+            onChanged={desk.reloadSessions}
+          />
+        )}
         <footer className="page-footer">
           <span>{t('OpenRadioInspector · v1 contract · receive only')}</span>
           <span>{t('UTC timestamps · integer Hz · original units')}</span>

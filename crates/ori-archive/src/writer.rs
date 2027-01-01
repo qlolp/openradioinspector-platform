@@ -192,7 +192,10 @@ pub(crate) fn apply(
     let measurement = mutations.iter().any(|m| {
         matches!(
             m,
-            Mutation::Sweeps(_) | Mutation::Observations(_) | Mutation::Artifact(_)
+            Mutation::Sweeps(_)
+                | Mutation::Observations(_)
+                | Mutation::Scalars(_)
+                | Mutation::Artifact(_)
         )
     });
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
@@ -341,6 +344,27 @@ pub(crate) fn apply(
                     let mut returned = value;
                     validate::format_original_times(&mut returned);
                     result.items.push(returned);
+                }
+            }
+            Mutation::Scalars(values) => {
+                let mut groups: Vec<Vec<Value>> = Vec::new();
+                for value in values {
+                    let saved = crate::scalar::insert(&tx, value)?;
+                    match groups.last_mut() {
+                        Some(group) if group[0]["stream_id"] == saved["stream_id"] => {
+                            group.push(saved)
+                        }
+                        _ => groups.push(vec![saved]),
+                    }
+                }
+                for group in groups {
+                    let draft = EventDraft::now(
+                        "scalar.received",
+                        Some(string(&group[0], "session_id").into()),
+                        json!({"stream_id": group[0]["stream_id"], "measurements": group}),
+                    );
+                    event(&tx, draft, &mut result)?;
+                    result.items.extend(group);
                 }
             }
             Mutation::Event(draft) => event(&tx, draft, &mut result)?,
