@@ -150,6 +150,11 @@ final class ShellUITests: XCTestCase {
         XCTAssertEqual(host, "127.0.0.1:\(port)")
         XCTAssertEqual(presenter.external.count, 2)
 
+        try await click("#anchor")
+        try await Task.sleep(nanoseconds: 300_000_000)
+        try await click("https://example.com/after")
+        try await wait("external link after fragment") { self.presenter.external.count == 3 }
+
         try await click("/second", target: "_blank")
         try await wait("same-origin new window") { self.shell.webView.url?.path == "/second" && self.loads >= 2 }
         XCTAssertEqual(failures, [])

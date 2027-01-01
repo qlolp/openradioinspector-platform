@@ -252,6 +252,13 @@ public final class CoreSupervisor {
         let fm = FileManager.default
         try fm.createDirectory(at: configuration.dataDirectory, withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
+        // ori-core refuses symlinked path components such as /var -> /private/var.
+        guard let resolved = realpath(configuration.dataDirectory.path, nil) else {
+            throw CocoaError(.fileReadNoSuchFile)
+        }
+        var launchConfig = configuration
+        launchConfig.dataDirectory = URL(fileURLWithPath: String(cString: resolved), isDirectory: true)
+        free(resolved)
         let work = fm.temporaryDirectory.appendingPathComponent("ori-webui-\(UUID().uuidString)", isDirectory: true)
         try fm.createDirectory(at: work, withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
@@ -266,7 +273,7 @@ public final class CoreSupervisor {
         let pipe = Pipe()
         let watch = ExitWatch()
         proc.executableURL = configuration.helper
-        proc.arguments = configuration.coreArguments(readyFile: ready)
+        proc.arguments = launchConfig.coreArguments(readyFile: ready)
         // Supervisor identity variables belong to another launcher and would abort startup.
         proc.environment = ProcessInfo.processInfo.environment.filter { !$0.key.hasPrefix("ORI_RUNTIME_") }
         proc.standardInput = pipe

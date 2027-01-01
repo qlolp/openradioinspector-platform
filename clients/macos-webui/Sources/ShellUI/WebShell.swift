@@ -97,6 +97,7 @@ public final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDow
     private var startURL: URL?
     private var downloads: [ObjectIdentifier: (WKDownload, StagedDownload)] = [:]
     private var crashes = CrashBudget()
+    private var navigating = false
 
     public init(presenter: ShellPresenter, dataStore: WKWebsiteDataStore? = nil, developerTools: Bool = false) {
         self.presenter = presenter
@@ -133,6 +134,7 @@ public final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     public func stop() {
+        navigating = false
         policy = nil
         startURL = nil
         webView.stopLoading()
@@ -150,13 +152,25 @@ public final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDow
 
     // MARK: Navigation
 
+    /// Same-document fragment navigations produce no commit callback.
+    private func isFragmentChange(_ url: URL?) -> Bool {
+        guard let url, url.fragment != nil, let current = webView.url else { return false }
+        func page(_ u: URL) -> Substring { u.absoluteString.prefix { $0 != "#" } }
+        return page(url) == page(current)
+    }
+
     public func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                         decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard let policy else { return decisionHandler(.cancel) }
         let frame: NavigationFrame = action.targetFrame.map { $0.isMainFrame ? .main : .sub } ?? .newWindow
+        // WebKit re-asks for redirects with the original type; a redirect off-origin is never a user click.
+        let redirected = frame == .main && navigating
         let decision = policy.decide(url: action.request.url, frame: frame,
                                      isDownload: action.shouldPerformDownload,
-                                     userActivated: action.navigationType == .linkActivated)
+                                     userActivated: action.navigationType == .linkActivated && !redirected)
+        if frame == .main {
+            navigating = decision == .allow && !isFragmentChange(action.request.url)
+        }
         switch decision {
         case .allow: decisionHandler(.allow)
         case .download: decisionHandler(.download)
@@ -183,6 +197,7 @@ public final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        navigating = false
         onLoadFinished?()
     }
 
@@ -195,6 +210,7 @@ public final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     private func handle(_ error: Error) {
+        navigating = false
         let error = error as NSError
         if error.domain == NSURLErrorDomain && error.code == NSURLErrorCancelled { return }
         // 102: frame load interrupted by a policy change (download or blocked link); 204: media handled by plug-in.
@@ -204,12 +220,17 @@ public final class WebShell: NSObject, WKNavigationDelegate, WKUIDelegate, WKDow
     }
 
     public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        navigating = false
         guard policy != nil else { return }
         if crashes.allowReload() {
             reload()
         } else {
             onLoadFailure?("Процесс WebKit неоднократно завершился. / The WebKit process keeps terminating.")
         }
+    }
+
+    public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        navigating = false
     }
 
     // MARK: UI delegate
