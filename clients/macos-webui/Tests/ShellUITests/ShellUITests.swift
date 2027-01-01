@@ -230,7 +230,7 @@ final class ShellUITests: XCTestCase {
         shell.stop()
         window.close()
         makeShell(store: store)
-        let url = try await supervisor.connect().url; try await load(url.absoluteString)
+        let again = try await supervisor.connect().url; try await load(again.absoluteString)
         let kept = try await js("return localStorage.getItem('ori-shell-test')") as? String
         XCTAssertEqual(kept, "kept")
         XCTAssertEqual(failures, [])

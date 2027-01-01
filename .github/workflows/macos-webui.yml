@@ -48,14 +48,18 @@ jobs:
           echo "RUSTUP_HOME=$RUSTUP_HOME" >> "$GITHUB_ENV"
           echo "RUSTUP_TOOLCHAIN=1.99.1" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          cache-on-failure: true
       - name: Build ori-core with serial support
         run: |
           export SDKROOT="$(xcrun --sdk macosx --show-sdk-path)"
           export CC="$(xcrun --sdk macosx --find clang)" CXX="$(xcrun --sdk macosx --find clang++)"
           cargo build --locked -p ori-core --features serial
+          echo "ORI_CORE_BUILT=1" >> "$GITHUB_ENV"
       - name: Run policy, supervision and WKWebView tests
         env:
           ORI_TEST_CORE: ${{ github.workspace }}/target/debug/ori-core
         run: xcrun swift test --package-path clients/macos-webui
       - name: Package and smoke test the app
+        if: ${{ !cancelled() && env.ORI_CORE_BUILT == '1' }}
         run: bash clients/macos-webui/ci/smoke_app.sh "$GITHUB_WORKSPACE/target/debug/ori-core" "$RUNNER_TEMP/ori-macos-shell"

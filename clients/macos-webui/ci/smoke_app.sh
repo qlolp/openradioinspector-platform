@@ -43,6 +43,8 @@ sleep 3
 kill -0 "$APP_PID" || fail "app exited"
 kill -TERM "$APP_PID"
 wait_for down
+for _ in $(seq 1 40); do kill -0 "$APP_PID" 2>/dev/null || break; sleep 0.5; done
+if kill -0 "$APP_PID" 2>/dev/null; then fail "app did not exit"; fi
 wait "$APP_PID" || fail "app exited abnormally"
 APP_PID=""
 
