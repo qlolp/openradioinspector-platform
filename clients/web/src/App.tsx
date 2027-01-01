@@ -10,6 +10,7 @@ import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { SensorDriverCatalog } from './SensorDriverCatalog';
+import { SensorKitBuilder } from './SensorKitBuilder';
 import { Prepare } from './Prepare';
 import { Zs407Receive } from './Zs407Receive';
 import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
@@ -1735,6 +1736,17 @@ function Workspace({
           </div>
         </div>
         {preparationPanels}
+        {!readOnly && desk.capabilities?.features.sensor_driver_registry === true && (
+          <div hidden={workspace !== 'monitoring'}>
+            <SensorKitBuilder
+              key={desk.connectionVersion}
+              api={desk.api}
+              sessions={desk.sessions}
+              reload={desk.reloadSessions}
+              serialPorts={desk.capabilities.features.serial_port_candidates === true}
+            />
+          </div>
+        )}
         {workspace === 'monitoring' &&
           desk.capabilities?.features.sensor_driver_registry === true && (
             <SensorDriverCatalog api={desk.api} />
