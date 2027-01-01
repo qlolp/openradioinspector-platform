@@ -304,6 +304,9 @@ POST /api/v1/sessions/{id}/rf-explorer-band-power
 читают архив без записи. Некорректный запрос получает 400, неизвестный
 исходник — 404. Несовместимый эталон даёт 409 `mask_incompatible`.
 
+`ori-core` выполняет оба расчёта нативно, без Python-обработчика. См.
+[нативные анализы панелей WebUI](native-web-analyses.md).
+
 ```sh
 python -m unittest tests.test_sweep_research tests.test_spectral_mask
 ```

@@ -26,6 +26,9 @@
 | --- | --- | --- |
 | `sweep-intercept` | `ori_monitoring::analysis::observation` | «Границы перехвата» |
 | `observation-conclusion` | `ori_monitoring::analysis::observation` | «Заключение по окну» |
+| `field-strength-rms-v2` | [`ori_monitoring::analysis::web_analyses`](native-web-analyses.md) | панель RMS-поля |
+| `rf-explorer-band-power` | [`ori_monitoring::analysis::web_analyses`](native-web-analyses.md) | панель исходного свипа RF Explorer |
+| `sweep-tolerance-envelope` | [`ori_monitoring::analysis::web_analyses`](native-web-analyses.md) | панель исходного свипа RF Explorer |
 
 Реализовано и проверено на синтетических данных. На оборудовании не проверялось.
 
