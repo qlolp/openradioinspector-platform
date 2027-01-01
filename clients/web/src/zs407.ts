@@ -1,3 +1,4 @@
+import { ZS407_FULL_GRID, zs407PrioritySupported } from './zs407-guard';
 import { receiveSession, type ReceiveForm, ZS407_RECEIVE } from './api';
 import type { Session, Sweep } from './types';
 
@@ -26,6 +27,7 @@ export interface Zs407GuardForm {
   reference: string;
   reuse: boolean;
   rules: Zs407SiteRule[];
+  priorityHz?: number;
 }
 
 export interface Zs407GuardStatus {
@@ -171,11 +173,21 @@ export function zs407GuardSession(form: Zs407GuardForm) {
         throw Error('Site rule bounds must lie within the survey band and −160…0 dBm.');
       }
     }
+    const priority = form.priorityHz;
+    if (
+      priority !== undefined &&
+      (!zs407PrioritySupported(form) ||
+        !Number.isSafeInteger(priority) ||
+        priority < ZS407_FULL_GRID.startHz ||
+        priority > ZS407_FULL_GRID.stopHz)
+    )
+      throw Error('Priority frequency must be within 0.1–6000 MHz on the full overview grid.');
     settings.zs407_monitor = {
       version: 1,
       site,
       reference: ref,
       reuse: form.reuse,
+      ...(priority !== undefined ? { priority_hz: priority } : {}),
       rules,
     };
   }

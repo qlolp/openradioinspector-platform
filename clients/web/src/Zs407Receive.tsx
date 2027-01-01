@@ -22,14 +22,28 @@ import {
 } from './zs407';
 import { Zs407DetailHint, Zs407DetailPanel, zs407KindLabel } from './Zs407Detail';
 import { zs407DetailEligible } from './zs407-detail';
+import { useZs407Watch, type Zs407Watch } from './useZs407Watch';
+import { zs407Pending, zs407PrioritySupported, zs407Scope } from './zs407-guard';
+import {
+  Zs407GuardJournal,
+  Zs407GuardLive,
+  Zs407PriorityField,
+  zs407Notice,
+  zs407PendingText,
+} from './Zs407Guard';
 
 export function Zs407Receive({ desk }: { desk: Desk }) {
   const [open, setOpen] = useState(false);
+  const [freshId, setFreshId] = useState<string>();
   const features = desk.capabilities?.features;
-  if (features?.explicit_serial_adapters !== true || features.tinysa_zs407_receive !== true)
-    return null;
+  const supported =
+    features?.explicit_serial_adapters === true && features.tinysa_zs407_receive === true;
   const sessions = desk.sessions.filter(isZs407Session);
   const running = sessions.find((s) => s.state === 'running');
+  const guarded = sessions.find((s) => s.state === 'running' && isZs407GuardSession(s));
+  const watch = useZs407Watch(desk.api, supported ? guarded : undefined, freshId, zs407Notice);
+  if (!supported) return null;
+  const pending = watch.episodes.filter(zs407Pending).length;
   return (
     <>
       <button
@@ -39,12 +53,15 @@ export function Zs407Receive({ desk }: { desk: Desk }) {
         onClick={() => setOpen(true)}
       >
         {running ? t('ZS407 · open session') : t('ZS407 receive')}
+        {pending > 0 && ` · ${zs407PendingText(pending)}`}
       </button>
       {open && (
         <ReceiveDialog
           desk={desk}
           sessions={sessions}
-          initial={running?.id ?? ''}
+          initial={running?.id ?? (pending > 0 ? watch.sessionId : undefined) ?? ''}
+          watch={watch}
+          onStarted={setFreshId}
           close={() => setOpen(false)}
         />
       )}
@@ -56,11 +73,15 @@ function ReceiveDialog({
   desk,
   sessions,
   initial,
+  watch,
+  onStarted,
   close,
 }: {
   desk: Desk;
   sessions: Session[];
   initial: string;
+  watch: Zs407Watch;
+  onStarted: (id: string) => void;
   close: () => void;
 }) {
   const guardSupported =
@@ -140,10 +161,14 @@ function ReceiveDialog({
 
   const blocked = desk.busy || !desk.connected;
   const graceful = desk.capabilities?.features.graceful_device_stop === true;
+  const guardRequest =
+    guardForm.siteEnabled && zs407PrioritySupported(guardForm)
+      ? guardForm
+      : { ...guardForm, priorityHz: undefined };
   let problem = '';
   try {
     if (wizardMode === 'single') zs407Session(form);
-    else zs407GuardSession(guardForm);
+    else zs407GuardSession(guardRequest);
   } catch (e) {
     problem = message(e);
   }
@@ -158,14 +183,16 @@ function ReceiveDialog({
     await desk.run(
       wizardMode === 'guard' ? 'Start ZS407 Guard' : 'Start ZS407 reception',
       async () => {
-        const request = wizardMode === 'guard' ? zs407GuardSession(guardForm) : zs407Session(form);
+        const request =
+          wizardMode === 'guard' ? zs407GuardSession(guardRequest) : zs407Session(form);
         try {
           const saved = await desk.api.post<Session>('/sessions', request);
           const source = request.streams[0],
             actual = saved.streams[0];
           const settingsMatch =
             wizardMode === 'guard'
-              ? isZs407GuardSession(saved)
+              ? isZs407GuardSession(saved) &&
+                zs407Scope(saved).priorityHz === guardRequest.priorityHz
               : ['start_hz', 'stop_hz', 'points', 'rbw_hz'].every(
                   (k) => actual.settings[k] === (source.settings as Record<string, unknown>)[k],
                 );
@@ -176,6 +203,7 @@ function ReceiveDialog({
             !settingsMatch
           )
             throw Error('Source evidence mismatch');
+          onStarted(saved.id);
           setCreated(saved);
           choose(saved.id);
           const path = '/sessions/' + encodePathSegment(saved.id);
@@ -315,7 +343,7 @@ function ReceiveDialog({
       </label>
       {session ? (
         <>
-          <Readings key={session.id + '/' + revision} desk={desk} session={session} />
+          <Readings key={session.id + '/' + revision} desk={desk} session={session} watch={watch} />
           {session.state === 'running' && (
             <button type="button" disabled={blocked || !graceful} onClick={() => void stop()}>
               {t('Stop ZS407 reception')}
@@ -685,6 +713,12 @@ function ReceiveDialog({
                 )}
               </div>
             )}
+            {guardForm.siteEnabled && desk.capabilities?.features.tinysa_zs407_monitor === true && (
+              <Zs407PriorityField
+                form={guardForm}
+                onChange={(priorityHz) => setGuardForm((p) => ({ ...p, priorityHz }))}
+              />
+            )}
             {desk.capabilities?.features.tinysa_zs407_detail === true &&
               zs407DetailEligible(guardForm) && <Zs407DetailHint />}
             {guardForm.analyzerPort && problem && (
@@ -720,7 +754,7 @@ function ReceiveDialog({
   );
 }
 
-function Readings({ desk, session }: { desk: Desk; session: Session }) {
+function Readings({ desk, session, watch }: { desk: Desk; session: Session; watch: Zs407Watch }) {
   const stream = session.streams[0];
   const isGuard = isZs407GuardSession(session);
   const path = '/sessions/' + encodePathSegment(session.id);
@@ -830,6 +864,9 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           )}
         </div>
       )}
+      {isGuard && (
+        <Zs407GuardLive api={desk.api} session={session} sweeps={verified} watch={watch} />
+      )}
       {isGuard && <Zs407DetailPanel sweeps={verified} />}
       {error && (
         <p role="alert" className="error-text">
@@ -859,6 +896,7 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           />
         </>
       )}
+      {isGuard && <Zs407GuardJournal api={desk.api} session={session} />}
     </>
   );
 }

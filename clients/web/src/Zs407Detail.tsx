@@ -140,6 +140,15 @@ function shapeLabel(shape: Zs407DetailShape, c: Copy) {
   }
 }
 
+export function zs407DetailText(d: Zs407Detail) {
+  const c = getLocale() === 'ru' ? ru : en;
+  const span =
+    d.status === 'peak' && d.span
+      ? ` · ${shapeLabel(d.span.shape, c)} · ${c.width} ${khz(d.span.widthHz, c)}`
+      : '';
+  return summary(d, c) + span;
+}
+
 export function Zs407DetailHint() {
   const c = useCopy();
   return (
