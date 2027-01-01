@@ -133,6 +133,24 @@ it('pins escalations and acknowledges only what was seen', async () => {
   expect(JSON.stringify(zs407Notice(changes[1]))).not.toContain('FM control');
 });
 
+it('links raw transitions by region when the peak moves', async () => {
+  const other = 100_000 + 160 * 599_990;
+  const region = { stop_hz: other };
+  const rows = [
+    journalRow(1, fullSweep(1), [{ ...guardEvent(), ...region }], 'zs407.guard'),
+    journalRow(
+      2,
+      fullSweep(2),
+      [{ ...guardEvent(), ...region, kind: 'ended', hz: other }],
+      'zs407.guard',
+    ),
+    journalRow(3, fullSweep(3), [{ ...guardEvent(), ...region, kind: 'gone' }], 'zs407.guard'),
+  ];
+  const { changes } = await followZs407(fakeApi(rows), scope, 0, 3);
+  const { episodes } = applyZs407Changes([], changes);
+  expect(episodes.map((e) => e.latest.kind).sort()).toEqual(['ended', 'gone']);
+});
+
 it('verifies priority checks and evidence', async () => {
   const sweep = fullSweep(1);
   expect(parseZs407Priority(sweep, PRIORITY_HZ)).toMatchObject({
@@ -147,7 +165,10 @@ it('verifies priority checks and evidence', async () => {
     0,
     1,
   );
-  expect(zs407Evidence(sweep, scope, changes[0]).window).toBe(1);
+  expect(zs407Evidence(sweep, scope, changes[0])).toMatchObject({
+    window: 1,
+    eventThreshold: -85,
+  });
   expect(zs407Evidence(sweep, scope, changes[1]).window).toBe(3);
   expect(() => zs407Evidence(fullSweep(2), scope, changes[0])).toThrow();
   expect(() => zs407Evidence(sweep, scope, { ...changes[0], levelDbm: -10 })).toThrow();
@@ -224,8 +245,8 @@ it('notifies about new alerts only', async () => {
   const rows = [journalRow(1, fullSweep(1), [alarmEvent()])];
   const api = fakeApi(rows);
   let watch!: Zs407Watch;
-  function Probe() {
-    watch = useZs407Watch(api, session, undefined, zs407Notice);
+  function Probe({ on = true }: { on?: boolean }) {
+    watch = useZs407Watch(api, on ? session : undefined, undefined, zs407Notice);
     return null;
   }
   await act(() => root.render(<Probe />));
@@ -237,4 +258,12 @@ it('notifies about new alerts only', async () => {
   expect(watch.episodes).toHaveLength(2);
   expect(shown).toHaveLength(1);
   expect(shown[0]).toContain('ZS407 guard Review');
+  // An event archived just before the stop is still delivered.
+  rows.push(journalRow(3, fullSweep(3), [alarmEvent({ id: 'last' })]));
+  await act(() => root.render(<Probe on={false} />));
+  await act(() => vi.advanceTimersByTimeAsync(10));
+  expect(watch.live).toBe(false);
+  expect(watch.episodes).toHaveLength(3);
+  expect(shown).toHaveLength(2);
+  expect(vi.getTimerCount()).toBe(0);
 });

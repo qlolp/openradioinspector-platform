@@ -29,6 +29,8 @@ export interface Zs407Change {
   priorityScan: boolean;
   kind: string;
   hz: number;
+  startHz: number;
+  stopHz: number;
   levelDbm: number;
   referenceDbm: number;
   thresholdDbm: number;
@@ -48,6 +50,7 @@ export interface Zs407Trace {
   levels: number[];
   reference?: number[];
   thresholds?: number[];
+  eventThreshold?: number;
   endedAt: string;
   window: number;
 }
@@ -156,7 +159,12 @@ function parseChange(
     !num(threshold_dbm)
   )
     return undefined;
+  const region =
+    int(e.start_hz, 1, hz) && int(e.stop_hz, hz, ZS407_FULL_GRID.stopHz)
+      ? { startHz: e.start_hz, stopHz: e.stop_hz }
+      : { startHz: hz, stopHz: hz };
   const base = {
+    ...region,
     ...row,
     key: `${row.sweepId}/${journal}/${index}`,
     journal,
@@ -174,7 +182,7 @@ function parseChange(
     const sound = kind === 'new' || kind === 'gone';
     return {
       ...base,
-      episode: `guard-${row.sweepWindow}-${hz}`,
+      episode: base.key,
       severity: sound ? 'review' : 'info',
       sound,
     };
@@ -364,12 +372,35 @@ function ordered(list: Zs407Episode[]) {
     .slice(0, 48);
 }
 
+const rising = (c: Zs407Change) => c.kind !== 'gone' && c.kind !== 'returned';
+
+/** Raw changes carry no id and their peak may move, so match overlapping regions. */
+function findEpisode(map: Map<string, Zs407Episode>, c: Zs407Change) {
+  if (c.journal === 'smart') return map.get(c.episode);
+  let found: Zs407Episode | undefined;
+  for (const e of map.values()) {
+    const o = e.latest;
+    if (o.key === c.key) return e;
+    if (
+      o.journal === 'guard' &&
+      o.window === c.window &&
+      o.sweepId !== c.sweepId &&
+      rising(o) === rising(c) &&
+      o.startHz <= c.stopHz &&
+      c.startHz <= o.stopHz &&
+      (!found || o.endedAt > found.latest.endedAt)
+    )
+      found = e;
+  }
+  return found;
+}
+
 /** Apply changes oldest first. Returns the transitions that deserve a cue. */
 export function applyZs407Changes(episodes: Zs407Episode[], changes: Zs407Change[]) {
   const map = new Map(episodes.map((e) => [e.id, e]));
   const cues: Zs407Change[] = [];
   for (const c of changes) {
-    const old = map.get(c.episode);
+    const old = findEpisode(map, c);
     if (!old) {
       map.set(c.episode, { id: c.episode, latest: c, peak: c, accepted: false });
       if (c.sound) cues.push(c);
@@ -377,13 +408,13 @@ export function applyZs407Changes(episodes: Zs407Episode[], changes: Zs407Change
       continue;
     } else if (c.journal === 'guard' && c.sound) {
       // Raw changes have no episode id: each fresh alarm reopens the card.
-      map.set(c.episode, { ...old, latest: c, peak: c, accepted: false });
+      map.set(old.id, { ...old, latest: c, peak: c, accepted: false });
       cues.push(c);
     } else if (zs407Rank(c) > zs407Rank(old.peak)) {
-      map.set(c.episode, { ...old, latest: c, peak: c, accepted: false });
+      map.set(old.id, { ...old, latest: c, peak: c, accepted: false });
       if (c.sound) cues.push(c);
     } else {
-      map.set(c.episode, { ...old, latest: c });
+      map.set(old.id, { ...old, latest: c });
     }
   }
   return { episodes: ordered([...map.values()]), cues };
@@ -492,6 +523,7 @@ export function zs407Evidence(sweep: Sweep, scope: Zs407Scope, c: Zs407Change): 
       frequenciesHz: f,
       levels,
       reference: series(smart?.reference_dbm, n),
+      // field_guard holds only the background rise curve.
       thresholds:
         smart?.window_unstable === true
           ? undefined
@@ -503,7 +535,7 @@ export function zs407Evidence(sweep: Sweep, scope: Zs407Scope, c: Zs407Change): 
   const i = trace.frequenciesHz.indexOf(c.hz);
   if (i < 0 || (c.journal === 'smart' && Math.abs(trace.levels[i] - c.levelDbm) > 1e-4))
     throw mismatch();
-  return trace;
+  return { ...trace, eventThreshold: c.thresholdDbm };
 }
 
 export const zs407SweepPath = (scope: Zs407Scope, sweepId: string) =>

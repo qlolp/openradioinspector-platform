@@ -11,6 +11,7 @@ import {
   zs407Watermark,
   type Zs407Change,
   type Zs407Episode,
+  type Zs407Scope,
 } from './zs407-guard';
 
 const POLL_MS = 2000;
@@ -150,13 +151,26 @@ export function useZs407Watch(
   const sessionId = scope?.sessionId,
     streamId = scope?.streamId,
     journal = scope?.journal;
+  const stopped = useRef(false);
+  const wake = useRef<(() => void) | undefined>(undefined);
   const freshRef = useRef(freshId);
   freshRef.current = freshId;
 
+  // The effect outlives a stop so that the final events are still read.
+  const [held, setHeld] = useState<Zs407Scope>();
+  if (scope && (held?.sessionId !== scope.sessionId || held.streamId !== scope.streamId))
+    setHeld(scope);
+  const watchedId = held?.sessionId,
+    watchedStream = held?.streamId,
+    watchedJournal = held?.journal;
   useEffect(() => {
+    const sessionId = watchedId,
+      streamId = watchedStream,
+      journal = watchedJournal;
     // Keep the cards of a stopped session reviewable.
     if (!sessionId || !streamId || !journal) return;
     const scope = { sessionId, streamId, journal };
+    stopped.current = false;
     const fresh = sessionId === freshRef.current;
     const controller = new AbortController();
     const { signal } = controller;
@@ -164,7 +178,10 @@ export function useZs407Watch(
     let timer: ReturnType<typeof setTimeout>;
     commit({ ...empty, sessionId });
     const own = (changes: Zs407Change[]) => changes.filter((c) => c.journal === journal);
+    let running = false;
     async function tick() {
+      running = true;
+      const last = stopped.current;
       try {
         const top = await zs407Watermark(api, signal);
         if (signal.aborted) return;
@@ -195,14 +212,29 @@ export function useZs407Watch(
         if (signal.aborted) return;
         commit({ ...current.current, error: message(e) });
       }
-      timer = setTimeout(tick, POLL_MS);
+      running = false;
+      // After a stop, one more full read picks up the final events.
+      if (last && !current.current.error) return;
+      timer = setTimeout(tick, stopped.current && !last ? 0 : POLL_MS);
     }
+    wake.current = () => {
+      if (running) return;
+      clearTimeout(timer);
+      void tick();
+    };
     void tick();
     return () => {
       controller.abort();
       clearTimeout(timer);
+      wake.current = undefined;
     };
-  }, [api, sessionId, streamId, journal, commit, announce]);
+  }, [api, watchedId, watchedStream, watchedJournal, commit, announce]);
+
+  useEffect(() => {
+    if (sessionId || !wake.current) return;
+    stopped.current = true;
+    wake.current();
+  }, [sessionId]);
 
   const acknowledge = useCallback(
     (seen: Zs407Episode[]) =>

@@ -53,6 +53,8 @@ const en = {
   notice: 'ZS407 guard',
   hits: 'hits',
   threshold: 'threshold',
+  rise: 'background rise threshold',
+  eventLimit: 'event threshold',
   reference: 'reference',
   measured: 'measured',
   window: 'Window',
@@ -111,6 +113,8 @@ const ru: Copy = {
   notice: 'Охрана ZS407',
   hits: 'совпадений',
   threshold: 'порог',
+  rise: 'порог роста над фоном',
+  eventLimit: 'порог события',
   reference: 'эталон',
   measured: 'замер',
   window: 'Окно',
@@ -202,9 +206,10 @@ const W = 640,
   PAD = 6;
 
 function Trace({ trace, mark, c }: { trace: Zs407Trace; mark: number; c: Copy }) {
-  const { frequenciesHz: f, levels, reference, thresholds } = trace;
+  const { frequenciesHz: f, levels, reference, thresholds, eventThreshold } = trace;
   const [index, setIndex] = useState(Math.max(0, f.indexOf(mark)));
   const all = [...levels, ...(reference ?? []), ...(thresholds ?? [])];
+  if (eventThreshold !== undefined) all.push(eventThreshold);
   const floor = Math.floor(all.reduce((a, b) => Math.min(a, b)) / 10) * 10;
   const ceil = Math.max(floor + 10, Math.ceil(all.reduce((a, b) => Math.max(a, b)) / 10) * 10);
   const low = f[0],
@@ -234,6 +239,15 @@ function Trace({ trace, mark, c }: { trace: Zs407Trace; mark: number; c: Copy })
         >
           {reference && <polyline className="zs407-guard-ref" points={line(reference)} />}
           {thresholds && <polyline className="zs407-guard-limit" points={line(thresholds)} />}
+          {eventThreshold !== undefined && (
+            <line
+              className="zs407-guard-event"
+              x1={0}
+              x2={W}
+              y1={y(eventThreshold)}
+              y2={y(eventThreshold)}
+            />
+          )}
           <line className="zs407-detail-target" x1={x(mark)} x2={x(mark)} y1={0} y2={H} />
           <line className="zs407-detail-cursor" x1={x(f[index])} x2={x(f[index])} y1={0} y2={H} />
           <polyline points={line(levels)} />
@@ -247,7 +261,12 @@ function Trace({ trace, mark, c }: { trace: Zs407Trace; mark: number; c: Copy })
       <div className="zs407-guard-legend">
         <span className="zs407-guard-key">{c.measured}</span>
         {reference && <span className="zs407-guard-key zs407-guard-key-ref">{c.reference}</span>}
-        {thresholds && <span className="zs407-guard-key zs407-guard-key-limit">{c.threshold}</span>}
+        {thresholds && <span className="zs407-guard-key zs407-guard-key-limit">{c.rise}</span>}
+        {eventThreshold !== undefined && (
+          <span className="zs407-guard-key zs407-guard-key-event">
+            {c.eventLimit} {dbm(eventThreshold)}
+          </span>
+        )}
       </div>
       <label>
         {c.sample}
@@ -263,7 +282,7 @@ function Trace({ trace, mark, c }: { trace: Zs407Trace; mark: number; c: Copy })
       <figcaption className="mono" data-testid="zs407-guard-sample">
         {reading}
         {reference ? ` · ${c.reference} ${dbm(reference[index])}` : ''}
-        {thresholds ? ` · ${c.threshold} ${dbm(thresholds[index])}` : ''}
+        {thresholds ? ` · ${c.rise} ${dbm(thresholds[index])}` : ''}
       </figcaption>
     </figure>
   );

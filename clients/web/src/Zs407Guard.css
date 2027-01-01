@@ -70,6 +70,11 @@
     stroke-width: 1;
     stroke-dasharray: 3 3;
   }
+  .zs407-guard-event {
+    stroke: var(--accent);
+    stroke-width: 1.5;
+    stroke-dasharray: 8 4;
+  }
   .zs407-guard-legend {
     display: flex;
     flex-wrap: wrap;
@@ -86,6 +91,9 @@
   }
   .zs407-guard-key-ref::before {
     border-top-color: var(--muted);
+  }
+  .zs407-guard-key-event::before {
+    border-top: 2px dashed var(--accent);
   }
   .zs407-guard-key-limit::before {
     border-top: 2px dashed var(--danger);
