@@ -1,0 +1,78 @@
+@layer components {
+  .zs407-detail {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    margin: 10px 0;
+    padding: 10px;
+    min-width: 0;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    overflow-wrap: anywhere;
+  }
+  .zs407-detail h3,
+  .zs407-detail-trace {
+    margin: 0;
+  }
+  .zs407-detail input[type='range'] {
+    width: 100%;
+    min-width: 0;
+  }
+  .zs407-detail select {
+    max-width: 100%;
+  }
+  .zs407-detail-trace {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 4px;
+  }
+  .zs407-detail-plot {
+    display: flex;
+    gap: 6px;
+    height: 160px;
+  }
+  .zs407-detail-axis {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+  .zs407-detail-plot svg {
+    flex: 1;
+    width: 0;
+    min-width: 0;
+    height: 100%;
+    background: var(--input);
+    border: 1px solid var(--line);
+    cursor: crosshair;
+  }
+  .zs407-detail-plot svg * {
+    vector-effect: non-scaling-stroke;
+    fill: none;
+  }
+  .zs407-detail-plot polyline {
+    stroke: var(--signal);
+    stroke-width: 1.5;
+  }
+  .zs407-detail-target {
+    stroke: var(--warn);
+    stroke-dasharray: 5 4;
+  }
+  .zs407-detail-cursor {
+    stroke: var(--muted);
+    opacity: 0.5;
+  }
+  .zs407-detail-peak {
+    stroke: var(--accent);
+    stroke-width: 9;
+    stroke-linecap: round;
+  }
+  .zs407-detail-range {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 4px 12px;
+    font-size: 12px;
+  }
+}

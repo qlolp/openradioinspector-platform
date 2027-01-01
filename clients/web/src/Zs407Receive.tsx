@@ -20,6 +20,8 @@ import {
   type Zs407RuleKind,
   type Zs407SiteRule,
 } from './zs407';
+import { Zs407DetailHint, Zs407DetailPanel, zs407KindLabel } from './Zs407Detail';
+import { zs407DetailEligible } from './zs407-detail';
 
 export function Zs407Receive({ desk }: { desk: Desk }) {
   const [open, setOpen] = useState(false);
@@ -683,6 +685,8 @@ function ReceiveDialog({
                 )}
               </div>
             )}
+            {desk.capabilities?.features.tinysa_zs407_detail === true &&
+              zs407DetailEligible(guardForm) && <Zs407DetailHint />}
             {guardForm.analyzerPort && problem && (
               <p className="error-text" role="alert">
                 {t(problem)}
@@ -733,20 +737,20 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
     ? undefined
     : statuses?.value?.find((w) => w.stream_id === stream.id && w.session_id === session.id);
   const sweeps = data?.value ?? [];
-  const source = isGuard ? sweeps[0] : sweeps.at(-1);
+  // The archive returns the latest sweeps in chronological order.
+  const source = sweeps.at(-1);
+  const trusted = (s: Sweep) =>
+    s.session_id === session.id &&
+    s.stream_id === stream.id &&
+    s.level_unit === 'dBm' &&
+    s.settings?.receive_profile === ZS407_RECEIVE &&
+    s.settings.adapter === 'tinysa-serial' &&
+    s.settings.simulated === false;
   let plot: DisplaySweep | undefined,
     error = statuses?.error || data?.error || worker?.last_error;
   if (source && !data?.error) {
     try {
-      if (
-        source.session_id !== session.id ||
-        source.stream_id !== stream.id ||
-        source.level_unit !== 'dBm' ||
-        source.settings?.receive_profile !== ZS407_RECEIVE ||
-        source.settings.adapter !== 'tinysa-serial' ||
-        source.settings.simulated !== false
-      )
-        throw Error('Source evidence mismatch');
+      if (!trusted(source)) throw Error('Source evidence mismatch');
       plot = decimate(source);
     } catch (e) {
       error = message(e);
@@ -755,16 +759,20 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
   const waterfallRows = useMemo(() => {
     if (!isGuard || sweeps.length < 2) return [];
     const rows: DisplaySweep[] = [];
-    for (let i = sweeps.length - 1; i >= 0; i--) {
-      const prepared = prepareSweep(sweeps[i]);
+    for (const s of sweeps) {
+      const prepared = prepareSweep(s);
       if (prepared.sweep) rows.push(prepared.sweep);
     }
     return rows;
   }, [isGuard, sweeps]);
 
+  const verified = useMemo(
+    () => (isGuard && source && trusted(source) ? sweeps.filter(trusted) : []),
+    [isGuard, sweeps, source],
+  );
   const guardStatus = useMemo(
-    () => (isGuard ? extractZs407GuardStatus(source, session) : null),
-    [isGuard, source, session],
+    () => (isGuard ? extractZs407GuardStatus(source, session, verified.slice(0, -1)) : null),
+    [isGuard, source, session, verified],
   );
   const survey = stream.settings.zs407_survey as
     { start_hz?: number; stop_hz?: number } | undefined;
@@ -810,10 +818,10 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           )}
           {guardStatus.recentEvents.length > 0 && (
             <div className="zs407-guard-events">
-              {guardStatus.recentEvents.map((ev) => (
-                <span key={ev.id} className="change-chip chip-new mono">
+              {guardStatus.recentEvents.map((ev, i) => (
+                <span key={`${i}/${ev.id}`} className="change-chip chip-new mono">
                   ⚡ {ev.rule ? `${ev.rule}: ` : ''}
-                  {titleCase(ev.kind)}
+                  {zs407KindLabel(ev.kind)}
                   {ev.frequencyHz != null ? ` @ ${hz(ev.frequencyHz)}` : ''}
                   {ev.levelDbm != null ? ` (${localNumber(ev.levelDbm, 1)} dBm)` : ''}
                 </span>
@@ -822,6 +830,7 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           )}
         </div>
       )}
+      {isGuard && <Zs407DetailPanel sweeps={verified} />}
       {error && (
         <p role="alert" className="error-text">
           {t(error)}
