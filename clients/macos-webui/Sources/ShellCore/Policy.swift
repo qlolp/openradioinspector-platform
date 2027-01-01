@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(Glibc)
+import Glibc
+#endif
 
 /// The single web origin the shell is allowed to display.
 public struct WebOrigin: Equatable, Sendable {
@@ -123,12 +126,19 @@ public struct StagedDownload {
 
     public func commit() throws {
         defer { discard() }
+        #if os(macOS)
         let fm = FileManager.default
         if fm.fileExists(atPath: destination.path) {
             _ = try fm.replaceItemAt(destination, withItemAt: staging)
         } else {
             try fm.moveItem(at: staging, to: destination)
         }
+        #else
+        // replaceItemAt is unreliable in some swift-corelibs-foundation releases.
+        guard rename(staging.path, destination.path) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+        #endif
     }
 
     public func discard() {
