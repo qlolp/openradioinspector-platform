@@ -8,7 +8,6 @@ address in order to reject its return. This is not a legal opinion.
 import argparse
 import hashlib
 import os
-import re
 import tarfile
 import zipfile
 import subprocess
@@ -22,9 +21,13 @@ CLOSED_NEEDLE_HASHES = frozenset({
     '19e32e52c10edaba707b033685dfab269195ddd3ffb7fdeaeabe74a4fe2bab37',
     'fa6e2d2d722bd5cb61c5c28e76695da3ccb7989083158063ae3955654e21617d',
 })
-HOST_RE = re.compile(rb'[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?\.ts\.net')
-TAILNET_RE = re.compile(rb'tail[a-z0-9]{4,}')
-URL_RE = re.compile(rb'https://[A-Za-z0-9.-]+\.ts\.net/git')
+HOST_BYTES = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.-')
+ALNUM_BYTES = frozenset(b'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789')
+TAIL_BYTES = frozenset(b'abcdefghijklmnopqrstuvwxyz0123456789')
+HOST_SUFFIX = b'.ts.net'
+URL_SUFFIX = b'.ts.net/git'
+URL_PREFIX = b'https://'
+MAX_HOST_BYTES = 253
 
 
 def needle_hashes():
@@ -85,14 +88,74 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
     return bad
 
 
+def _token_start(data, end, allowed):
+    start = end
+    limit = max(0, end - MAX_HOST_BYTES)
+    while start > limit and data[start - 1] in allowed:
+        start -= 1
+    if start > 0 and data[start - 1] in allowed:
+        return None
+    return start
+
+
+def forbidden_candidates(data):
+    """Collect hostname, tailnet, and git URL candidates in linear time."""
+    candidates = set()
+    cursor = 0
+    while True:
+        index = data.find(HOST_SUFFIX, cursor)
+        if index < 0:
+            break
+        start = _token_start(data, index, HOST_BYTES)
+        if start is None:
+            cursor = index + 1
+            continue
+        while start < index and data[start] not in ALNUM_BYTES:
+            start += 1
+        host = data[start:index]
+        if host and host[0] in ALNUM_BYTES and host[-1] in ALNUM_BYTES:
+            candidates.add(data[start:index + len(HOST_SUFFIX)])
+        cursor = index + 1
+    cursor = 0
+    while True:
+        index = data.find(URL_SUFFIX, cursor)
+        if index < 0:
+            break
+        start = _token_start(data, index, HOST_BYTES)
+        if start is None:
+            cursor = index + 1
+            continue
+        while start < index and data[start] not in ALNUM_BYTES:
+            start += 1
+        host = data[start:index]
+        prefix = start - len(URL_PREFIX)
+        if (
+            host and host[0] in ALNUM_BYTES and host[-1] in ALNUM_BYTES
+            and prefix >= 0 and data[prefix:start] == URL_PREFIX
+        ):
+            candidates.add(data[prefix:index + len(URL_SUFFIX)])
+        cursor = index + 1
+    cursor = 0
+    while True:
+        index = data.find(b'tail', cursor)
+        if index < 0:
+            break
+        end = index + 4
+        while end < len(data) and data[end] in TAIL_BYTES:
+            end += 1
+        if end - index >= 8:
+            candidates.add(data[index:end])
+            cursor = end
+        else:
+            cursor = index + 1
+    return candidates
+
+
 def blob_contains_forbidden_text(data):
     if not data:
         return False
     hashes = needle_hashes()
-    candidates = set(HOST_RE.findall(data))
-    candidates.update(TAILNET_RE.findall(data))
-    candidates.update(URL_RE.findall(data))
-    return any(hashlib.sha256(item).hexdigest() in hashes for item in candidates)
+    return any(hashlib.sha256(item).hexdigest() in hashes for item in forbidden_candidates(data))
 
 
 def artifact_violations(path, blocked):
