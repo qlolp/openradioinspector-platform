@@ -33,6 +33,7 @@ impl Server {
                 linux_cgroup: None,
             };
             config.legacy.worker = Some(spec.clone());
+            config.worker_only_analysis = true;
             config.analysis_worker = Some(spec);
         }
         let core = Core::open(config).await.unwrap();

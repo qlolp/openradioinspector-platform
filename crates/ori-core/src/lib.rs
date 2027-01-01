@@ -141,6 +141,10 @@ pub struct CoreConfig {
     pub lan_security: Option<LanSecurityConfig>,
     /// Trusted executable/argv selected by the operator, never by an HTTP body.
     pub analysis_worker: Option<ori_runtime::worker::WorkerSpec>,
+    /// Bypass native analyses so tests of the worker transport stay independent
+    /// of which methods are ported. The CLI never sets it.
+    #[doc(hidden)]
+    pub worker_only_analysis: bool,
     pub devices: devices::DeviceOptions,
     pub domain_sources: Option<DomainSources>,
     /// Explicit operator TaskBook. None preserves the legacy ephemeral default.
@@ -172,6 +176,7 @@ impl CoreConfig {
             body_timeout: Duration::from_secs(10),
             lan_security: None,
             analysis_worker: None,
+            worker_only_analysis: false,
             devices: devices::DeviceOptions::default(),
             domain_sources: None,
             task_book: None,

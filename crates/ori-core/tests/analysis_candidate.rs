@@ -23,6 +23,7 @@ impl Server {
         if let Some(marker) = marker {
             args.push(marker.to_str().unwrap().into());
         }
+        config.worker_only_analysis = true;
         config.analysis_worker = Some(WorkerSpec {
             program: std::env::var_os("ORI_TEST_PYTHON")
                 .map(Into::into)
@@ -404,7 +405,9 @@ async fn configured_scientific_http_does_not_report_research_http_as_unsupported
 async fn absent_scientific_worker_stays_unavailable_and_retains_research_http_diagnostic() {
     let directory = tempfile::tempdir().unwrap();
     seed(directory.path()).await;
-    let mut server = Server::with_config(CoreConfig::replay(directory.path())).await;
+    let mut config = CoreConfig::replay(directory.path());
+    config.worker_only_analysis = true;
+    let mut server = Server::with_config(config).await;
     let (result_status, result) = server
         .request(
             "POST",

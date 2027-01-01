@@ -75,6 +75,25 @@ pub(super) async fn detect(
     cancel: Cancellation,
 ) -> SessionResult<Vec<DetectedRegion>> {
     original.revalidate()?;
+    if let Some(detector) = crate::analysis::native::detector(core) {
+        let permit = core.research_pool.try_reserve().map_err(runtime)?;
+        let maximum = usize::from(request.maximum);
+        let result =
+            crate::analysis::native::compute(core, permit, cancel, move || detector(&request))
+                .await;
+        original.revalidate()?;
+        let regions = result
+            .map_err(runtime)?
+            .map_err(|error| SessionError::new(error.status, error.code, error.message))?;
+        let finite = regions
+            .iter()
+            .all(|region| region.peak_level.is_finite() && region.score.is_finite());
+        if regions.len() > maximum || !finite {
+            return Err(protocol());
+        }
+        original.revalidate()?;
+        return Ok(regions);
+    }
     let spec = core.config.analysis_worker.clone().ok_or_else(|| {
         SessionError::new(503, "research_unavailable", "Ресурс временно недоступен")
     })?;

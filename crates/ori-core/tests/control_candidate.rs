@@ -596,6 +596,7 @@ impl Server {
         let directory = tempfile::tempdir().unwrap();
         let factory = Factory::new();
         let mut config = CoreConfig::replay(directory.path());
+        config.worker_only_analysis = true;
         config.max_archive_bytes = maximum;
         if enabled {
             config.devices.transport = Some(factory.clone());

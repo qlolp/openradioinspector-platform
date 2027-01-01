@@ -14,6 +14,47 @@ pub(super) async fn analyze(
     request: MeasurementRequest,
 ) -> Result<MeasurementOutcome> {
     request.owner.revalidate()?;
+    if let Some(measure) = crate::analysis::native::measurement(core, request.method) {
+        let permit = core
+            .research_pool
+            .try_reserve()
+            .map_err(|_| ControlError::Unavailable("scientific_worker_capacity"))?;
+        let source = raw_document(&request.source)?;
+        if to_json_vec(&source)
+            .map_err(|_| ControlError::Invalid("scientific source encoding"))?
+            .len()
+            > 16 * 1024 * 1024
+        {
+            return Err(ControlError::Invalid("scientific source byte budget"));
+        }
+        let rbw_hz = request.rbw_applied_hz;
+        let outcome =
+            crate::analysis::native::compute(core, permit, Cancellation::default(), move || {
+                measure(&source, rbw_hz)
+            })
+            .await
+            .map_err(|error| {
+                if *core.shutdown.borrow() || request.owner.revalidate().is_err() {
+                    return ControlError::Denied;
+                }
+                match error {
+                    ori_runtime::Error::Cancelled => {
+                        ControlError::Unavailable("acquisition_pressure")
+                    }
+                    ori_runtime::Error::Busy => {
+                        ControlError::Unavailable("scientific_worker_capacity")
+                    }
+                    _ => ControlError::Backend("scientific worker did not complete".into()),
+                }
+            })?;
+        request.owner.revalidate()?;
+        let result =
+            outcome.map_err(|_| ControlError::Backend("scientific validation failed".into()))?;
+        if !result.is_object() {
+            return Err(ControlError::Backend("invalid scientific result".into()));
+        }
+        return Ok(MeasurementOutcome { result });
+    }
     let spec = core
         .config
         .analysis_worker

@@ -651,6 +651,8 @@ export function Research({
           api={desk.api}
           sessionId={selected?.session_id}
           streamId={selected?.stream_id}
+          sweepId={selected?.id}
+          features={desk.capabilities?.features}
         />
         <StorageOptimizerCard api={desk.api} />
       </div>

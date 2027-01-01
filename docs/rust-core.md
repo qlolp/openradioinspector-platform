@@ -148,8 +148,8 @@ preparation, baselines, allowed signals, analysis, review, settings, alerts,
 history, manual leases and search. The HTTP adapter retains the existing paths,
 envelopes and typed domain errors. Core alone supplies actual independent worker
 effects, storage probes and bounded notification delivery. Reference validation
-uses the configured read-only scientific worker; its capability stays false
-without that worker.
+uses the native `compare_sweeps` kernel or the configured read-only scientific
+worker; its capability stays false without either.
 
 All domain mutations use the archive's same coordinator for brief state checks
 and commits. No device command, child execution, storage probe, webhook, detector
@@ -555,6 +555,9 @@ waits for those guards before archive close/writer release.
 
 ## Read-only scientific worker
 
+Methods registered as [native analyses](native-analysis.md) run in process and
+take precedence over the worker. The rules below apply to the remaining methods.
+
 The fourteen existing comparison/average/change, adaptive/three-threshold,
 context/occupancy/mask, candidate/raster rounding, quality/counter, DVB and map
 routes use the installed `radioinspector.research_rpc` worker. Core passes exact
@@ -563,8 +566,8 @@ proxies a mutation to a Python writer or opens a Python archive in that child.
 The scientific algorithms and their existing validation remain authoritative.
 With an explicit worker in replay mode, capabilities enable the scientific
 features and remove `research_http` from the unsupported diagnostic list.
-Without a worker the features stay false, scientific requests return 503, and
-the diagnostic remains present.
+Without a worker the remaining features stay false, their requests return 503,
+and the diagnostic remains present until every method is native.
 
 Configure an absolute environment executable, preserving its venv symlink:
 

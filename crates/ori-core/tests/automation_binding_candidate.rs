@@ -48,6 +48,7 @@ impl Server {
     }
     async fn configured(directory: &Path, science: bool) -> Self {
         let mut config = CoreConfig::replay(directory);
+        config.worker_only_analysis = true;
         if science {
             let installed = std::env::var_os("ORI_RESEARCH_PYTHON");
             let program = python_program(installed.clone());
@@ -168,6 +169,7 @@ impl Server {
             hosts: vec![authority],
             origins: vec![url.clone()],
         });
+        config.worker_only_analysis = true;
         config.analysis_worker = Some(ori_runtime::worker::WorkerSpec {
             program: python_program(std::env::var_os("ORI_RESEARCH_PYTHON")),
             args: vec![
