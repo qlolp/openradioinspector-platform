@@ -15,7 +15,7 @@ import {
   type PolicySpec,
   type PolicyStatus,
   type PolicyValue,
-} from './investigations';
+} from './investigation-queue';
 import { label, t } from './investigations-text';
 import type { Session } from './types';
 

@@ -18,7 +18,7 @@
 
 ## Устройство
 
-- `clients/web/src/investigations.ts` — модель, запросы и проверка ввода;
+- `clients/web/src/investigation-queue.ts` — модель, запросы и проверка ввода;
   `Investigations.tsx` и `InvestigationPolicies.tsx` — интерфейс;
   `investigations-text.ts` — переводы.
 - Панель и её части показываются по флагам `candidate_investigations`,

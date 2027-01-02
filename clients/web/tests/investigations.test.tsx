@@ -14,7 +14,7 @@ import {
   policyPatch,
   type Candidate,
   type Investigation,
-} from '../src/investigations';
+} from '../src/investigation-queue';
 import type { Session, Stream } from '../src/types';
 
 const at = '2026-11-11T00:00:00.000Z';

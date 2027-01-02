@@ -29,7 +29,7 @@ import {
   type Hz,
   type Investigation,
   type QueueSnapshot,
-} from './investigations';
+} from './investigation-queue';
 import { label, t } from './investigations-text';
 import type { Session, Stream } from './types';
 import './Investigations.css';
