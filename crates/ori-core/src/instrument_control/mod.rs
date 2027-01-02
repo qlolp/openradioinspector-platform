@@ -329,7 +329,7 @@ impl InstrumentControl {
             .instrument_snapshot(
                 target,
                 owner,
-                core.config.analysis_worker.is_some(),
+                crate::analysis::native::measurements_available(&core),
                 core.audio.is_some(),
             )?;
         // No claimed stream is advertised as ready without an explicit original

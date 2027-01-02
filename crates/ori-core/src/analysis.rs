@@ -1,4 +1,7 @@
-//! One read-only scientific child, over a bounded consistent source snapshot.
+//! Dispatcher of read-only scientific analyses over a bounded consistent source
+//! snapshot: a registered native kernel, otherwise one owned Python child.
+pub(crate) mod native;
+
 use crate::{
     Core,
     error::{ApiError, ApiResult},
@@ -382,7 +385,7 @@ pub(crate) async fn response(
     payload: Value,
 ) -> ApiResult<Response> {
     core.archive()?;
-    if core.config.analysis_worker.is_none() {
+    if !native::available(core, method) {
         return Err(unavailable());
     }
     let result = owned(core, session, method, payload, None).await?;
@@ -393,7 +396,7 @@ pub(crate) async fn validate_reference(
     session: Value,
     sweep: Value,
 ) -> ApiResult<()> {
-    if core.config.analysis_worker.is_none() {
+    if !native::available(core, "compare_sweeps") {
         return Err(unavailable());
     }
     let session_id = session["id"].as_str().ok_or_else(protocol)?.to_owned();
@@ -439,6 +442,7 @@ async fn owned(
         .register(cancel.clone())
         .map_err(|_| ApiError::unavailable("research_paused"))?;
     let mut waiter = CancelWaiter(Some(cancel.clone()));
+    let kernel = native::lookup(core, method);
     let (sent, receiver) = tokio::sync::oneshot::channel();
     let own = core.clone();
     let session = session.to_owned();
@@ -448,14 +452,23 @@ async fn owned(
             if cancel.is_cancelled() || *own.shutdown.borrow() {
                 return Err(ApiError::unavailable("research_cancelled"));
             }
-            let selected = match supplied {
-                Some(value) => value,
-                None => sources(&own, &session, method, &payload).await?,
+            let selected = match (supplied, kernel) {
+                (Some(value), _) => value,
+                (None, Some(kernel)) => {
+                    native::sources(&own, &session, method, &payload, kernel.select(&payload))
+                        .await?
+                }
+                (None, None) => sources(&own, &session, method, &payload).await?,
             };
             if cancel.is_cancelled() || *own.shutdown.borrow() {
                 return Err(ApiError::unavailable("research_cancelled"));
             }
-            execute(&own, &session, method, selected, payload, permit, cancel).await
+            match kernel {
+                Some(kernel) => {
+                    native::execute(&own, kernel, &session, selected, payload, permit, cancel).await
+                }
+                None => execute(&own, &session, method, selected, payload, permit, cancel).await,
+            }
         }
         .await;
         let _ = sent.send(outcome);

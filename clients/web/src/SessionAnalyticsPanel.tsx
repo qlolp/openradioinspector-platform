@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { availableAnalysisTabs } from './analyses/registry';
 import type { Api } from './api';
 import { Panel, hz, utc } from './components';
 import { localNumber, t } from './i18n';
@@ -305,14 +306,18 @@ export function SessionAnalyticsPanel({
   api,
   sessionId,
   streamId,
+  sweepId,
+  features,
   defaultThresholdDbm = -85,
 }: {
   api: Api;
   sessionId?: string;
   streamId?: string;
+  sweepId?: string;
+  features?: Record<string, unknown>;
   defaultThresholdDbm?: number;
 }) {
-  const [tab, setTab] = useState<'journal' | 'period' | 'relative' | 'mask'>('journal');
+  const [tab, setTab] = useState<string>('journal');
   const [maxGapInput, setMaxGapInput] = useState('');
   const [thresholdInput, setThresholdInput] = useState(() => String(defaultThresholdDbm));
   const [durationsInput, setDurationsInput] = useState('1, 5, 30');
@@ -445,6 +450,9 @@ export function SessionAnalyticsPanel({
     }
   };
 
+  const extraTabs = availableAnalysisTabs(features);
+  const extra = extraTabs.find((item) => item.id === tab);
+
   return (
     <Panel title={t('Session analytics & continuity')} eyebrow={t('JOURNAL · PERIOD CONCLUSION')}>
       <div className="analytics-tabs">
@@ -488,6 +496,19 @@ export function SessionAnalyticsPanel({
         >
           {t('Spectral mask')}
         </button>
+        {extraTabs.map((item) => (
+          <button
+            key={item.id}
+            type="button"
+            aria-pressed={tab === item.id}
+            onClick={() => {
+              setTab(item.id);
+              setError('');
+            }}
+          >
+            {item.title()}
+          </button>
+        ))}
       </div>
 
       {!sessionId ? (
@@ -496,6 +517,14 @@ export function SessionAnalyticsPanel({
             'Select a session with recorded sweeps to run archive continuity and period analytics.',
           )}
         </p>
+      ) : extra ? (
+        <extra.Component
+          key={JSON.stringify([extra.id, sessionId, streamId, sweepId])}
+          api={api}
+          sessionId={sessionId}
+          streamId={streamId}
+          sweepId={sweepId}
+        />
       ) : tab === 'journal' ? (
         <div>
           <div className="analytics-inline-form">

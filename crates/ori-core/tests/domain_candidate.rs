@@ -16,6 +16,7 @@ struct Server {
 impl Server {
     async fn start(path: &std::path::Path) -> Self {
         let mut config = CoreConfig::replay(path);
+        config.worker_only_analysis = true;
         config.identity = Some(RuntimeIdentity {
             token: TOKEN.into(),
             instance_id: "domain-fixture".into(),

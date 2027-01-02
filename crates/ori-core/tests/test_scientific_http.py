@@ -4,6 +4,7 @@ Run explicitly after cargo build and installing the root wheel in the isolated
 worker environment. Uses temporary archives and synthetic source DTOs only.
 Unix verifies actual numerical results. Windows verifies explicit unavailability
 without archive mutations until owned process-tree containment is implemented.
+Native kernels, known by their oracle fixtures, return results on every platform.
 """
 from __future__ import annotations
 
@@ -32,6 +33,15 @@ try:
     from tests.test_rf_explorer_survey_export import START, STEP, sweep as survey_window
 finally:
     sys.path.pop(0)
+
+
+NATIVE = frozenset(case["method"]
+                   for path in (ROOT / "contracts/fixtures/native-analysis").glob("*.json")
+                   for case in json.loads(path.read_text(encoding="utf-8"))["cases"])
+
+
+def unavailable(method):
+    return os.name == "nt" and method not in NATIVE
 
 
 def encode(value):
@@ -198,7 +208,7 @@ class ScientificHttpParity(unittest.TestCase):
             with self.subTest(method=method):
                 expected = to_primitive(self.direct(method, copy.deepcopy(payload)))
                 status, value = self.analyze(method, payload)
-                if os.name == "nt":
+                if unavailable(method):
                     self.assertEqual(status, 503, value)
                     self.assertEqual(value["error"]["code"], "research_unavailable")
                     continue
@@ -212,7 +222,7 @@ class ScientificHttpParity(unittest.TestCase):
         for point in payload['calibration']['points']:
             point['uncertainty_db'] = None
         status, value = self.analyze('field_strength_rms_v2', payload)
-        if os.name == 'nt':
+        if unavailable('field_strength_rms_v2'):
             self.assertEqual((status, value['error']['code']), (503, 'research_unavailable'))
         else:
             self.assertEqual(status, 200, value)
@@ -233,19 +243,20 @@ class ScientificHttpParity(unittest.TestCase):
                   reference_id="wrong-board", target_id="wrong-board"), "mask_incompatible")):
             with self.subTest(method=method):
                 status, reply = self.analyze(method, body)
-                expected = (503, "research_unavailable") if os.name == "nt" else (409, code)
+                expected = (503, "research_unavailable") if unavailable(method) else (409, code)
                 self.assertEqual((status, reply.get("error", {}).get("code")), expected)
         self.assertEqual(self.request("GET", history), before)
 
     def test_missing_session_preserves_authoritative_validation_priority_without_a_fake_dto(self):
-        if os.name == "nt":
+        if unavailable("dvb_evaluation"):
             before = self.request("GET", "/api/v1/events/history?after=0&limit=100")
             status, response = self.analyze("dvb_evaluation", payloads()["dvb_evaluation"], session="missing-session")
             self.assertEqual(status, 503, response)
             self.assertEqual(response["error"]["code"], "research_unavailable")
             self.assertEqual(self.request("GET", "/api/v1/events/history?after=0&limit=100"), before)
-            return
         for method, payload in payloads().items():
+            if unavailable(method):
+                continue
             values = (payload,) if method in ("compare_sweeps", "sweep_threshold") else (payload, {})
             for value in values:
                 with self.subTest(method=method, malformed=not value):

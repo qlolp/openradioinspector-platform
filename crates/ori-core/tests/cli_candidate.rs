@@ -132,7 +132,10 @@ async fn cli_live_preserves_sources_and_single_writer_across_restart() {
     assert_eq!(caps["data"]["candidate"]["release_accepted"], false);
     assert_eq!(caps["data"]["candidate"]["hardware_validation"], "not_run");
     assert_eq!(caps["data"]["features"]["explicit_serial_adapters"], false);
-    assert_eq!(caps["data"]["features"]["field_strength_rms_v2"], false);
+    assert_eq!(
+        caps["data"]["features"]["field_strength_rms_v2"],
+        ori_monitoring::analysis::lookup("field_strength_rms_v2").is_some()
+    );
     assert_eq!(caps["data"]["features"]["analog_audio_inputs"], false);
     assert!(ori_runtime::lease::WriterLease::acquire(directory.path()).is_err());
     cli_json(

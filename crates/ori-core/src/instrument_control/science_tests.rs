@@ -44,6 +44,7 @@ async fn configured(
         hosts: vec!["127.0.0.1:8555".into()],
         origins: vec!["https://127.0.0.1:8555".into()],
     });
+    config.worker_only_analysis = true;
     config.analysis_worker = Some(WorkerSpec {
         program: std::env::var_os("ORI_TEST_PYTHON")
             .map(Into::into)
