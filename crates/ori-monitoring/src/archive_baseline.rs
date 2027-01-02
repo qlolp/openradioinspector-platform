@@ -13,6 +13,7 @@ use crate::journal::{
     decimal_text, frequency_text, hex_lower, parse_python_utc, period_bounds, plural, shown,
 };
 use crate::period::{MAX_STREAM_ID_CHARS, PeriodSweepInput, acquisition_settings_key};
+use crate::stats::Middle;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -321,7 +322,8 @@ pub struct ArchiveBaselineEnvelope {
 
 struct GridReference {
     grid: Vec<i64>,
-    columns: Vec<Vec<f64>>,
+    /// Recorded levels, one row per sweep.
+    rows: Vec<f64>,
     sweeps: usize,
     settings: HashSet<String>,
     levels: Vec<f64>,
@@ -329,10 +331,9 @@ struct GridReference {
 
 impl GridReference {
     fn new(grid: Vec<i64>) -> Self {
-        let points = grid.len();
         Self {
             grid,
-            columns: vec![Vec::new(); points],
+            rows: Vec::new(),
             sweeps: 0,
             settings: HashSet::new(),
             levels: Vec::new(),
@@ -355,37 +356,40 @@ impl GridReference {
                 with_spaces(MAX_BASELINE_VALUES),
             ));
         }
-        for (col, &val) in self.columns.iter_mut().zip(levels.iter()) {
-            col.push(val);
-        }
+        self.rows.extend_from_slice(levels);
         self.sweeps += 1;
         Ok(())
     }
 
     fn finish(&mut self) {
-        let n = self.sweeps;
-        let mid = n / 2;
-        let mut medians = Vec::with_capacity(self.columns.len());
-        for col in &mut self.columns {
-            // `np.sort(axis=0)` orders `-0.0` before `+0.0` (`f64::total_cmp`).
-            col.sort_by(f64::total_cmp);
-            let med = if n % 2 == 1 {
-                col[mid]
-            } else {
-                let low = col[mid - 1];
-                let high = col[mid];
-                if low.abs().max(high.abs()) > 8.988_465_674_311_579e307 {
-                    low / 2.0 + high / 2.0
-                } else {
-                    (low + high) / 2.0
+        let rows = std::mem::take(&mut self.rows);
+        let (n, width) = (self.sweeps, self.grid.len());
+        let mut medians = Vec::with_capacity(width);
+        // Transpose a block of columns at a time to stay cache friendly.
+        const BLOCK: usize = 16;
+        let mut block = vec![0.0; BLOCK * n];
+        for start in (0..width).step_by(BLOCK) {
+            let span = BLOCK.min(width - start);
+            for (row, values) in rows.chunks_exact(width).enumerate() {
+                for (offset, &value) in values[start..start + span].iter().enumerate() {
+                    block[offset * n + row] = value;
                 }
-            };
-            medians.push(med);
-            col.clear();
-            col.shrink_to_fit();
+            }
+            medians.extend(block[..span * n].chunks_exact_mut(n).map(column_median));
         }
-        self.columns.clear();
         self.levels = medians;
+    }
+}
+
+fn column_median(column: &mut [f64]) -> f64 {
+    // `np.sort(axis=0)` orders `-0.0` before `+0.0` (`f64::total_cmp`).
+    let Middle { low, high, even } = Middle::select(column);
+    if !even {
+        high
+    } else if low.abs().max(high.abs()) > 8.988_465_674_311_579e307 {
+        low / 2.0 + high / 2.0
+    } else {
+        (low + high) / 2.0
     }
 }
 
@@ -1272,6 +1276,7 @@ pub fn export_difference_text(envelope: &ArchiveBaselineEnvelope) -> String {
 mod tests {
     use super::*;
     use crate::journal::sweep_row_digest;
+    use crate::stats::testing::{Rng, bits};
     use serde_json::json;
 
     const EXPECTED_EXAMPLE: &str = "Отличия от эталона по архиву сеанса\n\n\
@@ -1403,5 +1408,62 @@ mod tests {
             "bf897cd1a2a68965f45413c1a03e4ee02bea8da0b944620fc44ce64944db3cca"
         );
         assert_eq!(export_difference_text(&env), EXPECTED_EXAMPLE);
+    }
+
+    fn reference_median(rows: &[Vec<f64>], bin: usize) -> f64 {
+        let mut col: Vec<f64> = rows.iter().map(|row| row[bin]).collect();
+        col.sort_by(f64::total_cmp);
+        let mid = col.len() / 2;
+        if col.len() % 2 == 1 {
+            return col[mid];
+        }
+        let (low, high) = (col[mid - 1], col[mid]);
+        if low.abs().max(high.abs()) > 8.988_465_674_311_579e307 {
+            low / 2.0 + high / 2.0
+        } else {
+            (low + high) / 2.0
+        }
+    }
+
+    fn baseline_of(rows: &[Vec<f64>]) -> Vec<f64> {
+        let mut reference = GridReference::new((0..rows[0].len() as i64).collect());
+        for row in rows {
+            reference.add(row).unwrap();
+        }
+        reference.finish();
+        assert_eq!(reference.rows.capacity(), 0);
+        reference.levels
+    }
+
+    #[test]
+    fn grid_reference_matches_sorted_columns() {
+        let mut rng = Rng(11);
+        for sweeps in [1, 2, 3, 4, 17, 64] {
+            for width in [1, 15, 16, 17, 40] {
+                for family in 0..4 {
+                    let rows: Vec<_> = (0..sweeps).map(|_| rng.samples(width, family)).collect();
+                    let expected: Vec<f64> =
+                        (0..width).map(|bin| reference_median(&rows, bin)).collect();
+                    assert_eq!(bits(&baseline_of(&rows)), bits(&expected));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn grid_reference_handles_signed_zero_and_overflow() {
+        let odd = baseline_of(&[vec![0.0, 5.0], vec![-0.0, 1.0], vec![-0.0, 3.0]]);
+        assert_eq!(bits(&odd), bits(&[-0.0, 3.0]));
+        let even = baseline_of(&[vec![-0.0, f64::MAX], vec![-0.0, f64::MAX]]);
+        assert_eq!(bits(&even), bits(&[-0.0, f64::MAX]));
+    }
+
+    #[test]
+    fn grid_reference_refuses_sweeps_beyond_the_limit() {
+        let mut reference = GridReference::new(vec![1]);
+        for _ in 0..MAX_BASELINE_SWEEPS {
+            reference.add(&[-90.0]).unwrap();
+        }
+        assert!(reference.add(&[-90.0]).unwrap_err().contains("10001 свипов"));
     }
 }
