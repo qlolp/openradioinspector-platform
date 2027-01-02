@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Api } from './api';
 import { useLocale, type Locale } from './i18n';
 import {
@@ -23,6 +23,7 @@ import type { Session } from './types';
 import './ScalarSensors.css';
 
 const POLL_MS = 1500;
+const LIST_POLL_MS = 5000;
 const stamp = (value: string) =>
   value
     .replace('T', ' ')
@@ -242,24 +243,40 @@ export function ScalarSensors({
   const [error, setError] = useState('');
   const [streams, setStreams] = useState<SensorStream[] | null>();
 
+  const latest = useRef({ sessions, onChanged });
+  useEffect(() => {
+    latest.current = { sessions, onChanged };
+  }, [sessions, onChanged]);
   const reload = useCallback(
-    (signal?: AbortSignal) =>
-      listSensors(api, signal).then(
-        (items) => {
-          if (!signal?.aborted) setStreams(items);
-        },
-        () => {
-          if (!signal?.aborted) setStreams(null);
-        },
-      ),
+    async (signal?: AbortSignal) => {
+      try {
+        const items = await listSensors(api, signal);
+        if (signal?.aborted) return;
+        const known = new Set(latest.current.sessions.map((session) => session.id));
+        if (items.some((item) => !known.has(item.session_id)))
+          await latest.current.onChanged().catch(() => undefined);
+        if (!signal?.aborted) setStreams(items);
+      } catch {
+        // Keep a loaded list through a transient failure.
+        if (!signal?.aborted) setStreams((current) => current ?? null);
+      }
+    },
     [api],
   );
-  // A change of the session list may bring sensors started elsewhere.
+  // Other clients may add sensors while this panel is open.
   useEffect(() => {
     const abort = new AbortController();
-    void reload(abort.signal);
-    return () => abort.abort();
-  }, [reload, sessions]);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const poll = async () => {
+      await reload(abort.signal);
+      if (!abort.signal.aborted) timer = setTimeout(() => void poll(), LIST_POLL_MS);
+    };
+    void poll();
+    return () => {
+      abort.abort();
+      clearTimeout(timer);
+    };
+  }, [reload]);
 
   useEffect(() => {
     if (!canStart) return;

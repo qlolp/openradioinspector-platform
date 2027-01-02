@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { act, useCallback, useState } from 'react';
 import { createRoot } from 'react-dom/client';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { Api } from '../src/api';
 import { setLocale } from '../src/i18n';
 import { ScalarSensors } from '../src/ScalarSensors';
@@ -73,6 +73,16 @@ function core(
   const calls: string[] = [];
   let session: Session | undefined;
   let created = false;
+  const remote = () => {
+    session = {
+      id: 's',
+      name: 'r',
+      state: 'running',
+      streams: [],
+      metadata: { scalar_sensor_card: true },
+    };
+    created = true;
+  };
   const request = async (url: string, body?: unknown) => {
     const path = url.replace('/api/v1', '');
     if (body !== undefined) calls.push(path);
@@ -109,7 +119,12 @@ function core(
     if (path.includes('/measurements?')) return envelope({ items });
     return envelope(session);
   };
-  return { api: new Api({ request } as ConstructorParameters<typeof Api>[0]), calls, options };
+  return {
+    api: new Api({ request } as ConstructorParameters<typeof Api>[0]),
+    calls,
+    options,
+    remote,
+  };
 }
 
 function Host({ api, canStart }: { api: Api; canStart: boolean }) {
@@ -124,7 +139,11 @@ afterEach(async () => {
   cleanup = undefined;
   setLocale('ru');
 });
-const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+const settle = () =>
+  act(async () => {
+    if (vi.isFakeTimers()) await vi.advanceTimersByTimeAsync(10);
+    else await new Promise((resolve) => setTimeout(resolve, 10));
+  });
 async function mount(api: Api, canStart = true) {
   const element = document.createElement('div');
   const root = createRoot(element);
@@ -174,6 +193,21 @@ it('cleans up after a failed start and reports bad data', async () => {
   expect(calls.at(-1)).toBe('/sessions/s/stop');
   expect(element.textContent).toContain('busy port');
   expect(element.textContent).toContain('Could not load measurements.');
+});
+
+it('discovers a sensor started by another client', async () => {
+  setLocale('en');
+  vi.useFakeTimers();
+  try {
+    const { api, remote } = core();
+    const element = await mount(api);
+    remote();
+    await act(async () => vi.advanceTimersByTimeAsync(5100));
+    await settle();
+    expect(element.textContent).toContain('Stop sensor');
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('retries a failed sensor list', async () => {
