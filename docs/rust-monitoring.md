@@ -94,3 +94,40 @@ In the integrated workspace run `cargo test -p ori-monitoring` and
 The final manifest uses portable `../ori-contracts`; a temporary ignored local
 manifest can point at the separately owned SDK while worktrees are isolated.
 No physical or performance acceptance is claimed by these synthetic checks.
+
+## Kernel performance and tests
+
+The period kernels (`exceedance`, `archive_baseline`) and `field_guard` keep
+their results bit for bit. The changes below were verified on synthetic data
+only; no hardware was involved.
+
+- `src/stats.rs` selects the middle values of a sample with
+  `select_nth_unstable_by` and keeps a sorted rolling window. Ordering is
+  `f64::total_cmp`, so `-0.0` precedes `+0.0`. Each caller keeps its own
+  averaging formula.
+- `src/exceedance/` is split into `kernel`, `builder`, `mask`, `request` and
+  `report`. Public paths under `ori_monitoring::exceedance` are unchanged.
+- The exceedance builders reuse per-sweep buffers, cache the mask line while
+  the grid is unchanged, store sweep identifiers once per sweep and skip
+  building regions that a full heap would drop.
+- Six-decimal rounding uses a fast path away from halfway points and falls
+  back to decimal formatting elsewhere.
+- `RelativeBuilder::add` refuses a `window_points` value that
+  `validate_threshold_parameters` would refuse. The archive reader validates
+  requests beforehand and is not affected.
+
+Measure with:
+
+```sh
+cargo run --release --locked -p ori-monitoring --example kernel_bench
+```
+
+Each line shows the median time and a digest of the output. The digest must
+not change across optimizations. Timings are informational and are not a CI
+gate.
+
+Tests: unit tests compare the kernels with the straightforward sorting and
+formatting implementations on seeded inputs; `tests/exceedance_behavior.rs`
+covers heap eviction, ties, refusals and invariants of generated periods;
+`tests/kernel_allocations.rs` checks that allocations per sweep do not grow
+with the grid size.
