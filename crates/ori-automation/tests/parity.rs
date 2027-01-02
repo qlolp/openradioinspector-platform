@@ -61,8 +61,7 @@ impl AutomationEffects for Effects {
     ) -> SessionFuture<'_, Vec<DetectedRegion>> {
         Box::pin(async move {
             check.revalidate()?;
-            // Scientific values come from actual Python authority vectors. The
-            // facade must not reimplement sweep algorithms or apply calibration.
+            // The native detector must reproduce the actual Python vectors.
             let source = fixture();
             let vector = source["regions"]
                 .as_array()
@@ -74,7 +73,11 @@ impl AutomationEffects for Effects {
                 request.threshold_dbm,
                 vector["threshold_dbm"].as_f64().unwrap()
             );
-            Ok(serde_json::from_value(vector["regions"].clone()).unwrap())
+            let regions = ori_automation::detect_regions(&request).unwrap();
+            let expected: Vec<DetectedRegion> =
+                serde_json::from_value(vector["regions"].clone()).unwrap();
+            assert_eq!(json!(regions), json!(expected));
+            Ok(regions)
         })
     }
     fn tune(

@@ -130,6 +130,9 @@ provenance: observations are not part of this transport.
 
 ## Private automatic-detection scientific method
 
+`ori-core` now runs this method natively; see
+[native automatic detection](native-automatic-detection.md).
+
 The same trusted worker accepts one separate fixed method under the existing
 `analysis` operation. Its closed envelope has exactly seven required fields,
 plus optional `limits` and trusted `shared_io`:

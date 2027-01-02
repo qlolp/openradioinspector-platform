@@ -199,8 +199,9 @@ facade shares this same Session/Archive/device ownership. Policies start disable
 and remain runtime-only. Configuration retains the original request and policy
 epoch through its event acknowledgement; each running pass captures the actual
 session and any participating worker once. Pure uploaded-sweep detection and
-archive-only completion require no invented actor. The fixed Python detector
-runs through the shared bounded research worker; RF handoff uses the retained
+archive-only completion require no invented actor. The fixed detector
+runs natively under the shared research admission
+([details](native-automatic-detection.md)); RF handoff uses the retained
 receiver and its original completion proof.
 
 Shutdown quiesces admission and obtains one shared Guard shutdown handle. It
