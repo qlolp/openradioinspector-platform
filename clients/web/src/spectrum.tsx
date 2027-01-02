@@ -411,34 +411,20 @@ export function Spectrum({
   const hudPendingDraw = Boolean(
     liveSources && displayedSweep && sweep && displayedSweep.id !== sweep.id,
   );
-  const prevChangesRef = useRef<ReturnType<typeof detectSignalChanges> | null>(null);
-  const signalChanges = useMemo(() => {
-    if (hudPendingDraw && prevChangesRef.current) return prevChangesRef.current;
-    const next = detectSignalChanges(hudSweep, {
-      comparison: hudComparison,
-      historyRows: effectiveRows,
-    });
-    prevChangesRef.current = next;
-    return next;
-  }, [hudPendingDraw, hudSweep, hudComparison, effectiveRows]);
-  const prevOccupancyRef = useRef<{
-    low: number;
-    high: number;
-    track: ReturnType<typeof computeOccupancyTrack>;
-  } | null>(null);
-  const occupancy = useMemo(() => {
-    if (
-      hudPendingDraw &&
-      prevOccupancyRef.current &&
-      prevOccupancyRef.current.low === range.low &&
-      prevOccupancyRef.current.high === range.high
-    ) {
-      return prevOccupancyRef.current.track;
-    }
-    const next = computeOccupancyTrack(effectiveRows, range, 72);
-    prevOccupancyRef.current = { low: range.low, high: range.high, track: next };
-    return next;
-  }, [hudPendingDraw, effectiveRows, range.low, range.high]);
+  // Defer HUD analysis only until the next sweep is drawn, so a sustained
+  // backlog still refreshes it once per drawn sweep.
+  const hudInputs = useRef({ sweep: hudSweep, rows: effectiveRows });
+  if (!hudPendingDraw || hudInputs.current.sweep !== hudSweep)
+    hudInputs.current = { sweep: hudSweep, rows: effectiveRows };
+  const hudRows = hudInputs.current.rows;
+  const signalChanges = useMemo(
+    () => detectSignalChanges(hudSweep, { comparison: hudComparison, historyRows: hudRows }),
+    [hudSweep, hudComparison, hudRows],
+  );
+  const occupancy = useMemo(
+    () => computeOccupancyTrack(hudRows, range, 72),
+    [hudRows, range.low, range.high],
+  );
   const visibleEvents = useMemo(() => {
     if (!events?.length || range.high <= range.low) return [];
     return events
