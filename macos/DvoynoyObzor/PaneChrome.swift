@@ -834,7 +834,7 @@ struct RemoteSerialSessionPane: View {
                 }
             }.textFieldStyle(.roundedBorder)
         }
-        Text("Прошивки 217 и 347. Запишите исходные параметры прибора. После остановки развёртка на приборе может остаться на паузе с выбранным RBW.")
+        Text("Прошивки 1.4-217, 1.4-347 и 1.5-10. Запишите исходные параметры прибора. После остановки развёртка на приборе может остаться на паузе с выбранным RBW.")
             .font(.caption).foregroundStyle(.secondary)
         if let supportError {
             ErrorLine(text: supportError)

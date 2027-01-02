@@ -2791,7 +2791,7 @@ fn zs407_steps() -> Vec<Step> {
 
 #[tokio::test]
 async fn zs407_requires_opt_in_and_exact_hardware_before_setup() {
-    for (i, mut steps) in (0..9).map(|i| (i, zs407_steps())) {
+    for (i, mut steps) in (0..12).map(|i| (i, zs407_steps())) {
         match i {
             0 => (),
             1 => steps[0] = setup()[0].clone(),
@@ -2816,6 +2816,19 @@ async fn zs407_requires_opt_in_and_exact_hardware_before_setup() {
                     "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871\r\nextra\r\n",
                 )
             }
+            8 => steps[1] = Step::text("version", "tinySA4_v1.5-10-g8b38005\r\n"),
+            9 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.5-10-g8b38005\r\nHW Version:V0.4.5.1\r\n",
+                )
+            }
+            10 => {
+                steps[1] = Step::text(
+                    "version",
+                    "tinySA4_v1.5-10-g8b38006\r\nHW Version:V0.5.4 max2871\r\n",
+                )
+            }
             _ => steps[2] = Step::text("deviceid", "\r\n"),
         }
         steps.truncate(3);
@@ -2838,7 +2851,11 @@ async fn zs407_requires_opt_in_and_exact_hardware_before_setup() {
 
 #[tokio::test]
 async fn zs407_only_archives_its_own_receive_profile_and_denies_control() {
-    for build in ["tinySA4_v1.4-217-gc5dd31f", "tinySA4_v1.4-347-gb87432b"] {
+    for build in [
+        "tinySA4_v1.4-217-gc5dd31f",
+        "tinySA4_v1.4-347-gb87432b",
+        "tinySA4_v1.5-10-g8b38005",
+    ] {
         check_zs407_receive(build).await;
     }
 }
