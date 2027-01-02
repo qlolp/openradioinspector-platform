@@ -1,6 +1,7 @@
 """Release orchestrator regression tests, using only private fake children."""
 from __future__ import annotations
 
+import ast
 from contextlib import redirect_stdout, redirect_stderr
 import io
 import json
@@ -1398,3 +1399,41 @@ class IsolatedTkProcessTests(unittest.TestCase):
         expected=[test for test in before if type(test).__name__=='AverageActualTkHTTPTests']
         self.assertEqual(sum(isinstance(test,release.IsolatedTkTest) for test in after),len(expected))
         self.assertGreater(len(expected),0)
+
+    def test_every_direct_tk_root_runs_in_an_isolated_process(self):
+        def opens_root(node):
+            return any(isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
+                       and call.func.attr == 'Tk' for call in ast.walk(node))
+
+        checked = []
+        for path in sorted((release.ROOT / 'tests').glob('test*.py')):
+            source = path.read_text(encoding='utf-8')
+            if '.Tk(' not in source:
+                continue
+            for cls in ast.parse(source).body:
+                if not isinstance(cls, ast.ClassDef):
+                    continue
+                for method in cls.body:
+                    if not isinstance(method, ast.FunctionDef) or not opens_root(method):
+                        continue
+                    name = f'tests.{path.stem}.{cls.name}'
+                    if method.name.startswith('test'):
+                        name += '.' + method.name
+                    pending = [release.isolate_tk_cases(unittest.defaultTestLoader.loadTestsFromName(name))]
+                    while pending:
+                        case = pending.pop()
+                        if isinstance(case, unittest.TestSuite):
+                            pending.extend(case)
+                            continue
+                        checked.append(case.id())
+                        with self.subTest(case=case.id()):
+                            self.assertIsInstance(case, release.IsolatedTkTest)
+        self.assertTrue(release.NATIVE_TK_CASES <= set(checked))
+
+    def test_headless_neighbour_of_an_isolated_case_stays_in_process(self):
+        suite = unittest.defaultTestLoader.loadTestsFromName(
+            'tests.test_field_strength_clients.FieldClientValidationTests')
+        isolated = {case.id() for case in release.isolate_tk_cases(suite)
+                    if isinstance(case, release.IsolatedTkTest)}
+        self.assertEqual(isolated, set(release.NATIVE_TK_CASES))
+        self.assertGreater(suite.countTestCases(), len(isolated))

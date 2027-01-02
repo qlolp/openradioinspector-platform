@@ -41,6 +41,22 @@ selection and always releases and joins its test thread. A separate real owned
 child requires repeated actual GIL-safe traceback dumps, confirmed watchdog
 join, and process exit. It does not invoke a deliberately hanging native timer.
 
+## Fork stalls after an in-process Tk root
+
+Hosted macOS runs on Python 3.10.22, 3.14.11 and 3.15.3 (Tcl/Tk 9.0, Aqua)
+intermittently reached the 600-second deadline with the main thread inside
+`subprocess.Popen._execute_child`, waiting for a child that had not reached
+`exec`. The stalled test differed between runs and no other Python thread was
+alive. Every observed stall happened after the one GUI case that still opened
+a real Tk root in the shared suite process.
+
+`NATIVE_TK_CASES` now runs that case through the existing `IsolatedTkTest`,
+under its original ID and with the same 90-second bound. Its headless
+neighbour stays in process. A regression scans the test modules and requires
+isolation for every case that calls `.Tk(` directly. The stall was not
+reproduced locally, so this is a mitigation for a plausible cause; the outer
+deadline and the success criteria are unchanged.
+
 Source references:
 
 - [CPython 3.15.2 native dump and cancellation](https://github.com/python/cpython/blob/v3.15.2/Modules/faulthandler.c#L693)
