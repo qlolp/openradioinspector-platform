@@ -74,6 +74,9 @@ impl Ord for RankedRegion {
     }
 }
 
+/// Smallest number of sources at which unreferenced ones are reclaimed.
+const MIN_SOURCE_LIMIT: usize = 256;
+
 /// Identity of a sweep that produced at least one exceedance in a run.
 struct Source {
     id: String,
@@ -103,6 +106,7 @@ struct ActiveRun {
     low: Option<f64>,
     high: Option<f64>,
     sources: Vec<Source>,
+    source_limit: usize,
     bins: Vec<BinStats>,
     exceeding: usize,
     regions: usize,
@@ -153,6 +157,7 @@ impl ActiveRun {
             low: None,
             high: None,
             sources: Vec::new(),
+            source_limit: MIN_SOURCE_LIMIT,
             bins: vec![BinStats::default(); points],
             exceeding: 0,
             regions: 0,
@@ -186,6 +191,9 @@ impl ActiveRun {
                     bin.last = source;
                 }
             }
+            if self.sources.len() >= self.source_limit {
+                self.reclaim_sources();
+            }
         }
         self.exceeding += kernel
             .regions
@@ -202,6 +210,36 @@ impl ActiveRun {
             item.ended_at.clone_into(&mut self.ended_at);
         }
         item.id.clone_into(&mut self.last_id);
+    }
+
+    /// Drops sources no bin refers to. Each bin holds at most three, and the
+    /// next reclamation waits until the survivors have doubled, so memory
+    /// follows the grid size and the cost per sweep stays amortized constant.
+    fn reclaim_sources(&mut self) {
+        const UNUSED: usize = usize::MAX;
+        let mut moved = vec![UNUSED; self.sources.len()];
+        for bin in self.bins.iter().filter(|bin| bin.count > 0) {
+            for source in [bin.peak, bin.first, bin.last] {
+                moved[source] = 0;
+            }
+        }
+        let (mut index, mut kept) = (0, 0);
+        self.sources.retain(|_| {
+            let slot = &mut moved[index];
+            index += 1;
+            if *slot == UNUSED {
+                return false;
+            }
+            *slot = kept;
+            kept += 1;
+            true
+        });
+        for bin in self.bins.iter_mut().filter(|bin| bin.count > 0) {
+            bin.peak = moved[bin.peak];
+            bin.first = moved[bin.first];
+            bin.last = moved[bin.last];
+        }
+        self.source_limit = (2 * kept).max(MIN_SOURCE_LIMIT);
     }
 
     fn result(self, total: &mut Registered) -> Value {

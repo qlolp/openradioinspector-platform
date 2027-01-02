@@ -349,3 +349,43 @@ fn larger_margin_never_adds_exceedances() {
         assert!(previous.iter().all(|&c| c == 0));
     }
 }
+
+#[test]
+fn long_runs_keep_the_identities_their_bins_refer_to() {
+    let mut rng = Rng(7);
+    let points = 24;
+    let rows: Vec<Vec<f64>> = (0..3_000)
+        .map(|i| {
+            (0..points)
+                .map(|p| {
+                    // Later bins start later, so their first sweeps differ.
+                    if i < p * 50 || (p > 0 && rng.below(4) != 0) {
+                        -1.0
+                    } else {
+                        1.0 + rng.below(200) as f64
+                    }
+                })
+                .collect()
+        })
+        .collect();
+    let sweeps = series(&rows);
+    let result = masked(&sweeps);
+    let bins = list(&result["runs"][0]["bins"]);
+    assert_eq!(bins.len(), points);
+    for bin in bins {
+        let offset = count(&bin["offset"]) as usize;
+        let hits: Vec<&OwnedSweep> = sweeps.iter().filter(|s| s.levels[offset] > 0.0).collect();
+        let peak = hits.iter().fold(hits[0], |best, s| {
+            if s.levels[offset] > best.levels[offset] {
+                s
+            } else {
+                best
+            }
+        });
+        assert_eq!(count(&bin["exceeding"]), hits.len() as u64);
+        assert_eq!(bin["max_excess_db"], peak.levels[offset]);
+        assert_eq!(bin["sweep_id"], peak.id.as_str());
+        assert_eq!(bin["first_at"], hits[0].started_at.as_str());
+        assert_eq!(bin["last_at"], hits[hits.len() - 1].started_at.as_str());
+    }
+}

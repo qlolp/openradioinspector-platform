@@ -1,4 +1,5 @@
-//! The number of heap allocations per sweep must not grow with the grid size.
+//! The number of heap allocations per sweep must not grow with the grid size,
+//! and the memory an exceedance run retains must not grow with its length.
 
 #[path = "kernel_support/mod.rs"]
 mod support;
@@ -13,6 +14,11 @@ struct CountingAllocator;
 
 thread_local! {
     static ALLOCATIONS: Cell<usize> = const { Cell::new(0) };
+    static LIVE_BYTES: Cell<isize> = const { Cell::new(0) };
+}
+
+fn resize(delta: isize) {
+    let _ = LIVE_BYTES.try_with(|live| live.set(live.get() + delta));
 }
 
 fn record() {
@@ -23,13 +29,16 @@ fn record() {
 unsafe impl GlobalAlloc for CountingAllocator {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         record();
+        resize(layout.size() as isize);
         unsafe { System.alloc(layout) }
     }
     unsafe fn dealloc(&self, pointer: *mut u8, layout: Layout) {
+        resize(-(layout.size() as isize));
         unsafe { System.dealloc(pointer, layout) }
     }
     unsafe fn realloc(&self, pointer: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         record();
+        resize(size as isize - layout.size() as isize);
         unsafe { System.realloc(pointer, layout, size) }
     }
 }
@@ -99,4 +108,33 @@ fn baseline_allocations_do_not_scale_with_points() {
         steady(&sweeps, |s| builder.add_baseline(&s.input()).unwrap())
             + allocations(|| builder.finish_baseline().unwrap())
     });
+}
+
+/// Bytes a builder gains between two points of a long run on one grid.
+fn growth(mut add: impl FnMut(&OwnedSweep)) -> isize {
+    let grid = grid(64);
+    let mut feed = |range: std::ops::Range<usize>| {
+        for i in range {
+            let mut levels = vec![-100.0; grid.len()];
+            levels[32] = -60.0;
+            add(&OwnedSweep::new(i, &grid, levels));
+        }
+    };
+    // The region heap is full well before the first measurement.
+    feed(0..2_000);
+    let before = LIVE_BYTES.get();
+    feed(2_000..12_000);
+    LIVE_BYTES.get() - before
+}
+
+#[test]
+fn exceedance_builders_bound_retained_sweep_identities() {
+    let mut relative = RelativeBuilder::new(21, 6.0);
+    let mut masked = MaskBuilder::new(mask(&[(0, -90.0), (1_000_000_000, -90.0)])).unwrap();
+    for (name, grown) in [
+        ("relative", growth(|s| relative.add(&s.input()).unwrap())),
+        ("mask", growth(|s| masked.add(&s.input()).unwrap())),
+    ] {
+        assert!(grown < 64 * 1024, "{name}: grew by {grown} bytes");
+    }
 }

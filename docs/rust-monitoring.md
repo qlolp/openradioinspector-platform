@@ -109,7 +109,9 @@ only; no hardware was involved.
   `report`. Public paths under `ori_monitoring::exceedance` are unchanged.
 - The exceedance builders reuse per-sweep buffers, cache the mask line while
   the grid is unchanged, store sweep identifiers once per sweep and skip
-  building regions that a full heap would drop.
+  building regions that a full heap would drop. Identifiers that no bin
+  refers to are reclaimed periodically, so their number is bounded by the
+  grid size (plus a small constant) however long the period is.
 - Six-decimal rounding uses a fast path away from halfway points and falls
   back to decimal formatting elsewhere.
 - `RelativeBuilder::add` refuses a `window_points` value that
@@ -130,4 +132,4 @@ Tests: unit tests compare the kernels with the straightforward sorting and
 formatting implementations on seeded inputs; `tests/exceedance_behavior.rs`
 covers heap eviction, ties, refusals and invariants of generated periods;
 `tests/kernel_allocations.rs` checks that allocations per sweep do not grow
-with the grid size.
+with the grid size and that retained memory does not grow with the period.
