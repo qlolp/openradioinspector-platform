@@ -11,6 +11,7 @@ import { Modal, Panel, hz, titleCase, utc } from './components';
 import { ScalarSensors } from './ScalarSensors';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
 import { SensorDriverCatalog } from './SensorDriverCatalog';
+import { MultiDesk } from './MultiDesk';
 import { SensorKitBuilder } from './SensorKitBuilder';
 import { Prepare } from './Prepare';
 import { Zs407Receive } from './Zs407Receive';
@@ -1738,6 +1739,17 @@ function Workspace({
           </div>
         </div>
         {preparationPanels}
+        {workspace === 'monitoring' &&
+          desk.capabilities?.features.sensor_driver_registry === true && (
+            <MultiDesk
+              key={`desk-${desk.connectionVersion}`}
+              api={desk.api}
+              sessions={desk.sessions}
+              sensors={desk.capabilities.features.scalar_measurements === true}
+              readOnly={readOnly}
+              onChanged={desk.reloadSessions}
+            />
+          )}
         {!readOnly && desk.capabilities?.features.sensor_driver_registry === true && (
           <div hidden={workspace !== 'monitoring'}>
             <SensorKitBuilder
