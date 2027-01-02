@@ -68,6 +68,8 @@ radioinspector-archive-backup = "radioinspector.recovery_backup:main"
 radioinspector-archive-storage = "radioinspector.archive_storage:main"
 radioinspector-archive-history = "radioinspector.archive_history:main"
 radioinspector-task-scheduler = "radioinspector.task_scheduler:main"
+radioinspector-campaign-report = "radioinspector.campaign_evaluation:main"
+radioinspector-campaign-compare = "radioinspector.campaign_comparison:main"
 
 [project.urls]
 Homepage = "https://github.com/qlolp/openradioinspector-app"
