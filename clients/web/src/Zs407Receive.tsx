@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { ZS407_RECEIVE } from './api';
 import { Spectrum, Waterfall } from './charts';
 import { Modal, hz, titleCase, utc } from './components';
@@ -754,6 +754,50 @@ function ReceiveDialog({
   );
 }
 
+// Worker counters reset on core restart. Follow one archive snapshot for a stopped stream.
+function useArchivedCount(api: Desk['api'], sessionId: string, streamId: string, enabled: boolean) {
+  const [count, setCount] = useState<number>();
+  useEffect(() => {
+    setCount(undefined);
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function read() {
+      const path = '/sessions/' + encodePathSegment(sessionId) + '/sweep-summaries?';
+      const query = new URLSearchParams({ stream_id: streamId, limit: '100' });
+      const seen = new Set<string>();
+      let total = 0;
+      while (!signal.aborted) {
+        const { items, next_cursor: next } = await api.get<{
+          items: Pick<Sweep, 'stream_id' | 'session_id'>[];
+          next_cursor: string | null;
+        }>(path + query, signal);
+        if (
+          signal.aborted ||
+          !Array.isArray(items) ||
+          items.length > 100 ||
+          items.some((row) => row.session_id !== sessionId || row.stream_id !== streamId)
+        )
+          return;
+        total += items.length;
+        if (next === null) {
+          setCount(total);
+          return;
+        }
+        if (!items.length || typeof next !== 'string' || !next || seen.has(next)) return;
+        seen.add(next);
+        query.set('after', next);
+      }
+    }
+    // An unavailable count must not hide the archived spectrum or present a partial total.
+    void read().catch(() => {
+      if (!signal.aborted) setCount(undefined);
+    });
+    return () => controller.abort();
+  }, [api, sessionId, streamId, enabled]);
+  return count;
+}
+
 function Readings({ desk, session, watch }: { desk: Desk; session: Session; watch: Zs407Watch }) {
   const stream = session.streams[0];
   const isGuard = isZs407GuardSession(session);
@@ -770,6 +814,13 @@ function Readings({ desk, session, watch }: { desk: Desk; session: Session; watc
   const worker = statuses?.error
     ? undefined
     : statuses?.value?.find((w) => w.stream_id === stream.id && w.session_id === session.id);
+  const archivedCount = useArchivedCount(
+    desk.api,
+    session.id,
+    stream.id,
+    session.state !== 'running',
+  );
+  const sweepCount = session.state === 'running' ? worker?.measurements : archivedCount;
   const sweeps = data?.value ?? [];
   // The archive returns the latest sweeps in chronological order.
   const source = sweeps.at(-1);
@@ -822,7 +873,7 @@ function Readings({ desk, session, watch }: { desk: Desk; session: Session; watc
           : session.state === 'running'
             ? t('Not reported by the core')
             : titleCase(session.state)}{' '}
-        · {t('Sweeps')} {worker?.measurements ?? '—'}
+        · {t('Sweeps')} {sweepCount ?? '—'}
       </p>
       {guardStatus && (
         <div className="zs407-guard-hud" data-testid="zs407-guard-hud">

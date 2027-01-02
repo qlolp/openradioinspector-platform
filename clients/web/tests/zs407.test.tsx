@@ -149,6 +149,37 @@ async function mount(flags = {}, draft = session, alive = false, sessions: Sessi
   const api = new Api({
     request: async (path, body) => {
       if (body) writes.push({ path, body });
+      if (path.endsWith('/workers')) {
+        return {
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          data: [
+            {
+              session_id: 's/1',
+              stream_id: 'a/1',
+              measurements: alive ? 4 : 0,
+              state: alive ? 'running' : 'disconnected',
+              alive,
+            },
+          ],
+        };
+      }
+      if (path.includes('/sweep-summaries?')) {
+        const query = new URLSearchParams(path.split('?')[1]);
+        const next = query.get('after') === 'page+2';
+        return {
+          contract: 'openradioinspector-platform',
+          contract_version: 1,
+          data: {
+            items: Array.from({ length: next ? 7 : 100 }, (_, i) => ({
+              session_id: 's/1',
+              stream_id: query.get('stream_id'),
+              id: String(i + (next ? 100 : 0)),
+            })),
+            next_cursor: next ? null : 'page+2',
+          },
+        };
+      }
       const data =
         path === '/api/v1/sessions'
           ? draft
@@ -255,6 +286,17 @@ it('starts only after explicit submission, rejects mismatched sweeps and stops t
   ]);
   expect(errors).toEqual([]);
 });
+it('counts all archived pages after restart even when worker measurements reset to zero', async () => {
+  const { writes } = await mount({}, session, false, [{ ...session, state: 'stopped' }]);
+  await act(() => host.querySelector('button')!.click());
+  const select = host.querySelector('select')!;
+  await act(() => {
+    select.value = session.id;
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(host.textContent).toContain('Sweeps 107');
+  expect(writes).toEqual([]);
+});
 it('reopens a live session in Russian and displays the matching archived sweep without writing to the core', async () => {
   setLocale('ru');
   const { writes } = await mount({}, session, true, [{ ...session, state: 'running' }]);
@@ -263,6 +305,7 @@ it('reopens a live session in Russian and displays the matching archived sweep w
     expect(button.textContent).toBe('ZS407 · открытый сеанс');
     await act(() => button.click());
     expect(host.querySelector('form')).toBeNull();
+    expect(host.textContent).toContain('Свипов 4');
     expect(host.querySelector('output')?.textContent).toBe('sw-1 · -82 dBm');
     const close = Array.from(host.querySelectorAll<HTMLButtonElement>('dialog button')).find(
       (b) => b.textContent === 'Закрыть',
