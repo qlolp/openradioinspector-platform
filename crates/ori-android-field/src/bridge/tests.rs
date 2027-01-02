@@ -114,6 +114,7 @@ const PLUS: &str = "tinySA ULTRA+ ZS407";
 const FW405: &str = "tinySA4_v1.4-235-gea71dfd";
 const FW407_217: &str = "tinySA4_v1.4-217-gc5dd31f\r\nHW Version:V0.5.4 max2871";
 const FW407_347: &str = "tinySA4_v1.4-347-gb87432b\r\nHW Version:V0.5.4 max2871";
+const FW407_1510: &str = "tinySA4_v1.5-10-g8b38005\r\nHW Version:V0.5.4 max2871";
 
 fn tiny_session(kind: &str) -> (Session, UnixStream) {
     session(json!({"kind":kind,"start_hz":100000000,"stop_hz":101000000,"points":3,"rbw_hz":10000}))
@@ -166,6 +167,7 @@ fn verified_tinysa_uses_only_the_monitoring_command_sequence() {
         ("tinysa_rx", ULTRA, FW405, RECEIVE_PROFILE),
         ("tinysa_zs407_rx", PLUS, FW407_217, ZS407_RECEIVE_PROFILE),
         ("tinysa_zs407_rx", PLUS, FW407_347, ZS407_RECEIVE_PROFILE),
+        ("tinysa_zs407_rx", PLUS, FW407_1510, ZS407_RECEIVE_PROFILE),
     ] {
         let (mut session, peer) = tiny_session(kind);
         let worker = tiny_peer(peer, info, firmware, true);
@@ -199,6 +201,7 @@ fn verified_tinysa_uses_only_the_monitoring_command_sequence() {
 fn tinysa_profiles_never_fall_back_or_configure_unverified_hardware() {
     for (kind, info, firmware) in [
         ("tinysa_rx", PLUS, FW407_347),
+        ("tinysa_rx", PLUS, FW407_1510),
         ("tinysa_zs407_rx", ULTRA, FW405),
         ("tinysa_zs407_rx", PLUS, FW405),
         ("tinysa_zs407_rx", PLUS, "tinySA4_v1.4-347-gb87432b"),

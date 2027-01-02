@@ -1373,7 +1373,9 @@ pub(crate) fn matches_profile(profile: &str, info: &str, firmware: &str) -> bool
                 && matches!(
                     firmware.lines().collect::<Vec<_>>().as_slice(),
                     [
-                        "tinySA4_v1.4-217-gc5dd31f" | "tinySA4_v1.4-347-gb87432b",
+                        "tinySA4_v1.4-217-gc5dd31f"
+                            | "tinySA4_v1.4-347-gb87432b"
+                            | "tinySA4_v1.5-10-g8b38005",
                         "HW Version:V0.5.4 max2871"
                     ]
                 )
