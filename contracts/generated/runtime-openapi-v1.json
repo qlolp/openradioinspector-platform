@@ -4964,6 +4964,283 @@
           }
         ]
       },
+      "SensorDriver": {
+        "properties": {
+          "additional_settings": {
+            "description": "When true the driver accepts keys beyond the listed settings; driver validation is authoritative.",
+            "type": "boolean"
+          },
+          "available": {
+            "type": "boolean"
+          },
+          "capabilities": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/SensorDriverChannel"
+            },
+            "type": "array"
+          },
+          "connection": {
+            "$ref": "#/components/schemas/SensorDriverConnection"
+          },
+          "description": {
+            "type": "string"
+          },
+          "id": {
+            "description": "Value of settings.adapter in a stream.",
+            "type": "string"
+          },
+          "links": {
+            "items": {
+              "$ref": "#/components/schemas/SensorDriverLink"
+            },
+            "type": "array"
+          },
+          "max_instances": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "profiles": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "role": {
+            "enum": [
+              "spectrum_analyzer",
+              "receiver",
+              "sensor"
+            ],
+            "type": "string"
+          },
+          "settings": {
+            "items": {
+              "$ref": "#/components/schemas/SensorDriverSetting"
+            },
+            "type": "array"
+          },
+          "simulated": {
+            "type": "boolean"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unavailable_reason": {
+            "description": "Machine-readable reason, for example serial_disabled, live_serial_required or live_mode_required.",
+            "type": "string"
+          },
+          "unit": {
+            "description": "Value of level_unit in a stream.",
+            "type": "string"
+          },
+          "validation": {
+            "enum": [
+              "synthetic",
+              "not_run",
+              "hardware"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "description",
+          "role",
+          "unit",
+          "simulated",
+          "validation",
+          "connection",
+          "channels",
+          "settings",
+          "additional_settings",
+          "capabilities",
+          "profiles",
+          "links",
+          "available"
+        ],
+        "type": "object"
+      },
+      "SensorDriverCatalog": {
+        "properties": {
+          "drivers": {
+            "items": {
+              "$ref": "#/components/schemas/SensorDriver"
+            },
+            "type": "array"
+          },
+          "max_instances": {
+            "description": "Maximum number of concurrent workers on this node.",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "schema_version": {
+            "minimum": 1,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "schema_version",
+          "max_instances",
+          "drivers"
+        ],
+        "type": "object"
+      },
+      "SensorDriverChannel": {
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "spectrum",
+              "receiver_observation",
+              "scalar"
+            ],
+            "type": "string"
+          },
+          "quantity": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unit": {
+            "description": "Original unit reported by the device.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "title",
+          "kind",
+          "unit"
+        ],
+        "type": "object"
+      },
+      "SensorDriverConnection": {
+        "properties": {
+          "allowed_baud": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "default_baud": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kind": {
+            "enum": [
+              "internal",
+              "serial",
+              "network"
+            ],
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind"
+        ],
+        "type": "object"
+      },
+      "SensorDriverLink": {
+        "properties": {
+          "kind": {
+            "type": "string"
+          },
+          "max_links": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "target_roles": {
+            "description": "Driver roles accepted as link targets.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "title",
+          "target_roles",
+          "max_links"
+        ],
+        "type": "object"
+      },
+      "SensorDriverSetting": {
+        "properties": {
+          "default_boolean": {
+            "type": "boolean"
+          },
+          "default_number": {
+            "type": "number"
+          },
+          "default_text": {
+            "type": "string"
+          },
+          "integer_choices": {
+            "items": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
+          "key": {
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "integer",
+              "number",
+              "boolean",
+              "text",
+              "object",
+              "list"
+            ],
+            "type": "string"
+          },
+          "max": {
+            "type": "number"
+          },
+          "min": {
+            "type": "number"
+          },
+          "required": {
+            "type": "boolean"
+          },
+          "text_choices": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": {
+            "type": "string"
+          },
+          "unit": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "key",
+          "title",
+          "kind",
+          "required"
+        ],
+        "type": "object"
+      },
       "Session": {
         "additionalProperties": true,
         "properties": {
@@ -15804,6 +16081,76 @@
         ],
         "x-ori-capability-requirements": [],
         "x-ori-feature-requirements": [],
+        "x-ori-reader-access": true,
+        "x-ori-request-feature-requirements": [],
+        "x-ori-runtime-support": "feature-gated"
+      }
+    },
+    "/api/v1/sensor-drivers": {
+      "get": {
+        "description": "Catalog of instrument and sensor drivers built into this core, with their availability on the node. Reading it opens no device.",
+        "operationId": "get_api_v1_sensor_drivers",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Envelope"
+                    },
+                    {
+                      "properties": {
+                        "data": {
+                          "$ref": "#/components/schemas/SensorDriverCatalog"
+                        }
+                      }
+                    }
+                  ]
+                }
+              }
+            },
+            "description": "Catalog of instrument and sensor drivers built into this core, with their availability on the node. Reading it opens no device."
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Invalid parameter or request body."
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "Credential required in LAN TLS mode."
+          },
+          "503": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorEnvelope"
+                }
+              }
+            },
+            "description": "The core runs without a device manager."
+          }
+        },
+        "x-ori-backends": [
+          "rust-candidate"
+        ],
+        "x-ori-capability-requirements": [],
+        "x-ori-feature-requirements": [
+          "sensor_driver_registry"
+        ],
         "x-ori-reader-access": true,
         "x-ori-request-feature-requirements": [],
         "x-ori-runtime-support": "feature-gated"

@@ -327,6 +327,64 @@ public enum SecurityStatusMode: String, Sendable, Codable, CaseIterable {
     public var json: JSONValue { .string(rawValue) }
 }
 
+public enum SensorDriverRole: String, Sendable, Codable, CaseIterable {
+    case spectrum_analyzer = "spectrum_analyzer"
+    case receiver = "receiver"
+    case sensor = "sensor"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum SensorDriverValidation: String, Sendable, Codable, CaseIterable {
+    case synthetic = "synthetic"
+    case not_run = "not_run"
+    case hardware = "hardware"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum SensorDriverChannelKind: String, Sendable, Codable, CaseIterable {
+    case spectrum = "spectrum"
+    case receiver_observation = "receiver_observation"
+    case scalar = "scalar"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum SensorDriverConnectionKind: String, Sendable, Codable, CaseIterable {
+    case `internal` = "internal"
+    case serial = "serial"
+    case network = "network"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
+public enum SensorDriverSettingKind: String, Sendable, Codable, CaseIterable {
+    case integer = "integer"
+    case number = "number"
+    case boolean = "boolean"
+    case text = "text"
+    case object = "object"
+    case list = "list"
+    public init(json: JSONValue) throws {
+        guard let value = Self(rawValue: try json.requireString()) else { throw ContractError.invalid("Unknown enum value") }
+        self = value
+    }
+    public var json: JSONValue { .string(rawValue) }
+}
+
 public enum SignalRecognitionState: String, Sendable, Codable, CaseIterable {
     case new = "new"
     case similar = "similar"
@@ -3024,6 +3082,303 @@ public struct SecurityStatus: ContractModel, Equatable, Sendable {
     }
 }
 
+public struct SensorDriver: ContractModel, Equatable, Sendable {
+    public var additional_settings: Bool
+    public var available: Bool
+    public var capabilities: [String]
+    public var channels: [SensorDriverChannel]
+    public var connection: SensorDriverConnection
+    public var description: String
+    public var id: String
+    public var links: [SensorDriverLink]
+    public var max_instances: UInt64?
+    public var profiles: [String]
+    public var role: SensorDriverRole
+    public var settings: [SensorDriverSetting]
+    public var simulated: Bool
+    public var title: String
+    public var unavailable_reason: String?
+    public var unit: String
+    public var validation: SensorDriverValidation
+    public var extra: JSONObject
+    public init(additional_settings: Bool, available: Bool, capabilities: [String], channels: [SensorDriverChannel], connection: SensorDriverConnection, description: String, id: String, links: [SensorDriverLink], max_instances: UInt64? = nil, profiles: [String], role: SensorDriverRole, settings: [SensorDriverSetting], simulated: Bool, title: String, unavailable_reason: String? = nil, unit: String, validation: SensorDriverValidation, extra: JSONObject = [:]) {
+        self.additional_settings = additional_settings
+        self.available = available
+        self.capabilities = capabilities
+        self.channels = channels
+        self.connection = connection
+        self.description = description
+        self.id = id
+        self.links = links
+        self.max_instances = max_instances
+        self.profiles = profiles
+        self.role = role
+        self.settings = settings
+        self.simulated = simulated
+        self.title = title
+        self.unavailable_reason = unavailable_reason
+        self.unit = unit
+        self.validation = validation
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let additional_settingsValue = object.removeValue(forKey: "additional_settings") else { throw ContractError.invalid("Missing additional_settings") }
+        additional_settings = try additional_settingsValue.requireBool()
+        guard let availableValue = object.removeValue(forKey: "available") else { throw ContractError.invalid("Missing available") }
+        available = try availableValue.requireBool()
+        guard let capabilitiesValue = object.removeValue(forKey: "capabilities") else { throw ContractError.invalid("Missing capabilities") }
+        capabilities = try capabilitiesValue.requireArray().map { try $0.requireString() }
+        guard let channelsValue = object.removeValue(forKey: "channels") else { throw ContractError.invalid("Missing channels") }
+        channels = try channelsValue.requireArray().map { try SensorDriverChannel(json: $0) }
+        guard let connectionValue = object.removeValue(forKey: "connection") else { throw ContractError.invalid("Missing connection") }
+        connection = try SensorDriverConnection(json: connectionValue)
+        guard let descriptionValue = object.removeValue(forKey: "description") else { throw ContractError.invalid("Missing description") }
+        description = try descriptionValue.requireString()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        guard let linksValue = object.removeValue(forKey: "links") else { throw ContractError.invalid("Missing links") }
+        links = try linksValue.requireArray().map { try SensorDriverLink(json: $0) }
+        if let value = object.removeValue(forKey: "max_instances"), value != .null { max_instances = try value.requireUInt64() } else { max_instances = nil }
+        guard let profilesValue = object.removeValue(forKey: "profiles") else { throw ContractError.invalid("Missing profiles") }
+        profiles = try profilesValue.requireArray().map { try $0.requireString() }
+        guard let roleValue = object.removeValue(forKey: "role") else { throw ContractError.invalid("Missing role") }
+        role = try SensorDriverRole(json: roleValue)
+        guard let settingsValue = object.removeValue(forKey: "settings") else { throw ContractError.invalid("Missing settings") }
+        settings = try settingsValue.requireArray().map { try SensorDriverSetting(json: $0) }
+        guard let simulatedValue = object.removeValue(forKey: "simulated") else { throw ContractError.invalid("Missing simulated") }
+        simulated = try simulatedValue.requireBool()
+        guard let titleValue = object.removeValue(forKey: "title") else { throw ContractError.invalid("Missing title") }
+        title = try titleValue.requireString()
+        if let value = object.removeValue(forKey: "unavailable_reason"), value != .null { unavailable_reason = try value.requireString() } else { unavailable_reason = nil }
+        guard let unitValue = object.removeValue(forKey: "unit") else { throw ContractError.invalid("Missing unit") }
+        unit = try unitValue.requireString()
+        guard let validationValue = object.removeValue(forKey: "validation") else { throw ContractError.invalid("Missing validation") }
+        validation = try SensorDriverValidation(json: validationValue)
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["additional_settings"] = .bool(additional_settings)
+        object["available"] = .bool(available)
+        object["capabilities"] = .array(capabilities.map { .string($0) })
+        object["channels"] = .array(channels.map { $0.json })
+        object["connection"] = connection.json
+        object["description"] = .string(description)
+        object["id"] = .string(id)
+        object["links"] = .array(links.map { $0.json })
+        if let value = max_instances { object["max_instances"] = .integer(String(value)) }
+        object["profiles"] = .array(profiles.map { .string($0) })
+        object["role"] = role.json
+        object["settings"] = .array(settings.map { $0.json })
+        object["simulated"] = .bool(simulated)
+        object["title"] = .string(title)
+        if let value = unavailable_reason { object["unavailable_reason"] = .string(value) }
+        object["unit"] = .string(unit)
+        object["validation"] = validation.json
+        return .object(object)
+    }
+}
+
+public struct SensorDriverCatalog: ContractModel, Equatable, Sendable {
+    public var drivers: [SensorDriver]
+    public var max_instances: UInt64
+    public var schema_version: UInt64
+    public var extra: JSONObject
+    public init(drivers: [SensorDriver], max_instances: UInt64, schema_version: UInt64, extra: JSONObject = [:]) {
+        self.drivers = drivers
+        self.max_instances = max_instances
+        self.schema_version = schema_version
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let driversValue = object.removeValue(forKey: "drivers") else { throw ContractError.invalid("Missing drivers") }
+        drivers = try driversValue.requireArray().map { try SensorDriver(json: $0) }
+        guard let max_instancesValue = object.removeValue(forKey: "max_instances") else { throw ContractError.invalid("Missing max_instances") }
+        max_instances = try max_instancesValue.requireUInt64()
+        guard let schema_versionValue = object.removeValue(forKey: "schema_version") else { throw ContractError.invalid("Missing schema_version") }
+        schema_version = try schema_versionValue.requireUInt64()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["drivers"] = .array(drivers.map { $0.json })
+        object["max_instances"] = .integer(String(max_instances))
+        object["schema_version"] = .integer(String(schema_version))
+        return .object(object)
+    }
+}
+
+public struct SensorDriverChannel: ContractModel, Equatable, Sendable {
+    public var id: String
+    public var kind: SensorDriverChannelKind
+    public var quantity: String?
+    public var title: String
+    public var unit: String
+    public var extra: JSONObject
+    public init(id: String, kind: SensorDriverChannelKind, quantity: String? = nil, title: String, unit: String, extra: JSONObject = [:]) {
+        self.id = id
+        self.kind = kind
+        self.quantity = quantity
+        self.title = title
+        self.unit = unit
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let idValue = object.removeValue(forKey: "id") else { throw ContractError.invalid("Missing id") }
+        id = try idValue.requireString()
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try SensorDriverChannelKind(json: kindValue)
+        if let value = object.removeValue(forKey: "quantity"), value != .null { quantity = try value.requireString() } else { quantity = nil }
+        guard let titleValue = object.removeValue(forKey: "title") else { throw ContractError.invalid("Missing title") }
+        title = try titleValue.requireString()
+        guard let unitValue = object.removeValue(forKey: "unit") else { throw ContractError.invalid("Missing unit") }
+        unit = try unitValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["id"] = .string(id)
+        object["kind"] = kind.json
+        if let value = quantity { object["quantity"] = .string(value) }
+        object["title"] = .string(title)
+        object["unit"] = .string(unit)
+        return .object(object)
+    }
+}
+
+public struct SensorDriverConnection: ContractModel, Equatable, Sendable {
+    public var allowed_baud: [UInt64]?
+    public var default_baud: UInt64?
+    public var kind: SensorDriverConnectionKind
+    public var extra: JSONObject
+    public init(allowed_baud: [UInt64]? = nil, default_baud: UInt64? = nil, kind: SensorDriverConnectionKind, extra: JSONObject = [:]) {
+        self.allowed_baud = allowed_baud
+        self.default_baud = default_baud
+        self.kind = kind
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        if let value = object.removeValue(forKey: "allowed_baud"), value != .null { allowed_baud = try value.requireArray().map { try $0.requireUInt64() } } else { allowed_baud = nil }
+        if let value = object.removeValue(forKey: "default_baud"), value != .null { default_baud = try value.requireUInt64() } else { default_baud = nil }
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try SensorDriverConnectionKind(json: kindValue)
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = allowed_baud { object["allowed_baud"] = .array(value.map { .integer(String($0)) }) }
+        if let value = default_baud { object["default_baud"] = .integer(String(value)) }
+        object["kind"] = kind.json
+        return .object(object)
+    }
+}
+
+public struct SensorDriverLink: ContractModel, Equatable, Sendable {
+    public var kind: String
+    public var max_links: UInt64
+    public var target_roles: [String]
+    public var title: String
+    public var extra: JSONObject
+    public init(kind: String, max_links: UInt64, target_roles: [String], title: String, extra: JSONObject = [:]) {
+        self.kind = kind
+        self.max_links = max_links
+        self.target_roles = target_roles
+        self.title = title
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try kindValue.requireString()
+        guard let max_linksValue = object.removeValue(forKey: "max_links") else { throw ContractError.invalid("Missing max_links") }
+        max_links = try max_linksValue.requireUInt64()
+        guard let target_rolesValue = object.removeValue(forKey: "target_roles") else { throw ContractError.invalid("Missing target_roles") }
+        target_roles = try target_rolesValue.requireArray().map { try $0.requireString() }
+        guard let titleValue = object.removeValue(forKey: "title") else { throw ContractError.invalid("Missing title") }
+        title = try titleValue.requireString()
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        object["kind"] = .string(kind)
+        object["max_links"] = .integer(String(max_links))
+        object["target_roles"] = .array(target_roles.map { .string($0) })
+        object["title"] = .string(title)
+        return .object(object)
+    }
+}
+
+public struct SensorDriverSetting: ContractModel, Equatable, Sendable {
+    public var default_boolean: Bool?
+    public var default_number: Double?
+    public var default_text: String?
+    public var integer_choices: [UInt64]?
+    public var key: String
+    public var kind: SensorDriverSettingKind
+    public var max: Double?
+    public var min: Double?
+    public var required: Bool
+    public var text_choices: [String]?
+    public var title: String
+    public var unit: String?
+    public var extra: JSONObject
+    public init(default_boolean: Bool? = nil, default_number: Double? = nil, default_text: String? = nil, integer_choices: [UInt64]? = nil, key: String, kind: SensorDriverSettingKind, max: Double? = nil, min: Double? = nil, required: Bool, text_choices: [String]? = nil, title: String, unit: String? = nil, extra: JSONObject = [:]) {
+        self.default_boolean = default_boolean
+        self.default_number = default_number
+        self.default_text = default_text
+        self.integer_choices = integer_choices
+        self.key = key
+        self.kind = kind
+        self.max = max
+        self.min = min
+        self.required = required
+        self.text_choices = text_choices
+        self.title = title
+        self.unit = unit
+        self.extra = extra
+    }
+    public init(json: JSONValue) throws {
+        var object = try json.requireObject()
+        if let value = object.removeValue(forKey: "default_boolean"), value != .null { default_boolean = try value.requireBool() } else { default_boolean = nil }
+        if let value = object.removeValue(forKey: "default_number"), value != .null { default_number = try value.requireDouble() } else { default_number = nil }
+        if let value = object.removeValue(forKey: "default_text"), value != .null { default_text = try value.requireString() } else { default_text = nil }
+        if let value = object.removeValue(forKey: "integer_choices"), value != .null { integer_choices = try value.requireArray().map { try $0.requireUInt64() } } else { integer_choices = nil }
+        guard let keyValue = object.removeValue(forKey: "key") else { throw ContractError.invalid("Missing key") }
+        key = try keyValue.requireString()
+        guard let kindValue = object.removeValue(forKey: "kind") else { throw ContractError.invalid("Missing kind") }
+        kind = try SensorDriverSettingKind(json: kindValue)
+        if let value = object.removeValue(forKey: "max"), value != .null { max = try value.requireDouble() } else { max = nil }
+        if let value = object.removeValue(forKey: "min"), value != .null { min = try value.requireDouble() } else { min = nil }
+        guard let requiredValue = object.removeValue(forKey: "required") else { throw ContractError.invalid("Missing required") }
+        required = try requiredValue.requireBool()
+        if let value = object.removeValue(forKey: "text_choices"), value != .null { text_choices = try value.requireArray().map { try $0.requireString() } } else { text_choices = nil }
+        guard let titleValue = object.removeValue(forKey: "title") else { throw ContractError.invalid("Missing title") }
+        title = try titleValue.requireString()
+        if let value = object.removeValue(forKey: "unit"), value != .null { unit = try value.requireString() } else { unit = nil }
+        extra = object
+    }
+    public var json: JSONValue {
+        var object = extra
+        if let value = default_boolean { object["default_boolean"] = .bool(value) }
+        if let value = default_number { object["default_number"] = .number(value) }
+        if let value = default_text { object["default_text"] = .string(value) }
+        if let value = integer_choices { object["integer_choices"] = .array(value.map { .integer(String($0)) }) }
+        object["key"] = .string(key)
+        object["kind"] = kind.json
+        if let value = max { object["max"] = .number(value) }
+        if let value = min { object["min"] = .number(value) }
+        object["required"] = .bool(required)
+        if let value = text_choices { object["text_choices"] = .array(value.map { .string($0) }) }
+        object["title"] = .string(title)
+        if let value = unit { object["unit"] = .string(value) }
+        return .object(object)
+    }
+}
+
 public struct SignalBandReference: ContractModel, Equatable, Sendable {
     public var applicability: String
     public var end_hz: UInt64
@@ -3200,6 +3555,7 @@ RuntimeOperationDescriptor(operationId: "delete_api_v1_security_credentials_curr
 RuntimeOperationDescriptor(operationId: "post_api_v1_security_credentials_current_revoke",method: "POST",path: "/api/v1/security/credentials/current/revoke",backends: ["rust-candidate"],features: [],capabilities: ["lan_tls"], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 4096),
 RuntimeOperationDescriptor(operationId: "post_api_v1_security_pair",method: "POST",path: "/api/v1/security/pair",backends: ["rust-candidate"],features: [],capabilities: ["lan_tls"], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 4096),
 RuntimeOperationDescriptor(operationId: "get_api_v1_security_status",method: "GET",path: "/api/v1/security/status",backends: ["rust-candidate"],features: [],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
+RuntimeOperationDescriptor(operationId: "get_api_v1_sensor_drivers",method: "GET",path: "/api/v1/sensor-drivers",backends: ["rust-candidate"],features: ["sensor_driver_registry"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_serial_ports",method: "GET",path: "/api/v1/serial-ports",backends: ["rust-candidate"],features: ["serial_port_candidates"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "get_api_v1_sessions",method: "GET",path: "/api/v1/sessions",backends: ["python-legacy", "rust-candidate"],features: ["sessions"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: nil),
 RuntimeOperationDescriptor(operationId: "post_api_v1_sessions",method: "POST",path: "/api/v1/sessions",backends: ["python-legacy", "rust-candidate"],features: ["sessions"],capabilities: [], requestFeatures: [], query: [], pathParameters: [], maxRequestBytes: 65536),

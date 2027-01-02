@@ -9,6 +9,7 @@ import type { FrequencyRange } from './spectrum-view';
 import { originalJSON, encodePathSegment } from './wire';
 import { Modal, Panel, hz, titleCase, utc } from './components';
 import { PrivateBackupStatus } from './PrivateBackupStatus';
+import { SensorDriverCatalog } from './SensorDriverCatalog';
 import { Prepare } from './Prepare';
 import { Zs407Receive } from './Zs407Receive';
 import { ThreeInstrumentDesk, physicalDutyAvailable } from './ThreeInstrumentDesk';
@@ -1734,6 +1735,10 @@ function Workspace({
           </div>
         </div>
         {preparationPanels}
+        {workspace === 'monitoring' &&
+          desk.capabilities?.features.sensor_driver_registry === true && (
+            <SensorDriverCatalog api={desk.api} />
+          )}
         <footer className="page-footer">
           <span>{t('OpenRadioInspector · v1 contract · receive only')}</span>
           <span>{t('UTC timestamps · integer Hz · original units')}</span>

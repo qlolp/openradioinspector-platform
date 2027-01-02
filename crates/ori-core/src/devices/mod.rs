@@ -5,6 +5,7 @@ mod receipt;
 pub(crate) use receipt::RetainedWorkerHandle;
 mod acquisition;
 mod cyclic_scan;
+mod drivers;
 mod duty_heads;
 mod rf_explorer;
 mod scan;
@@ -325,10 +326,7 @@ impl Native {
         }
     }
 }
-enum Adapter {
-    Simulated(Box<simulator::Simulated>),
-    Native(Native),
-}
+use drivers::Adapter;
 enum Command {
     ReceiverScanHold {
         hold: bool,
@@ -375,6 +373,7 @@ pub(crate) struct DeviceManager {
     node_directory: PathBuf,
     mode: crate::CoreMode,
     options: DeviceOptions,
+    drivers: drivers::Drivers,
     registry: Mutex<Registry>,
     policy: Mutex<Option<Policy>>,
     control_receipts: control::Receipts,
@@ -394,12 +393,16 @@ impl DeviceManager {
                 .get("adapter")
                 .and_then(Value::as_str)
                 .unwrap_or("");
-            if matches!(adapter, "tinysa-sim" | "ardv1-sim") {
-                let _ = simulator::Simulated::new(stream)?;
-            } else if matches!(
-                adapter,
-                "tinysa-serial" | "ardv1-serial" | rf_explorer::ADAPTER
-            ) {
+            let driver = self.driver(adapter).ok_or_else(|| {
+                DeviceError::Unsupported("Explicit supported adapter required".into())
+            })?;
+            if !drivers::is_legacy(adapter) {
+                // Guard qualification stays limited to the established adapters.
+                return Err(DeviceError::Unsupported(
+                    "Explicit supported adapter required".into(),
+                ));
+            }
+            if !driver.descriptor().simulated {
                 if adapter == rf_explorer::ADAPTER && !self.rf_explorer_enabled() {
                     return Err(DeviceError::Unsupported(
                         "RF Explorer requires the live native serial connector".into(),
@@ -410,13 +413,8 @@ impl DeviceManager {
                         "Native serial connector is not enabled".into(),
                     ));
                 }
-                let _ = Profile::read(stream)?;
-                transport::baud(&settings)?;
-            } else {
-                return Err(DeviceError::Unsupported(
-                    "Explicit supported adapter required".into(),
-                ));
             }
+            driver.validate(stream)?;
         }
         Ok(())
     }
@@ -481,6 +479,7 @@ impl DeviceManager {
             node_directory,
             mode,
             options,
+            drivers: drivers::builtin().clone(),
             registry: Mutex::new(Registry {
                 workers: BTreeMap::new(),
                 lifecycles: BTreeMap::new(),
@@ -791,36 +790,42 @@ impl DeviceManager {
             simulator::period(&settings)?
         };
         let max_errors = simulator::integer(&settings, "max_consecutive_errors", 3, 1, 100)?;
-        let mut scope_points = None;
         let mut cyclic_scan = None;
         let mut receiver_run = None;
         let adapter_name = settings
             .get("adapter")
             .and_then(Value::as_str)
             .unwrap_or("");
-        let (adapter, native, released, port) = if matches!(
-            adapter_name,
-            "tinysa-sim" | "ardv1-sim"
-        ) {
-            (
-                Adapter::Simulated(Box::new(simulator::Simulated::new(&stream)?)),
-                None,
-                None,
-                None,
-            )
-        } else if matches!(
-            adapter_name,
-            "tinysa-serial" | "ardv1-serial" | rf_explorer::ADAPTER
-        ) {
+        let driver = self.driver(adapter_name).cloned().ok_or_else(|| {
+            DeviceError::Unsupported(format!(
+                "Поток {}: требуется явный поддерживаемый адаптер прибора",
+                stream.id
+            ))
+        })?;
+        let descriptor = driver.descriptor();
+        let legacy = drivers::is_legacy(adapter_name);
+        if !legacy {
+            self.admit_standalone(descriptor)?;
+            driver.validate(&stream)?;
+        }
+        let mut opened = drivers::Opened::default();
+        let mut serial = None;
+        let mut released = None;
+        let mut port = None;
+        if let Some(baud) = drivers::baud(descriptor, &settings) {
             if adapter_name == rf_explorer::ADAPTER && !self.rf_explorer_enabled() {
                 return Err(DeviceError::Unsupported(
                     "RF Explorer requires the live native serial connector".into(),
                 ));
             }
             let factory=self.options.transport.clone().ok_or_else(||DeviceError::Unsupported("Physical serial is disabled; an explicit native connector and connect request are required".into()))?;
-            let profile = Profile::read(&stream)?;
-            transport::baud(&settings)?;
-            if let Profile::Receiver(_, Some(Scope::Cyclic(plan)), _) = &profile {
+            let profile = if legacy {
+                Some(Profile::read(&stream)?)
+            } else {
+                None
+            };
+            baud?;
+            if let Some(Profile::Receiver(_, Some(Scope::Cyclic(plan)), _)) = &profile {
                 let scan = cyclic_scan::Scan::restore(&self.archive, &stream, *plan).await?;
                 let node = self.node_directory.clone();
                 let resume_empty = session
@@ -880,96 +885,63 @@ impl DeviceManager {
                     })??;
             self.check_ticket(&ticket)?;
             gate.check(None)?;
-            let (transport, released) = transport::OwnedTransport::new(transport);
-            let native = match profile {
-                Profile::RfExplorer(plan) => {
-                    let usb = factory.usb_identity(&stream);
-                    if let Some(expected) = settings.get("expected_usb_identity")
-                        && (expected.as_str().is_none() || expected.as_str() != usb.as_deref())
-                    {
-                        return Err(DeviceError::Invalid(
-                            "RF Explorer differs at expected_usb_identity".into(),
-                        ));
-                    }
-                    Native::RfExplorer(Arc::new(rf_explorer::Connection::new(
-                        transport,
-                        plan,
-                        self.options.io_limits.clone(),
-                        usb,
-                    )?))
+            let (transport, done) = transport::OwnedTransport::new(transport);
+            released = Some(done);
+            port = Some(identity);
+            serial = Some(drivers::Serial {
+                transport,
+                factory,
+                profile,
+                gate: gate.clone(),
+                zs407_plan,
+                survey: survey_guard.as_ref().map(|g| (g.priority(), g.required())),
+                grid: scan_plan
+                    .as_ref()
+                    .filter(|p| p.uses_grid())
+                    .map(scan::Plan::needs_wide_identity),
+                receiver_run,
+            });
+        } else if descriptor.connection == ori_sensors::Connection::Network {
+            let identity = format!("network:{}", stream.port.as_deref().unwrap_or("").trim());
+            {
+                let mut registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
+                if registry.ports.contains_key(&identity) {
+                    return Err(DeviceError::Worker(
+                        "Порт уже принадлежит другому исполнителю".into(),
+                    ));
                 }
-                Profile::Analyzer(config) => Native::Analyzer(TinySaActor::spawn(
-                    if let Some(plan) = zs407_plan {
-                        TinySa::new_zs407_survey(
-                            transport,
-                            plan.start_hz,
-                            plan.stop_hz,
-                            plan.step_hz,
-                            plan.rbw_hz,
-                            plan.ultra,
-                            self.options.io_limits.clone(),
-                        )?
-                        .with_survey_priority(
-                            survey_guard.as_ref().and_then(zs407::Guard::priority),
-                            survey_guard.as_ref().map_or(0, zs407::Guard::required),
-                        )?
-                    } else if zs407_rx(&stream) {
-                        TinySa::new_zs407_receive(
-                            transport,
-                            config,
-                            self.options.io_limits.clone(),
-                        )?
-                    } else if let Some(plan) = scan_plan.as_ref().filter(|p| p.uses_grid()) {
-                        TinySa::new_for_grid(
-                            transport,
-                            config,
-                            self.options.io_limits.clone(),
-                            plan.needs_wide_identity(),
-                        )?
-                    } else {
-                        TinySa::new(transport, config, self.options.io_limits.clone())?
-                    },
-                    1,
-                )?),
-                Profile::Receiver(config, scope, readback) => {
-                    let mut adapter =
-                        ArDv1::new(transport, config, self.options.io_limits.clone())?;
-                    if let Some(window) = &gate.acquisition_window {
-                        adapter = adapter.with_acquisition_window(window.clone());
-                    }
-                    adapter =
-                        match scope {
-                            Some(Scope::Once(scope)) => {
-                                scope_points = Some(scope.points());
-                                adapter.with_scope(scope)?
-                            }
-                            Some(Scope::Cyclic(plan)) => {
-                                let run = receiver_run.ok_or(DeviceError::Closed)?;
-                                adapter.with_cyclic_stream(plan, move |serial| {
-                                    run.confirm(serial).map_err(|_| {
-                                        ori_instruments::InstrumentError::UnsupportedProfile(
-                                    "AR-DV1 run binding did not verify; start a new session".into())
-                                    })
-                                })?
-                            }
-                            None if readback => adapter.with_frequency_readback()?,
-                            None => adapter,
-                        };
-                    Native::Receiver(ArDv1Actor::spawn(adapter, 1)?)
-                }
-            };
-            (
-                Adapter::Native(native.clone()),
-                Some(native),
-                Some(released),
-                Some(identity),
-            )
+                registry
+                    .ports
+                    .insert(identity.clone(), ticket.target.clone());
+                ticket.pending.port = Some(identity.clone());
+            }
+            port = Some(identity);
+        }
+        if !legacy {
+            gate.check(None)?;
+            self.check_ticket(&ticket)?;
+        }
+        let opening = driver.open(drivers::Open {
+            stream: &stream,
+            settings: &settings,
+            options: &self.options,
+            serial,
+            output: &mut opened,
+        });
+        let adapter = if legacy {
+            opening.await?
         } else {
-            return Err(DeviceError::Unsupported(format!(
-                "Поток {}: требуется явный поддерживаемый адаптер прибора",
-                stream.id
-            )));
+            let adapter = tokio::time::timeout(self.options.connect_timeout, opening)
+                .await
+                .map_err(|_| DeviceError::Worker("Device connection deadline exceeded".into()))??;
+            if let Err(error) = self.check_ticket(&ticket).and_then(|()| gate.check(None)) {
+                let _ = adapter.close().await;
+                return Err(error);
+            }
+            adapter
         };
+        let native = opened.native;
+        let scope_points = opened.scope_points;
         let (sender, receiver) = mpsc::channel(self.options.queue_capacity);
         let (priority, priority_receiver) = mpsc::channel(1);
         let instance = ticket.pending.identity.clone();
@@ -1824,101 +1796,9 @@ impl Worker {
     ) -> DeviceResult<()> {
         self.live()?;
         gate.check(Some(self))?;
-        match adapter {
-            Adapter::Simulated(simulator) => {
-                self.status.lock().map_err(|_| DeviceError::Closed)?.current = simulator.details();
-                Ok(())
-            }
-            Adapter::Native(Native::RfExplorer(connection)) => {
-                connection
-                    .prepare(self.actor_gate(gate.clone(), false, None))
-                    .await
-            }
-            Adapter::Native(Native::Analyzer(actor)) => {
-                let request = actor.enqueue_checked(
-                    TinySaRequest::Prepare,
-                    self.actor_gate(gate.clone(), false, None),
-                )?;
-                if !matches!(request.result().await?, TinySaReply::Ready) {
-                    return Err(DeviceError::Worker("Unexpected safe-prepare reply".into()));
-                }
-                if self
-                    .stream
-                    .settings
-                    .as_ref()
-                    .and_then(|settings| settings.get("monitoring_instrument_context"))
-                    .is_some_and(|value| value == "inspect")
-                {
-                    let inspection = actor
-                        .enqueue_checked(
-                            TinySaRequest::Inspect,
-                            self.actor_gate(gate.clone(), false, None),
-                        )?
-                        .result()
-                        .await?;
-                    if !matches!(inspection, TinySaReply::Inspection(_)) {
-                        return Err(DeviceError::Worker("Unexpected inspect reply".into()));
-                    }
-                }
-                let state = actor.state();
-                if !state.profile_verified
-                    || state.restart_required
-                    || state.closed
-                    || state.device_mode != ori_instruments::DeviceMode::Input
-                    || state.settings_source != "command_acknowledged"
-                {
-                    return Err(DeviceError::Worker(
-                        "Safe prepare did not confirm input mode".into(),
-                    ));
-                }
-                *self.preparation.lock().map_err(|_| DeviceError::Closed)? = Some(PrepareReport {
-                    profile: if zs407_rx(&self.stream) {
-                        ori_instruments::ZS407_RECEIVE_PROFILE
-                    } else {
-                        ori_instruments::RECEIVE_PROFILE
-                    }
-                    .into(),
-                    acknowledged_at: crate::utc_now(),
-                    input_mode_acknowledged: true,
-                    generator_off_acknowledged: true,
-                    device_mode_readback: false,
-                    generator_output_readback: false,
-                    hardware_validation: "not_run".into(),
-                });
-                Ok(())
-            }
-            Adapter::Native(Native::Receiver(actor)) => {
-                let (config, scope) = match Profile::read(&self.stream)? {
-                    Profile::Receiver(config, scope, _) => (config, scope),
-                    _ => unreachable!(),
-                };
-                if scope.is_some() {
-                    let reply = actor
-                        .enqueue_checked(
-                            ArDv1Request::Prepare,
-                            self.actor_gate(gate.clone(), false, None),
-                        )?
-                        .result()
-                        .await?;
-                    if !matches!(reply, ArDv1Reply::Ready) {
-                        return Err(DeviceError::Worker(
-                            "Unexpected AR-DV1 scope prepare reply".into(),
-                        ));
-                    }
-                    return Ok(());
-                }
-                let request = actor.enqueue_checked(
-                    ArDv1Request::Tune {
-                        frequency_hz: config.frequency_hz,
-                        mode: config.mode,
-                    },
-                    self.actor_gate(gate.clone(), true, None),
-                )?;
-                request.result().await?;
-                self.confirmed_tunes.fetch_add(1, Ordering::AcqRel);
-                Ok(())
-            }
-        }
+        adapter
+            .prepare(drivers::Prepare { worker: self, gate })
+            .await
     }
     async fn prepare_watch_sweep(self: &Arc<Self>) -> DeviceResult<()> {
         let Some((index, band)) = self.control.pending_watch_band() else {
@@ -2056,117 +1936,14 @@ impl Worker {
         guard: Option<&mut zs407::Guard>,
     ) -> DeviceResult<Value> {
         self.live()?;
-        match adapter {
-            Adapter::Simulated(simulator) => {
-                if let Some(window) = window {
-                    simulator.select_window(window)?;
-                }
-                simulator.poll(&self.stream)
-            }
-            Adapter::Native(Native::RfExplorer(connection)) => {
-                let worker = self.clone();
-                let check = Arc::new(move || {
-                    // Graceful stop permits the current frame to finish. A force
-                    // stop cancels the read and prevents later publication.
-                    if worker.draining_poll() || worker.live().is_ok() {
-                        Ok(())
-                    } else {
-                        Err(ori_instruments::InstrumentError::PolicyDenied)
-                    }
-                });
-                connection
-                    .poll(&self.stream, &self.instance, self.period, check)
-                    .await
-            }
-            Adapter::Native(Native::Analyzer(actor)) => {
-                let worker = self.clone();
-                match actor
-                    .enqueue_guarded(
-                        window
-                            .map(|window| {
-                                let config = ReceiveConfig {
-                                    start_hz: window.start_hz,
-                                    stop_hz: window.stop_hz,
-                                    points: window.points,
-                                    rbw_hz: window.rbw_hz,
-                                };
-                                if window.step_hz.is_some() {
-                                    TinySaRequest::PollGrid(config)
-                                } else {
-                                    TinySaRequest::PollBand(config)
-                                }
-                            })
-                            .unwrap_or(TinySaRequest::Poll),
-                        move || {
-                            worker
-                                .live()
-                                .map_err(|_| ori_instruments::InstrumentError::PolicyDenied)
-                        },
-                    )?
-                    .result()
-                    .await?
-                {
-                    TinySaReply::Spectrum(sample) => {
-                        if sample.kind != ori_instruments::SpectrumKind::RawSpectrum
-                            || sample.level_unit != "dBm"
-                        {
-                            return Err(DeviceError::NonRawMonitoring(Box::new(sample)));
-                        }
-                        let mut result = value(&sample)?;
-                        let state = actor.state();
-                        let context = state.control_profile_verified.then(|| {
-                            ori_instruments::TinySaProvenanceContext {
-                                connection_id: self.instance.clone(),
-                                revision: self.control.revision(),
-                            }
-                        });
-                        let mut settings = ori_instruments::legacy_monitoring_settings(
-                            &sample,
-                            &state,
-                            context.as_ref(),
-                        )?;
-                        if window.is_some_and(|w| w.step_hz.is_some()) {
-                            settings["scan_ultra_input"] = state.settings["ultra"].clone();
-                            settings["scan_ultra_source"] = json!("command_acknowledged");
-                        }
-                        if let Some(guard) = guard {
-                            guard.prepare(&result, &mut settings)?;
-                            guard.follow_up(self, actor, &sample, &mut settings).await;
-                        }
-                        let object = result.as_object_mut().expect("spectrum object");
-                        object.insert("settings".into(), settings);
-                        object.remove("kind");
-                        object.insert("id".into(), crate::new_id().into());
-                        object.insert("session_id".into(), self.stream.session_id.clone().into());
-                        object.insert("stream_id".into(), self.stream.id.clone().into());
-                        Ok(result)
-                    }
-                    _ => Err(DeviceError::Worker("Unexpected spectrum reply".into())),
-                }
-            }
-            Adapter::Native(Native::Receiver(actor)) => {
-                let worker = self.clone();
-                match actor
-                    .enqueue_guarded(
-                        cyclic_point.map_or(ArDv1Request::Poll, |point| {
-                            ArDv1Request::PollCyclicPoint { index: point.index }
-                        }),
-                        move || {
-                            worker
-                                .live()
-                                .map_err(|_| ori_instruments::InstrumentError::PolicyDenied)
-                        },
-                    )?
-                    .result()
-                    .await?
-                {
-                    ArDv1Reply::Observation(sample) => Ok(
-                        json!({"id":crate::new_id(),"session_id":self.stream.session_id,"stream_id":self.stream.id,"interval":value(&sample.interval)?,"frequency_hz":sample.frequency_hz,"mode":sample.mode,"level":sample.level,"level_unit":sample.level_unit,"squelch_open":sample.squelch_open,"decoded_mode":sample.decoded_mode,"metadata":sample.metadata}),
-                    ),
-                    _ => Err(DeviceError::Worker("Unexpected receiver reply".into())),
-                }
-            }
-        }
+        adapter
+            .poll(drivers::Poll {
+                worker: self,
+                window,
+                cyclic_point,
+                guard,
+            })
+            .await
     }
     async fn apply_tune(
         self: &Arc<Self>,
@@ -2181,41 +1958,15 @@ impl Worker {
         if !self.manual_tune_allowed() {
             return Err(DeviceError::Denied);
         }
-        let tuned = match adapter {
-            Adapter::Simulated(simulator) => {
-                if !stage.begin_io() {
-                    return Err(DeviceError::Denied);
-                }
-                let tuned = simulator.tune(frequency, mode.as_deref())?;
-                self.applied_revision.fetch_add(1, Ordering::AcqRel);
-                self.status.lock().map_err(|_| DeviceError::Closed)?.current = tuned.clone();
-                tuned
-            }
-            Adapter::Native(Native::Receiver(actor)) => {
-                let mode = mode
-                    .as_deref()
-                    .filter(|v| !v.is_empty())
-                    .map(str::parse::<ReceiverMode>)
-                    .transpose()?
-                    .or(actor.state().mode)
-                    .unwrap_or(ReceiverMode::Fm);
-                let request = actor.enqueue_checked(
-                    ArDv1Request::Tune {
-                        frequency_hz: frequency,
-                        mode,
-                    },
-                    self.actor_gate(gate.clone(), true, Some(stage)),
-                )?;
-                request.result().await?;
-                self.confirmed_tunes.fetch_add(1, Ordering::AcqRel);
-                self.snapshot().current
-            }
-            Adapter::Native(Native::Analyzer(_) | Native::RfExplorer(_)) => {
-                return Err(DeviceError::Worker(
-                    "Перестройка доступна только потоку receiver".into(),
-                ));
-            }
-        };
+        let tuned = adapter
+            .tune(drivers::Tune {
+                worker: self,
+                frequency,
+                mode,
+                gate: gate.clone(),
+                stage,
+            })
+            .await?;
         self.live()?;
         gate.check(Some(self))?;
         // Only an acknowledged tune is published. Evidence domains revalidate
@@ -2265,8 +2016,8 @@ impl Worker {
         self.stopping.store(true, Ordering::Release);
         self.tune_tasks.begin_close();
         let intent = self.instrument_cleanup_barrier().await;
-        if let Adapter::Native(native) = adapter {
-            let result = native.close().await;
+        {
+            let result = adapter.close().await;
             if let Some(released) = &self.released {
                 released.wait().await;
             }
@@ -2276,7 +2027,7 @@ impl Worker {
                         "{close_error} (could not archive the terminal device state: {archive_error})"
                     )));
                 }
-                if !matches!(native, Native::RfExplorer(_)) || self.released.is_none() {
+                if !matches!(self.native, Some(Native::RfExplorer(_))) || self.released.is_none() {
                     return Err(close_error);
                 }
                 // RF Explorer has no cleanup command or output state to restore.

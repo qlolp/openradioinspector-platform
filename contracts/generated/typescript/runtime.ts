@@ -32,6 +32,11 @@ export type ReceiverPanoramaLevelUnit = "s_meter_count";
 export type ScanPlanRevisionHardwareValidation = "not_run";
 export type SecurityStatusAccessScope = "operator" | "reader";
 export type SecurityStatusMode = "legacy_loopback" | "lan_tls";
+export type SensorDriverRole = "spectrum_analyzer" | "receiver" | "sensor";
+export type SensorDriverValidation = "synthetic" | "not_run" | "hardware";
+export type SensorDriverChannelKind = "spectrum" | "receiver_observation" | "scalar";
+export type SensorDriverConnectionKind = "internal" | "serial" | "network";
+export type SensorDriverSettingKind = "integer" | "number" | "boolean" | "text" | "object" | "list";
 export type SignalRecognitionState = "new" | "similar" | "changed";
 export interface AudioEvidenceInfo {
   artifact_id: string;
@@ -634,6 +639,74 @@ export interface SecurityStatus {
   mode: SecurityStatusMode;
   pairing_required: boolean;
   reader_pairing?: boolean;
+  [key: string]: unknown;
+}
+
+export interface SensorDriver {
+  additional_settings: boolean;
+  available: boolean;
+  capabilities: Array<string>;
+  channels: Array<SensorDriverChannel>;
+  connection: SensorDriverConnection;
+  description: string;
+  id: string;
+  links: Array<SensorDriverLink>;
+  max_instances?: Integer;
+  profiles: Array<string>;
+  role: SensorDriverRole;
+  settings: Array<SensorDriverSetting>;
+  simulated: boolean;
+  title: string;
+  unavailable_reason?: string;
+  unit: string;
+  validation: SensorDriverValidation;
+  [key: string]: unknown;
+}
+
+export interface SensorDriverCatalog {
+  drivers: Array<SensorDriver>;
+  max_instances: Integer;
+  schema_version: Integer;
+  [key: string]: unknown;
+}
+
+export interface SensorDriverChannel {
+  id: string;
+  kind: SensorDriverChannelKind;
+  quantity?: string;
+  title: string;
+  unit: string;
+  [key: string]: unknown;
+}
+
+export interface SensorDriverConnection {
+  allowed_baud?: Array<Integer>;
+  default_baud?: Integer;
+  kind: SensorDriverConnectionKind;
+  [key: string]: unknown;
+}
+
+export interface SensorDriverLink {
+  kind: string;
+  max_links: Integer;
+  target_roles: Array<string>;
+  title: string;
+  [key: string]: unknown;
+}
+
+export interface SensorDriverSetting {
+  default_boolean?: boolean;
+  default_number?: number;
+  default_text?: string;
+  integer_choices?: Array<Integer>;
+  key: string;
+  kind: SensorDriverSettingKind;
+  max?: number;
+  min?: number;
+  required: boolean;
+  text_choices?: Array<string>;
+  title: string;
+  unit?: string;
   [key: string]: unknown;
 }
 
@@ -3902,6 +3975,283 @@ const schemas = {...baselineSchemas, ...{
       }
     ]
   },
+  "SensorDriver": {
+    "properties": {
+      "additional_settings": {
+        "description": "When true the driver accepts keys beyond the listed settings; driver validation is authoritative.",
+        "type": "boolean"
+      },
+      "available": {
+        "type": "boolean"
+      },
+      "capabilities": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "channels": {
+        "items": {
+          "$ref": "#/components/schemas/SensorDriverChannel"
+        },
+        "type": "array"
+      },
+      "connection": {
+        "$ref": "#/components/schemas/SensorDriverConnection"
+      },
+      "description": {
+        "type": "string"
+      },
+      "id": {
+        "description": "Value of settings.adapter in a stream.",
+        "type": "string"
+      },
+      "links": {
+        "items": {
+          "$ref": "#/components/schemas/SensorDriverLink"
+        },
+        "type": "array"
+      },
+      "max_instances": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "profiles": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "role": {
+        "enum": [
+          "spectrum_analyzer",
+          "receiver",
+          "sensor"
+        ],
+        "type": "string"
+      },
+      "settings": {
+        "items": {
+          "$ref": "#/components/schemas/SensorDriverSetting"
+        },
+        "type": "array"
+      },
+      "simulated": {
+        "type": "boolean"
+      },
+      "title": {
+        "type": "string"
+      },
+      "unavailable_reason": {
+        "description": "Machine-readable reason, for example serial_disabled, live_serial_required or live_mode_required.",
+        "type": "string"
+      },
+      "unit": {
+        "description": "Value of level_unit in a stream.",
+        "type": "string"
+      },
+      "validation": {
+        "enum": [
+          "synthetic",
+          "not_run",
+          "hardware"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "description",
+      "role",
+      "unit",
+      "simulated",
+      "validation",
+      "connection",
+      "channels",
+      "settings",
+      "additional_settings",
+      "capabilities",
+      "profiles",
+      "links",
+      "available"
+    ],
+    "type": "object"
+  },
+  "SensorDriverCatalog": {
+    "properties": {
+      "drivers": {
+        "items": {
+          "$ref": "#/components/schemas/SensorDriver"
+        },
+        "type": "array"
+      },
+      "max_instances": {
+        "description": "Maximum number of concurrent workers on this node.",
+        "minimum": 0,
+        "type": "integer"
+      },
+      "schema_version": {
+        "minimum": 1,
+        "type": "integer"
+      }
+    },
+    "required": [
+      "schema_version",
+      "max_instances",
+      "drivers"
+    ],
+    "type": "object"
+  },
+  "SensorDriverChannel": {
+    "properties": {
+      "id": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "spectrum",
+          "receiver_observation",
+          "scalar"
+        ],
+        "type": "string"
+      },
+      "quantity": {
+        "type": "string"
+      },
+      "title": {
+        "type": "string"
+      },
+      "unit": {
+        "description": "Original unit reported by the device.",
+        "type": "string"
+      }
+    },
+    "required": [
+      "id",
+      "title",
+      "kind",
+      "unit"
+    ],
+    "type": "object"
+  },
+  "SensorDriverConnection": {
+    "properties": {
+      "allowed_baud": {
+        "items": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "default_baud": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "kind": {
+        "enum": [
+          "internal",
+          "serial",
+          "network"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "type": "object"
+  },
+  "SensorDriverLink": {
+    "properties": {
+      "kind": {
+        "type": "string"
+      },
+      "max_links": {
+        "minimum": 0,
+        "type": "integer"
+      },
+      "target_roles": {
+        "description": "Driver roles accepted as link targets.",
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "kind",
+      "title",
+      "target_roles",
+      "max_links"
+    ],
+    "type": "object"
+  },
+  "SensorDriverSetting": {
+    "properties": {
+      "default_boolean": {
+        "type": "boolean"
+      },
+      "default_number": {
+        "type": "number"
+      },
+      "default_text": {
+        "type": "string"
+      },
+      "integer_choices": {
+        "items": {
+          "minimum": 0,
+          "type": "integer"
+        },
+        "type": "array"
+      },
+      "key": {
+        "type": "string"
+      },
+      "kind": {
+        "enum": [
+          "integer",
+          "number",
+          "boolean",
+          "text",
+          "object",
+          "list"
+        ],
+        "type": "string"
+      },
+      "max": {
+        "type": "number"
+      },
+      "min": {
+        "type": "number"
+      },
+      "required": {
+        "type": "boolean"
+      },
+      "text_choices": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": {
+        "type": "string"
+      },
+      "unit": {
+        "type": "string"
+      }
+    },
+    "required": [
+      "key",
+      "title",
+      "kind",
+      "required"
+    ],
+    "type": "object"
+  },
   "SignalBandPlanEnvelope": {
     "allOf": [
       {
@@ -4335,6 +4685,18 @@ export const decodeScanPlanRevision = (value: JSONValue): ScanPlanRevision => wa
 export const encodeScanPlanRevision = (value: ScanPlanRevision): string => stringifyJSON(walk(schemas.ScanPlanRevision as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeSecurityStatus = (value: JSONValue): SecurityStatus => walk(schemas.SecurityStatus as unknown as Schema,value,false) as unknown as SecurityStatus;
 export const encodeSecurityStatus = (value: SecurityStatus): string => stringifyJSON(walk(schemas.SecurityStatus as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorDriver = (value: JSONValue): SensorDriver => walk(schemas.SensorDriver as unknown as Schema,value,false) as unknown as SensorDriver;
+export const encodeSensorDriver = (value: SensorDriver): string => stringifyJSON(walk(schemas.SensorDriver as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorDriverCatalog = (value: JSONValue): SensorDriverCatalog => walk(schemas.SensorDriverCatalog as unknown as Schema,value,false) as unknown as SensorDriverCatalog;
+export const encodeSensorDriverCatalog = (value: SensorDriverCatalog): string => stringifyJSON(walk(schemas.SensorDriverCatalog as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorDriverChannel = (value: JSONValue): SensorDriverChannel => walk(schemas.SensorDriverChannel as unknown as Schema,value,false) as unknown as SensorDriverChannel;
+export const encodeSensorDriverChannel = (value: SensorDriverChannel): string => stringifyJSON(walk(schemas.SensorDriverChannel as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorDriverConnection = (value: JSONValue): SensorDriverConnection => walk(schemas.SensorDriverConnection as unknown as Schema,value,false) as unknown as SensorDriverConnection;
+export const encodeSensorDriverConnection = (value: SensorDriverConnection): string => stringifyJSON(walk(schemas.SensorDriverConnection as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorDriverLink = (value: JSONValue): SensorDriverLink => walk(schemas.SensorDriverLink as unknown as Schema,value,false) as unknown as SensorDriverLink;
+export const encodeSensorDriverLink = (value: SensorDriverLink): string => stringifyJSON(walk(schemas.SensorDriverLink as unknown as Schema,value as unknown as JSONValue,true));
+export const decodeSensorDriverSetting = (value: JSONValue): SensorDriverSetting => walk(schemas.SensorDriverSetting as unknown as Schema,value,false) as unknown as SensorDriverSetting;
+export const encodeSensorDriverSetting = (value: SensorDriverSetting): string => stringifyJSON(walk(schemas.SensorDriverSetting as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeSignalBandReference = (value: JSONValue): SignalBandReference => walk(schemas.SignalBandReference as unknown as Schema,value,false) as unknown as SignalBandReference;
 export const encodeSignalBandReference = (value: SignalBandReference): string => stringifyJSON(walk(schemas.SignalBandReference as unknown as Schema,value as unknown as JSONValue,true));
 export const decodeSignalRecognition = (value: JSONValue): SignalRecognition => walk(schemas.SignalRecognition as unknown as Schema,value,false) as unknown as SignalRecognition;
@@ -5787,6 +6149,22 @@ export const runtimeOperations = [
     "method": "GET",
     "operation_id": "get_api_v1_security_status",
     "path": "/api/v1/security/status",
+    "path_parameters": [],
+    "query": [],
+    "request_features": []
+  },
+  {
+    "backends": [
+      "rust-candidate"
+    ],
+    "capabilities": [],
+    "features": [
+      "sensor_driver_registry"
+    ],
+    "max_request_bytes": null,
+    "method": "GET",
+    "operation_id": "get_api_v1_sensor_drivers",
+    "path": "/api/v1/sensor-drivers",
     "path_parameters": [],
     "query": [],
     "request_features": []
