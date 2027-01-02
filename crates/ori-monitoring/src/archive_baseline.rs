@@ -1464,6 +1464,11 @@ mod tests {
         for _ in 0..MAX_BASELINE_SWEEPS {
             reference.add(&[-90.0]).unwrap();
         }
-        assert!(reference.add(&[-90.0]).unwrap_err().contains("10001 свипов"));
+        assert!(
+            reference
+                .add(&[-90.0])
+                .unwrap_err()
+                .contains("10001 свипов")
+        );
     }
 }
