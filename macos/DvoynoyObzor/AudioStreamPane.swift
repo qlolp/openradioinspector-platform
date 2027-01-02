@@ -22,10 +22,12 @@ final class AudioStreamModel: ObservableObject {
     @Published private(set) var pending = false
     @Published private(set) var errorText: String?
     @Published private(set) var infoText: String?
+    @Published private(set) var available = false
     private var scope: Scope?
     private var client: PlatformClient?
     private var request: Task<Void, Never>?
     private var timeout: Task<Void, Never>?
+    private var availabilityTask: Task<Void, Never>?
     private var revision = 0
     private let timeoutNanoseconds: UInt64
     private let call: (PlatformClient, String, String, String) async throws -> AudioStreamOutcome
@@ -40,18 +42,35 @@ final class AudioStreamModel: ObservableObject {
         self.timeoutNanoseconds = timeoutNanoseconds
         self.call = call
     }
-    var canCall: Bool { scope != nil && client != nil }
+    var canCall: Bool { available && scope != nil && client != nil }
     func configure(client: PlatformClient?, scope: Scope?) {
         if self.scope != scope || self.client !== client { clear(); status = nil; sample = nil }
         self.client = client; self.scope = scope
+        available = false
+        availabilityTask?.cancel()
+        guard let client else { return }
+        availabilityTask = Task { [weak self] in
+            await self?.refreshAvailability(client: client)
+        }
+    }
+    private func refreshAvailability(client: PlatformClient) async {
+        do {
+            let features = try await client.workbenchFeatures()
+            guard !Task.isCancelled, self.client === client else { return }
+            available = features.contains("remote_audio_stream")
+        } catch {
+            guard !Task.isCancelled, self.client === client else { return }
+            available = false
+        }
     }
     func reset() { configure(client: nil, scope: nil) }
     func clear() {
-        revision += 1; request?.cancel(); timeout?.cancel(); request = nil; timeout = nil
+        revision += 1; request?.cancel(); timeout?.cancel(); availabilityTask?.cancel()
+        request = nil; timeout = nil; availabilityTask = nil
         pending = false; errorText = nil; infoText = nil
     }
     func perform(_ action: String) {
-        guard !pending, let client, let scope else { return }
+        guard canCall, !pending, let client, let scope else { return }
         clear()
         let current = revision
         pending = true
@@ -94,6 +113,10 @@ struct RemoteAudioStreamPane: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Сетевой режим RemoteMD: блоки PCM16LE поступают клиенту по мере того, как рекордер принимает отсчёты. Здесь — ограниченная выборка из открытой трансляции: подключение удерживается ответом сервера без Content-Length, после выборки клиент его отпускает. Панель не генерирует аудио и не пишет архив: поток — доставка, а не запись. Остановленный клиент теряет только собственную очередь (потери считаются).")
                     .font(.caption).foregroundStyle(.secondary)
+                if !model.available {
+                    Text("Трансляция недоступна: ядро не объявило remote_audio_stream.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 HStack {
                     Button("Пробная выборка потока") { model.perform("sample") }
                         .disabled(!model.canCall || model.pending)

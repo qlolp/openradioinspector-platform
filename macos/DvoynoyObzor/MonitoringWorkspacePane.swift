@@ -247,30 +247,35 @@ struct MonitoringWorkspacePane: View {
                         ForEach(workspace.receiverModes, id: \.self) { Text($0).tag($0) }
                     }.frame(width: 240).disabled(!workspace.canConfigure)
                     Button("Обновить аудиовходы ядра") { workspace.perform { await workspace.loadAudioInputs() } }
-                        .disabled(server.isEmpty || workspace.pending)
+                        .disabled(server.isEmpty || workspace.pending || !workspace.analogAudioInputsAvailable)
                 }
                 Text("AUTO и режимы AR-DV1 задаются явно; TETRA не входит в AUTO.").font(.caption).foregroundStyle(.secondary)
-                Toggle("Записывать аналоговый звук AR-DV1", isOn: $workspace.audioEnabled).disabled(!workspace.canConfigure)
-                if workspace.audioInputs["available"].bool != true {
-                    Text("Аудиовходы недоступны: \(workspace.audioInputs["reason"].text.isEmpty ? "список ещё не получен" : workspace.audioInputs["reason"].text)")
+                if !workspace.analogAudioInputsAvailable {
+                    Text("Аналоговый захват звука на этом узле недоступен (RC1 / host capture не объявлен). IQ по USB и непроверенные цифровые режимы тоже недоступны.")
                         .font(.caption).foregroundStyle(.secondary)
-                }
-                if workspace.audioEnabled {
-                    Picker("Аудиовход на сервере", selection: $workspace.selectedInput) {
-                        Text("Выберите вход явно").tag("")
-                        ForEach(Array(workspace.devices.enumerated()), id: \.offset) { _, device in
-                            Text("\(device["index"].scalar) · \(device["name"].text)").tag(device["index"].scalar)
-                        }
-                    }.disabled(!workspace.canConfigure)
-                    Toggle("Подтверждаю, что выбран аналоговый выход AR-DV1", isOn: $workspace.audioConfirmed)
-                        .disabled(!workspace.canConfigure || workspace.chosenDevice == nil)
+                } else {
+                    Toggle("Записывать аналоговый звук AR-DV1", isOn: $workspace.audioEnabled).disabled(!workspace.canConfigure)
+                    if workspace.audioInputs["available"].bool != true {
+                        Text("Аудиовходы недоступны: \(workspace.audioInputs["reason"].text.isEmpty ? "список ещё не получен" : workspace.audioInputs["reason"].text)")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    if workspace.audioEnabled {
+                        Picker("Аудиовход на сервере", selection: $workspace.selectedInput) {
+                            Text("Выберите вход явно").tag("")
+                            ForEach(Array(workspace.devices.enumerated()), id: \.offset) { _, device in
+                                Text("\(device["index"].scalar) · \(device["name"].text)").tag(device["index"].scalar)
+                            }
+                        }.disabled(!workspace.canConfigure)
+                        Toggle("Подтверждаю, что выбран аналоговый выход AR-DV1", isOn: $workspace.audioConfirmed)
+                            .disabled(!workspace.canConfigure || workspace.chosenDevice == nil)
+                    }
                 }
                 Button("Сохранить режим и аудиовход") {
-                    guard let body = workspace.configurationBody else { return }
+                    guard let body = workspace.configurationBodyHonest else { return }
                     workspace.perform { await workspace.saveConfiguration(body) }
                 }
-                    .disabled(!workspace.canSaveConfiguration)
-                if workspace.configurationDirty { Text("Есть несохранённые настройки; сохраните их перед постановкой на охрану.").font(.caption) }
+                    .disabled(!workspace.canSaveConfigurationHonest)
+                if workspace.configurationDirtyHonest { Text("Есть несохранённые настройки; сохраните их перед постановкой на охрану.").font(.caption) }
             }
         }
     }
@@ -611,7 +616,7 @@ struct MonitoringWorkspacePane: View {
         ["info": "Информация", "warning": "Внимание", "error": "Ошибка", "critical": "Критично"][value] ?? value
     }
     private func deliveryLabel(_ value: String) -> String {
-        ["disabled": "выключена", "pending": "в очереди", "retry": "ожидает повтора", "sending": "отправляется", "sent": "доставлено", "delivered": "доставлено", "failed": "ошибка", "exhausted": "попытки исчерпаны"][value] ?? (value.isEmpty ? "нет данных" : value)
+        ["disabled": "выключена", "pending": "в очереди", "retry": "повторяется", "sending": "отправляется", "sent": "доставлено", "delivered": "доставлено", "failed": "ошибка", "exhausted": "попытки исчерпаны"][value] ?? (value.isEmpty ? "нет данных" : value)
     }
 
     private var eventVerdictControls: some View {
@@ -931,7 +936,7 @@ struct MonitoringWorkspacePane: View {
             if analysis["audio"] != .null {
                 Text("Архивная фонограмма WAV: \(analysis["audio"]["filename"].text)").font(.caption)
                 HStack {
-                    Button("Воспроизвести WAV") { workspace.perform { await workspace.playAudio() } }.disabled(!workspace.canPlay)
+                    Button("Воспроизвести WAV") { workspace.perform { await workspace.playAudio() } }.disabled(!workspace.canPlayHonest)
                     Button("Стоп") { workspace.stopAudio() }.disabled(!workspace.hasPlayback && !workspace.audioLoading)
                     Text(workspace.audioNotice).font(.caption)
                 }

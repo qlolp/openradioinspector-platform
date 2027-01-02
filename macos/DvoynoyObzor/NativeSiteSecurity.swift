@@ -229,6 +229,8 @@ enum NativeWalkthroughTemplate {
 struct NativeDecodeCapabilities: Equatable, Sendable {
     let afEvidenceExport: Bool
     let verifiedReceiverReadback: Bool
+    let analogAudioInputs: Bool
+    let remoteAudioStream: Bool
     let advertisedDigitalStandards: [String]
     let cryptoDecryptionSupported: Bool = false
 
@@ -236,6 +238,8 @@ struct NativeDecodeCapabilities: Equatable, Sendable {
         let features = capabilities["features"]
         afEvidenceExport = features["audio_evidence_export"].bool == true
         verifiedReceiverReadback = features["ardv1_rx_readback"].bool == true
+        analogAudioInputs = features["analog_audio_inputs"].bool == true
+        remoteAudioStream = features["remote_audio_stream"].bool == true
         var standards: [String] = []
         if case .object(let dict) = features {
             let prefix = "digital_decoder_"
