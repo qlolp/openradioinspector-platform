@@ -697,11 +697,15 @@ impl DeviceManager {
         }
         // Preserve the legacy startup ordering for existing single/pair sessions.
         // Duty sources have independent permits and may finish preparing in any order.
-        let independent = session
-            .metadata
-            .as_ref()
-            .is_some_and(|m| m.contains_key("duty_plan"))
-            && admissions.len() == 3;
+        // Combinations built from the driver catalog opt in explicitly.
+        let metadata = session.metadata.as_ref();
+        let independent = (metadata.is_some_and(|m| m.contains_key("duty_plan"))
+            && admissions.len() == 3)
+            || metadata.is_some_and(|m| {
+                !m.contains_key("duty_plan")
+                    && m.get("sensor_kit")
+                        .is_some_and(|kit| kit["start"] == "parallel")
+            });
         let owned = self.clone();
         tokio::spawn(async move {
             use futures_util::{StreamExt, TryStreamExt};

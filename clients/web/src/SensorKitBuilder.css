@@ -1,0 +1,95 @@
+.kit-plain {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.kit-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 8px 12px;
+}
+.kit-toolbar .kit-field {
+  flex: 1 1 220px;
+}
+.kit-toolbar button,
+.kit-toolbar > span {
+  min-height: 38px;
+  align-content: center;
+}
+.kit-builder .driver-catalog-tools select {
+  max-width: 100%;
+}
+.kit-list {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 400px), 1fr));
+}
+.kit-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 160px), 1fr));
+  gap: 10px 12px;
+  margin: 10px 0;
+}
+.kit-field {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  min-width: 0;
+  margin: 0;
+}
+.kit-field.wide {
+  grid-column: 1 / -1;
+}
+.kit-field [aria-invalid='true'] {
+  border-color: var(--danger);
+}
+.kit-field small.warning-text {
+  color: var(--warn);
+}
+.kit-builder small.error-text {
+  color: var(--danger);
+}
+.kit-issues {
+  display: grid;
+  gap: 4px;
+}
+.kit-links {
+  min-width: 0;
+  margin: 10px 0 0;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.kit-links .check {
+  margin: 6px 0;
+}
+.kit-actions {
+  margin: 12px 0;
+}
+.kit-builder .driver-card-head button {
+  padding: 5px 10px;
+  font-size: 12px;
+}
+.kit-run > .driver-card-head h3 {
+  margin: 0;
+}
+.kit-state {
+  color: var(--muted);
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+.kit-state.running,
+.kit-state.ready {
+  color: var(--signal);
+}
+.kit-state.starting,
+.kit-state.connecting,
+.kit-state.degraded {
+  color: var(--warn);
+}
+.kit-state.error {
+  color: var(--danger);
+}
+.kit-list {
+  margin-top: 12px;
+}
