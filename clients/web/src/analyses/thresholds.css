@@ -1,0 +1,48 @@
+.analytics-inline-form label.threshold-mask {
+  flex: 1 1 100%;
+}
+.threshold-plot {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 8px 0 12px;
+  font-size: 12px;
+}
+.threshold-plot > svg {
+  width: 100%;
+  height: 220px;
+  border: 1px solid var(--line);
+}
+.threshold-plot polyline,
+.threshold-plot line {
+  fill: none;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.threshold-axis {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  text-align: right;
+}
+.threshold-range {
+  grid-column: 2;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+.threshold-plot figcaption {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.threshold-plot figcaption span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.threshold-regions th,
+.threshold-regions td {
+  padding: 6px 4px;
+}
