@@ -1,9 +1,15 @@
 import SwiftUI
 import SpektrKomandy
 
-private struct NativeMonitoringConnection: Equatable {
+struct NativeMonitoringConnection: Equatable {
     let server: PlatformExactID
     let client: ObjectIdentifier?
+
+    @MainActor init(_ model: RemoteDualModel) {
+        let client = model.operatorClient
+        server = PlatformExactID(client == nil ? "" : model.serverURL)
+        self.client = client.map(ObjectIdentifier.init)
+    }
 }
 
 /// Root-owned tasks continue while pages and inspectors come and go.
@@ -14,11 +20,13 @@ struct NativeMonitoringLifecycle: View {
     @State private var sessionFollow = MonitoringProjectSessionFollowState()
 
     private var endpoint: String { model.operatorClient == nil ? "" : model.serverURL }
-    private var connection: NativeMonitoringConnection {
-        .init(server: PlatformExactID(endpoint), client: model.operatorClient.map(ObjectIdentifier.init))
-    }
 
-    @MainActor static func loadWorkspace(model: RemoteDualModel, workspace: MonitoringWorkspaceModel) async {
+    @MainActor static func loadWorkspace(model: RemoteDualModel, workspace: MonitoringWorkspaceModel,
+                                         scheduledFor scheduled: NativeMonitoringConnection? = nil) async {
+        // Another task may connect between rendering and this task's start. Leave that
+        // connection to its own task: SwiftUI cancels this one when the id changes, and
+        // the replacement would skip loading while this request is still pending.
+        if let scheduled, scheduled != NativeMonitoringConnection(model) { return }
         let client = model.operatorClient
         workspace.configure(client == nil ? "" : model.serverURL, client: client)
         guard client != nil else { return }
@@ -30,9 +38,10 @@ struct NativeMonitoringLifecycle: View {
     }
 
     var body: some View {
+        let connection = NativeMonitoringConnection(model)
         Color.clear.frame(width: 0, height: 0).accessibilityHidden(true)
             .task(id: connection) {
-                await Self.loadWorkspace(model: model, workspace: workspace)
+                await Self.loadWorkspace(model: model, workspace: workspace, scheduledFor: connection)
             }
             .task(id: [PlatformExactID(endpoint), PlatformExactID(workspace.selected)]) {
                 let server = endpoint, project = workspace.selected

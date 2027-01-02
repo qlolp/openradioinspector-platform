@@ -291,6 +291,37 @@ final class NativeNodeConnectionTests: XCTestCase {
         XCTAssertTrue(remote.current.isEmpty)
     }
 
+    @MainActor func testLifecycleTaskScheduledBeforeConnectLeavesLoadingToItsReplacement() async throws {
+        let lock = NSLock(); var projectLoads = 0
+        let transport = session { stub in
+            switch stub.request.url!.path {
+            case "/api/v1/monitoring-projects":
+                lock.withLock { projectLoads += 1 }
+                try stub.reply(["items": [["id": "p"]]])
+            case "/api/v1/monitoring-projects/p/status":
+                try stub.reply(["project": ["id": "p", "state": "draft"]])
+            case "/api/v1/sessions": try stub.reply([])
+            default: try stub.reply([:])
+            }
+        }
+        let remote = RemoteDualModel(); remote.serverURL = server
+        let workspace = MonitoringWorkspaceModel()
+        defer { remote.disconnect(); workspace.configure("", client: nil) }
+        let stale = NativeMonitoringConnection(remote)
+        remote.connect(startPolling: false, using: try PlatformClient(baseURL: server, session: transport))
+        let current = NativeMonitoringConnection(remote)
+        XCTAssertNotEqual(stale, current)
+
+        // SwiftUI cancels this task once it observes the new id, so any load started here is lost.
+        await NativeMonitoringLifecycle.loadWorkspace(model: remote, workspace: workspace, scheduledFor: stale)
+        XCTAssertEqual(lock.withLock { projectLoads }, 0, "A task keyed to the disconnected state must not load")
+        XCTAssertEqual(workspace.selected, "")
+        await NativeMonitoringLifecycle.loadWorkspace(model: remote, workspace: workspace, scheduledFor: current)
+        XCTAssertEqual(workspace.selected, "p")
+        XCTAssertEqual(workspace.project["id"].text, "p")
+        XCTAssertEqual(lock.withLock { projectLoads }, 1)
+    }
+
     @MainActor func testWorkspaceLoadingNeverEnumeratesAudioUntilExplicitInputAction() async throws {
         let lock = NSLock(); var paths: [String] = []
         let urlSession = session { stub in
