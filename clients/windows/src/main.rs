@@ -475,6 +475,27 @@ mod desktop {
         webbrowser::open(&url)
             .map_err(|_| "Could not open the core in the default browser".to_owned())
     }
+    #[tauri::command]
+    async fn open_operator_guide(app: tauri::AppHandle) -> Result<(), String> {
+        let path = app
+            .path()
+            .resource_dir()
+            .map_err(|_| "Installed runtime unavailable")?
+            .join("runtime")
+            .join("operator-guide")
+            .join("index.html");
+        if !path.is_file() {
+            return Err(
+                "Offline operator guide is not installed in this package. Copy runtime/operator-guide from the release bundle."
+                    .into(),
+            );
+        }
+        let mut url = url::Url::from_file_path(&path)
+            .map_err(|_| "Could not build a file URL for the operator guide")?;
+        url.set_fragment(Some("first-duty"));
+        webbrowser::open(url.as_str())
+            .map_err(|_| "Could not open the offline operator guide".to_owned())
+    }
     pub fn run() {
         tauri::Builder::default()
             .manage(State::default())
@@ -489,7 +510,8 @@ mod desktop {
                 start_events,
                 stop_events,
                 ack_event,
-                open_legacy
+                open_legacy,
+                open_operator_guide
             ])
             .setup(|app| {
                 WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))

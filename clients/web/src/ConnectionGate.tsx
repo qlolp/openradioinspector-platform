@@ -6,6 +6,7 @@ import { ApiError } from './api';
 import { Panel } from './components';
 import { isLegacyLoopback, securityStatus, type SecurityStatus } from './security';
 import { remember, save } from './useDesk';
+import { deviceErrorHint, looksLikeDeviceFailure } from './device-errors';
 import type { Connection } from './transport';
 
 type Phase = 'node' | 'checking' | 'pair' | 'legacy' | 'ready' | 'error';
@@ -116,6 +117,10 @@ export function ConnectionGate({ transport }: { transport: Connection }) {
       if (mounted.current) setBusy(false);
     }
   }
+  async function openGuide() {
+    if (!transport.openOperatorGuide) throw Error('Offline operator guide is unavailable');
+    await transport.openOperatorGuide();
+  }
   if (phase === 'ready' && !settings && legacyEntry)
     return (
       <main className="connection-page">
@@ -152,6 +157,22 @@ export function ConnectionGate({ transport }: { transport: Connection }) {
             : t('SAME ORIGIN · SECURE HTTPONLY COOKIE')
         }
       >
+        <section className="guide-cta" data-testid="operator-guide-cta">
+          <p>
+            {t(
+              'Before the first duty, open the offline operator guide for ports, short ranges, and the first archived measurement.',
+            )}
+          </p>
+          <button
+            type="button"
+            className="primary"
+            data-testid="open-operator-guide"
+            disabled={busy}
+            onClick={() => void execute(openGuide)}
+          >
+            {t('Open offline operator guide')}
+          </button>
+        </section>
         {phase === 'node' && transport.localNode && (
           <section>
             <h3>{t('Local Windows node')}</h3>
@@ -402,9 +423,10 @@ export function ConnectionGate({ transport }: { transport: Connection }) {
           </div>
         )}
         {error && (
-          <p role="alert" className="callout error-text">
-            {t(error)}
-          </p>
+          <div role="alert" className="callout error-text" data-testid="connection-error">
+            <p>{t(error)}</p>
+            {looksLikeDeviceFailure(error) && <p>{t(deviceErrorHint(error))}</p>}
+          </div>
         )}
         {phase === 'error' && (
           <button
@@ -431,6 +453,15 @@ export function ConnectionGate({ transport }: { transport: Connection }) {
           </button>
         )}
         {!transport.native && <a href="/">{t('Open legacy UI')}</a>}
+        <button
+          type="button"
+          className="text-button"
+          data-testid="open-operator-guide-footer"
+          disabled={busy}
+          onClick={() => void execute(openGuide)}
+        >
+          {t('Open offline operator guide')}
+        </button>
         {busy && <p role="status">{t('Executing · waiting for core acknowledgment')}</p>}
       </Panel>
     </main>

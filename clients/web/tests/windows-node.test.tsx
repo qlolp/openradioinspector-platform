@@ -32,6 +32,7 @@ function transport(mode: 'lan_tls' | 'legacy_loopback') {
     native: true,
     connect: vi.fn(async () => {}),
     localNode: vi.fn(async () => {}),
+    openOperatorGuide: vi.fn(async () => {}),
     request: vi.fn(async () => ({
       contract: 'openradioinspector-platform',
       contract_version: 1,
@@ -39,6 +40,14 @@ function transport(mode: 'lan_tls' | 'legacy_loopback') {
     })),
   };
 }
+
+it('offers the offline operator guide CTA on the first connection screen', async () => {
+  const native = transport('legacy_loopback');
+  await act(() => root.render(createElement(ConnectionGate, { transport: native })));
+  expect(element.querySelector('[data-testid="operator-guide-cta"]')).toBeTruthy();
+  await act(() => button('Open offline operator guide').click());
+  expect(native.openOperatorGuide).toHaveBeenCalled();
+});
 
 it('starts the bundled node on explicit local selection and stops it only on operator shutdown', async () => {
   const native = transport('legacy_loopback');
