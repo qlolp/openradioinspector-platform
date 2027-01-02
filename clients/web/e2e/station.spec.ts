@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './drained-routes';
 import { writeFile } from 'node:fs/promises';
 import { openDesk } from './helpers';
 import { disarmOwnedSyntheticGuard } from './guard-cleanup';

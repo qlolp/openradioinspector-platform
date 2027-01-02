@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './drained-routes';
 import {
   fineScan,
   guardEvent,
@@ -12,12 +12,6 @@ const envelope = (data: unknown) => ({
   contract: 'openradioinspector-platform',
   contract_version: 1,
   data,
-});
-
-// The page keeps polling through these routes. Let in-flight handlers finish
-// before teardown disposes of the responses they fetched.
-test.afterEach(async ({ page }) => {
-  await page.unrouteAll({ behavior: 'wait' });
 });
 
 test('shows ZS407 event frequencies and fine-scan evidence from the archive', async ({ page }) => {

@@ -1,7 +1,7 @@
 import { openDesk, acceptLegacyCore } from './helpers';
 import { hardwareIdentityForRealGLTests } from './graphics-fixture.mjs';
 import { disarmOwnedSyntheticGuard } from './guard-cleanup';
-import { expect, test } from '@playwright/test';
+import { expect, test } from './drained-routes';
 
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ori-modern-locale', 'en'));

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './drained-routes';
 import { createHash } from 'node:crypto';
 import { originalJSON, parseWire, sweepValue } from '../src/wire';
 import type { JSONObject } from '../../../contracts/generated/typescript/index.ts';
