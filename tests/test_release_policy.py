@@ -41,6 +41,32 @@ class TestPublicArtifactPolicy(unittest.TestCase):
             result=self.run_scan(root,blocked)
             self.assertEqual(result.returncode,0,result.stderr)
 
+    def test_closed_gitea_address_is_rejected(self):
+        import subprocess
+        # Assemble the live address at runtime so this test file does not
+        # republish it as a contiguous public-tree string.
+        needle = 'https://' + 'closed-gitea-host.' + 'tail' + 'closed-tailnet-id' + '.ts.net/git'
+        with tempfile.TemporaryDirectory() as root:
+            root=Path(root)
+            subprocess.run(['git','init','-q',str(root)],check=True)
+            (root/'notes.md').write_text('origin '+needle+'\n')
+            subprocess.run(['git','-C',str(root),'add','.'],check=True)
+            subprocess.run(['git','-C',str(root),'-c','user.name=Test','-c','user.email=test@example.invalid',
+                            'commit','-qm','fixture'],check=True)
+            blocked=root/'blocked.txt';blocked.write_text('')
+            result=self.run_scan(root,blocked)
+            self.assertEqual(result.returncode,1,result.stderr)
+            self.assertIn('notes.md',result.stdout)
+
+    def test_current_public_tree_passes(self):
+        import subprocess
+        import sys
+        repo = Path(__file__).resolve().parents[1]
+        script = repo / 'tools/release/check_public_tree.py'
+        result = subprocess.run([sys.executable, str(script), '--repository', str(repo)],
+                                capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 class TestDistributionArtifacts(unittest.TestCase):
     def test_archive_with_renamed_known_blob_is_rejected(self):

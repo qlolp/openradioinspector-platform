@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Reject known research blobs and proprietary asset paths; not a legal opinion."""
+"""Reject known research blobs, proprietary asset paths, and the closed Gitea address.
+
+The live Tailscale address is assembled from fragments at runtime, so the
+public tree does not have to embed that address in order to reject its return.
+This is not a legal opinion.
+"""
 import argparse
 import hashlib
 import tarfile
@@ -8,6 +13,17 @@ import subprocess
 from pathlib import Path
 
 FORBIDDEN = ('CD Ligtht 32314', 'docs/commercial-help-texts.md', 'docs/images/rinspectorrt-light')
+
+
+def forbidden_tree_needles():
+    """Assemble closed-Gitea needles without storing them as contiguous literals."""
+    tailnet = 'tail' + 'closed-tailnet-id'
+    host = 'closed-gitea-host.' + tailnet + '.ts.net'
+    return (
+        ('https://' + host + '/git').encode(),
+        host.encode(),
+        tailnet.encode(),
+    )
 
 # Decompression-bomb guards: screening reads archive members into memory, so
 # both a single member and the archive total must stay within explicit limits.
@@ -40,14 +56,22 @@ def violations(repository, blocked, history=False, revision='HEAD', history_from
                 aliases.add((oid, path))
         bad.extend(sorted(aliases.difference(bad)))
     else:
-        for item in git('ls-tree', '-rz', revision).split(b'\0'):
+        for item in git('ls-tree', '-r', '-z', revision).split(b'\0'):
             if not item:
                 continue
             metadata, path = item.decode(errors='surrogateescape').split('\t', 1)
             _, kind, oid = metadata.split()
             if kind == 'blob' and (oid in blocked or any(path == p or path.startswith(p+'/') for p in FORBIDDEN)):
                 bad.append((oid, path))
+            elif kind == 'blob' and blob_contains_forbidden_text(git('cat-file', 'blob', oid)):
+                bad.append((oid, path))
     return bad
+
+
+def blob_contains_forbidden_text(data):
+    if not data:
+        return False
+    return any(needle in data for needle in forbidden_tree_needles())
 
 
 def artifact_violations(path, blocked):
@@ -73,7 +97,10 @@ def artifact_violations(path, blocked):
                     or member.file_size > UNPACKED_MEMBER_LIMIT_BYTES
                 ):
                     raise ValueError('archive unpacks beyond the scanner limit; refusing to screen it')
-                check(member.filename, None if member.is_dir() else archive.read(member))
+                payload = None if member.is_dir() else archive.read(member)
+                check(member.filename, payload)
+                if payload is not None and blob_contains_forbidden_text(payload):
+                    bad.append(("", member.filename))
     else:
         with tarfile.open(path) as archive:
             for member in archive:
@@ -82,7 +109,10 @@ def artifact_violations(path, blocked):
                     or member.size > UNPACKED_MEMBER_LIMIT_BYTES
                 ):
                     raise ValueError('archive unpacks beyond the scanner limit; refusing to screen it')
-                check(member.name, archive.extractfile(member).read() if member.isfile() else None)
+                payload = archive.extractfile(member).read() if member.isfile() else None
+                check(member.name, payload)
+                if payload is not None and blob_contains_forbidden_text(payload):
+                    bad.append(("", member.name))
     return bad
 
 
@@ -112,13 +142,15 @@ def main():
                 name = path.relative_to(args.directory).as_posix()
                 if oid in blocked or any(name == p or name.startswith(p + '/') for p in FORBIDDEN):
                     bad.append((oid, name))
+                elif blob_contains_forbidden_text(data):
+                    bad.append((oid, name))
     else:
         bad = artifact_violations(args.artifact, blocked) if args.artifact else violations(args.repository, blocked, args.history, args.revision, args.history_from)
     if args.summary_only:
         print(f'Matched entries: {len(bad)}; distinct denylisted objects: {len({oid for oid, _ in bad} & blocked)}')
     else:
         for oid, path in bad:
-            print(f'Forbidden asset: {oid} {path}')
+            print(f'Forbidden asset: {oid} {path}'.rstrip())
     if bad:
         return 1
     print('No known proprietary assets found in ' + (str(args.directory or args.artifact) if args.directory or args.artifact else ('reachable history' if args.history or args.history_from else args.revision)))

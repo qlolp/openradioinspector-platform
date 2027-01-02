@@ -20,14 +20,30 @@ import {
   type Zs407RuleKind,
   type Zs407SiteRule,
 } from './zs407';
+import { Zs407DetailHint, Zs407DetailPanel, zs407KindLabel } from './Zs407Detail';
+import { zs407DetailEligible } from './zs407-detail';
+import { useZs407Watch, type Zs407Watch } from './useZs407Watch';
+import { zs407Pending, zs407PrioritySupported, zs407Scope } from './zs407-guard';
+import {
+  Zs407GuardJournal,
+  Zs407GuardLive,
+  Zs407PriorityField,
+  zs407Notice,
+  zs407PendingText,
+} from './Zs407Guard';
 
 export function Zs407Receive({ desk }: { desk: Desk }) {
   const [open, setOpen] = useState(false);
+  const [freshId, setFreshId] = useState<string>();
   const features = desk.capabilities?.features;
-  if (features?.explicit_serial_adapters !== true || features.tinysa_zs407_receive !== true)
-    return null;
+  const supported =
+    features?.explicit_serial_adapters === true && features.tinysa_zs407_receive === true;
   const sessions = desk.sessions.filter(isZs407Session);
   const running = sessions.find((s) => s.state === 'running');
+  const guarded = sessions.find((s) => s.state === 'running' && isZs407GuardSession(s));
+  const watch = useZs407Watch(desk.api, supported ? guarded : undefined, freshId, zs407Notice);
+  if (!supported) return null;
+  const pending = watch.episodes.filter(zs407Pending).length;
   return (
     <>
       <button
@@ -37,12 +53,15 @@ export function Zs407Receive({ desk }: { desk: Desk }) {
         onClick={() => setOpen(true)}
       >
         {running ? t('ZS407 · open session') : t('ZS407 receive')}
+        {pending > 0 && ` · ${zs407PendingText(pending)}`}
       </button>
       {open && (
         <ReceiveDialog
           desk={desk}
           sessions={sessions}
-          initial={running?.id ?? ''}
+          initial={running?.id ?? (pending > 0 ? watch.sessionId : undefined) ?? ''}
+          watch={watch}
+          onStarted={setFreshId}
           close={() => setOpen(false)}
         />
       )}
@@ -54,11 +73,15 @@ function ReceiveDialog({
   desk,
   sessions,
   initial,
+  watch,
+  onStarted,
   close,
 }: {
   desk: Desk;
   sessions: Session[];
   initial: string;
+  watch: Zs407Watch;
+  onStarted: (id: string) => void;
   close: () => void;
 }) {
   const guardSupported =
@@ -138,10 +161,14 @@ function ReceiveDialog({
 
   const blocked = desk.busy || !desk.connected;
   const graceful = desk.capabilities?.features.graceful_device_stop === true;
+  const guardRequest =
+    guardForm.siteEnabled && zs407PrioritySupported(guardForm)
+      ? guardForm
+      : { ...guardForm, priorityHz: undefined };
   let problem = '';
   try {
     if (wizardMode === 'single') zs407Session(form);
-    else zs407GuardSession(guardForm);
+    else zs407GuardSession(guardRequest);
   } catch (e) {
     problem = message(e);
   }
@@ -156,14 +183,16 @@ function ReceiveDialog({
     await desk.run(
       wizardMode === 'guard' ? 'Start ZS407 Guard' : 'Start ZS407 reception',
       async () => {
-        const request = wizardMode === 'guard' ? zs407GuardSession(guardForm) : zs407Session(form);
+        const request =
+          wizardMode === 'guard' ? zs407GuardSession(guardRequest) : zs407Session(form);
         try {
           const saved = await desk.api.post<Session>('/sessions', request);
           const source = request.streams[0],
             actual = saved.streams[0];
           const settingsMatch =
             wizardMode === 'guard'
-              ? isZs407GuardSession(saved)
+              ? isZs407GuardSession(saved) &&
+                zs407Scope(saved).priorityHz === guardRequest.priorityHz
               : ['start_hz', 'stop_hz', 'points', 'rbw_hz'].every(
                   (k) => actual.settings[k] === (source.settings as Record<string, unknown>)[k],
                 );
@@ -174,6 +203,7 @@ function ReceiveDialog({
             !settingsMatch
           )
             throw Error('Source evidence mismatch');
+          onStarted(saved.id);
           setCreated(saved);
           choose(saved.id);
           const path = '/sessions/' + encodePathSegment(saved.id);
@@ -313,7 +343,7 @@ function ReceiveDialog({
       </label>
       {session ? (
         <>
-          <Readings key={session.id + '/' + revision} desk={desk} session={session} />
+          <Readings key={session.id + '/' + revision} desk={desk} session={session} watch={watch} />
           {session.state === 'running' && (
             <button type="button" disabled={blocked || !graceful} onClick={() => void stop()}>
               {t('Stop ZS407 reception')}
@@ -683,6 +713,14 @@ function ReceiveDialog({
                 )}
               </div>
             )}
+            {guardForm.siteEnabled && desk.capabilities?.features.tinysa_zs407_monitor === true && (
+              <Zs407PriorityField
+                form={guardForm}
+                onChange={(priorityHz) => setGuardForm((p) => ({ ...p, priorityHz }))}
+              />
+            )}
+            {desk.capabilities?.features.tinysa_zs407_detail === true &&
+              zs407DetailEligible(guardForm) && <Zs407DetailHint />}
             {guardForm.analyzerPort && problem && (
               <p className="error-text" role="alert">
                 {t(problem)}
@@ -716,7 +754,7 @@ function ReceiveDialog({
   );
 }
 
-function Readings({ desk, session }: { desk: Desk; session: Session }) {
+function Readings({ desk, session, watch }: { desk: Desk; session: Session; watch: Zs407Watch }) {
   const stream = session.streams[0];
   const isGuard = isZs407GuardSession(session);
   const path = '/sessions/' + encodePathSegment(session.id);
@@ -733,20 +771,20 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
     ? undefined
     : statuses?.value?.find((w) => w.stream_id === stream.id && w.session_id === session.id);
   const sweeps = data?.value ?? [];
-  const source = isGuard ? sweeps[0] : sweeps.at(-1);
+  // The archive returns the latest sweeps in chronological order.
+  const source = sweeps.at(-1);
+  const trusted = (s: Sweep) =>
+    s.session_id === session.id &&
+    s.stream_id === stream.id &&
+    s.level_unit === 'dBm' &&
+    s.settings?.receive_profile === ZS407_RECEIVE &&
+    s.settings.adapter === 'tinysa-serial' &&
+    s.settings.simulated === false;
   let plot: DisplaySweep | undefined,
     error = statuses?.error || data?.error || worker?.last_error;
   if (source && !data?.error) {
     try {
-      if (
-        source.session_id !== session.id ||
-        source.stream_id !== stream.id ||
-        source.level_unit !== 'dBm' ||
-        source.settings?.receive_profile !== ZS407_RECEIVE ||
-        source.settings.adapter !== 'tinysa-serial' ||
-        source.settings.simulated !== false
-      )
-        throw Error('Source evidence mismatch');
+      if (!trusted(source)) throw Error('Source evidence mismatch');
       plot = decimate(source);
     } catch (e) {
       error = message(e);
@@ -755,16 +793,20 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
   const waterfallRows = useMemo(() => {
     if (!isGuard || sweeps.length < 2) return [];
     const rows: DisplaySweep[] = [];
-    for (let i = sweeps.length - 1; i >= 0; i--) {
-      const prepared = prepareSweep(sweeps[i]);
+    for (const s of sweeps) {
+      const prepared = prepareSweep(s);
       if (prepared.sweep) rows.push(prepared.sweep);
     }
     return rows;
   }, [isGuard, sweeps]);
 
+  const verified = useMemo(
+    () => (isGuard && source && trusted(source) ? sweeps.filter(trusted) : []),
+    [isGuard, sweeps, source],
+  );
   const guardStatus = useMemo(
-    () => (isGuard ? extractZs407GuardStatus(source, session) : null),
-    [isGuard, source, session],
+    () => (isGuard ? extractZs407GuardStatus(source, session, verified.slice(0, -1)) : null),
+    [isGuard, source, session, verified],
   );
   const survey = stream.settings.zs407_survey as
     { start_hz?: number; stop_hz?: number } | undefined;
@@ -810,10 +852,10 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           )}
           {guardStatus.recentEvents.length > 0 && (
             <div className="zs407-guard-events">
-              {guardStatus.recentEvents.map((ev) => (
-                <span key={ev.id} className="change-chip chip-new mono">
+              {guardStatus.recentEvents.map((ev, i) => (
+                <span key={`${i}/${ev.id}`} className="change-chip chip-new mono">
                   ⚡ {ev.rule ? `${ev.rule}: ` : ''}
-                  {titleCase(ev.kind)}
+                  {zs407KindLabel(ev.kind)}
                   {ev.frequencyHz != null ? ` @ ${hz(ev.frequencyHz)}` : ''}
                   {ev.levelDbm != null ? ` (${localNumber(ev.levelDbm, 1)} dBm)` : ''}
                 </span>
@@ -822,6 +864,10 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           )}
         </div>
       )}
+      {isGuard && (
+        <Zs407GuardLive api={desk.api} session={session} sweeps={verified} watch={watch} />
+      )}
+      {isGuard && <Zs407DetailPanel sweeps={verified} />}
       {error && (
         <p role="alert" className="error-text">
           {t(error)}
@@ -850,6 +896,7 @@ function Readings({ desk, session }: { desk: Desk; session: Session }) {
           />
         </>
       )}
+      {isGuard && <Zs407GuardJournal api={desk.api} session={session} />}
     </>
   );
 }

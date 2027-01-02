@@ -48,6 +48,7 @@ jobs:
           ORI_AZURE_SIGNING_ENDPOINT: ${{ vars.AZURE_SIGNING_ENDPOINT }}
           ORI_AZURE_SIGNING_ACCOUNT: ${{ vars.AZURE_SIGNING_ACCOUNT }}
           ORI_AZURE_SIGNING_PROFILE: ${{ vars.AZURE_SIGNING_PROFILE }}
+          ORI_GITEA_SITE: ${{ secrets.ORI_GITEA_SITE }}
         run: |
           import base64, os, re, subprocess, sys, tempfile
           from pathlib import Path
@@ -63,7 +64,10 @@ jobs:
               raise SystemExit("Select a supported platform, signing mode and the current main SHA")
           server = os.environ["SERVER"].rstrip("/")
           repo = os.environ["REPOSITORY"]
-          if server != "https://gitea.example.invalid/git" or repo != "evgeny/openradioinspector-migration-pilot":
+          expected = os.environ.get("ORI_GITEA_SITE", "").rstrip("/")
+          if not expected:
+              raise SystemExit("ORI_GITEA_SITE secret is required")
+          if server != expected or repo != "evgeny/openradioinspector-migration-pilot":
               raise SystemExit("Unexpected source repository")
           url = f"{server}/{repo}.git"
           private = Path(os.environ["ORI_CI_REPORTS"])
