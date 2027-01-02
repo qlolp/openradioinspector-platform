@@ -212,3 +212,15 @@ it('rejects invalid input locally and shows server errors', async () => {
   await submit();
   expect(alert()).toBe('Нужны хотя бы 3 точки');
 });
+
+it('plots every bin when all of them share one frequency', async () => {
+  const result = oracle('sweep_threshold/basic') as object;
+  request.mockResolvedValue(envelope({ ...result, frequencies_hz: [100, 100, 100, 100] }));
+  await mount();
+  await click('Adaptive threshold');
+  await submit();
+  const points = element.querySelector('polyline')!.getAttribute('points')!.split(' ');
+  expect(points.map((point) => point.split(',')[0])).toEqual(['0.0', '266.7', '533.3', '800.0']);
+  expect(new Set(points.map((point) => point.split(',')[1])).size).toBe(4);
+  expect(text()).toContain('Bin 4 of 4');
+});

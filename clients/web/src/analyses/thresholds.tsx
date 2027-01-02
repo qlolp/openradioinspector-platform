@@ -43,6 +43,9 @@ const tr = translator({
   'Non-normative example −80 dBm': 'Ненормативный пример −80 dBm',
   'Save mask': 'Сохранить маску',
   'Sweep {id}': 'Свип {id}',
+  'Bin {n} of {total}': 'Отсчёт {n} из {total}',
+  'All bins share one frequency, so the plot shows them in recorded order.':
+    'У всех отсчётов одна частота, поэтому график показывает их в порядке записи.',
   'Sweep and thresholds': 'Свип и пороги',
   'Measured level': 'Измеренный уровень',
   'Local median': 'Локальная медиана',
@@ -164,7 +167,12 @@ function Plot({ source, traces }: { source: Source; traces: Trace[] }) {
     high += 1;
   }
   const span = grid[grid.length - 1] - grid[0];
-  const x = (i: number) => (span > 0 ? ((grid[i] - grid[0]) / span) * W : W / 2);
+  const byIndex = span <= 0 && grid.length > 1;
+  const x = (i: number) => (span > 0 ? (grid[i] - grid[0]) / span : i / (grid.length - 1)) * W;
+  const points = (levels: number[]) =>
+    levels.length === 1
+      ? `0,${y(levels[0])} ${W},${y(levels[0])}`
+      : levels.map((level, i) => `${x(i).toFixed(1)},${y(level).toFixed(1)}`).join(' ');
   const y = (level: number) => H - 4 - ((level / 2 - low / 2) / (high / 2 - low / 2)) * (H - 8);
   return (
     <figure className="threshold-plot">
@@ -182,21 +190,30 @@ function Plot({ source, traces }: { source: Source; traces: Trace[] }) {
         {all.map((trace) => (
           <polyline
             key={trace.label}
-            points={
-              span > 0
-                ? trace.levels
-                    .map((level, i) => `${x(i).toFixed(1)},${y(level).toFixed(1)}`)
-                    .join(' ')
-                : `0,${y(trace.levels[0])} ${W},${y(trace.levels[0])}`
-            }
+            points={points(trace.levels)}
             style={{ stroke: trace.color, strokeDasharray: trace.dash }}
           />
         ))}
       </svg>
       <div className="threshold-range muted mono">
-        <span>{hz(source.frequencies_hz[0])}</span>
-        <span>{hz(source.frequencies_hz[grid.length - 1])}</span>
+        {byIndex ? (
+          <>
+            <span>{tr('Bin {n} of {total}', { n: 1, total: grid.length })}</span>
+            <span>{hz(source.frequencies_hz[0])}</span>
+            <span>{tr('Bin {n} of {total}', { n: grid.length, total: grid.length })}</span>
+          </>
+        ) : (
+          <>
+            <span>{hz(source.frequencies_hz[0])}</span>
+            <span>{hz(source.frequencies_hz[grid.length - 1])}</span>
+          </>
+        )}
       </div>
+      {byIndex && (
+        <p className="threshold-range muted">
+          {tr('All bins share one frequency, so the plot shows them in recorded order.')}
+        </p>
+      )}
       <figcaption>
         {all.map((trace) => (
           <span key={trace.label}>
