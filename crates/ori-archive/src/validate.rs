@@ -537,6 +537,8 @@ pub(crate) fn mutations(values: &mut [Mutation]) -> Result<()> {
                     observation(value)?;
                 }
             }
+            Mutation::SensorStream(value) => crate::scalar::validate_stream(value)?,
+            Mutation::Scalars(items) => crate::scalar::validate_batch(items)?,
             Mutation::Event(value) => event(value)?,
             Mutation::Monitoring { kind, value } => {
                 if !KINDS.contains(&kind.as_str()) {

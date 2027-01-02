@@ -355,6 +355,19 @@ impl crate::RestoreKeys for ReceiverPanoramaLevelUnit {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ScalarMeasurementQuality {
+    #[serde(rename = "good")]
+    Good,
+    #[serde(rename = "degraded")]
+    Degraded,
+    #[serde(rename = "invalid")]
+    Invalid,
+}
+impl crate::RestoreKeys for ScalarMeasurementQuality {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ScanPlanRevisionHardwareValidation {
     #[serde(rename = "not_run")]
     NotRun,
@@ -453,6 +466,15 @@ pub enum SensorDriverSettingKind {
     List,
 }
 impl crate::RestoreKeys for SensorDriverSettingKind {
+    fn restore_keys(&mut self) {}
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SensorStreamRole {
+    #[serde(rename = "sensor")]
+    Sensor,
+}
+impl crate::RestoreKeys for SensorStreamRole {
     fn restore_keys(&mut self) {}
 }
 
@@ -2088,6 +2110,96 @@ impl crate::RestoreKeys for RoomVisitSnapshot {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarInterval {
+    pub ended_at: UtcTimestamp,
+    pub started_at: UtcTimestamp,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarInterval {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarLatest {
+    pub items: Vec<ScalarMeasurement>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarLatest {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.items);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarMeasurement {
+    pub adapter: String,
+    pub channel: String,
+    pub id: String,
+    pub interval: ScalarInterval,
+    pub quality: ScalarMeasurementQuality,
+    #[serde(deserialize_with = "runtime_integer_scalarmeasurement_sequence")]
+    pub sequence: u64,
+    pub session_id: String,
+    pub simulated: bool,
+    pub stream_id: String,
+    pub unit: String,
+    pub value: f64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarMeasurement {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.interval);
+    }
+}
+
+fn runtime_integer_scalarmeasurement_sequence<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<u64, D::Error> {
+    let value: u64 = Deserialize::deserialize(deserializer)?;
+    if !(1..=9007199254740991).contains(&value) {
+        return Err(serde::de::Error::custom("Integer outside schema bounds"));
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ScalarMeasurementPage {
+    pub items: Vec<ScalarMeasurement>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(deserialize_with = "runtime_integer_scalarmeasurementpage_next_before")]
+    pub next_before: Option<u64>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for ScalarMeasurementPage {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.items);
+    }
+}
+
+fn runtime_integer_scalarmeasurementpage_next_before<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<u64>, D::Error> {
+    let value: Option<u64> = Deserialize::deserialize(deserializer)?;
+    if value.is_some_and(|v| !(1..=9007199254740991).contains(&v)) {
+        return Err(serde::de::Error::custom("Integer outside schema bounds"));
+    }
+    Ok(value)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ScanBand {
     pub id: String,
     pub max_revisit_seconds: f64,
@@ -2292,6 +2404,85 @@ pub struct SensorDriverSetting {
 }
 
 impl crate::RestoreKeys for SensorDriverSetting {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStream {
+    pub adapter: String,
+    pub created_at: String,
+    pub device: String,
+    pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    pub role: SensorStreamRole,
+    pub session_id: String,
+    pub settings: JSONObject,
+    pub simulated: bool,
+    pub unit: String,
+    pub worker: SensorStreamWorker,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStream {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.settings);
+        crate::RestoreKeys::restore_keys(&mut self.worker);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStreamList {
+    pub items: Vec<SensorStream>,
+    pub schema_version: u64,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStreamList {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.items);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStreamRequest {
+    pub adapter: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub port: Option<String>,
+    pub session_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<JSONObject>,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStreamRequest {
+    fn restore_keys(&mut self) {
+        crate::RestoreKeys::restore_keys(&mut self.extra);
+        crate::RestoreKeys::restore_keys(&mut self.settings);
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SensorStreamWorker {
+    pub alive: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_error: Option<String>,
+    pub measurements: u64,
+    pub state: String,
+    #[serde(default, flatten)]
+    pub extra: JSONObject,
+}
+
+impl crate::RestoreKeys for SensorStreamWorker {
     fn restore_keys(&mut self) {
         crate::RestoreKeys::restore_keys(&mut self.extra);
     }
@@ -3314,6 +3505,90 @@ pub const OPERATIONS: &[RuntimeOperation] = &[
         capabilities: &[],
         query: &[],
         path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams",
+        method: "GET",
+        path: "/api/v1/sensor-streams",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &["session_id", "limit"],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sensor_streams",
+        method: "POST",
+        path: "/api/v1/sensor-streams",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &[],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams_id_",
+        method: "GET",
+        path: "/api/v1/sensor-streams/{id}",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams_id_measurements",
+        method: "GET",
+        path: "/api/v1/sensor-streams/{id}/measurements",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &["channel", "before", "limit"],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "get_api_v1_sensor_streams_id_measurements_latest",
+        method: "GET",
+        path: "/api/v1/sensor-streams/{id}/measurements/latest",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sensor_streams_id_start",
+        method: "POST",
+        path: "/api/v1/sensor-streams/{id}/start",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
+        max_request_bytes: None,
+        request_features: &[],
+    },
+    RuntimeOperation {
+        operation_id: "post_api_v1_sensor_streams_id_stop",
+        method: "POST",
+        path: "/api/v1/sensor-streams/{id}/stop",
+        backends: &["rust-candidate"],
+        features: &["scalar_measurements"],
+        capabilities: &[],
+        query: &[],
+        path_parameters: &["id"],
         max_request_bytes: None,
         request_features: &[],
     },

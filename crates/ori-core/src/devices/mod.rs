@@ -535,6 +535,12 @@ impl DeviceManager {
             .find(|stream| stream.id == id)
             .ok_or_else(|| DeviceError::Worker(format!("Поток не принадлежит сеансу: {id}")))
     }
+    async fn worker_stream(&self, session: &Session, id: &str) -> DeviceResult<DeviceStream> {
+        match Self::stream(session, id) {
+            Ok(stream) => Ok(stream.clone()),
+            Err(error) => self.sensor_carrier(&session.id, id).await?.ok_or(error),
+        }
+    }
     fn admit(self: &Arc<Self>, target: Target) -> DeviceResult<Ticket> {
         self.admit_start(target, false)
     }
@@ -644,7 +650,8 @@ impl DeviceManager {
         stream: &str,
         gate: ExecutionGate,
     ) -> DeviceResult<WorkerStatus> {
-        Self::stream(&self.session(session).await?, stream)?;
+        self.worker_stream(&self.session(session).await?, stream)
+            .await?;
         gate.check(None)?;
         let ticket = self.admit(Target::new(session, stream))?;
         let owned = self.clone();
@@ -756,7 +763,9 @@ impl DeviceManager {
                 "Сначала запустите сеанс мониторинга".into(),
             ));
         }
-        let stream = Self::stream(&session, &ticket.target.stream_id)?.clone();
+        let stream = self
+            .worker_stream(&session, &ticket.target.stream_id)
+            .await?;
         {
             let registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
             if let Some(worker) = registry.workers.get(&ticket.target)
@@ -808,6 +817,11 @@ impl DeviceManager {
         })?;
         let descriptor = driver.descriptor();
         let legacy = drivers::is_legacy(adapter_name);
+        if legacy && stream.role == DeviceRole::Sensor {
+            return Err(DeviceError::Invalid(format!(
+                "{adapter_name} does not accept the sensor role"
+            )));
+        }
         if !legacy {
             self.admit_standalone(descriptor)?;
             driver.validate(&stream)?;
@@ -957,7 +971,8 @@ impl DeviceManager {
             stream: stream.clone(),
             instance,
             control,
-            duty_head: duty_heads::DutyHead::new(&session),
+            duty_head: duty_heads::DutyHead::new(&session)
+                .filter(|_| stream.role != DeviceRole::Sensor),
             native,
             released,
             port,
@@ -1058,7 +1073,7 @@ impl DeviceManager {
         graceful: bool,
     ) -> DeviceResult<WorkerStatus> {
         let session_value = self.session(session).await?;
-        let stream_value = Self::stream(&session_value, stream)?.clone();
+        let stream_value = self.worker_stream(&session_value, stream).await?;
         let target = Target::new(session, stream);
         let lifecycle = {
             let mut registry = self.registry.lock().map_err(|_| DeviceError::Closed)?;
@@ -1124,14 +1139,18 @@ impl DeviceManager {
         graceful: bool,
     ) -> DeviceResult<Vec<WorkerStatus>> {
         let session = self.session(session).await?;
+        let sensors = self.sensor_carriers(&session.id).await?;
         let results = futures_util::future::join_all(
             session
                 .streams
                 .iter()
+                .chain(&sensors)
                 .map(|stream| self.stop_stream_mode(&session.id, &stream.id, graceful)),
         )
         .await;
-        results.into_iter().collect()
+        let mut stopped = results.into_iter().collect::<DeviceResult<Vec<_>>>()?;
+        stopped.truncate(session.streams.len());
+        Ok(stopped)
     }
     pub async fn list(&self, session: Option<&str>) -> DeviceResult<Vec<WorkerStatus>> {
         let sessions = if let Some(id) = session {
@@ -1741,6 +1760,10 @@ impl Worker {
                 return Err(DeviceError::Cancelled);
             }
         }
+        if self.stream.role == DeviceRole::Sensor {
+            self.status.lock().map_err(|_| DeviceError::Closed)?.state = state.into();
+            return Ok(());
+        }
         let stream = session["streams"]
             .as_array_mut()
             .and_then(|streams| {
@@ -2220,6 +2243,12 @@ impl Worker {
                         } else {
                             self.archive.append_sweeps(vec![measurement]).await
                         }
+                    } else if self.stream.role == DeviceRole::Sensor {
+                        let items = match measurement {
+                            Value::Array(items) => items,
+                            _ => Vec::new(),
+                        };
+                        self.archive.append_scalars(items).await
                     } else {
                         // The same worker owns the poll and the tune revision.
                         // Bind committed samples to their acquisition context.
@@ -2323,7 +2352,11 @@ impl Worker {
                         break;
                     }
                     let event = EventDraft::now(
-                        "device.error",
+                        if self.stream.role == DeviceRole::Sensor {
+                            "sensor.error"
+                        } else {
+                            "device.error"
+                        },
                         Some(self.stream.session_id.clone()),
                         json!({"stream_id":self.stream.id,"adapter":self.stream.settings.as_ref().and_then(|s|s.get("adapter")),"error":message,"consecutive_errors":count}),
                     );

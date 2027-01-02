@@ -3,6 +3,7 @@
 //! listed in `standalone_drivers`.
 mod catalog;
 mod legacy;
+mod sensors;
 mod standalone;
 #[cfg(test)]
 mod tests;
@@ -90,7 +91,7 @@ pub(super) struct Tune<'a> {
 
 /// Build-time list of drivers written against the standalone interface.
 fn standalone_drivers() -> Vec<Arc<dyn Driver<ori_sensors::Standalone>>> {
-    Vec::new()
+    vec![Arc::new(ori_sensors::ScalarSimulator::default())]
 }
 
 pub(super) fn builtin() -> &'static Drivers {

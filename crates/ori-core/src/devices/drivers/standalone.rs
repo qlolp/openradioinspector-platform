@@ -15,11 +15,14 @@ pub(super) fn register(
     driver: Arc<dyn Driver<Standalone>>,
 ) -> ori_sensors::SensorResult<()> {
     let descriptor = driver.descriptor();
-    // Scalar storage arrives with the `sensor` stream role.
-    if descriptor.role == DriverRole::Sensor {
-        return Err(SensorError::Unsupported(
-            "Scalar sensor storage is not available yet".into(),
-        ));
+    if descriptor.role == DriverRole::Sensor
+        && (descriptor.channels.len() > ori_archive::SCALAR_BATCH_LIMIT
+            || descriptor.channels.iter().any(|c| c.unit.len() > 64))
+    {
+        return Err(SensorError::Invalid(format!(
+            "Driver {} exceeds scalar storage limits",
+            descriptor.id
+        )));
     }
     drivers.register(Bridge(driver))
 }
@@ -28,6 +31,7 @@ fn config(stream: &DeviceStream, id: &str) -> DeviceResult<InstanceConfig> {
     let role = match stream.role {
         DeviceRole::SpectrumAnalyzer => DriverRole::SpectrumAnalyzer,
         DeviceRole::Receiver => DriverRole::Receiver,
+        DeviceRole::Sensor => DriverRole::Sensor,
         DeviceRole::Simulator => {
             return Err(DeviceError::Invalid(format!(
                 "{id} does not accept the simulator role"
@@ -148,9 +152,23 @@ impl DriverInstance<CoreHost> for Instance {
             let (mut body, extra) = match sample {
                 Sample::Spectrum(body) => (body, "settings"),
                 Sample::Observation(body) => (body, "metadata"),
+                Sample::Scalar(readings) => {
+                    let mut items = Vec::with_capacity(readings.len());
+                    for reading in &readings {
+                        let mut item = value(reading)?;
+                        item["id"] = json!(crate::new_id());
+                        item["session_id"] = json!(worker.stream.session_id);
+                        item["stream_id"] = json!(worker.stream.id);
+                        item["adapter"] = json!(self.descriptor.id);
+                        item["simulated"] = json!(self.descriptor.simulated);
+                        items.push(item);
+                    }
+                    self.publish(worker)?;
+                    return Ok(Value::Array(items));
+                }
                 _ => {
                     return Err(DeviceError::Unsupported(
-                        "Scalar sensor storage is not available yet".into(),
+                        "Sample kind is not supported by this core".into(),
                     ));
                 }
             };

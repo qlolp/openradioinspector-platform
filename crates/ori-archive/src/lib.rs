@@ -29,6 +29,11 @@ mod sweep_summaries;
 pub use receiver_panorama::{verified_receiver_readback, verified_receiver_scan_context};
 mod rf_explorer;
 mod rows;
+mod scalar;
+pub use scalar::{
+    SCALAR_BATCH_LIMIT, SCALAR_PAGE_LIMIT, SCALAR_SCHEMA_VERSION, SENSOR_STREAM_LIMIT, ScalarQuery,
+    valid_scalar_channel,
+};
 mod schema;
 mod session_journal;
 mod session_lifecycle;

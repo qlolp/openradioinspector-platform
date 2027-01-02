@@ -820,6 +820,9 @@ async fn get(
             "passes",
             tail @ ..,
         ] => crate::rf_explorer_history::read(&core, id, stream, tail, &query).await?,
+        ["api", "v1", "sensor-streams", tail @ ..] => {
+            crate::scalar_measurements::read(&core, tail, &query).await?
+        }
         ["api", "v1", "sessions", id, "sweep-summaries"] => {
             crate::history::summaries(&core, id, &query).await?
         }
@@ -1064,6 +1067,7 @@ fn capabilities(core: &Core) -> Value {
     value["features"]["monitoring_storage_forecast"] = Value::Bool(domains);
     value["features"]["monitoring_duty_schedule"] = Value::Bool(domains);
     value["features"]["monitoring_notification_channels"] = Value::Bool(domains);
+    value["features"]["scalar_measurements"] = Value::Bool(archived);
     value["features"]["sensor_driver_registry"] = Value::Bool(core.devices.is_some());
     value["features"]["serial_port_candidates"] =
         Value::Bool(core.config.devices.port_candidates.is_some());
@@ -1316,6 +1320,10 @@ async fn post(core: &Arc<Core>, parts: &[String], payload: Value) -> ApiResult<R
             StatusCode::OK,
             crate::archive_baseline::read(core, id, payload).await?,
         )),
+        ["api", "v1", "sensor-streams", tail @ ..] => {
+            let (status, value) = crate::scalar_measurements::write(core, tail, payload).await?;
+            Ok(envelope(status, value))
+        }
         ["api", "v1", "archive", "optimize"] => Ok(envelope(
             StatusCode::OK,
             core.archive()?.optimize_storage().await?,
