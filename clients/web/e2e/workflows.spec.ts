@@ -548,11 +548,30 @@ test('an interrupted analyzer cannot show a live sweep while the receiver keeps 
   await expect(page.getByTestId('guard-state')).toHaveText('Armed');
   const indicators = page.locator('.station-indicators');
   // The simulator advances every 250 ms. Only an exact match between a status
-  // poll and the plotted sweep is live, so avoid missing it during retry backoff.
+  // poll and the plotted sweep is live, and that can last less than any polling
+  // interval. Latch it inside the page, starting before the action that causes it.
+  const watchLive = () =>
+    page.evaluate(() => {
+      const state = window as unknown as { liveSeen: boolean };
+      state.liveSeen = false;
+      const observer = new MutationObserver(() => check());
+      const check = () => {
+        if (!document.querySelector('.station-indicators')?.textContent?.includes('Display: live'))
+          return;
+        state.liveSeen = true;
+        observer.disconnect();
+      };
+      observer.observe(document.body, { subtree: true, childList: true, characterData: true });
+      check();
+    });
   const expectLive = () =>
     expect
-      .poll(() => indicators.textContent(), { intervals: [40], timeout: 10000 })
-      .toContain('Display: live');
+      .poll(() => page.evaluate(() => (window as unknown as { liveSeen: boolean }).liveSeen), {
+        message: 'station indicators show "Display: live"',
+        timeout: 10000,
+      })
+      .toBe(true);
+  await watchLive();
   await expectLive();
   await expect(page.locator('canvas.spectrum').first()).toHaveAttribute('data-sweep-id', /.+/);
   await page.route('**/monitoring-projects/*/status', async (route) => {
@@ -595,6 +614,7 @@ test('an interrupted analyzer cannot show a live sweep while the receiver keeps 
   }
   await expect(page.locator('.coverage')).toContainText('Broad coverage active');
   await expect(indicators).toContainText('Receive: active');
+  await watchLive();
   await page.getByRole('button', { name: 'Resume display', exact: true }).click();
   await expectLive();
   await page.getByRole('button', { name: 'Disarm guard', exact: true }).click();
