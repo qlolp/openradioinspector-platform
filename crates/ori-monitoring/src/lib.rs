@@ -17,6 +17,7 @@ pub mod period;
 pub mod rfe;
 pub mod scan;
 pub mod smart_guard;
+mod stats;
 pub use canonical::{python_canonical_json, stable};
 pub use detector::{Detector, build_baseline, canonical_fingerprint_json, fingerprint};
 pub use models::*;

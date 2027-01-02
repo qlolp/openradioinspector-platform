@@ -29,6 +29,12 @@ fn optional_bound<'a>(
     }
 }
 
+pub(super) const INVALID_WINDOW: &str = "window_points должен быть нечётным целым от 3 до 101";
+
+pub(super) fn valid_window(window: i64) -> bool {
+    (3..=101).contains(&window) && window % 2 == 1
+}
+
 pub fn validate_threshold_parameters(
     window_points: &Value,
     margin_db: &Value,
@@ -40,10 +46,10 @@ pub fn validate_threshold_parameters(
         {
             number.as_i64().unwrap_or(0)
         }
-        _ => return Err("window_points должен быть нечётным целым от 3 до 101".to_owned()),
+        _ => return Err(INVALID_WINDOW.to_owned()),
     };
-    if !(3..=101).contains(&window) || window % 2 != 1 {
-        return Err("window_points должен быть нечётным целым от 3 до 101".to_owned());
+    if !valid_window(window) {
+        return Err(INVALID_WINDOW.to_owned());
     }
     if margin_db.is_boolean() {
         return Err("margin_db должен быть конечным числом от 0 до 120 dB".to_owned());

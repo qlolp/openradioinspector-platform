@@ -17,7 +17,8 @@ pub use request::{
 
 use crate::period::PeriodSweepInput;
 use builder::Builder;
-use kernel::{mask_kernel, relative_kernel};
+use builder::PeriodFinish;
+use kernel::{KernelSweep, MaskLine};
 use mask::mask_vertices;
 use report::period_limits;
 use serde::{Deserialize, Serialize};
@@ -95,20 +96,26 @@ pub struct MaskEnvelope {
 pub struct RelativeBuilder {
     window_points: i64,
     margin_db: f64,
+    kernel: KernelSweep,
     inner: Builder,
 }
 
 impl RelativeBuilder {
+    /// `add` refuses every sweep when `window_points` is not an odd number in 3..=101.
     pub fn new(window_points: i64, margin_db: f64) -> Self {
         Self {
             window_points,
             margin_db,
+            kernel: KernelSweep::default(),
             inner: Builder::new(),
         }
     }
 
     pub fn add(&mut self, item: &PeriodSweepInput<'_>) -> Result<(), String> {
-        let kernel = relative_kernel(item, self.window_points, self.margin_db);
+        let kernel = self
+            .kernel
+            .relative(item, self.window_points, self.margin_db)
+            .map(|()| &self.kernel);
         self.inner.add(item, kernel, RELATIVE_UNFIT)
     }
 
@@ -120,9 +127,16 @@ impl RelativeBuilder {
         window_points: i64,
         margin_db: f64,
     ) -> Result<RelativeEnvelope, String> {
-        let (conditions, runs, registered, regions, peak, record) =
-            self.inner
-                .finish(start, until, boundary, RELATIVE_NO_SWEEPS)?;
+        let PeriodFinish {
+            conditions,
+            runs,
+            registered,
+            regions,
+            peak,
+            record,
+        } = self
+            .inner
+            .finish(start, until, boundary, RELATIVE_NO_SWEEPS)?;
         let limits = period_limits(
             &conditions,
             &runs,
@@ -173,23 +187,28 @@ impl RelativeBuilder {
 
 pub struct MaskBuilder {
     mask: Value,
-    vertices: Vec<(i64, f64)>,
+    line: MaskLine,
+    kernel: KernelSweep,
     inner: Builder,
 }
 
 impl MaskBuilder {
     pub fn new(mask: Value) -> Result<Self, String> {
         let checked = checked_mask(&mask)?;
-        let vertices = mask_vertices(&checked);
+        let line = MaskLine::new(mask_vertices(&checked));
         Ok(Self {
             mask: checked,
-            vertices,
+            line,
+            kernel: KernelSweep::default(),
             inner: Builder::new(),
         })
     }
 
     pub fn add(&mut self, item: &PeriodSweepInput<'_>) -> Result<(), String> {
-        let kernel = mask_kernel(item, &self.vertices);
+        let kernel = self
+            .kernel
+            .mask(item, &mut self.line)
+            .map(|()| &self.kernel);
         self.inner.add(item, kernel, MASK_UNFIT)
     }
 
@@ -199,8 +218,14 @@ impl MaskBuilder {
         until: Option<&str>,
         boundary: u64,
     ) -> Result<MaskEnvelope, String> {
-        let (conditions, runs, registered, regions, peak, record) =
-            self.inner.finish(start, until, boundary, MASK_NO_SWEEPS)?;
+        let PeriodFinish {
+            conditions,
+            runs,
+            registered,
+            regions,
+            peak,
+            record,
+        } = self.inner.finish(start, until, boundary, MASK_NO_SWEEPS)?;
         let limits = period_limits(
             &conditions,
             &runs,
