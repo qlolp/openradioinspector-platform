@@ -339,6 +339,34 @@ class ReleaseGateTests(unittest.TestCase):
             with self.subTest(output=output), self.assertRaises(release.ReleaseCheckError):
                 release.validate_swift_output(output, "sdk")
 
+    def test_swift_native_opt_in_skips_match_hardware_and_archive_probes(self):
+        discovered = release.discover_swift_native_opt_in_tests(release.ROOT / "macos" / "Tests")
+        self.assertEqual(set(discovered), set(release.SWIFT_NATIVE_OPT_IN_SKIPS))
+        self.assertEqual(release.require_swift_native_opt_in_skips(), release.SWIFT_NATIVE_OPT_IN_SKIPS)
+        fixture_only = release.discover_swift_native_opt_in_tests(release.ROOT / "macos" / "SpektrKomandy" / "Tests")
+        self.assertEqual(fixture_only, ())
+
+    def test_swift_native_opt_in_skip_list_detects_a_new_hardware_probe(self):
+        with tempfile.TemporaryDirectory() as folder:
+            tests_dir = Path(folder)
+            (tests_dir / "NativeProbeTests.swift").write_text(
+                "import XCTest\n"
+                "final class NativeProbeTests: XCTestCase {\n"
+                "    func testNeedsBench() throws {\n"
+                "        throw XCTSkip(\"Set ORI_RUN_PHYSICAL_ZS407_GUARD\")\n"
+                "    }\n"
+                "    func testFixtureSmoke() throws {\n"
+                "        throw XCTSkip(\"Set ORI_AVERAGE_SMOKE_BASE_URL\")\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            discovered = release.discover_swift_native_opt_in_tests(tests_dir)
+        self.assertEqual(discovered, ("DvoynoyObzorSessionTests.NativeProbeTests/testNeedsBench",))
+        with patch.object(release, "discover_swift_native_opt_in_tests", return_value=discovered), \
+                self.assertRaisesRegex(release.ReleaseCheckError, "opt-in skip list is out of date"):
+            release.require_swift_native_opt_in_skips()
+
     def test_swift_on_non_macos_fails_before_spawning(self):
         with patch.object(release.sys, "platform", "win32"), patch.object(release, "run_command") as command, self.assertRaisesRegex(release.ReleaseCheckError, "requires macOS"):
             release.release_checks(swift=True)
@@ -1312,6 +1340,7 @@ class OrchestrationTests(unittest.TestCase):
         self.assertNotIn("--skip", swift_commands[0])
         native = swift_commands[1]
         skips = [native[index + 1] for index, value in enumerate(native) if value == "--skip"]
+        self.assertEqual(skips, list(release.SWIFT_NATIVE_OPT_IN_SKIPS))
         self.assertEqual(skips, [
             "DvoynoyObzorSessionTests.SessionTests/testPhysicalTinySAUltraSmokeIfConnected",
             "DvoynoyObzorSessionTests.NativeZS407ArchiveIntegrationTests/testArchivedGuardThresholdAndJournal",

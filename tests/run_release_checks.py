@@ -47,6 +47,26 @@ FIXTURES = (
     ("ORI_MASK_SMOKE_BASE_URL", "tests.spectral_mask_smoke_server"),
     ("ORI_THRESHOLD_SMOKE_BASE_URL", "tests.adaptive_threshold_smoke_server"),
 )
+# Native XCTest probes that XCTSkip unless a bench or local archive is opted in.
+# Synthetic release checks never attach equipment or a private survey archive.
+SWIFT_NATIVE_OPT_IN_SKIPS = (
+    "DvoynoyObzorSessionTests.SessionTests/testPhysicalTinySAUltraSmokeIfConnected",
+    "DvoynoyObzorSessionTests.NativeZS407ArchiveIntegrationTests/testArchivedGuardThresholdAndJournal",
+    "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalGuardViaOperatorModel",
+    "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalWizardTrainingAndRevisit",
+)
+SWIFT_NATIVE_OPT_IN_ENV = frozenset({
+    "ORI_RUN_PHYSICAL_TINYSA_TEST",
+    "ORI_ZS407_ARCHIVE_URL",
+    "ORI_ZS407_SESSION_ID",
+    "ORI_ZS407_STREAM_ID",
+    "ORI_RUN_PHYSICAL_ZS407_GUARD",
+    "ORI_RUN_PHYSICAL_ZS407_WIZARD",
+    "ORI_ZS407_LIVE_URL",
+    "ORI_ZS407_LIVE_PORT",
+})
+_SWIFT_XCTEST_CLASS = re.compile(r"\b(?:final\s+)?class\s+(\w+)\s*:\s*XCTestCase\b")
+_SWIFT_XCTEST_METHOD = re.compile(r"\bfunc\s+(test\w+)\s*\(")
 # Match both the existing test identity and its reason. A generic "POSIX" reason
 # would accidentally allow new HTTP/Tk tests to disappear on Windows.
 WINDOWS_SKIPPED_CLASSES = {
@@ -970,6 +990,42 @@ class Fixture:
             self.stderr.close()
 
 
+def discover_swift_native_opt_in_tests(tests_dir: Path) -> tuple[str, ...]:
+    """Return XCTest IDs that skip unless hardware or a local archive is opted in."""
+    found: list[str] = []
+    for path in sorted(tests_dir.rglob("*.swift")):
+        text = path.read_text(encoding="utf-8")
+        class_matches = list(_SWIFT_XCTEST_CLASS.finditer(text))
+        method_matches = list(_SWIFT_XCTEST_METHOD.finditer(text))
+        for index, method in enumerate(method_matches):
+            start = method.start()
+            end = method_matches[index + 1].start() if index + 1 < len(method_matches) else len(text)
+            body = text[start:end]
+            if "XCTSkip" not in body or not any(token in body for token in SWIFT_NATIVE_OPT_IN_ENV):
+                continue
+            class_name = None
+            for match in class_matches:
+                if match.start() < start:
+                    class_name = match.group(1)
+                else:
+                    break
+            if class_name is None:
+                raise ReleaseCheckError(
+                    f"{path.name}: opt-in XCTest {method.group(1)} has no XCTestCase class")
+            found.append(f"DvoynoyObzorSessionTests.{class_name}/{method.group(1)}")
+    return tuple(found)
+
+
+def require_swift_native_opt_in_skips(root: Path = ROOT) -> tuple[str, ...]:
+    discovered = discover_swift_native_opt_in_tests(root / "macos" / "Tests")
+    if set(discovered) != set(SWIFT_NATIVE_OPT_IN_SKIPS) or len(discovered) != len(SWIFT_NATIVE_OPT_IN_SKIPS):
+        raise ReleaseCheckError(
+            "swift-native opt-in skip list is out of date:\n"
+            f"discovered: {', '.join(discovered) or '(none)'}\n"
+            f"configured: {', '.join(SWIFT_NATIVE_OPT_IN_SKIPS)}")
+    return SWIFT_NATIVE_OPT_IN_SKIPS
+
+
 def validate_swift_output(output: str, name: str) -> None:
     executed = re.findall(r"Executed (\d+) tests?", output)
     skipped = [line for line in output.splitlines()
@@ -1276,17 +1332,11 @@ def release_checks(*, swift: bool = False, modern: bool = False, research_python
                                    "--scratch-path", str(cache_directory(environment, directory, name + "-build", ROOT))]
                         command_environment = environment
                         if name == "swift-native":
-                            # This explicit hardware probe belongs to bench acceptance;
-                            # synthetic runs must never auto-open an attached device.
-                            command += ["--skip", "DvoynoyObzorSessionTests.SessionTests/testPhysicalTinySAUltraSmokeIfConnected"]
-                            # Hardware and private-archive opt-in probes skip unless their explicit environment is set.
-                            # Synthetic release checks never attach equipment or a local survey archive.
-                            for hardware_case in (
-                                "DvoynoyObzorSessionTests.NativeZS407ArchiveIntegrationTests/testArchivedGuardThresholdAndJournal",
-                                "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalGuardViaOperatorModel",
-                                "DvoynoyObzorSessionTests.NativeZS407DeviceTests/testPhysicalWizardTrainingAndRevisit",
-                            ):
-                                command += ["--skip", hardware_case]
+                            # Hardware and private-archive probes belong to bench
+                            # acceptance. Synthetic runs skip every opted-in case
+                            # so XCTSkip cannot be mistaken for a passing suite.
+                            for skip in require_swift_native_opt_in_skips():
+                                command += ["--skip", skip]
                             # Native Security/WebKit need the actual login context;
                             # keep private temp roots and the final fixture URLs.
                             command_environment = environment.copy()
