@@ -114,6 +114,12 @@ async function mockCore(page: Page, locale: string) {
   return state;
 }
 
+// The page keeps polling through these routes. Let in-flight handlers finish
+// before teardown disposes of the responses they fetched.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
 test('ZS407 alerts, priority check and journal', async ({ page }) => {
   const state = await mockCore(page, 'en');
   await openDesk(page);

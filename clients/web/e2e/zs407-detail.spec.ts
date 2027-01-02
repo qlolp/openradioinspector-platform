@@ -14,6 +14,12 @@ const envelope = (data: unknown) => ({
   data,
 });
 
+// The page keeps polling through these routes. Let in-flight handlers finish
+// before teardown disposes of the responses they fetched.
+test.afterEach(async ({ page }) => {
+  await page.unrouteAll({ behavior: 'wait' });
+});
+
 test('shows ZS407 event frequencies and fine-scan evidence from the archive', async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem('ori-modern-locale', 'en'));
   await page.route('**/api/v1/capabilities', async (route) => {
