@@ -5,8 +5,10 @@ import { encodePathSegment } from './wire';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { historyQuery, ResourceScope, type HistoryFilters } from './api';
 import { Spectrum, Waterfall } from './charts';
+import { ArchiveBaselinePanel } from './ArchiveBaselinePanel';
 import { CandidateDossierPanel } from './CandidateDossierPanel';
 import { FieldStrengthPanel } from './FieldStrength';
+import { SessionArchiveExportCard } from './SessionArchiveExportCard';
 import { SessionAnalyticsPanel, StorageOptimizerCard } from './SessionAnalyticsPanel';
 import type { SignalActivitySummary } from './signal-stats';
 import { Panel, hz, titleCase, utc } from './components';
@@ -621,6 +623,28 @@ export function Research({
         {desk.capabilities?.features.ardv1_sampled_scope === true && (
           <ReceiverSegment desk={desk} />
         )}
+        <ArchiveBaselinePanel
+          api={desk.api}
+          sessions={desk.sessions}
+          sessionId={selected?.session_id ?? desk.project?.active_session_id}
+          streamId={selected?.stream_id}
+          selectedSweep={selected}
+          supported={desk.capabilities?.features.archive_baseline !== false}
+          onInspectFrequency={(frequencyHz) => setInspected({ frequencyHz })}
+          onSelectSweepId={(id) => {
+            const found = items.find((item) => item.id === id);
+            if (found) selectSource(found);
+            else openOriginal(id);
+          }}
+        />
+        <SessionArchiveExportCard
+          api={desk.api}
+          sessions={desk.sessions}
+          native={typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window}
+          ndjsonSupported={desk.capabilities?.features.session_archive_export_ndjson !== false}
+          defaultSessionId={selected?.session_id ?? desk.project?.active_session_id}
+          defaultStreamId={selected?.stream_id}
+        />
         <Panel title={t('Source search')} eyebrow={titleCase(desk.search?.coverage)}>
           <p>
             {t('Maximum from core')}{' '}

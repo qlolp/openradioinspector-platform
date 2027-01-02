@@ -139,6 +139,17 @@ export function responseValue(path: string, raw: string | Uint8Array): unknown {
   }
   if (/^\/api\/v1\/sessions\/[^/]+\/archive\/locations$/.test(route))
     return { ...envelope, data: decodeColdSourceLocations(data) };
+  if (/^\/api\/v1\/sessions\/[^/]+\/archive\/export$/.test(route)) {
+    const snapshot = object(data);
+    return {
+      ...envelope,
+      data: {
+        ...snapshot,
+        sweeps: array(snapshot.sweeps).map(sweepValue),
+        observations: array(snapshot.observations).map(observationValue),
+      },
+    };
+  }
   if (/^\/api\/v1\/sessions\/[^/]+\/archive\/original$/.test(route)) {
     const kind = new URLSearchParams(path.split('?')[1]).get('kind');
     if (kind === 'observation') return { ...envelope, data: observationValue(data) };
