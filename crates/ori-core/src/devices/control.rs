@@ -23,6 +23,8 @@ pub(super) struct State {
     executing: AtomicBool,
     paused: AtomicBool,
     pause_reason: Mutex<Option<&'static str>>,
+    watch: Mutex<Option<super::watch::SpectrumWatch>>,
+    watch_band: Mutex<Option<usize>>,
 }
 struct Cache {
     revision: u64,
@@ -59,6 +61,8 @@ impl State {
             executing: AtomicBool::new(false),
             paused: AtomicBool::new(paused),
             pause_reason: Mutex::new(paused.then_some("guard_manual_ownership")),
+            watch: Mutex::new(None),
+            watch_band: Mutex::new(None),
         }
     }
     pub(super) fn revision(&self) -> u64 {
@@ -147,7 +151,94 @@ impl State {
                 .lock()
                 .expect("control pause reason poisoned")
         );
+        if state.is_some() {
+            self.overlay_watch(&mut status);
+        }
         status
+    }
+    pub(super) fn overlay_watch(&self, status: &mut Value) {
+        let watch = self.watch.lock().expect("spectrum watch poisoned");
+        let band = *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned");
+        status["watch"] = watch
+            .as_ref()
+            .map(super::watch::SpectrumWatch::status)
+            .unwrap_or(Value::Null);
+        status["watch_band"] = json!(band);
+    }
+    pub(super) fn watch_running(&self) -> bool {
+        self.watch
+            .lock()
+            .expect("spectrum watch poisoned")
+            .is_some()
+    }
+    pub(super) fn start_watch(&self, plan: super::watch::WatchPlan) {
+        *self.watch.lock().expect("spectrum watch poisoned") =
+            Some(super::watch::SpectrumWatch::new(plan));
+        *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned") = None;
+    }
+    pub(super) fn stop_watch(&self) -> Option<Value> {
+        let previous = self
+            .watch
+            .lock()
+            .expect("spectrum watch poisoned")
+            .take()
+            .map(|watch| watch.status());
+        *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned") = None;
+        previous
+    }
+    pub(super) fn pending_watch_band(&self) -> Option<(usize, super::watch::WatchBand)> {
+        let watch = self.watch.lock().expect("spectrum watch poisoned");
+        let watch = watch.as_ref()?;
+        let index = watch.next_band_index();
+        let current = *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned");
+        (current != Some(index)).then(|| (index, watch.plan.bands[index].clone()))
+    }
+    pub(super) fn set_watch_band(&self, index: usize) {
+        *self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned") = Some(index);
+    }
+    pub(super) fn observe_watch(
+        &self,
+        sweep: &ori_contracts::Sweep,
+    ) -> std::result::Result<(bool, Vec<Value>, Option<Value>), String> {
+        let index = self
+            .watch_band
+            .lock()
+            .expect("spectrum watch band poisoned")
+            .ok_or_else(|| "spectrum watch band is not selected".to_string())?;
+        let mut watch = self.watch.lock().expect("spectrum watch poisoned");
+        let watch = watch
+            .as_mut()
+            .ok_or_else(|| "spectrum watch is not running".to_string())?;
+        let learning = watch.learning(index);
+        let events = watch.observe(sweep, index)?;
+        let baseline = if learning && !watch.learning(index) {
+            watch.baseline_json(index)
+        } else {
+            None
+        };
+        Ok((learning, events, baseline))
+    }
+    pub(super) fn watch_id(&self) -> Option<String> {
+        self.watch
+            .lock()
+            .expect("spectrum watch poisoned")
+            .as_ref()
+            .map(|watch| watch.id.clone())
     }
     pub(super) fn project(&self, native: Option<&Native>, current: &mut Value) {
         if matches!(native, Some(Native::Analyzer(_))) {
@@ -415,10 +506,12 @@ impl DeviceManager {
                     .iter()
                     .copied()
                     .filter(|kind| {
-                        *kind != OperationKind::ReceiveConfigure
-                            || worker
-                                .as_ref()
-                                .is_none_or(|worker| worker.scan_plan.is_none())
+                        !matches!(
+                            kind,
+                            OperationKind::ReceiveConfigure | OperationKind::WatchStart
+                        ) || worker
+                            .as_ref()
+                            .is_none_or(|worker| worker.scan_plan.is_none())
                     })
                     .collect()
             },
@@ -721,12 +814,46 @@ impl Worker {
                 ));
             };
             if self.scan_plan.is_some()
-                && matches!(request.operation, Operation::ReceiveConfigure(_))
+                && matches!(
+                    request.operation,
+                    Operation::ReceiveConfigure(_) | Operation::WatchStart { .. }
+                )
             {
                 return Err(ControlError::Conflict(
                     "active scan plan owns receive settings",
                 ));
             }
+            if self.control.watch_running()
+                && !matches!(
+                    request.operation,
+                    Operation::Inspect
+                        | Operation::Capture { .. }
+                        | Operation::WatchStop
+                        | Operation::OutputOff
+                        | Operation::ServiceGuide { .. }
+                )
+            {
+                return Err(ControlError::Conflict(
+                    "spectrum watch owns receive settings",
+                ));
+            }
+            let watch_plan = if let Operation::WatchStart { document } = &request.operation {
+                if self.control.paused() {
+                    return Err(ControlError::Conflict("acquisition is paused"));
+                }
+                if self.control.watch_running() {
+                    return Err(ControlError::Conflict("stop spectrum watch first"));
+                }
+                let parsed = ori_contracts::parse_json_value(document.as_bytes(), 65_536)
+                    .map_err(|_| ControlError::Invalid("watch plan document required"))?;
+                let ultra = actor.state().settings["ultra"] == true;
+                Some(
+                    super::watch::validate_plan(&parsed, ultra)
+                        .map_err(|_| ControlError::Invalid("invalid spectrum watch plan"))?,
+                )
+            } else {
+                None
+            };
             let bound = BoundExecution::bind(
                 request.owner.clone(),
                 request.expected_revision,
@@ -824,15 +951,30 @@ impl Worker {
                     started_at: began,
                     ended_at: now(),
                 });
+            let watch_journal = match &request.operation {
+                Operation::WatchStart { .. } => {
+                    if let Some(plan) = watch_plan {
+                        let document = plan.to_json();
+                        self.control.start_watch(plan);
+                        Some(document)
+                    } else {
+                        None
+                    }
+                }
+                Operation::WatchStop => self.control.stop_watch(),
+                _ => None,
+            };
             let mut status =
                 ori_control::status_from_tinysa(&state, &self.control.connection, revision);
             status["acquisition_paused"] = json!(self.control.paused());
+            self.control.overlay_watch(&mut status);
             Ok(ExecutionOutcome {
                 execution: bound,
                 applied_revision: revision,
                 status,
                 steps,
                 interval,
+                watch_journal,
             })
         }
         .await;

@@ -9,6 +9,7 @@ mod duty_heads;
 mod rf_explorer;
 mod scan;
 mod simulator;
+mod watch;
 mod zs407;
 pub(crate) use acquisition::AcquisitionHealth;
 #[cfg(test)]
@@ -19,9 +20,9 @@ use ori_contracts::{
     DeviceRole, DeviceStream, Session, from_json_slice, parse_json_value, to_json_vec,
 };
 use ori_instruments::{
-    ArDv1, ArDv1Actor, ArDv1Reply, ArDv1Request, CyclicReceiverScope, IoLimits, ReceiveConfig,
-    ReceiverConfig, ReceiverMode, ReceiverProfile, ReceiverScope, TinySa, TinySaActor, TinySaReply,
-    TinySaRequest,
+    ArDv1, ArDv1Actor, ArDv1Reply, ArDv1Request, CyclicReceiverScope, IoLimits, Rbw,
+    ReceiveAdjustment, ReceiveConfig, ReceiverConfig, ReceiverMode, ReceiverProfile, ReceiverScope,
+    Setting, TinySa, TinySaActor, TinySaControl, TinySaReply, TinySaRequest,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -185,8 +186,8 @@ pub struct WorkerStatus {
     pub adapter: Option<String>,
     pub state: String,
     pub alive: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub stopping: Option<bool>,
+    pub stopping: bool,
+    pub stop_mode: Option<String>,
     pub measurements: u64,
     pub commands_completed: u64,
     pub consecutive_errors: u64,
@@ -229,7 +230,8 @@ impl WorkerStatus {
                 .clone()
                 .unwrap_or_else(|| "disconnected".into()),
             alive: false,
-            stopping: None,
+            stopping: false,
+            stop_mode: None,
             measurements: 0,
             commands_completed: 0,
             consecutive_errors: 0,
@@ -1630,7 +1632,18 @@ impl Worker {
     }
     fn snapshot(&self) -> WorkerStatus {
         let mut status = self.status.lock().expect("worker status poisoned").clone();
-        status.stopping = (status.alive && self.stopping.load(Ordering::Acquire)).then_some(true);
+        status.stopping = status.alive && self.stopping.load(Ordering::Acquire);
+        status.stop_mode = if status.stopping {
+            Some(
+                if self.stop_mode.load(Ordering::Acquire) == WorkerStop::DrainCurrent as u8 {
+                    "graceful".into()
+                } else {
+                    "force".into()
+                },
+            )
+        } else {
+            None
+        };
         if let Some(native) = &self.native {
             status.current = native.current();
             if let Some(report) = self.preparation() {
@@ -1906,6 +1919,134 @@ impl Worker {
                 Ok(())
             }
         }
+    }
+    async fn prepare_watch_sweep(self: &Arc<Self>) -> DeviceResult<()> {
+        let Some((index, band)) = self.control.pending_watch_band() else {
+            return Ok(());
+        };
+        let Some(Native::Analyzer(actor)) = &self.native else {
+            return Err(DeviceError::Worker(
+                "spectrum watch requires a verified tinySA connection".into(),
+            ));
+        };
+        let worker = self.clone();
+        actor
+            .enqueue_checked(
+                TinySaRequest::Control(TinySaControl::ConfigureReceive(ReceiveAdjustment {
+                    settings: vec![
+                        Setting::StartHz(band.start_hz),
+                        Setting::StopHz(band.stop_hz),
+                        Setting::Points(band.points),
+                        Setting::RbwHz(Rbw::Hz(band.rbw_hz as u32)),
+                    ],
+                    vbw_ratio: None,
+                })),
+                Arc::new(move || {
+                    worker
+                        .live()
+                        .map_err(|_| ori_instruments::InstrumentError::PolicyDenied)
+                }),
+            )?
+            .result()
+            .await?;
+        self.control.set_watch_band(index);
+        self.control.refresh(self.native.as_ref());
+        Ok(())
+    }
+    async fn after_watch_sweep(&self, source: &Value) -> DeviceResult<()> {
+        if !self.control.watch_running() {
+            return Ok(());
+        }
+        let sweep = watch::sweep_from_measurement(source).map_err(DeviceError::Worker)?;
+        let (_learning, events, baseline) = self
+            .control
+            .observe_watch(&sweep)
+            .map_err(DeviceError::Worker)?;
+        let run_id = self.control.watch_id();
+        if let Some(baseline) = baseline {
+            self.save_watch_artifact(
+                "spectrum-baseline.json",
+                &baseline,
+                json!({
+                    "event_type": "spectrum_watch_baseline",
+                    "run_id": run_id,
+                }),
+            )
+            .await?;
+        }
+        if events.is_empty() {
+            return Ok(());
+        }
+        self.save_watch_artifact(
+            "spectrum-events.json",
+            &json!({"schema_version": 1, "events": events}),
+            json!({
+                "started_at": watch::format_time(sweep.interval.started_at.as_str()),
+                "ended_at": watch::format_time(sweep.interval.ended_at.as_str()),
+                "timing_source": "source_sweep_interval",
+                "event_type": "spectrum_watch",
+                "run_id": run_id,
+            }),
+        )
+        .await
+    }
+    async fn save_watch_artifact(
+        &self,
+        filename: &str,
+        document: &Value,
+        extra: Value,
+    ) -> DeviceResult<()> {
+        let payload =
+            to_json_vec(document).map_err(|error| DeviceError::Invalid(error.to_string()))?;
+        let occurred_at = watch::format_time(&crate::utc_now());
+        let mut metadata = json!({
+            "occurred_at": occurred_at,
+            "started_at": extra.get("started_at").cloned().unwrap_or(json!(occurred_at)),
+            "ended_at": extra.get("ended_at").cloned().unwrap_or(json!(occurred_at)),
+            "timing_source": extra.get("timing_source").cloned().unwrap_or(json!("artifact_creation_only")),
+            "connection_id": self.instance,
+            "revision": self.control.revision(),
+            "hardware_validation": "not_run",
+        });
+        if let Some(object) = extra.as_object() {
+            for (key, value) in object {
+                if !matches!(key.as_str(), "started_at" | "ended_at" | "timing_source") {
+                    metadata[key] = value.clone();
+                }
+            }
+        }
+        let item = ori_control::ClosedArtifact::from_payload(
+            ori_control::Target {
+                session_id: self.stream.session_id.clone(),
+                stream_id: self.stream.id.clone(),
+            },
+            ori_control::ArtifactKind::Diagnostic,
+            "application/json",
+            filename,
+            payload,
+            metadata,
+            ori_control::MAX_BLOB_BYTES,
+        )
+        .map_err(|_| DeviceError::Invalid("Invalid spectrum watch artifact".into()))?;
+        let summary = item.summary();
+        let artifact = ori_archive::Artifact {
+            id: item.id().into(),
+            session_id: self.stream.session_id.clone(),
+            stream_id: self.stream.id.clone(),
+            schema_version: 1,
+            kind: summary["kind"].as_str().expect("closed kind").into(),
+            mime_type: item.mime_type().into(),
+            filename: item.filename().into(),
+            sha256: item.sha256().into(),
+            created_at: summary["created_at"].as_str().expect("closed UTC").into(),
+            metadata: item.metadata().clone(),
+            payload: item.into_payload(),
+        };
+        self.archive
+            .apply(vec![Mutation::Artifact(artifact)])
+            .await
+            .map_err(DeviceError::from)?;
+        Ok(())
     }
     async fn poll(
         self: &Arc<Self>,
@@ -2255,6 +2396,18 @@ impl Worker {
             }
             self.active_io.store(true, Ordering::Release);
             self.acquisition_poll_started();
+            if let Err(error) = self.prepare_watch_sweep().await {
+                self.acquisition_poll_finished();
+                self.active_io.store(false, Ordering::Release);
+                let message = error.to_string();
+                {
+                    let mut status = self.status.lock().expect("worker status poisoned");
+                    status.consecutive_errors += 1;
+                    status.last_error = Some(message.clone());
+                }
+                let _ = self.state("error").await;
+                break;
+            }
             let band = self.scan_plan.as_ref().map(|p| &p.config.bands[scan_index]);
             let window = band.map(|band| band.window(window_index).expect("validated scan cursor"));
             let grid = band.is_some_and(|b| b.step_hz.is_some());
@@ -2337,6 +2490,18 @@ impl Worker {
                         guard.commit();
                     }
                     let source = &committed.items[0];
+                    if self.stream.role == DeviceRole::SpectrumAnalyzer
+                        && let Err(error) = self.after_watch_sweep(source).await
+                    {
+                        let message = error.to_string();
+                        {
+                            let mut status = self.status.lock().expect("worker status poisoned");
+                            status.consecutive_errors += 1;
+                            status.last_error = Some(message);
+                        }
+                        let _ = self.state("error").await;
+                        break;
+                    }
                     if let (Some(scan), Some(point)) = (&self.cyclic_scan, cyclic_point) {
                         scan.committed(point, source);
                     }

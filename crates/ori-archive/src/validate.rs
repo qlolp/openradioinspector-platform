@@ -127,6 +127,39 @@ pub(crate) fn utc(raw: &str) -> Result<String> {
         .ok_or_else(|| invalid("UTC precision"))?;
     Ok(dt.to_rfc3339_opts(SecondsFormat::Micros, true))
 }
+/// Python `format_time`: keep microseconds, omit a zero fraction.
+pub(crate) fn format_time(raw: &str) -> Result<String> {
+    let canonical = utc(raw)?;
+    if let Some(prefix) = canonical.strip_suffix(".000000Z") {
+        Ok(format!("{prefix}Z"))
+    } else {
+        Ok(canonical)
+    }
+}
+pub(crate) fn format_original_times(value: &mut Value) {
+    match value {
+        Value::Object(map) => {
+            for (key, item) in map.iter_mut() {
+                if matches!(
+                    key.as_str(),
+                    "started_at" | "ended_at" | "occurred_at" | "created_at"
+                ) && let Some(stamp) = item.as_str()
+                    && let Ok(formatted) = format_time(stamp)
+                {
+                    *item = json!(formatted);
+                } else if !matches!(key.as_str(), "settings" | "metadata") {
+                    format_original_times(item);
+                }
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                format_original_times(item);
+            }
+        }
+        _ => {}
+    }
+}
 fn time(value: &mut Value, key: &str, optional: bool) -> Result<()> {
     if optional && value.get(key).is_none_or(Value::is_null) {
         value[key] = Value::Null;

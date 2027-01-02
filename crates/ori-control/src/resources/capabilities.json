@@ -89,6 +89,19 @@
         "auto"
       ]
     },
+    "vbw_ratio": {
+      "label": "VBW/RBW (повторы прошивки)",
+      "command": "repeat",
+      "type": "choice",
+      "choices": [
+        "auto",
+        "1",
+        "1/3",
+        "1/10",
+        "1/30",
+        "1/100"
+      ]
+    },
     "repeat": {
       "label": "Повторов на частоту",
       "command": "repeat",
@@ -267,6 +280,62 @@
     }
   },
   "operations": {
+    "receive.configure": {
+      "label": "Приёмный диапазон и RBW",
+      "fields": {
+        "start_hz": {
+          "label": "Начало, Гц",
+          "type": "integer",
+          "default": 88000000,
+          "min": 100000,
+          "max": 6000000000
+        },
+        "stop_hz": {
+          "label": "Конец, Гц",
+          "type": "integer",
+          "default": 108000000,
+          "min": 100000,
+          "max": 6000000000
+        },
+        "points": {
+          "label": "Точек",
+          "type": "integer",
+          "default": 201,
+          "min": 2,
+          "max": 450
+        },
+        "rbw_hz": {
+          "label": "RBW, Гц",
+          "type": "choice",
+          "default": 30000,
+          "choices": [
+            200,
+            1000,
+            3000,
+            10000,
+            30000,
+            100000,
+            300000,
+            600000,
+            850000
+          ]
+        }
+      }
+    },
+    "watch.start": {
+      "label": "Наблюдение по полосам",
+      "fields": {
+        "document": {
+          "label": "JSON плана",
+          "type": "multiline",
+          "default": ""
+        }
+      }
+    },
+    "watch.stop": {
+      "label": "Остановить наблюдение",
+      "fields": {}
+    },
     "inspect": {
       "label": "Проверить профиль и команды",
       "fields": {}

@@ -27,6 +27,7 @@ def validate_plan(value, *, ultra=False):
         for key in ('start_hz','stop_hz'):number(band[key],100000,6000000000 if ultra else 800000000,key,True)
         if band['start_hz']>=band['stop_hz']:raise ValueError('Начало полосы должно быть ниже конца')
         number(band['points'],2,450,'points',True)
+        if band['stop_hz']-band['start_hz']<band['points']-1:raise ValueError('Полоса уже, чем число точек развёртки')
         if type(band['rbw_hz']) is not int or band['rbw_hz'] not in (200,1000,3000,10000,30000,100000,300000,600000,850000):
             raise ValueError('Для воспроизводимого фона нужен фиксированный RBW')
     for key,low,high,integer in [('margin_db',1,60,False),('impulse_db',1,100,False),
