@@ -57,6 +57,52 @@ export interface SessionJournalEnvelope {
   };
 }
 
+export interface RelativePeriodEnvelope {
+  source: {
+    session_id: string;
+    stream_id: string;
+    sweeps: number;
+    record_sha256: string;
+  };
+  window_points: number;
+  margin_db: number;
+  relative: {
+    method: string;
+    registered: {
+      exceeding_samples: number;
+      samples: number;
+    };
+    conditions: {
+      sweeps: number;
+      runs: number;
+    };
+  };
+}
+
+export interface MaskPeriodEnvelope {
+  source: {
+    session_id: string;
+    stream_id: string;
+    sweeps: number;
+    record_sha256: string;
+    mask_sha256: string;
+  };
+  mask: {
+    name: string;
+  };
+  period: {
+    method: string;
+    registered: {
+      exceeding_samples: number;
+      samples: number;
+    };
+    conditions: {
+      sweeps: number;
+      runs: number;
+    };
+  };
+}
+
 export interface PeriodConclusionEnvelope {
   source: {
     session_id: string;
@@ -99,6 +145,10 @@ export function formatByteSize(bytes: number): string {
   if (bytes < 1024 * 1024) return `${localNumber(bytes / 1024, 1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${localNumber(bytes / (1024 * 1024), 2)} MB`;
   return `${localNumber(bytes / (1024 * 1024 * 1024), 2)} GB`;
+}
+
+function portableArtifact(format: string, data: unknown) {
+  return { format, format_version: 1, data };
 }
 
 function downloadJsonFile(filename: string, payload: unknown) {
@@ -262,18 +312,42 @@ export function SessionAnalyticsPanel({
   streamId?: string;
   defaultThresholdDbm?: number;
 }) {
-  const [tab, setTab] = useState<'journal' | 'period'>('journal');
+  const [tab, setTab] = useState<'journal' | 'period' | 'relative' | 'mask'>('journal');
   const [maxGapInput, setMaxGapInput] = useState('');
   const [thresholdInput, setThresholdInput] = useState(() => String(defaultThresholdDbm));
   const [durationsInput, setDurationsInput] = useState('1, 5, 30');
+  const [windowInput, setWindowInput] = useState('21');
+  const [marginInput, setMarginInput] = useState('6');
+  const [maskInput, setMaskInput] = useState(
+    JSON.stringify(
+      {
+        format: 'openradioinspector-spectral-mask',
+        format_version: 1,
+        name: 'Lab',
+        frequency_unit: 'Hz',
+        level_unit: 'dBm',
+        interpolation: 'linear_dbm',
+        vertices: [
+          { frequency_hz: 100_000_000, limit_dbm: -90 },
+          { frequency_hz: 100_200_000, limit_dbm: -80 },
+        ],
+      },
+      null,
+      2,
+    ),
+  );
   const [journalData, setJournalData] = useState<SessionJournalEnvelope | null>(null);
   const [periodData, setPeriodData] = useState<PeriodConclusionEnvelope | null>(null);
+  const [relativeData, setRelativeData] = useState<RelativePeriodEnvelope | null>(null);
+  const [maskData, setMaskData] = useState<MaskPeriodEnvelope | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
     setJournalData(null);
     setPeriodData(null);
+    setRelativeData(null);
+    setMaskData(null);
     setError('');
   }, [sessionId, streamId]);
 
@@ -327,6 +401,50 @@ export function SessionAnalyticsPanel({
     }
   };
 
+  const computeRelative = async () => {
+    if (!sessionId) return;
+    setBusy(true);
+    setError('');
+    try {
+      const windowPoints = Number(windowInput);
+      const marginDb = Number(marginInput);
+      const res = await api.post<RelativePeriodEnvelope>(
+        '/sessions/' + encodePathSegment(sessionId) + '/relative-period',
+        {
+          stream_id: streamId ?? null,
+          window_points: Number.isFinite(windowPoints) ? windowPoints : 21,
+          margin_db: Number.isFinite(marginDb) ? marginDb : 6,
+        },
+      );
+      setRelativeData(res);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unavailable');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const computeMask = async () => {
+    if (!sessionId) return;
+    setBusy(true);
+    setError('');
+    try {
+      const mask = JSON.parse(maskInput) as unknown;
+      const res = await api.post<MaskPeriodEnvelope>(
+        '/sessions/' + encodePathSegment(sessionId) + '/mask-period',
+        {
+          stream_id: streamId ?? null,
+          mask,
+        },
+      );
+      setMaskData(res);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unavailable');
+    } finally {
+      setBusy(false);
+    }
+  };
+
   return (
     <Panel title={t('Session analytics & continuity')} eyebrow={t('JOURNAL · PERIOD CONCLUSION')}>
       <div className="analytics-tabs">
@@ -349,6 +467,26 @@ export function SessionAnalyticsPanel({
           }}
         >
           {t('Period conclusion')}
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === 'relative'}
+          onClick={() => {
+            setTab('relative');
+            setError('');
+          }}
+        >
+          {t('Relative threshold')}
+        </button>
+        <button
+          type="button"
+          aria-pressed={tab === 'mask'}
+          onClick={() => {
+            setTab('mask');
+            setError('');
+          }}
+        >
+          {t('Spectral mask')}
         </button>
       </div>
 
@@ -440,7 +578,7 @@ export function SessionAnalyticsPanel({
             </div>
           )}
         </div>
-      ) : (
+      ) : tab === 'period' ? (
         <div>
           <div className="analytics-inline-form">
             <label>
@@ -511,6 +649,128 @@ export function SessionAnalyticsPanel({
               </div>
               <div className="analytics-sha-row mono">
                 {t('Record SHA-256')}: {periodData.source.record_sha256}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : tab === 'relative' ? (
+        <div>
+          <div className="analytics-inline-form">
+            <label>
+              {t('Window points')}
+              <input
+                type="number"
+                min={3}
+                max={101}
+                step={2}
+                value={windowInput}
+                onChange={(e) => setWindowInput(e.target.value)}
+              />
+            </label>
+            <label>
+              {t('Margin (dB)')}
+              <input
+                type="number"
+                min={0}
+                max={120}
+                step="0.5"
+                value={marginInput}
+                onChange={(e) => setMarginInput(e.target.value)}
+              />
+            </label>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              data-testid="compute-relative-btn"
+              onClick={() => void computeRelative()}
+            >
+              {t('Compute relative period')}
+            </button>
+            {relativeData && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadJsonFile(
+                    `relative-period-${sessionId}.json`,
+                    portableArtifact('openradioinspector-relative-threshold', relativeData),
+                  )
+                }
+              >
+                {t('Export JSON')}
+              </button>
+            )}
+          </div>
+          {error && <p className="error-text">{error}</p>}
+          {relativeData && (
+            <div data-testid="relative-results">
+              <div className="analytics-summary-grid">
+                <div className="storage-metric-card">
+                  <small>{t('Sweeps in period')}</small>
+                  <strong className="mono">{relativeData.relative.conditions.sweeps}</strong>
+                </div>
+                <div className="storage-metric-card">
+                  <small>{t('Exceeding bins')}</small>
+                  <strong className="mono">
+                    {relativeData.relative.registered.exceeding_samples} /{' '}
+                    {relativeData.relative.registered.samples}
+                  </strong>
+                </div>
+              </div>
+              <div className="analytics-sha-row mono">
+                {t('Record SHA-256')}: {relativeData.source.record_sha256}
+              </div>
+            </div>
+          )}
+        </div>
+      ) : (
+        <div>
+          <div className="analytics-inline-form">
+            <label>
+              {t('Mask JSON')}
+              <textarea rows={8} value={maskInput} onChange={(e) => setMaskInput(e.target.value)} />
+            </label>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              data-testid="compute-mask-btn"
+              onClick={() => void computeMask()}
+            >
+              {t('Compute mask period')}
+            </button>
+            {maskData && (
+              <button
+                type="button"
+                onClick={() =>
+                  downloadJsonFile(
+                    `mask-period-${sessionId}.json`,
+                    portableArtifact('openradioinspector-mask-period', maskData),
+                  )
+                }
+              >
+                {t('Export JSON')}
+              </button>
+            )}
+          </div>
+          {error && <p className="error-text">{error}</p>}
+          {maskData && (
+            <div data-testid="mask-results">
+              <div className="analytics-summary-grid">
+                <div className="storage-metric-card">
+                  <small>{t('Sweeps in period')}</small>
+                  <strong className="mono">{maskData.period.conditions.sweeps}</strong>
+                </div>
+                <div className="storage-metric-card">
+                  <small>{t('Exceeding bins')}</small>
+                  <strong className="mono">
+                    {maskData.period.registered.exceeding_samples} /{' '}
+                    {maskData.period.registered.samples}
+                  </strong>
+                </div>
+              </div>
+              <div className="analytics-sha-row mono">
+                {t('Record SHA-256')}: {maskData.source.record_sha256}
               </div>
             </div>
           )}

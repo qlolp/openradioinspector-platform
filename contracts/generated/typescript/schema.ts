@@ -2933,6 +2933,12 @@ export const operations = {
     "path": "/api/v1/sessions/{id}/investigations/start-next",
     "query": []
   },
+  "post_api_v1_sessions_id_mask_period": {
+    "max_request_bytes": 524288,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/mask-period",
+    "query": []
+  },
   "post_api_v1_sessions_id_measurement_map": {
     "max_request_bytes": 262144,
     "method": "POST",
@@ -2985,6 +2991,12 @@ export const operations = {
     "max_request_bytes": 65536,
     "method": "POST",
     "path": "/api/v1/sessions/{id}/phonogram/stop",
+    "query": []
+  },
+  "post_api_v1_sessions_id_relative_period": {
+    "max_request_bytes": 8192,
+    "method": "POST",
+    "path": "/api/v1/sessions/{id}/relative-period",
     "query": []
   },
   "post_api_v1_sessions_id_rf_explorer_band_power": {

@@ -7,6 +7,7 @@ pub mod counts;
 pub mod detail;
 mod detector;
 pub mod dossier;
+pub mod exceedance;
 pub mod field_guard;
 pub mod intercept;
 pub mod journal;

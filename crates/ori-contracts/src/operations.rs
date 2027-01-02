@@ -620,6 +620,13 @@ pub const OPERATIONS: &[Operation] = &[
         max_request_bytes: Some(65536),
     },
     Operation {
+        operation_id: "post_api_v1_sessions_id_mask_period",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/mask-period",
+        query: &[],
+        max_request_bytes: Some(524288),
+    },
+    Operation {
         operation_id: "post_api_v1_sessions_id_measurement_map",
         method: "POST",
         path: "/api/v1/sessions/{id}/measurement-map",
@@ -709,6 +716,13 @@ pub const OPERATIONS: &[Operation] = &[
         path: "/api/v1/sessions/{id}/phonogram/wav",
         query: &["stream_id"],
         max_request_bytes: None,
+    },
+    Operation {
+        operation_id: "post_api_v1_sessions_id_relative_period",
+        method: "POST",
+        path: "/api/v1/sessions/{id}/relative-period",
+        query: &[],
+        max_request_bytes: Some(8192),
     },
     Operation {
         operation_id: "post_api_v1_sessions_id_rf_explorer_band_power",

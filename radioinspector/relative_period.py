@@ -146,6 +146,40 @@ class _FastRelativeKernel:
         }
 
 
+def validate_relative_request(payload) -> tuple:
+    """Validate a read-only relative-threshold period HTTP request."""
+    from .contracts import format_time
+
+    if not isinstance(payload, dict):
+        raise ValueError('Некорректный запрос относительного порога за период')
+    allowed = {'stream_id', 'from', 'until', 'window_points', 'margin_db'}
+    if not set(payload) <= allowed:
+        raise ValueError(
+            'Запрос относительного порога за период принимает необязательные stream_id, from, until, window_points, margin_db'
+        )
+    window_points, margin_db = validate_threshold_parameters(
+        payload.get('window_points', DEFAULT_WINDOW_POINTS),
+        payload.get('margin_db', DEFAULT_MARGIN_DB),
+    )
+    stream_id = payload.get('stream_id')
+    if stream_id is not None:
+        if not isinstance(stream_id, str) or not stream_id.strip() or len(stream_id) > 128:
+            raise ValueError('stream_id должен быть непустой строкой до 128 символов или null')
+    raw_from, raw_until = payload.get('from'), payload.get('until')
+    if raw_from is not None and not isinstance(raw_from, str):
+        raise ValueError('время начала периода должно быть ISO-строкой')
+    if raw_until is not None and not isinstance(raw_until, str):
+        raise ValueError('время конца периода должно быть ISO-строкой')
+    begin, end = period_bounds(raw_from, raw_until)
+    return (
+        stream_id,
+        None if begin is None else format_time(begin),
+        None if end is None else format_time(end),
+        window_points,
+        margin_db,
+    )
+
+
 def build_relative(items, *, window_points=DEFAULT_WINDOW_POINTS, margin_db=DEFAULT_MARGIN_DB, start=None, until=None,
                    boundary=None) -> dict:
     """Consume the sweeps of a period as ``archive_reader.period`` yields them; return what they show.
