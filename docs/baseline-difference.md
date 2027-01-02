@@ -33,9 +33,9 @@ read-only чтение SQLite на одной границе поступлен�
 (`features.archive_baseline`, тело JSON UTF-8 до 8192 байт
 `{stream_id, baseline_from, baseline_until, from, until, increase_db}`, без
 query-параметров) и выгрузку `openradioinspector-baseline-difference` v1
-(`archive-baseline.json`) без потерь в WebUI, Windows Tk и macOS SwiftUI
+(`archive-baseline.json`) без потерь в едином Modern WebUI (`clients/web/src/ArchiveBaselinePanel.tsx`), а также в прежних клиентах WebUI, Windows Tk и macOS SwiftUI
 (`SpektrKomandy` / `DvoynoyObzor`). Выгруженный клиентом JSON напрямую принимает
-и сверяет с архивом команда `python -m radioinspector.baseline_export`.
+и сверяет с архивом команда `python -m radioinspector.baseline_export` (реализовано и проверено на синтетических данных, `hardware_tested: false`; на оборудовании не проверялось).
 
 Что расчёт даёт:
 

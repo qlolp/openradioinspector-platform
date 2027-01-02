@@ -28,6 +28,16 @@ export default defineConfig({
           ) {
             return 'spectrum-engine';
           }
+          if (
+            id.includes('/src/ArchiveBaselinePanel') ||
+            id.includes('/src/SessionArchiveExportCard') ||
+            id.includes('/src/TaskSchedulerPanel') ||
+            id.includes('/src/archive-ops-i18n') ||
+            id.includes('/src/CandidateDossierPanel') ||
+            id.includes('/src/SessionAnalyticsPanel')
+          ) {
+            return 'archive-ops';
+          }
         },
       },
     },

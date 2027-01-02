@@ -4,7 +4,10 @@ import { t } from './i18n';
 import { coverageBands } from './scan-plan';
 import { remember, save, type Desk } from './useDesk';
 import { ShiftJournal, SiteProfileCard, WalkthroughTemplate } from './SiteSecurity';
+import { useOpsText } from './archive-ops-i18n';
+import { SessionArchiveExportCard } from './SessionArchiveExportCard';
 import { StorageOptimizerCard } from './SessionAnalyticsPanel';
+import { TaskSchedulerPanel } from './TaskSchedulerPanel';
 
 type Section =
   | 'connection'
@@ -16,6 +19,7 @@ type Section =
   | 'audio'
   | 'display'
   | 'site'
+  | 'tasks'
   | 'storage';
 
 import { DecodeCapabilitiesCard, WifiInventoryHelper } from './WifiInventoryHelper';
@@ -51,6 +55,8 @@ export function SettingsHub({
   onFocusAllowed: () => void;
   onFocusScanPlan: () => void;
 }) {
+  const tr = useOpsText();
+  const isNative = typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
   const [section, setSection] = useState<Section>(
     () => (remember('settings-section', 'display') as Section) || 'display',
   );
@@ -77,6 +83,7 @@ export function SettingsHub({
     { id: 'notifications', label: t('Notifications / Duty') },
     { id: 'audio', label: t('Audio') },
     { id: 'site', label: t('Site profile') },
+    { id: 'tasks', label: tr('tasks_tab') },
     { id: 'storage', label: t('Storage & database') },
   ];
 
@@ -286,7 +293,24 @@ export function SettingsHub({
               />
             </>
           )}
-          {section === 'storage' && <StorageOptimizerCard api={desk.api} autoLoad />}
+          {section === 'tasks' && (
+            <TaskSchedulerPanel api={desk.api} features={desk.capabilities?.features} />
+          )}
+          {section === 'storage' && (
+            <>
+              <StorageOptimizerCard api={desk.api} autoLoad />
+              <SessionArchiveExportCard
+                api={desk.api}
+                sessions={desk.sessions}
+                native={isNative}
+                ndjsonSupported={
+                  desk.capabilities?.features.session_archive_export_ndjson !== false
+                }
+                defaultSessionId={desk.project?.active_session_id}
+                defaultStreamId={desk.project?.analyzer_stream_id ?? undefined}
+              />
+            </>
+          )}
           <div className="actions">
             <button type="button" onClick={close}>
               {t('Close settings')}
