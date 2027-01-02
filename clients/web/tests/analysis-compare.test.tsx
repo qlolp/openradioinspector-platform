@@ -237,3 +237,13 @@ it('shows server errors and an empty session', async () => {
   await mount('sweep-comparison');
   expect(text()).toContain('нет архивных свипов');
 });
+
+it('keeps the selection behind a result when older sweeps load', async () => {
+  serve('sweep_average_comparison/average', { cursor: 'next' });
+  await mount('sweep-average-comparison', 't');
+  await submit();
+  await click('Load older sweeps');
+  expect(boxes()).toHaveLength(4);
+  expect(boxes().filter((box) => box.checked)).toHaveLength(3);
+  expect(button('Export JSON')).toBeDefined();
+});

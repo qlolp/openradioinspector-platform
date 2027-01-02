@@ -618,6 +618,8 @@ function PairTab(props: AnalysisProps) {
     event.preventDefault();
     if (!reference || !target)
       return analysis.reset(tr('Choose a reference and a compared sweep.'));
+    // Loading older sweeps must not change the selection behind a result.
+    setReference(reference);
     void analysis.run(async (signal) => {
       const query = new URLSearchParams({ reference_id: reference, target_id: target });
       const raw = await api.get(analysisPath(sessionId, `${route}?${query}`), signal);
@@ -751,6 +753,7 @@ function AverageTab({ detect, ...props }: AnalysisProps & { detect: boolean }) {
       body.minimum_increase_db = increase;
       body.minimum_bins = minimum;
     }
+    setChosen(references);
     void analysis.run(async (signal) => {
       const raw = await api.post(analysisPath(sessionId, route), body, signal);
       return checked(route, raw, sessionId, target, references);
