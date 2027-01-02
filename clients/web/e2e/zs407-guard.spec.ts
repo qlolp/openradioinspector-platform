@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './drained-routes';
 import { guardEvent } from '../tests/zs407-detail-fixture';
 import {
   alarmEvent,

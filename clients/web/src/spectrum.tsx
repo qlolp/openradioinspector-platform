@@ -140,7 +140,8 @@ export function Spectrum({
         // A new archive/scope can reuse every visible identity. Explicitly cancel
         // the previous source barrier even when its IDs/grid/unit are identical.
         if (batch.reset) graph.update(undefined, undefined, range);
-        for (const row of batch.rows) graph.update(row, data.comparison, range);
+        for (const row of batch.rows)
+          graph.update(row, data.comparison, range, batch.publicationFrame);
         if (batch.rows.length) return;
       } else if (cursor.epoch) {
         sourceCursor.current = new LiveSourceCursor();
@@ -405,18 +406,39 @@ export function Spectrum({
   };
 
   const effectiveRows = historyRows ?? liveSources?.rows;
-  const signalChanges = useMemo(
-    () =>
-      detectSignalChanges(displayedSweep ?? sweep, {
-        comparison: drawn?.comparison ?? comparison,
-        historyRows: effectiveRows,
-      }),
-    [displayedSweep, sweep, drawn?.comparison, comparison, effectiveRows],
+  const hudSweep = displayedSweep ?? sweep;
+  const hudComparison = drawn?.comparison ?? comparison;
+  const hudPendingDraw = Boolean(
+    liveSources && displayedSweep && sweep && displayedSweep.id !== sweep.id,
   );
-  const occupancy = useMemo(
-    () => computeOccupancyTrack(effectiveRows, range, 72),
-    [effectiveRows, range.low, range.high],
-  );
+  const prevChangesRef = useRef<ReturnType<typeof detectSignalChanges> | null>(null);
+  const signalChanges = useMemo(() => {
+    if (hudPendingDraw && prevChangesRef.current) return prevChangesRef.current;
+    const next = detectSignalChanges(hudSweep, {
+      comparison: hudComparison,
+      historyRows: effectiveRows,
+    });
+    prevChangesRef.current = next;
+    return next;
+  }, [hudPendingDraw, hudSweep, hudComparison, effectiveRows]);
+  const prevOccupancyRef = useRef<{
+    low: number;
+    high: number;
+    track: ReturnType<typeof computeOccupancyTrack>;
+  } | null>(null);
+  const occupancy = useMemo(() => {
+    if (
+      hudPendingDraw &&
+      prevOccupancyRef.current &&
+      prevOccupancyRef.current.low === range.low &&
+      prevOccupancyRef.current.high === range.high
+    ) {
+      return prevOccupancyRef.current.track;
+    }
+    const next = computeOccupancyTrack(effectiveRows, range, 72);
+    prevOccupancyRef.current = { low: range.low, high: range.high, track: next };
+    return next;
+  }, [hudPendingDraw, effectiveRows, range.low, range.high]);
   const visibleEvents = useMemo(() => {
     if (!events?.length || range.high <= range.low) return [];
     return events

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './drained-routes';
 import { openDesk } from './helpers';
 
 test('prepares a separate three-instrument session, reopens it, and reads an exact source from its cursor', async ({

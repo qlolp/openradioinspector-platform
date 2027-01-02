@@ -174,6 +174,13 @@ NATIVE_TK_CLASSES = frozenset({
     "tests.test_windows_sweep_average.AverageActualTkHTTPTests",
     "tests.test_windows_monitoring.MonitoringTkTests",
 })
+# Single GUI cases inside otherwise headless classes. An Aqua Tk root left in
+# the shared suite process also precedes every later fork; macOS runs with
+# Tk 9 intermittently stalled between fork and exec after this case.
+NATIVE_TK_CASES = frozenset({
+    "tests.test_field_strength_clients.FieldClientValidationTests."
+    "test_actual_tk_client_calculates_and_scope_change_clears_result",
+})
 TK_CASE_TIMEOUT = 90
 
 
@@ -232,7 +239,8 @@ def isolate_tk_cases(suite):
             result.addTest(isolate_tk_cases(item))
         else:
             result.addTest(IsolatedTkTest(item.id())
-                           if item.id().rsplit(".", 1)[0] in NATIVE_TK_CLASSES else item)
+                           if item.id().rsplit(".", 1)[0] in NATIVE_TK_CLASSES
+                           or item.id() in NATIVE_TK_CASES else item)
     return result
 
 

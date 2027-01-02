@@ -32,22 +32,31 @@ export interface NearestSample {
 export const DEFAULT_CHANGE_THRESHOLD_DB = 6;
 export const DEFAULT_CHANGE_THRESHOLD_SMETER = 15;
 
-function median(values: number[]): number {
-  const sorted = values.slice().sort((a, b) => a - b);
-  const mid = sorted.length >>> 1;
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+function medianInPlace(buf: Float64Array, len: number): number {
+  for (let i = 1; i < len; i++) {
+    const v = buf[i];
+    let j = i - 1;
+    while (j >= 0 && buf[j] > v) {
+      buf[j + 1] = buf[j];
+      j--;
+    }
+    buf[j + 1] = v;
+  }
+  const mid = len >>> 1;
+  return len & 1 ? buf[mid] : (buf[mid - 1] + buf[mid]) * 0.5;
 }
 
 function noiseFloor(levels: DisplayNumbers, lowerIsStronger: boolean): number {
   if (!levels.length) return 0;
-  const sample: number[] = [];
   const step = Math.max(1, Math.floor(levels.length / 256));
+  const sample = new Float64Array(Math.ceil(levels.length / step));
+  let used = 0;
   for (let i = 0; i < levels.length; i += step) {
     const value = levels[i];
-    if (Number.isFinite(value)) sample.push(value);
+    if (Number.isFinite(value)) sample[used++] = value;
   }
-  if (!sample.length) return 0;
-  const sorted = sample.sort((a, b) => a - b);
+  if (!used) return 0;
+  const sorted = sample.subarray(0, used).sort();
   const idx = lowerIsStronger
     ? Math.min(sorted.length - 1, Math.floor(sorted.length * 0.75))
     : Math.floor(sorted.length * 0.25);
@@ -185,14 +194,15 @@ export function detectSignalChanges(
   // appearing or disappearing signal stands out immediately before it becomes the norm.
   const olderCount = Math.max(2, Math.floor(history.length / 2));
   const referenceRows = history.slice(0, Math.min(olderCount, 16));
+  const refLen = referenceRows.length;
   const count = sweep.levels.length;
-  const baselineLevels: number[] = new Array(count);
-  const scratch: number[] = new Array(referenceRows.length);
+  const baselineLevels = new Float64Array(count);
+  const scratch = new Float64Array(refLen);
   for (let i = 0; i < count; i++) {
-    for (let r = 0; r < referenceRows.length; r++) {
+    for (let r = 0; r < refLen; r++) {
       scratch[r] = referenceRows[r].levels[i];
     }
-    baselineLevels[i] = median(scratch);
+    baselineLevels[i] = medianInPlace(scratch, refLen);
   }
   const floor = noiseFloor(baselineLevels, lowerIsStronger);
 

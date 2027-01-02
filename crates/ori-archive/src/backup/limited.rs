@@ -574,6 +574,7 @@ mod tests {
         assert_eq!(refused.metadata().unwrap().len(), 0);
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn recovery_stage_is_private_before_verification_and_publication() {
         use std::os::unix::fs::PermissionsExt;

@@ -132,13 +132,19 @@ function medianValue(values: number[]): number {
 
 export function estimateNoiseThreshold(sweep?: DisplaySweep): number {
   if (!sweep || !sweep.levels.length) return -90;
-  const sample: number[] = [];
   const step = Math.max(1, Math.floor(sweep.levels.length / 256));
+  const sample = new Float64Array(Math.ceil(sweep.levels.length / step));
+  let used = 0;
   for (let i = 0; i < sweep.levels.length; i += step) {
     const v = sweep.levels[i];
-    if (Number.isFinite(v)) sample.push(v);
+    if (Number.isFinite(v)) sample[used++] = v;
   }
-  const med = medianValue(sample);
+  let med = 0;
+  if (used > 0) {
+    const sorted = sample.subarray(0, used).sort();
+    const mid = used >> 1;
+    med = used & 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) * 0.5;
+  }
   if (sweep.level_unit === 's_meter_count') {
     return Math.round(med - 10);
   }
@@ -230,16 +236,25 @@ export function computeOccupancyTrack(
     indexToBin[i] = Math.min(binCount - 1, Math.floor(((f - view.low) / span) * binCount));
   }
 
+  const total = recent.length;
+  const pointHits = new Uint16Array(nPoints);
+  const pointPeak = new Float64Array(nPoints).fill(inverted ? Infinity : -Infinity);
   const binSeenThisSweep = new Uint8Array(binCount);
   const binHitThisSweep = new Uint8Array(binCount);
-  for (const sw of recent) {
+  for (let s = 0; s < total; s++) {
+    const levels = recent[s].levels;
     binSeenThisSweep.fill(0);
     binHitThisSweep.fill(0);
     for (let i = 0; i < nPoints; i++) {
       const b = indexToBin[i];
       if (b < 0) continue;
       binSeenThisSweep[b] = 1;
-      if (exceeds(sw.levels[i])) binHitThisSweep[b] = 1;
+      const lv = levels[i];
+      if (exceeds(lv)) {
+        binHitThisSweep[b] = 1;
+        pointHits[i]++;
+        if (stronger(lv, pointPeak[i])) pointPeak[i] = lv;
+      }
     }
     for (let b = 0; b < binCount; b++) {
       if (binSeenThisSweep[b]) binCovered[b]++;
@@ -251,25 +266,22 @@ export function computeOccupancyTrack(
   );
 
   // 2. Per-grid-point occupancy, bandwidth clustering, episodes, and periodicity
-  const total = recent.length;
-  const pointHits = new Uint16Array(nPoints);
-  const pointPeak = new Float64Array(nPoints).fill(inverted ? Infinity : -Infinity);
-  for (const sw of recent) {
-    for (let i = 0; i < nPoints; i++) {
-      if (indexToBin[i] < 0) continue;
-      const lv = sw.levels[i];
-      if (exceeds(lv)) {
-        pointHits[i]++;
-        if (stronger(lv, pointPeak[i])) pointPeak[i] = lv;
-      }
-    }
-  }
-
   const stepHz = nPoints > 1 ? Math.max(1, (freqs[nPoints - 1] - freqs[0]) / (nPoints - 1)) : 1;
-  const timestamps = recent.map((r) => Date.parse(r.interval.ended_at));
+  const parsedTs = new Float64Array(total).fill(NaN);
+  const tsAt = (idx: number): number => {
+    let v = parsedTs[idx];
+    if (Number.isNaN(v)) {
+      const parsed = Date.parse(recent[idx].interval.ended_at);
+      v = Number.isFinite(parsed) ? parsed : -Infinity;
+      parsedTs[idx] = v;
+    }
+    return v;
+  };
+  const firstTs = tsAt(0);
+  const lastTs = tsAt(total - 1);
   const avgCycleS =
-    total >= 2 && Number.isFinite(timestamps[0]) && Number.isFinite(timestamps[total - 1])
-      ? Math.max(0.1, (timestamps[total - 1] - timestamps[0]) / 1000 / (total - 1))
+    total >= 2 && Number.isFinite(firstTs) && Number.isFinite(lastTs)
+      ? Math.max(0.1, (lastTs - firstTs) / 1000 / (total - 1))
       : 1;
 
   const findings: SignalActivitySummary[] = [];
@@ -305,7 +317,8 @@ export function computeOccupancyTrack(
       if (hit && !inEpisode) {
         episodes++;
         inEpisode = true;
-        if (Number.isFinite(timestamps[s])) episodeStartsS.push(timestamps[s] / 1000);
+        const ts = tsAt(s);
+        if (Number.isFinite(ts)) episodeStartsS.push(ts / 1000);
       } else if (!hit) {
         inEpisode = false;
       }

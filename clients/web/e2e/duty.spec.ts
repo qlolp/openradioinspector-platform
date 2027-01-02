@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './drained-routes';
 import { openDesk } from './helpers';
 
 const envelope = (data: unknown) => ({

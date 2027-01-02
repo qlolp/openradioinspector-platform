@@ -99,6 +99,34 @@ it('retains a narrow source peak when reducing a waterfall row and does not chan
   expect(sweep.peak.index).toBe(1);
 });
 
+it('fills sub-bin waterfall texels inside a covered band without black gaps while keeping uncovered band regions dark', () => {
+  const frequencies = Array.from({ length: 201 }, (_, i) => 88_000_000 + i * 100_000);
+  const levels = frequencies.map((_, bin) => Math.max(-105, -32 - Math.abs(bin - 156) * 6));
+  const sweep = decimate({
+    id: 'band-covered-201',
+    session_id: 's',
+    stream_id: 'a',
+    interval: { started_at: '2026-11-11T00:00:00Z', ended_at: '2026-11-11T00:00:01Z' },
+    frequencies_hz: frequencies,
+    levels,
+    level_unit: 'dBm',
+    settings: {},
+  });
+  const fullBand = { low: 88_000_000, high: 108_000_000 };
+  const withBand = waterfallPixels(sweep, 1024, fullBand);
+  const withoutBand = waterfallPixels(sweep, 1024);
+  expect(Array.from(withBand)).toEqual(Array.from(withoutBand));
+  for (const x of [796, 797, 798, 799, 800]) {
+    expect(withBand[x * 4]).toBeGreaterThan(150);
+  }
+  const widerBand = waterfallPixels(sweep, 1024, { low: 80_000_000, high: 116_000_000 });
+  expect(widerBand[10 * 4]).toBe(0);
+  expect(widerBand[10 * 4 + 1]).toBe(0);
+  expect(widerBand[10 * 4 + 2]).toBe(0);
+  expect(widerBand[10 * 4 + 3]).toBe(255);
+  expect(widerBand[1010 * 4 + 2]).toBe(0);
+});
+
 it('retains a visible first peak even when two clipped boundary vertices consume the minimum budget', () => {
   const points = traceVertices(
     [0, 2, 4, 6, 8, 10],
