@@ -493,6 +493,7 @@ function Workspace({
   const displayRows = displayPaused ? pausedPlot.rows : liveRows;
   function setDisplayPaused(paused: boolean) {
     setPausedPlot(paused ? { scope: plotScope, rows: liveRows } : undefined);
+    if (!paused) void desk.refresh(['status']);
   }
   useEffect(() => {
     setPausedPlot((previous) => (previous?.scope === plotScope ? previous : undefined));

@@ -279,8 +279,10 @@ export function waterfallPixels(
   const output = new Uint8Array(width * 4),
     maxima = new Float64Array(width);
   maxima.fill(-Infinity);
-  const low = band?.low ?? sweep.frequencies_hz[0],
-    high = band?.high ?? sweep.frequencies_hz.at(-1)!;
+  const sweepLow = sweep.frequencies_hz[0],
+    sweepHigh = sweep.frequencies_hz.at(-1)!;
+  const low = band?.low ?? sweepLow,
+    high = band?.high ?? sweepHigh;
   for (let i = 0; i < sweep.levels.length; i++) {
     if (sweep.frequencies_hz[i] < low || sweep.frequencies_hz[i] > high) continue;
     const bucket = Math.min(
@@ -292,11 +294,15 @@ export function waterfallPixels(
   let point = 0;
   const bounds = sourceLevels(sweep);
   for (let x = 0; x < width; x++) {
-    if (band && maxima[x] === -Infinity) {
+    const hz = low + ((high - low) * x) / Math.max(1, width - 1);
+    if (
+      band &&
+      maxima[x] === -Infinity &&
+      (!sweep.frequencies_hz.length || hz < sweepLow || hz > sweepHigh)
+    ) {
       output[x * 4 + 3] = 255;
       continue;
     }
-    const hz = low + ((high - low) * x) / Math.max(1, width - 1);
     while (
       point + 1 < sweep.levels.length &&
       Math.abs(sweep.frequencies_hz[point + 1] - hz) < Math.abs(sweep.frequencies_hz[point] - hz)

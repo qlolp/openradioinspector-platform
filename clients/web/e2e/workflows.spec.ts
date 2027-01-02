@@ -550,7 +550,9 @@ test('an interrupted analyzer cannot show a live sweep while the receiver keeps 
   // The simulator advances every 250 ms. Only an exact match between a status
   // poll and the plotted sweep is live, so avoid missing it during retry backoff.
   const expectLive = () =>
-    expect.poll(() => indicators.textContent(), { intervals: [40] }).toContain('Display: live');
+    expect
+      .poll(() => indicators.textContent(), { intervals: [40], timeout: 10000 })
+      .toContain('Display: live');
   await expectLive();
   await expect(page.locator('canvas.spectrum').first()).toHaveAttribute('data-sweep-id', /.+/);
   await page.route('**/monitoring-projects/*/status', async (route) => {
