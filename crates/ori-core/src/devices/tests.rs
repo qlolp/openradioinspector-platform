@@ -1359,6 +1359,9 @@ async fn cyclic_scan_plan_commits_each_band_with_immutable_context_and_keeps_rec
 #[path = "three_source_tests.rs"]
 mod three_source;
 
+#[path = "sensor_kit_tests.rs"]
+mod sensor_kit;
+
 #[tokio::test]
 async fn zs407_monitor_does_not_advertise_or_authorize_zs405_control() {
     let directory = tempfile::tempdir().unwrap();
