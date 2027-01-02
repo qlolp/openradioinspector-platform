@@ -5,6 +5,7 @@
 ## Ограничения и проверки (fail-closed)
 
 - Принимается только HTTPS-адрес Gitea (адреса `github.com`, `http://`, встроенные учётные данные в URL и HTTP-редиректы отклоняются).
+- Живой адрес закрытой Gitea в публичное дерево не записывается. Задания читают его из секрета `ORI_GITEA_SITE`, локальные команды — из `ORI_GITEA_SERVER` или `ORI_GITEA_SITE`. Без этой переменной публикация останавливается.
 - Токен читается только из переменной окружения `ORI_GITEA_TOKEN` или приватного файла `--token-file` (на POSIX строго `chmod 600`), не из аргументов командной строки.
 - Перед созданием релиза проверяется, что репозиторий в Gitea имеет `private=true`, коммит `<SHA>` присутствует в этом репозитории, а тег ещё не существует.
 - Релиз сначала создаётся как **черновик (`draft=true`)**. Загружаются файлы пакета, `pilot.json`, опциональный JSON-протокол приёмки `--acceptance-receipt` и вычисленный `SHA256SUMS`.
@@ -32,7 +33,7 @@
 
 ```sh
 python -m tools.release.gitea_pilot_release plan \
-  --server https://gitea.example.invalid/git \
+  --server "$ORI_GITEA_SERVER" \
   --repo evgeny/openradioinspector-migration-pilot \
   --tag v0.4.0-pilot.1 \
   --platform macos \
@@ -45,7 +46,7 @@ python -m tools.release.gitea_pilot_release plan \
 
 ```sh
 python -m tools.release.gitea_pilot_release publish \
-  --server https://gitea.example.invalid/git \
+  --server "$ORI_GITEA_SERVER" \
   --repo evgeny/openradioinspector-migration-pilot \
   --tag v0.4.0-pilot.1 \
   --platform macos \
@@ -59,7 +60,7 @@ python -m tools.release.gitea_pilot_release publish \
 
 ```sh
 python -m tools.release.gitea_pilot_release verify-remote \
-  --server https://gitea.example.invalid/git \
+  --server "$ORI_GITEA_SERVER" \
   --repo evgeny/openradioinspector-migration-pilot \
   --tag v0.4.0-pilot.1 \
   --platform macos \

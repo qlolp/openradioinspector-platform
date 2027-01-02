@@ -1,3 +1,4 @@
+import { ZS407_FULL_GRID, zs407PrioritySupported } from './zs407-guard';
 import { receiveSession, type ReceiveForm, ZS407_RECEIVE } from './api';
 import type { Session, Sweep } from './types';
 
@@ -26,6 +27,7 @@ export interface Zs407GuardForm {
   reference: string;
   reuse: boolean;
   rules: Zs407SiteRule[];
+  priorityHz?: number;
 }
 
 export interface Zs407GuardStatus {
@@ -171,11 +173,21 @@ export function zs407GuardSession(form: Zs407GuardForm) {
         throw Error('Site rule bounds must lie within the survey band and −160…0 dBm.');
       }
     }
+    const priority = form.priorityHz;
+    if (
+      priority !== undefined &&
+      (!zs407PrioritySupported(form) ||
+        !Number.isSafeInteger(priority) ||
+        priority < ZS407_FULL_GRID.startHz ||
+        priority > ZS407_FULL_GRID.stopHz)
+    )
+      throw Error('Priority frequency must be within 0.1–6000 MHz on the full overview grid.');
     settings.zs407_monitor = {
       version: 1,
       site,
       reference: ref,
       reuse: form.reuse,
+      ...(priority !== undefined ? { priority_hz: priority } : {}),
       rules,
     };
   }
@@ -216,7 +228,11 @@ export function isZs407GuardSession(session: Session): boolean {
   return isZs407Session(session) && typeof session.streams[0]?.settings?.zs407_survey === 'object';
 }
 
-export function extractZs407GuardStatus(sweep?: Sweep, session?: Session): Zs407GuardStatus | null {
+export function extractZs407GuardStatus(
+  sweep?: Sweep,
+  session?: Session,
+  earlier: Sweep[] = [],
+): Zs407GuardStatus | null {
   const st = sweep?.settings as Record<string, unknown> | undefined;
   const sessSettings = session?.streams[0]?.settings as Record<string, unknown> | undefined;
   const survey = (st?.zs407_survey ?? sessSettings?.zs407_survey) as { learn?: number } | undefined;
@@ -247,19 +263,21 @@ export function extractZs407GuardStatus(sweep?: Sweep, session?: Session): Zs407
   const armed = smart?.phase === 'armed' || Boolean(fg?.armed) || completed >= required;
   const phase: Zs407GuardStatus['phase'] = armed ? 'armed' : reuse ? 'checking' : 'learning';
 
-  const rawEvents = [
-    ...(Array.isArray(smart?.events) ? smart.events : []),
-    ...(Array.isArray(fg?.events) ? fg.events : []),
-  ];
+  const eventsOf = (s: Sweep | undefined) => {
+    const settings = s?.settings as Record<string, { events?: unknown } | undefined> | undefined;
+    // With a site profile the smart events supersede the raw field events.
+    const list = settings?.smart_guard?.events ?? settings?.field_guard?.events;
+    return Array.isArray(list) ? (list.filter(Boolean) as Record<string, unknown>[]) : [];
+  };
+  // `earlier` holds preceding windows, oldest first, so events outlive one window.
+  const rawEvents = [sweep, ...[...earlier].reverse()].flatMap(eventsOf);
   const recentEvents = rawEvents.slice(0, 12).map((ev, i) => ({
     id: String(ev.id ?? `ev-${i}`),
     kind: String(ev.kind ?? ev.type ?? 'exceedance'),
-    frequencyHz:
-      typeof ev.frequency_hz === 'number'
-        ? ev.frequency_hz
-        : typeof ev.peak_frequency_hz === 'number'
-          ? ev.peak_frequency_hz
-          : undefined,
+    // The core writes `hz`; the other names are tolerated for older inputs.
+    frequencyHz: [ev.hz, ev.frequency_hz, ev.peak_frequency_hz].find(
+      (v): v is number => typeof v === 'number' && Number.isSafeInteger(v),
+    ),
     levelDbm:
       typeof ev.level_dbm === 'number'
         ? ev.level_dbm

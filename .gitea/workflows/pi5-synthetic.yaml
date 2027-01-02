@@ -22,7 +22,7 @@ jobs:
       options: --user=10001:10001 --cpus=1 --memory=768m --pids-limit=160 --cap-drop=ALL --security-opt=no-new-privileges
     env:
       # This Gitea can advertise HTTP clone URLs. Use its authenticated HTTPS endpoint.
-      GITEA_SITE: https://gitea.example.invalid/git
+      GITEA_SITE: ${{ secrets.ORI_GITEA_SITE }}
       PI5_WORK: /tmp/ori-pi5-${{ github.run_id }}-${{ github.run_attempt }}
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
@@ -79,7 +79,9 @@ jobs:
                   return None
 
           opener = urllib.request.build_opener(NoRedirect)
-          canonical = os.environ["GITEA_SITE"]
+          canonical = os.environ.get("GITEA_SITE", "").rstrip("/")
+          if not canonical:
+              sys.exit("ORI_GITEA_SITE secret is required")
           origin = urllib.parse.urlsplit(canonical)
           advertised = urllib.parse.urlsplit(os.environ.get("ADVERTISED_SITE", ""))
           print("Runner-advertised Gitea scheme, host, port and path:",

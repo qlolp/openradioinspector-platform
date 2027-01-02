@@ -26,11 +26,14 @@ jobs:
           TARGET: ${{ github.event.inputs.platform }}
           CHECKOUT_TOKEN: ${{ github.token }}
           ORI_GITEA_TOKEN: ${{ secrets.ORI_PILOT_RELEASE_TOKEN || github.token }}
+          ORI_GITEA_SITE: ${{ secrets.ORI_GITEA_SITE }}
         run: |
           import base64, os, subprocess, sys, tempfile
           from pathlib import Path
-          server = "https://gitea.example.invalid/git"
+          server = os.environ.get("ORI_GITEA_SITE", "").rstrip("/")
           repo = "evgeny/openradioinspector-migration-pilot"
+          if not server:
+              raise SystemExit("ORI_GITEA_SITE secret is required")
           if os.environ["SERVER"].rstrip("/") != server or os.environ["REPO"] != repo:
               raise SystemExit("Unexpected source repository")
           url = f"{server}/{repo}.git"
