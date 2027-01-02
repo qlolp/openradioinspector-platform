@@ -576,8 +576,6 @@ mod tests {
 
     #[tokio::test]
     async fn recovery_stage_is_private_before_verification_and_publication() {
-        use std::os::unix::fs::PermissionsExt;
-
         let (root, archive) = seeded(2).await;
         let before = archive.events(0, 100).await.unwrap();
         let checked = Arc::new(AtomicBool::new(false));
@@ -588,10 +586,16 @@ mod tests {
                 options(),
                 Hooks {
                     before_verify: Some(Box::new(move |stage| {
-                        assert_eq!(
-                            fs::metadata(stage).unwrap().permissions().mode() & 0o777,
-                            0o700
-                        );
+                        #[cfg(unix)]
+                        {
+                            use std::os::unix::fs::PermissionsExt;
+                            assert_eq!(
+                                fs::metadata(stage).unwrap().permissions().mode() & 0o777,
+                                0o700
+                            );
+                        }
+                        #[cfg(not(unix))]
+                        assert!(stage.is_dir());
                         seen.store(true, Ordering::Release);
                     })),
                     ..Default::default()
